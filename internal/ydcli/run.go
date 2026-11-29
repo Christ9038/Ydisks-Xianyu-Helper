@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -236,8 +238,8 @@ func multipartBody(in invocation) ([]byte, string, error) {
 		if err != nil {
 			return nil, "", usageError("读取附件失败: " + err.Error())
 		}
-		// part、err 保存附件表单分段写入器。
-		part, err := writer.CreateFormFile(name, filepath.Base(path))
+		// part、err 保存附件表单分段写入器；服务端按分段内容类型校验图片，必须如实声明。
+		part, err := writer.CreatePart(attachmentHeader(name, filepath.Base(path), content))
 		if err != nil {
 			return nil, "", err
 		}
@@ -254,6 +256,22 @@ func multipartBody(in invocation) ([]byte, string, error) {
 		return nil, "", err
 	}
 	return buffer.Bytes(), writer.FormDataContentType(), nil
+}
+
+// headerEscaper 按标准库 multipart 的规则转义引号字符串，并去掉可能注入头部的换行。
+var headerEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "", "\n", "")
+
+// attachmentHeader 构造文件分段头；内容类型先按扩展名判定，无法判定时嗅探内容。
+func attachmentHeader(field, filename string, content []byte) textproto.MIMEHeader {
+	// contentType 是附件的媒体类型。
+	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(filename)))
+	if contentType == "" {
+		contentType = http.DetectContentType(content)
+	}
+	return textproto.MIMEHeader{
+		"Content-Disposition": {`form-data; name="` + headerEscaper.Replace(field) + `"; filename="` + headerEscaper.Replace(filename) + `"`},
+		"Content-Type":        {contentType},
+	}
 }
 
 // allowedFlags 返回命令接受的参数名，用于拒绝拼写错误而不是静默忽略。

@@ -43,6 +43,8 @@ ydxianyu-cli auth status
 | 3 | 需要 `--yes`，未发出请求 |
 | 4 | 平台风控或登录失效，必须停止并通知人工 |
 
+退出码 4 对应错误码 `platform_risk_verification`、`platform_session_expired` 和 `auth_expired`。前两个由管理 API 直接返回，因此网页端看到的也是同样的固定提示，而不是平台原始错误。
+
 ## 写预算与审计
 
 - 新签发的令牌默认每小时最多 60 次写请求（GET 不计），签发时可设 1–3600。超出返回 429，响应带 `Retry-After`。

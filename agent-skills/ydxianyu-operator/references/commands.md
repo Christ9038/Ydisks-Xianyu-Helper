@@ -112,7 +112,7 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
   automation tasks runs <cid>
       账号任务运行记录 [automation:read]
 * automation tasks run <cid> --task_type
-      立即执行评价或擦亮（会请求闲鱼） [automation:manage]
+      立即执行评价或擦亮（会请求闲鱼；--task_type auto_rate|auto_polish） [automation:manage]
 ```
 
 默认输出服务端原始 JSON；加 `--format table` 便于阅读。`--file -` 从标准输入读 JSON。

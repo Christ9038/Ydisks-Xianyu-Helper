@@ -19,4 +19,6 @@ stderr 格式：`{"error":{"status":403,"code":"…","message":"…"}}`。
 | 429 | 超过令牌每小时写预算 | 停止写操作，按 `Retry-After` 之后再说 |
 | 5xx / 传输错误 | 写操作结果可能未知 | 先查询确认，不要直接重发 |
 
+触发退出码 4 的错误码为 `platform_risk_verification`（需要安全验证）、`platform_session_expired` 和 `auth_expired`（账号需要重新登录）。写操作在这时的结果以平台实际状态为准，恢复后先查询再决定是否重做。
+
 闲鱼账号需要重新扫码登录或通过安全验证时，只能由人工在管理页完成。
