@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	settingsapp "xianyu-go/internal/application/settings"
@@ -243,12 +244,38 @@ func TestAIReplyAndModelHandlersGapBranches(t *testing.T) {
 			t.Errorf("%s bad json status=%d", path, rec.Code)
 		}
 	}
-	port.modelsErr, port.testErr = errors.New("upstream"), errors.New("upstream")
+	// upstreamErr 是应用层标记的远端调用错误。
+	upstreamErr := &settingsapp.AIUpstreamError{Err: errors.New("upstream")}
+	port.modelsErr, port.testErr = upstreamErr, upstreamErr
 	// path 当前遍历的请求路径
 	for _, path := range []string{"/ai-models", "/ai-test"} {
 		// rec 本次请求返回的 HTTP 响应记录，用于断言状态码与正文
-		if rec := serveChatCoverageRequest(handler, cookie, "POST", path, `{"base_url":"https://x","api_key":"k"}`); rec.Code != http.StatusBadGateway {
+		rec := serveChatCoverageRequest(handler, cookie, "POST", path, `{"base_url":"https://x","api_key":"k"}`)
+		if rec.Code != http.StatusBadGateway {
 			t.Errorf("%s upstream status=%d", path, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "upstream") {
+			t.Errorf("%s upstream reason missing: %s", path, rec.Body.String())
+		}
+	}
+	// inputErr 是应用层标记的输入问题。
+	inputErr := &settingsapp.AIInputError{Err: errors.New("bad-input")}
+	port.modelsErr, port.testErr = inputErr, inputErr
+	// path 是输入问题场景下的请求路径。
+	for _, path := range []string{"/ai-models", "/ai-test"} {
+		// rec 记录输入问题响应。
+		rec := serveChatCoverageRequest(handler, cookie, "POST", path, `{"base_url":"https://x","api_key":"k"}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "bad-input") {
+			t.Errorf("%s input status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+	port.modelsErr, port.testErr = errors.New("db-detail"), errors.New("db-detail")
+	// path 是内部故障场景下的请求路径。
+	for _, path := range []string{"/ai-models", "/ai-test"} {
+		// rec 记录内部故障响应。
+		rec := serveChatCoverageRequest(handler, cookie, "POST", path, `{"base_url":"https://x","api_key":"k"}`)
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "db-detail") {
+			t.Errorf("%s internal status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

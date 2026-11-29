@@ -21,6 +21,41 @@ var ErrForbidden = errors.New("无权操作该账号设置")
 // ErrInvalidAIProtocol 表示模型协议不是 openai 或 anthropic。
 var ErrInvalidAIProtocol = errors.New("AI 协议无效，仅支持 openai 或 anthropic")
 
+// AIUpstreamError 标记错误来自对远端 AI 服务的调用（含地址、响应内容问题），
+// 以便传输层与本地设置读取、审计写入等内部故障区分。错误文本沿用模型客户端的原文。
+type AIUpstreamError struct {
+	// Err 是模型客户端返回的原始错误，不含 API 密钥。
+	Err error
+}
+
+// Error 返回模型客户端的原始错误文本。
+func (e *AIUpstreamError) Error() string { return e.Err.Error() }
+
+// Unwrap 返回原始错误，保留调用方的 errors.Is/As 判断。
+func (e *AIUpstreamError) Unwrap() error { return e.Err }
+
+// AIInputError 标记 AI 调用发出前即可判定的输入问题（地址为空或格式错误、未选择模型）。
+type AIInputError struct {
+	// Err 是可直接展示给用户的原始错误，不含 API 密钥。
+	Err error
+}
+
+// Error 返回输入问题的原始错误文本。
+func (e *AIInputError) Error() string { return e.Err.Error() }
+
+// Unwrap 返回原始错误，保留调用方的 errors.Is/As 判断。
+func (e *AIInputError) Unwrap() error { return e.Err }
+
+// classifyAIClientError 保留模型客户端标记的输入问题，其余错误一律标记为上游调用错误。
+func classifyAIClientError(err error) error {
+	// input 接收模型客户端返回的输入问题标记。
+	var input *AIInputError
+	if errors.As(err, &input) {
+		return err
+	}
+	return &AIUpstreamError{Err: err}
+}
+
 // ErrConfigNotFound 表示账号存在但尚未保存 AI 回复设置。
 var ErrConfigNotFound = errors.New("AI 回复设置不存在")
 
@@ -383,7 +418,12 @@ func (s *Service) ListAIModels(ctx context.Context, userID int64, baseURL, apiKe
 	err := s.audit(ctx, AuditRecord{UserID: userID, Action: "settings.use", Resource: "ai_models", Keys: []string{"ai_api_key"}}); err != nil {
 		return nil, err
 	}
-	return s.modelClient.Fetch(ctx, baseURL, apiKey, protocol)
+	// models、fetchErr 分别保存远端模型目录及模型客户端错误。
+	models, fetchErr := s.modelClient.Fetch(ctx, baseURL, apiKey, protocol)
+	if fetchErr != nil {
+		return nil, classifyAIClientError(fetchErr)
+	}
+	return models, nil
 }
 
 // TestAIConnection 发送一次最小对话请求验证 API 地址、密钥和模型的组合。
@@ -433,7 +473,12 @@ func (s *Service) TestAIConnection(ctx context.Context, userID int64, baseURL, a
 			return AIConnectionTestResult{}, lookupErr
 		}
 	}
-	return s.modelClient.TestConnection(ctx, baseURL, apiKey, model, protocol)
+	// result、callErr 分别保存连接诊断结果及模型客户端错误。
+	result, callErr := s.modelClient.TestConnection(ctx, baseURL, apiKey, model, protocol)
+	if callErr != nil {
+		return result, classifyAIClientError(callErr)
+	}
+	return result, nil
 }
 
 // resolveAIProtocol 归一化模型协议：为空时读取系统设置 ai_api_protocol，仍为空按 openai；取值无效时返回 ErrInvalidAIProtocol。

@@ -49,13 +49,18 @@ func NewAIModelClient() *AIModelClient {
 func (c *AIModelClient) Fetch(ctx context.Context, baseURL, apiKey, protocol string) ([]string, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
-		return nil, fmt.Errorf("AI API 地址为空")
+		return nil, aiInputError(errors.New("AI API 地址为空"))
 	}
 	if c == nil || c.newHTTPClient == nil {
 		return nil, fmt.Errorf("AI 模型客户端未初始化")
 	}
 	if protocol == llmclient.ProtocolAnthropic {
 		return c.fetchAnthropic(ctx, baseURL, apiKey)
+	}
+	// client 是经过地址校验的出站客户端。
+	client, err := c.newHTTPClient(baseURL)
+	if err != nil {
+		return nil, aiInputError(fmt.Errorf("AI API 地址无效: %w", err))
 	}
 	// req 是带有请求上下文的模型目录请求；API 密钥只存在于请求头。
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
@@ -65,11 +70,6 @@ func (c *AIModelClient) Fetch(ctx context.Context, baseURL, apiKey, protocol str
 	req.Header.Set("Accept", "application/json")
 	if strings.TrimSpace(apiKey) != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
-	}
-	// client 是经过地址校验的出站客户端。
-	client, err := c.newHTTPClient(baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("AI API 地址无效: %w", err)
 	}
 	// response 是远端模型目录 HTTP 响应。
 	response, err := client.Do(req)
@@ -94,6 +94,11 @@ func (c *AIModelClient) Fetch(ctx context.Context, baseURL, apiKey, protocol str
 		return nil, fmt.Errorf("模型列表为空")
 	}
 	return models, nil
+}
+
+// aiInputError 把请求发出前发现的配置输入问题标记给应用层。
+func aiInputError(err error) error {
+	return &settingsapp.AIInputError{Err: err}
 }
 
 // ReadAIModelsBody 读取并限制远端模型目录响应。
@@ -214,11 +219,11 @@ func (c *AIModelClient) TestConnection(ctx context.Context, baseURL, apiKey, mod
 	// baseURL、model 分别规范化为无末尾斜杠的端点和无首尾空白的模型名称。
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
-		return settingsapp.AIConnectionTestResult{}, fmt.Errorf("AI API 地址为空")
+		return settingsapp.AIConnectionTestResult{}, aiInputError(errors.New("AI API 地址为空"))
 	}
 	model = strings.TrimSpace(model)
 	if model == "" {
-		return settingsapp.AIConnectionTestResult{}, fmt.Errorf("未选择模型，请先填写模型名称或点击「读取模型」")
+		return settingsapp.AIConnectionTestResult{}, aiInputError(errors.New("未选择模型，请先填写模型名称或点击「读取模型」"))
 	}
 	if c == nil || c.newHTTPClient == nil && c.newTestHTTPClient == nil {
 		return settingsapp.AIConnectionTestResult{}, fmt.Errorf("AI 模型客户端未初始化")
@@ -234,7 +239,7 @@ func (c *AIModelClient) TestConnection(ctx context.Context, baseURL, apiKey, mod
 		client, clientErr = c.newHTTPClient(baseURL)
 	}
 	if clientErr != nil {
-		return settingsapp.AIConnectionTestResult{}, fmt.Errorf("AI API 地址无效: %w", clientErr)
+		return settingsapp.AIConnectionTestResult{}, aiInputError(fmt.Errorf("AI API 地址无效: %w", clientErr))
 	}
 	if protocol == llmclient.ProtocolAnthropic {
 		return c.testAnthropic(ctx, client, baseURL, apiKey, model)
@@ -376,7 +381,7 @@ func (c *AIModelClient) fetchAnthropic(ctx context.Context, baseURL, apiKey stri
 	// client 是经过地址校验的出站客户端。
 	client, err := c.newHTTPClient(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("AI API 地址无效: %w", err)
+		return nil, aiInputError(fmt.Errorf("AI API 地址无效: %w", err))
 	}
 	// models、err 保存模型标识及读取错误；错误只含状态码，不含远端正文。
 	models, err := llmclient.ListAnthropicModels(ctx, llmclient.Endpoint{BaseURL: baseURL, APIKey: strings.TrimSpace(apiKey), HTTPClient: client})

@@ -8787,6 +8787,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: AI 上游服务读取模型失败的统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/settings/ai-test":
     post:
       operationId: postApiV1SettingsAiTest

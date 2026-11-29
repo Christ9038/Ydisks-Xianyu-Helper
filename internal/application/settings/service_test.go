@@ -189,6 +189,8 @@ func (r *settingsRepositoryFake) HasEnabledAdjustPriceRule(context.Context, stri
 type modelClientFake struct {
 	// calls 保存所有模型发现和连接测试调用次数。
 	calls int
+	// err 是模型发现和连接测试要返回的模拟上游错误。
+	err error
 	// testBaseURL 保存连接测试实际收到的端点地址。
 	testBaseURL string
 	// testAPIKey 保存连接测试收到的临时或受控密钥，仅在内存断言中使用且不输出。
@@ -203,7 +205,7 @@ type modelClientFake struct {
 func (c *modelClientFake) Fetch(_ context.Context, baseURL, _, protocol string) ([]string, error) {
 	c.calls++
 	c.fetchBaseURL, c.fetchProtocol = baseURL, protocol
-	return []string{"qwen-plus"}, nil
+	return []string{"qwen-plus"}, c.err
 }
 
 // TestConnection 返回固定连接测试结果并记录实际转交参数，不记录或输出 API Key。
@@ -213,7 +215,7 @@ func (c *modelClientFake) TestConnection(_ context.Context, baseURL, apiKey, mod
 	c.testBaseURL = baseURL
 	c.testAPIKey = apiKey
 	c.testModel = model
-	return AIConnectionTestResult{Model: "qwen-plus", LatencyMS: 42, Reply: "你好"}, nil
+	return AIConnectionTestResult{Model: "qwen-plus", LatencyMS: 42, Reply: "你好"}, c.err
 }
 
 // TestServiceApplySystemChangesAuditsSecrets 验证敏感系统设置写入先审计再进入 Port。
@@ -664,6 +666,66 @@ func TestServicePropagatesSettingsPortErrors(t *testing.T) {
 }
 
 var _ ModelClient = (*modelClientFake)(nil)
+
+// TestServiceAIModelCallsKeepInputErrors 验证模型客户端标记的输入问题不会被改标为上游错误。
+func TestServiceAIModelCallsKeepInputErrors(t *testing.T) {
+	// service 是模型客户端返回输入问题的应用服务。
+	service := NewService(&settingsRepositoryFake{}, &modelClientFake{err: &AIInputError{Err: errors.New("bad input")}})
+	// listErr 是模型目录读取错误。
+	_, listErr := service.ListAIModels(context.Background(), 7, "", "", "")
+	// testErr 是连接测试错误。
+	_, testErr := service.TestAIConnection(context.Background(), 7, "", "", "", "")
+	// err 是两个入口依次返回的错误。
+	for _, err := range []error{listErr, testErr} {
+		// input、upstream 分别接收两类错误标记。
+		var input *AIInputError
+		// upstream 用于确认没有叠加上游标记。
+		var upstream *AIUpstreamError
+		if !errors.As(err, &input) || errors.As(err, &upstream) || err.Error() != "bad input" {
+			t.Errorf("输入问题归类错误: %v", err)
+		}
+	}
+}
+
+// TestServiceAIModelCallsMarkUpstreamErrors 验证只有远端调用错误被标记为上游错误，本地读取与审计故障保持原样。
+func TestServiceAIModelCallsMarkUpstreamErrors(t *testing.T) {
+	// ctx 是测试调用上下文。
+	ctx := context.Background()
+	// failure 是模拟的远端或本地故障。
+	failure := errors.New("boom")
+	// cases 列出故障注入位置及是否应标记为上游错误。
+	cases := []struct {
+		// name 是子场景名称。
+		name string
+		// repository 是注入本地故障的设置 Port。
+		repository *settingsRepositoryFake
+		// clientErr 是模型客户端返回的错误。
+		clientErr error
+		// upstream 表示期望是否带上游标记。
+		upstream bool
+	}{
+		{"远端调用失败", &settingsRepositoryFake{}, failure, true},
+		{"系统设置读取失败", &settingsRepositoryFake{systemErr: failure}, nil, false},
+		{"密钥读取失败", &settingsRepositoryFake{readSecretErr: failure}, nil, false},
+	}
+	// tc 是当前故障场景。
+	for _, tc := range cases {
+		// service 是当前场景的应用服务。
+		service := NewService(tc.repository, &modelClientFake{err: tc.clientErr})
+		// listErr 是模型目录读取错误。
+		_, listErr := service.ListAIModels(ctx, 7, "", "", "")
+		// testErr 是连接测试错误。
+		_, testErr := service.TestAIConnection(ctx, 7, "", "", "", "")
+		// err 是两个入口依次返回的错误。
+		for _, err := range []error{listErr, testErr} {
+			// marked 接收上游错误标记。
+			var marked *AIUpstreamError
+			if !errors.Is(err, failure) || errors.As(err, &marked) != tc.upstream {
+				t.Errorf("%s: err=%v upstream=%v", tc.name, err, tc.upstream)
+			}
+		}
+	}
+}
 
 // TestServiceUpsertAIReplyNormalizesAndValidatesMode 验证 AI 工作模式规则：
 // 缺省或空白保存为仅砍价，首尾空白被去除，全场景模式可保存；非法模式被拒绝且不会触达仓储写入。

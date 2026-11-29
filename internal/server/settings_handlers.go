@@ -483,6 +483,25 @@ func writeSettingsAccountError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+// writeAIModelCallErr 按错误来源归类 AI 模型调用失败：地址、模型等输入问题返回 400 并透出原因；
+// 远端 AI 服务调用失败返回 502 并透出原因；
+// 本地设置读取、审计写入等内部故障返回 500 和固定文案 internalMessage，底层错误只写日志。
+func writeAIModelCallErr(w http.ResponseWriter, r *http.Request, internalMessage string, err error) {
+	// input 接收应用层标记的输入问题。
+	var input *settingsapp.AIInputError
+	if errors.As(err, &input) {
+		writeErr(w, http.StatusBadRequest, input.Error())
+		return
+	}
+	// upstream 接收应用层标记的上游调用错误。
+	var upstream *settingsapp.AIUpstreamError
+	if errors.As(err, &upstream) {
+		writeInternalErr(w, r, http.StatusBadGateway, upstream.Error(), err)
+		return
+	}
+	writeInternalErr(w, r, http.StatusInternalServerError, internalMessage, err)
+}
+
 // listAIModels 封装listAI模型列表业务协调。
 func (s *Server) listAIModels(w http.ResponseWriter, r *http.Request) {
 	// req 保存 HTTP 层接收的模型目录查询参数。
@@ -505,7 +524,7 @@ func (s *Server) listAIModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeInternalErr(w, r, http.StatusBadGateway, err.Error(), err)
+		writeAIModelCallErr(w, r, "读取模型失败", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, aiModelsResponse{Models: models})
@@ -533,7 +552,7 @@ func (s *Server) testAIConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if testErr != nil {
-		writeInternalErr(w, r, http.StatusBadGateway, testErr.Error(), testErr)
+		writeAIModelCallErr(w, r, "连接测试失败", testErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, aiConnectionTestResponse{
