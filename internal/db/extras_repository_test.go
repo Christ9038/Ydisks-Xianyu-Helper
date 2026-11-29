@@ -316,18 +316,9 @@ func TestItemsSyncFromRemoteReconcilesAndPreservesLocalSettings(t *testing.T) {
 	if !itemDeletedAt.Valid || itemDeletedAt.String == "" {
 		t.Fatalf("商品 deleted_at 未写入: %#v", itemDeletedAt)
 	}
-	// ruleDeletedAt 用于本次流程后续判断的规则DeletedAt
-	var ruleDeletedAt sql.NullString
-	// ruleEnabled 用于本次流程后续判断的规则启用状态
-	var ruleEnabled int
-	if // err 用于本次流程后续判断的err
-	err := store.DB.QueryRowContext(ctx,
-		`SELECT deleted_at, enabled FROM automation_rules WHERE id=?`, ruleID).Scan(&ruleDeletedAt, &ruleEnabled); err != nil {
-		t.Fatalf("关联规则逻辑删除后原始行不存在: %v", err)
-	}
-	if !ruleDeletedAt.Valid || ruleDeletedAt.String == "" || ruleEnabled != 0 {
-		t.Fatalf("关联规则未逻辑删除并禁用: deleted_at=%#v enabled=%d", ruleDeletedAt, ruleEnabled)
-	}
+	// 无待处理运行的商品级规则应随商品物理删除，不能留下锁住卡密的动作。
+	assertCleanupCount(t, store, 0, `SELECT COUNT(*) FROM automation_rules WHERE id=?`, ruleID)
+	assertCleanupCount(t, store, 0, `SELECT COUNT(*) FROM automation_rule_actions WHERE rule_id=?`, ruleID)
 	// rules、err 用于本次流程后续判断的rules、err
 	rules, err := store.Automation.ListForUser(ctx, user.ID)
 	if err != nil {
@@ -362,8 +353,8 @@ func TestItemsSyncFromRemoteReconcilesAndPreservesLocalSettings(t *testing.T) {
 	}
 }
 
-// TestItemsDeleteSoftDeletesRelatedAutomationRule 封装Test商品列表DeleteSoftDeletesRelated自动化规则业务协调。
-func TestItemsDeleteSoftDeletesRelatedAutomationRule(t *testing.T) {
+// TestItemsDeletePurgesRelatedAutomationRule 经 t 验证删除商品时商品保留为逻辑删除，关联规则被物理删除。
+func TestItemsDeletePurgesRelatedAutomationRule(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
 	store, cleanup := newTestDB(t)
 	defer cleanup()
@@ -399,19 +390,11 @@ func TestItemsDeleteSoftDeletesRelatedAutomationRule(t *testing.T) {
 	err := store.Items.Delete(ctx, "item-delete-cookie", "item-1"); err != nil {
 		t.Fatal(err)
 	}
-	// itemDeletedAt、ruleDeletedAt 用于本次流程后续判断的商品DeletedAt、ruleDeletedAt
-	var itemDeletedAt, ruleDeletedAt string
-	// ruleEnabled 用于本次流程后续判断的规则启用状态
-	var ruleEnabled int
-	if // err 用于本次流程后续判断的err
-	err := store.DB.QueryRowContext(ctx, `SELECT deleted_at FROM item_info WHERE cookie_id=? AND item_id=?`, "item-delete-cookie", "item-1").Scan(&itemDeletedAt); err != nil {
-		t.Fatalf("商品行未保留: %v", err)
+	// itemDeletedAt 保存商品逻辑删除时间，非空表示商品行保留。
+	var itemDeletedAt string
+	// err 保存商品行查询错误。
+	if err := store.DB.QueryRowContext(ctx, `SELECT deleted_at FROM item_info WHERE cookie_id=? AND item_id=?`, "item-delete-cookie", "item-1").Scan(&itemDeletedAt); err != nil || itemDeletedAt == "" {
+		t.Fatalf("商品未逻辑删除: deleted_at=%q err=%v", itemDeletedAt, err)
 	}
-	if // err 用于本次流程后续判断的err
-	err := store.DB.QueryRowContext(ctx, `SELECT deleted_at, enabled FROM automation_rules WHERE id=?`, ruleID).Scan(&ruleDeletedAt, &ruleEnabled); err != nil {
-		t.Fatalf("规则行未保留: %v", err)
-	}
-	if itemDeletedAt == "" || ruleDeletedAt == "" || ruleEnabled != 0 {
-		t.Fatalf("商品和规则未完成逻辑删除: item_deleted_at=%q rule_deleted_at=%q enabled=%d", itemDeletedAt, ruleDeletedAt, ruleEnabled)
-	}
+	assertCleanupCount(t, store, 0, `SELECT COUNT(*) FROM automation_rules WHERE id=?`, ruleID)
 }

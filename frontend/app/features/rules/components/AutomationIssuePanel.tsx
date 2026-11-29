@@ -36,8 +36,9 @@ export const AutomationIssuePanel = ({
         <div key={`run-${issue.id}`} className="rounded-xl border border-red-100 bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="font-bold text-gray-900">账号 {issue.cookie_id} · 订单 {issue.order_id || '-'} · 已记录发送 {issue.sent_count} 条</div>
-            <div className="text-xs font-bold text-red-800 mt-1">{automationIssueKindLabel(issue.issue_kind)}</div>
+            <div className="text-xs font-bold text-red-800 mt-1">{automationIssueKindLabel(issue.issue_kind)}{issue.rule_deleted && ' · 规则已随商品删除'}</div>
             <div className="text-xs text-red-700 mt-1 break-words">{issue.error_message}</div>
+            {issue.rule_deleted && <div className="text-xs text-red-900 mt-1">只能终止；如订单仍需发货请手动处理。终止后可删除相关卡密。</div>}
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
             {canResolveAutomationIssue(issue, 'continue') && <button onClick={

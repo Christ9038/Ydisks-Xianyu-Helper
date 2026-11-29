@@ -60,7 +60,7 @@ func automationRunIssueDTOs(issues []automationapp.RunIssue) []automationRunIssu
 			ID: issue.ID, CookieID: issue.CookieID, OrderID: issue.OrderID,
 			TriggerType: issue.TriggerType, ErrorMessage: issue.ErrorMessage,
 			IssueKind: issue.IssueKind, AllowedResolutions: issue.AllowedResolutions,
-			ActionCursor: issue.ActionCursor, SentCount: issue.SentCount, UpdatedAt: issue.UpdatedAt,
+			ActionCursor: issue.ActionCursor, SentCount: issue.SentCount, UpdatedAt: issue.UpdatedAt, RuleDeleted: issue.RuleDeleted,
 		})
 	}
 	return result

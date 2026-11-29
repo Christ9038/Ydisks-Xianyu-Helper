@@ -38,6 +38,8 @@ type RunIssue struct {
 	SentCount int
 	// UpdatedAt 是运行状态最近更新的时间文本。
 	UpdatedAt string
+	// RuleDeleted 表示规则已随商品删除，此时只允许终止。
+	RuleDeleted bool
 }
 
 // DeferredIssue 是需要人工处理的延期任务非敏感摘要。

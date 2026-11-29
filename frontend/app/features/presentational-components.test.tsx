@@ -101,7 +101,7 @@ describe('前端纯展示组件', /* 当前回调处理无浏览器依赖的展�
 
   test('自动化异常面板渲染运行异常和延迟任务操作', /* 当前回调处理人工核对面板的异常分支。 */ () => {
     // runIssue 是允许继续、重试和终止的运行异常。
-    const runIssue: AutomationRunIssue = { id: 1, cookie_id: 'account-1', order_id: 'order-1', trigger_type: 'order_paid', error_message: '发送结果未知', issue_kind: 'external_result_unknown', allowed_resolutions: ['continue', 'retry', 'cancel'], action_cursor: 1, sent_count: 1, updated_at: '2026-08-15T00:00:00Z' };
+    const runIssue: AutomationRunIssue = { id: 1, cookie_id: 'account-1', order_id: 'order-1', trigger_type: 'order_paid', error_message: '发送结果未知', issue_kind: 'external_result_unknown', allowed_resolutions: ['continue', 'retry', 'cancel'], action_cursor: 1, sent_count: 1, updated_at: '2026-08-15T00:00:00Z', rule_deleted: false };
     // deferredIssue 是达到重试上限的延迟任务异常。
     const deferredIssue: DeferredAutomationIssue = { id: 2, cookie_id: 'account-1', trigger_type: 'review_missing_timeout', error_message: '任务重试失败', attempt_count: 3, updated_at: '2026-08-15T00:00:00Z' };
     // panel 是自动化异常面板生成的静态 HTML。
@@ -113,6 +113,18 @@ describe('前端纯展示组件', /* 当前回调处理无浏览器依赖的展�
     expect(panel).toContain('终止');
     expect(panel).toContain('重新入队');
     expect(panel).toContain('忽略');
+  });
+
+  test('已随商品删除规则的异常只提供终止并说明后续处理', /* 当前回调验证删除规则分支的展示。 */ () => {
+    // deletedIssue 是后端只允许终止的已删除规则运行。
+    const deletedIssue: AutomationRunIssue = { id: 3, cookie_id: 'account-1', order_id: 'order-3', trigger_type: 'order_paid', error_message: '自动化规则不存在或已停用，无法恢复', issue_kind: 'rule_unavailable', allowed_resolutions: ['cancel'], action_cursor: 0, sent_count: 0, updated_at: '2026-08-15T00:00:00Z', rule_deleted: true };
+    // panel 是仅含该异常的静态 HTML。
+    const panel = render(<AutomationIssuePanel runs={[deletedIssue]} pendingTasks={[]} onResolveRun={/* 静态渲染不触发处理。 */ () => undefined} onResolveDeferredTask={/* 静态渲染不触发处理。 */ () => undefined} />);
+    expect(panel).toContain('规则已随商品删除');
+    expect(panel).toContain('终止后可删除相关卡密');
+    expect(panel).toContain('>终止</button>');
+    expect(panel).not.toContain('安全重试');
+    expect(panel).not.toContain('继续下一步');
   });
 
   test('订单筛选栏渲染状态、账号和关键词输入', /* 当前回调处理订单筛选工具栏的静态结构。 */ () => {

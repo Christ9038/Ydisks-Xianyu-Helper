@@ -141,7 +141,9 @@ func (i *Items) UpsertBasicTx(ctx context.Context, tx *sql.Tx, r *ItemInfoRow) e
 //
 // 远端列表只提供商品基础信息，因此保留本地的描述和多数量发货设置；基础字段
 // （标题、分类、价格、详情）由远端非空值覆盖，多规格标记由本次远端探测结果覆盖。整个 reconcile
-// 在一个事务内完成，只有在全部远端商品写入成功后，才会逻辑删除本次全集中不存在的本地商品及其商品级自动化规则。
+// 在一个事务内完成，只有在全部远端商品写入成功后，才会逻辑删除本次全集中不存在的本地商品。
+// 这些商品的商品级自动化规则在无待处理运行时被物理删除以解除卡密引用，否则仅停用并逻辑删除；
+// 同账号历史遗留且已无待处理运行的已删除规则一并清理。
 // SyncFromRemote 同步FromRemote。
 func (i *Items) SyncFromRemote(ctx context.Context, cookieID string, rows []ItemInfoRow) (ItemSyncResult, error) {
 	cookieID = strings.TrimSpace(cookieID)
@@ -237,6 +239,10 @@ func (i *Items) SyncFromRemote(ctx context.Context, cookieID string, rows []Item
 	}
 	if // err 用于本次流程后续判断的err
 	_, err := tx.ExecContext(ctx, ruleQuery, ruleArgs...); err != nil {
+		return rollback(err)
+	}
+	// err 保存已删除规则的物理清理错误，失败时整次同步回滚。
+	if err := purgeDeletedAutomationRulesTx(ctx, tx, cookieID, ""); err != nil {
 		return rollback(err)
 	}
 	if // err 用于本次流程后续判断的err
@@ -336,7 +342,7 @@ func (i *Items) upsertBasic(ctx context.Context, execer sqlExecer, r *ItemInfoRo
 	return err
 }
 
-// Delete 逻辑删除商品及其商品级自动化规则，保留历史数据以便审计和恢复。
+// Delete 逻辑删除商品；其商品级自动化规则在无待处理运行时被物理删除，仍有待处理运行的仅停用并逻辑删除。
 func (i *Items) Delete(ctx context.Context, cookieID, itemID string) error {
 	// tx、err 用于本次流程后续判断的tx、err
 	tx, err := i.DB.BeginTx(ctx, nil)
@@ -355,6 +361,13 @@ func (i *Items) Delete(ctx context.Context, cookieID, itemID string) error {
 		SET deleted_at=CURRENT_TIMESTAMP, enabled=0, updated_at=CURRENT_TIMESTAMP
 		WHERE cookie_id=? AND item_id=? AND deleted_at IS NULL`, cookieID, itemID); err != nil {
 		return err
+	}
+	// itemID 为空时没有对应商品，不得扩大为账号级清理。
+	if itemID != "" {
+		// err 保存已删除规则的物理清理错误，失败时商品删除一并回滚。
+		if err := purgeDeletedAutomationRulesTx(ctx, tx, cookieID, itemID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

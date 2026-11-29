@@ -49,10 +49,11 @@ VALUES (?,?,?,?,?,'pending',0,0,?)`+dialectUpsert(a.Dialect, []string{"task_key"
 func (a *AutomationRules) ListIssues(ctx context.Context, userID int64) ([]AutomationRunIssue, []DeferredAutomationIssue, error) {
 	// runRows、err 用于本次流程后续判断的运行Rows、err
 	runRows, err := a.DB.QueryContext(ctx, `SELECT ar.id,ar.cookie_id,ar.order_id,ar.trigger_type,ar.error_message,
-		ar.action_cursor,ar.sent_count,ar.updated_at,ar.raw_event_json,ar.action_started,COALESCE(r.enabled,0)
+		ar.action_cursor,ar.sent_count,ar.updated_at,ar.raw_event_json,ar.action_started,COALESCE(r.enabled,0),
+		CASE WHEN r.deleted_at IS NULL THEN 0 ELSE 1 END
 		FROM automation_runs ar JOIN cookies c ON c.id=ar.cookie_id
 		LEFT JOIN automation_rules r ON r.id=ar.rule_id
-		WHERE c.user_id=? AND ar.status='needs_review' AND r.deleted_at IS NULL ORDER BY ar.updated_at DESC,ar.id DESC`, userID)
+		WHERE c.user_id=? AND ar.status='needs_review' ORDER BY ar.updated_at DESC,ar.id DESC`, userID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -65,15 +66,21 @@ func (a *AutomationRules) ListIssues(ctx context.Context, userID int64) ([]Autom
 		var rawEventJSON string
 		// actionStarted、ruleEnabled 用于本次流程后续判断的动作Started、rule启用状态
 		var actionStarted, ruleEnabled int
+		// ruleDeleted 为 1 表示规则已逻辑删除。
+		var ruleDeleted int
 		if // err 用于本次流程后续判断的err
 		err := runRows.Scan(&issue.ID, &issue.CookieID, &issue.OrderID, &issue.TriggerType, &issue.ErrorMessage,
-			&issue.ActionCursor, &issue.SentCount, &issue.UpdatedAt, &rawEventJSON, &actionStarted, &ruleEnabled); err != nil {
+			&issue.ActionCursor, &issue.SentCount, &issue.UpdatedAt, &rawEventJSON, &actionStarted, &ruleEnabled, &ruleDeleted); err != nil {
 			_ = runRows.Close()
 			return nil, nil, err
 		}
 		issue.IssueKind, issue.AllowedResolutions = automationIssuePolicy(
 			rawEventJSON, actionStarted != 0, issue.ActionCursor, ruleEnabled != 0, issue.SentCount, issue.ErrorMessage,
 		)
+		issue.RuleDeleted = ruleDeleted != 0
+		if issue.RuleDeleted {
+			issue.AllowedResolutions = deletedRuleResolutions()
+		}
 		runs = append(runs, issue)
 	}
 	// iterErr 是逐行读取中途的数据库错误；必须在关闭前检查，否则会把截断的问题列表当作完整结果。
@@ -115,12 +122,15 @@ func (a *AutomationRules) ResolveRunIssue(ctx context.Context, userID, runID int
 	var rawEventJSON, errorMessage string
 	// actionStarted、ruleEnabled、sentCount 用于本次流程后续判断的动作Started、ruleEnabled、sent数量
 	var actionStarted, actionCursor, ruleEnabled, sentCount int
+	// ruleID 是运行所属规则主键；ruleDeleted 为 1 表示规则已随商品逻辑删除。
+	var ruleID, ruleDeleted int64
 	// err 用于本次流程后续判断的err
-	err := a.DB.QueryRowContext(ctx, `SELECT ar.raw_event_json,ar.action_started,ar.action_cursor,COALESCE(r.enabled,0),ar.sent_count,ar.error_message
+	err := a.DB.QueryRowContext(ctx, `SELECT ar.raw_event_json,ar.action_started,ar.action_cursor,COALESCE(r.enabled,0),ar.sent_count,ar.error_message,
+		ar.rule_id,CASE WHEN r.deleted_at IS NULL THEN 0 ELSE 1 END
 		FROM automation_runs ar JOIN cookies c ON c.id=ar.cookie_id
 		LEFT JOIN automation_rules r ON r.id=ar.rule_id
-		WHERE ar.id=? AND ar.status='needs_review' AND c.user_id=? AND r.deleted_at IS NULL`, runID, userID).
-		Scan(&rawEventJSON, &actionStarted, &actionCursor, &ruleEnabled, &sentCount, &errorMessage)
+		WHERE ar.id=? AND ar.status='needs_review' AND c.user_id=?`, runID, userID).
+		Scan(&rawEventJSON, &actionStarted, &actionCursor, &ruleEnabled, &sentCount, &errorMessage, &ruleID, &ruleDeleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -129,6 +139,9 @@ func (a *AutomationRules) ResolveRunIssue(ctx context.Context, userID, runID int
 	}
 	// allowed 用于本次流程后续判断的allowed
 	_, allowed := automationIssuePolicy(rawEventJSON, actionStarted != 0, actionCursor, ruleEnabled != 0, sentCount, errorMessage)
+	if ruleDeleted != 0 {
+		allowed = deletedRuleResolutions()
+	}
 	if !containsString(allowed, resolution) {
 		return fmt.Errorf("当前异常不允许使用 %s 处理", resolution)
 	}
@@ -144,8 +157,14 @@ func (a *AutomationRules) ResolveRunIssue(ctx context.Context, userID, runID int
 	default:
 		return errors.New("不支持的人工处理方式")
 	}
+	// tx、err 保存人工处理与已删除规则清理共用的事务，避免终止成功但卡密仍被残留规则引用。
+	tx, err := a.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	// res、err 用于本次流程后续判断的res、err
-	res, err := a.DB.ExecContext(ctx, `UPDATE automation_runs SET `+set+`,updated_at=CURRENT_TIMESTAMP
+	res, err := tx.ExecContext(ctx, `UPDATE automation_runs SET `+set+`,updated_at=CURRENT_TIMESTAMP
 		WHERE id=? AND status='needs_review' AND cookie_id IN (SELECT id FROM cookies WHERE user_id=?)`, runID, userID)
 	if err != nil {
 		return err
@@ -154,8 +173,17 @@ func (a *AutomationRules) ResolveRunIssue(ctx context.Context, userID, runID int
 	n, _ := res.RowsAffected(); n != 1 {
 		return ErrNotFound
 	}
-	return nil
+	if ruleDeleted != 0 {
+		// err 保存已删除规则的清理错误，失败时人工处理一并回滚。
+		if err := purgeDeletedAutomationRuleTx(ctx, tx, ruleID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
+
+// deletedRuleResolutions 返回已删除规则运行允许的处理方式：继续或重试会因规则不存在而再次转人工，故只能终止。
+func deletedRuleResolutions() []string { return []string{"cancel"} }
 
 // automationRecoveryAction 是运行快照中用于人工恢复决策的最小动作信息。
 type automationRecoveryAction struct {

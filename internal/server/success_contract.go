@@ -536,6 +536,8 @@ type automationRunIssueDTO struct {
 	SentCount int `json:"sent_count"`
 	// UpdatedAt 是运行状态最近更新的时间文本。
 	UpdatedAt string `json:"updated_at"`
+	// RuleDeleted 表示规则已随商品删除，此时只允许终止。
+	RuleDeleted bool `json:"rule_deleted"`
 }
 
 // deferredAutomationIssueDTO 是延期任务接口对外暴露的具名 DTO。

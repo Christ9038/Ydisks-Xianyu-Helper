@@ -400,6 +400,7 @@ export interface AutomationRunIssue {
   /** action_cursor 表示动作游标。 */ action_cursor: number;
   /** sent_count 表示已发送数量。 */ sent_count: number;
   /** updated_at 表示最后更新时间。 */ updated_at: string;
+  /** rule_deleted 表示规则已随商品删除，此时只能终止。 */ rule_deleted: boolean;
 }
 
 export interface DeferredAutomationIssue {

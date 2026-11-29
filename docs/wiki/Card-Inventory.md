@@ -51,7 +51,7 @@ With "enable idempotent retry" checked, the same card unit is requested at most 
 
 - Disabling a group prevents automation from using it; use this during maintenance or when inventory is low.
 - Changing the delay affects future deliveries only.
-- Deleting asks for confirmation; the system does not check references for you, so confirm beforehand that no automation rule or bulk-listing task references the group.
+- Deleting asks for confirmation. A group still referenced by an automation rule (a delivery action or a delivery-template variable) is not deleted; the message states how many rules reference it, so remove those references first. If it mentions rules removed together with a product, those rules still have pending runs: cancel them in the manual-handling panel on the automation page, then delete (in-progress runs may take a few minutes to appear). Bulk-listing references are not checked, so confirm those yourself.
 - Before launch, check that the group is enabled, inventory is sufficient, and card values contain no unintended spaces or blank lines.
 
 ## Sales ledger (sold / unsold)

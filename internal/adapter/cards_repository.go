@@ -127,13 +127,20 @@ func (r *CardsRepository) UpdateDataMetadata(ctx context.Context, card cardsapp.
 	return r.store.Cards.UpdateDataMetadata(ctx, &db.CardFull{ID: card.ID, Name: card.Name, Type: card.Type, Description: card.Description, Enabled: card.Enabled, DelaySeconds: card.DelaySeconds, IsMultiSpec: card.IsMultiSpec, SpecName: card.SpecName, SpecValue: card.SpecValue})
 }
 
-// Delete 删除指定卡券组，并原样返回数据库约束或连接错误。
+// Delete 删除指定卡券组；引用冲突转换为应用层 *InUseError，其他数据库错误原样返回。
 func (r *CardsRepository) Delete(ctx context.Context, cardID int64) error {
 	// err 表示卡券适配器依赖缺失时的装配错误。
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return r.store.Cards.Delete(ctx, cardID)
+	// err 保存删除结果；inUse 识别仓储返回的引用冲突。
+	err := r.store.Cards.Delete(ctx, cardID)
+	// inUse 接收数据库层引用冲突的计数。
+	var inUse *db.CardInUseError
+	if errors.As(err, &inUse) {
+		return &cardsapp.InUseError{ActiveRules: inUse.ActiveRules, DeletedRules: inUse.DeletedRules}
+	}
+	return err
 }
 
 // AppendData 将 data 卡券组的逐行库存追加能力适配到应用 Port。

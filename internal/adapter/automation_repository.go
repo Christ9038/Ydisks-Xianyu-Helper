@@ -37,6 +37,7 @@ func (r *AutomationRepository) ListIssues(ctx context.Context, userID int64) ([]
 			TriggerType: runIssue.TriggerType, ErrorMessage: runIssue.ErrorMessage,
 			IssueKind: runIssue.IssueKind, AllowedResolutions: runIssue.AllowedResolutions,
 			ActionCursor: runIssue.ActionCursor, SentCount: runIssue.SentCount, UpdatedAt: runIssue.UpdatedAt,
+			RuleDeleted: runIssue.RuleDeleted,
 		})
 	}
 	// tasks 是不携带数据库模型的延期异常摘要列表。

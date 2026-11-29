@@ -2628,6 +2628,7 @@ export interface components {
             action_cursor: number;
             sent_count: number;
             updated_at: string;
+            rule_deleted: boolean;
         };
         DeferredAutomationIssue: {
             id: number;
@@ -8273,6 +8274,15 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 卡密仍被自动化规则引用 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -14,6 +14,7 @@ const issue = (cookieID: string, allowed: AutomationRunIssue['allowed_resolution
   action_cursor: 0,
   sent_count: 0,
   updated_at: '',
+  rule_deleted: false,
 });
 
 test('规则异常处理动作遵循后端允许列表',

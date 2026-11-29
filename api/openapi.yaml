@@ -2555,6 +2555,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 卡密仍被自动化规则引用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: 统一错误响应
           content:
@@ -9439,7 +9445,7 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/NotificationUncertainOutboxItem'}}
     AutomationRunIssue:
       type: object
-      required: [id, cookie_id, order_id, trigger_type, error_message, issue_kind, allowed_resolutions, action_cursor, sent_count, updated_at]
+      required: [id, cookie_id, order_id, trigger_type, error_message, issue_kind, allowed_resolutions, action_cursor, sent_count, updated_at, rule_deleted]
       properties:
         id: {type: integer}
         cookie_id: {type: string}
@@ -9451,6 +9457,7 @@ components:
         action_cursor: {type: integer}
         sent_count: {type: integer}
         updated_at: {type: string}
+        rule_deleted: {type: boolean}
     DeferredAutomationIssue:
       type: object
       required: [id, cookie_id, trigger_type, error_message, attempt_count, updated_at]

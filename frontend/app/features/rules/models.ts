@@ -618,6 +618,8 @@ export interface AutomationIssuesEnvelope {
     sent_count: number;
     /** 更新时间。 */
     updated_at: string;
+    /** 规则是否已随商品删除。 */
+    rule_deleted: boolean;
   }>;
   /** pending_tasks 是延迟自动化任务列表。 */
   pending_tasks?: Array<{

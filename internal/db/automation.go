@@ -146,20 +146,6 @@ type DeferredAutomationTask struct {
 // ErrDeferredTaskLeaseLost 用于本次流程后续判断的ErrDeferred任务LeaseLost
 var ErrDeferredTaskLeaseLost = errors.New("延迟自动化任务租约已失效")
 
-// AutomationRunIssue 用于本次流程后续判断的自动化运行问题
-type AutomationRunIssue struct {
-	ID                 int64    `json:"id"`
-	CookieID           string   `json:"cookie_id"`
-	OrderID            string   `json:"order_id"`
-	TriggerType        string   `json:"trigger_type"`
-	ErrorMessage       string   `json:"error_message"`
-	IssueKind          string   `json:"issue_kind"`
-	AllowedResolutions []string `json:"allowed_resolutions"`
-	ActionCursor       int      `json:"action_cursor"`
-	SentCount          int      `json:"sent_count"`
-	UpdatedAt          string   `json:"updated_at"`
-}
-
 // DeferredAutomationIssue 用于本次流程后续判断的Deferred自动化问题
 type DeferredAutomationIssue struct {
 	ID           int64  `json:"id"`
@@ -438,12 +424,7 @@ UPDATE automation_rules
 func (a *AutomationRules) Delete(ctx context.Context, userID, ruleID int64) error {
 	// res、err 保存规则物理删除结果及数据库错误。
 	res, err := a.DB.ExecContext(ctx, `DELETE FROM automation_rules
-		WHERE id=? AND user_id=? AND NOT EXISTS (
-			SELECT 1 FROM automation_runs ar WHERE ar.rule_id=automation_rules.id
-			  AND (ar.status IN ('running','needs_review') OR ar.action_started<>0
-			    OR (ar.status='failed' AND ar.attempt_count<3
-			      AND ((ar.sent_count=0 AND ar.error_message NOT LIKE '[no_retry]%')
-			        OR ar.error_message LIKE '[safe_retry]%'))))`, ruleID, userID)
+		WHERE id=? AND user_id=? AND `+automationRuleNoPendingRunSQL, ruleID, userID)
 	if err != nil {
 		return err
 	}

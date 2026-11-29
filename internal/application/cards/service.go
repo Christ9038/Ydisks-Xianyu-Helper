@@ -5,6 +5,7 @@ package cards
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 )
@@ -23,6 +24,27 @@ var ErrForbidden = errors.New("无权操作该卡密组")
 
 // ErrDataStockChanged 表示编辑期间库存已被自动发货或其他操作修改，旧快照不得覆盖当前库存。
 var ErrDataStockChanged = errors.New("库存已被自动发货或其他操作更新，请刷新后重新编辑")
+
+// InUseError 表示卡券仍被自动化规则引用而拒绝删除；Error 返回值可直接展示给用户。
+type InUseError struct {
+	// ActiveRules 是用户可见的引用规则数。
+	ActiveRules int
+	// DeletedRules 是已随商品删除但仍保留执行记录的引用规则数。
+	DeletedRules int
+}
+
+// Error 按两类引用分别给出可操作的处理提示。
+func (e *InUseError) Error() string {
+	// parts 依次收集非零引用类别的提示。
+	var parts []string
+	if e.ActiveRules > 0 {
+		parts = append(parts, fmt.Sprintf("该卡密仍被 %d 条自动化规则引用，请先在自动化规则中移除", e.ActiveRules))
+	}
+	if e.DeletedRules > 0 {
+		parts = append(parts, fmt.Sprintf("有 %d 条已随商品删除的规则仍有待处理运行引用该卡密，请在自动化规则页的“需要人工处理”中终止后再删除（进行中的运行可能需要几分钟才会出现）", e.DeletedRules))
+	}
+	return strings.Join(parts, "；")
+}
 
 // ErrNotDataType 表示只有 data 类型卡券组允许追加逐行卡密。
 var ErrNotDataType = errors.New("只有 data（批量卡密）类型支持追加卡密")
@@ -312,7 +334,7 @@ func validateDataMetadataDraft(draft Draft) error {
 	return nil
 }
 
-// Delete 校验 cardID 归属后删除卡券组；删除仓储错误原样返回。
+// Delete 校验 cardID 归属后删除卡券组；删除仓储错误（含 *InUseError）原样返回。
 func (s *Service) Delete(ctx context.Context, userID, cardID int64) error {
 	// err 表示用户身份或应用仓储未满足执行条件的错误。
 	if err := s.validateUser(userID); err != nil {

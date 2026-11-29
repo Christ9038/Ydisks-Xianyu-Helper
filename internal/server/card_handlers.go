@@ -240,7 +240,11 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request) {
 	// err 是应用服务返回的资源、所有权或删除持久化错误。
 	err := s.cardsApplication().Delete(r.Context(), session.UserID, cardID)
 	if err != nil {
+		// inUseError 用于识别可直接返回客户端的引用冲突提示。
+		var inUseError *cardsapp.InUseError
 		switch {
+		case errors.As(err, &inUseError):
+			writeErr(w, http.StatusConflict, inUseError.Error())
 		case errors.Is(err, cardsapp.ErrNotFound) || errors.Is(err, cardsapp.ErrInvalidCardID):
 			writeErr(w, http.StatusNotFound, "卡券不存在")
 		case errors.Is(err, cardsapp.ErrForbidden):
