@@ -168,6 +168,21 @@ func isForbiddenApplicationImport(filePath, importedPath string) bool {
 	return false
 }
 
+// isForbiddenCLIImport 判断命令行客户端是否依赖了协议包以外的内部实现；测试文件同样受限。
+func isForbiddenCLIImport(filePath, importedPath string) bool {
+	if !strings.HasPrefix(filePath, "internal/ydcli/") && !strings.HasPrefix(filePath, "cmd/ydxianyu-cli/") {
+		return false
+	}
+	if !strings.HasPrefix(importedPath, "xianyu-go/") {
+		return false
+	}
+	switch normalizeImportPath(importedPath) {
+	case "internal/ydcli", "internal/agentevent", "internal/httpapi", "internal/application/apikey":
+		return false
+	}
+	return true
+}
+
 // isForbiddenServerLowLevelImport 判断 Server 是否新增了未登记的基础设施依赖。
 func isForbiddenServerLowLevelImport(filePath, importedPath string) bool {
 	if !strings.HasPrefix(filePath, "internal/server/") || strings.HasSuffix(filePath, "_test.go") {

@@ -52,6 +52,10 @@ func eventLabel(eventType string) string {
 		return "人工客服"
 	case EventChatMessageReceived:
 		return "新消息"
+	case EventChatUnanswered:
+		return "未回复消息"
+	case EventPublishBatchFinished:
+		return "批量发布"
 	default:
 		if eventType == "" {
 			return "通知"

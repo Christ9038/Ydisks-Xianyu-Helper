@@ -13,7 +13,22 @@ const manualRequestTextLimit = 200
 // RequestManualReply 把买家命中“通知人工”关键词的会话推送到账号绑定且订阅了“人工客服”类别的通知渠道。
 // 正文只含买家昵称、会话与商品标识和买家原话，不含 Cookie、Token 等凭证；通知器未注入时只记录告警。
 func (a *Adapter) RequestManualReply(ctx context.Context, request engine.ChatManualRequest) error {
+	// notifier、supported 是能携带会话标识的通知器；旧通知器继续走账号事件。
+	if notifier, supported := a.notifier.(notifyRefNotifier); supported {
+		notifier.NotifyAccountEventRef(request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, "买家请求人工客服", formatManualRequestBody(request),
+			map[string]string{"chat_id": request.ChatID, "item_id": request.ItemID, "buyer_id": request.BuyerID})
+		return nil
+	}
 	a.OnAccountEvent(ctx, request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, "买家请求人工客服", formatManualRequestBody(request))
+	return nil
+}
+
+// ReportUnanswered 把未命中任何自动回复的会话标识写入 Agent 事件 outbox；不传递消息正文。
+func (a *Adapter) ReportUnanswered(ctx context.Context, request engine.ChatManualRequest) error {
+	// notifier、supported 是可选的未回复上报能力。
+	if notifier, supported := a.notifier.(notifyUnansweredNotifier); supported {
+		notifier.NotifyChatUnanswered(ctx, request.AccountID, request.ChatID, request.ItemID, request.BuyerID)
+	}
 	return nil
 }
 

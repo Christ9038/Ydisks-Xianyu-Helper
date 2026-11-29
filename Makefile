@@ -3,11 +3,15 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: smoke build build-int build-browser-install build-tray test test-server test-server-race test-multidb test-int vet lint architecture api-generate api-check docs-check cover cover-browser cover-frontend tidy frontend fmt comments check
+.PHONY: smoke build build-cli build-int build-browser-install build-tray test test-server test-server-race test-multidb test-int vet lint architecture api-generate api-check docs-check cover cover-browser cover-frontend tidy frontend fmt comments check
 
 ## build: 编译 server（默认，跳过 integration build tag）
 build:
 	$(GO) build ./cmd/server
+
+## build-cli: 编译面向 AI Agent 与运维脚本的命令行客户端
+build-cli:
+	$(GO) build ./cmd/ydxianyu-cli
 
 ## build-browser-install: 编译独立的 Chromium 安装辅助程序
 build-browser-install:

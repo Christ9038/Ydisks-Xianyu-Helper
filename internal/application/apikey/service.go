@@ -27,6 +27,12 @@ const (
 	MaxExpiryDays = 365
 	// MaxNameRunes 限制访问令牌备注名称的字符数。
 	MaxNameRunes = 64
+	// DefaultWriteLimitPerHour 是新签发令牌默认的每小时写请求上限。
+	DefaultWriteLimitPerHour = 60
+	// MaxWriteLimitPerHour 是可配置的每小时写请求上限最大值。
+	MaxWriteLimitPerHour = 3600
+	// MaxAuditEntries 是单次读取写请求审计的最大条数。
+	MaxAuditEntries = 200
 )
 
 const (
@@ -100,6 +106,8 @@ type Record struct {
 	LastUsedAt int64
 	// RevokedAt 是撤销时间；0 表示尚未撤销。
 	RevokedAt int64
+	// WriteLimitPerHour 是每小时写请求上限；0 表示不限（仅历史令牌）。
+	WriteLimitPerHour int
 }
 
 // Summary 是可安全返回给管理界面的令牌摘要，不包含 TokenHash 或明文令牌。
@@ -120,6 +128,22 @@ type Summary struct {
 	LastUsedAt int64 `json:"last_used_at"`
 	// RevokedAt 是撤销时间；0 表示尚未撤销。
 	RevokedAt int64 `json:"revoked_at"`
+	// WriteLimitPerHour 是每小时写请求上限；0 表示不限（仅历史令牌）。
+	WriteLimitPerHour int `json:"write_limit_per_hour"`
+}
+
+// AuditEntry 是一条可返回给管理界面的写请求审计。
+type AuditEntry struct {
+	// ID 是审计记录标识。
+	ID int64 `json:"id"`
+	// Method 是 HTTP 方法。
+	Method string `json:"method"`
+	// Path 是请求路径，不含查询串与请求体。
+	Path string `json:"path"`
+	// Status 是响应状态码；0 表示结果未知。
+	Status int `json:"status"`
+	// CreatedAt 是请求时间的 Unix 秒数。
+	CreatedAt int64 `json:"created_at"`
 }
 
 // CreateInput 是创建访问令牌时由管理界面提交的非敏感字段。
@@ -130,6 +154,8 @@ type CreateInput struct {
 	Scopes []string
 	// ExpiresInDays 是有效期天数；0 使用 90 天默认值。
 	ExpiresInDays int
+	// WriteLimitPerHour 是每小时写请求上限；0 使用默认值。
+	WriteLimitPerHour int
 }
 
 // Created 是签发成功的结果；Token 只允许在本次创建响应中展示一次。
@@ -148,6 +174,8 @@ type Repository interface {
 	List(context.Context, int64) ([]Record, error)
 	// Revoke 撤销指定用户拥有的令牌；不存在或不属于该用户时返回 ErrNotFound。
 	Revoke(context.Context, int64, string, int64) error
+	// ListAudit 返回指定用户某个令牌的最近写请求记录。
+	ListAudit(context.Context, int64, string, int) ([]AuditEntry, error)
 }
 
 // Service 编排访问令牌的输入校验、随机签发和归属安全。
@@ -182,6 +210,14 @@ func (service *Service) Create(ctx context.Context, userID int64, input CreateIn
 	if expiryDays < 1 || expiryDays > MaxExpiryDays {
 		return Created{}, fmt.Errorf("%w：有效期必须为 1–%d 天", ErrInvalidInput, MaxExpiryDays)
 	}
+	// writeLimit 是本次令牌的每小时写请求上限。
+	writeLimit := input.WriteLimitPerHour
+	if writeLimit == 0 {
+		writeLimit = DefaultWriteLimitPerHour
+	}
+	if writeLimit < 1 || writeLimit > MaxWriteLimitPerHour {
+		return Created{}, fmt.Errorf("%w：每小时写请求上限必须为 1–%d", ErrInvalidInput, MaxWriteLimitPerHour)
+	}
 	// scopes、err 保存去重排序后的权限集合及未知或空权限输入错误。
 	scopes, err := normalizeScopes(input.Scopes)
 	if err != nil {
@@ -204,7 +240,7 @@ func (service *Service) Create(ctx context.Context, userID int64, input CreateIn
 	// record 是仅含摘要与非敏感元数据的持久化记录。
 	record := Record{
 		ID: uuid.NewString(), UserID: userID, Name: name, TokenHash: HashToken(token),
-		Prefix: prefix, Scopes: scopes, CreatedAt: now, ExpiresAt: expiresAt,
+		Prefix: prefix, Scopes: scopes, CreatedAt: now, ExpiresAt: expiresAt, WriteLimitPerHour: writeLimit,
 	}
 	// err 是将摘要和权限元数据写入令牌仓储时的持久化错误。
 	if err := service.repository.Create(ctx, record); err != nil {
@@ -242,6 +278,21 @@ func (service *Service) Revoke(ctx context.Context, userID int64, keyID string) 
 		return fmt.Errorf("%w：令牌标识不能为空", ErrInvalidInput)
 	}
 	return service.repository.Revoke(ctx, userID, keyID, time.Now().Unix())
+}
+
+// Audit 返回当前用户某个令牌的最近写请求记录；limit 超出范围时取最大值。
+func (service *Service) Audit(ctx context.Context, userID int64, keyID string, limit int) ([]AuditEntry, error) {
+	if service == nil || service.repository == nil || userID <= 0 {
+		return nil, ErrInvalidUser
+	}
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return nil, fmt.Errorf("%w：令牌标识不能为空", ErrInvalidInput)
+	}
+	if limit <= 0 || limit > MaxAuditEntries {
+		limit = MaxAuditEntries
+	}
+	return service.repository.ListAudit(ctx, userID, keyID, limit)
 }
 
 // HashToken 计算令牌摘要；令牌具有 256 位随机熵，因此不需要密码式慢哈希。
@@ -294,5 +345,6 @@ func toSummary(record Record) Summary {
 		ID: record.ID, Name: record.Name, Prefix: record.Prefix,
 		Scopes: append([]string(nil), record.Scopes...), CreatedAt: record.CreatedAt,
 		ExpiresAt: record.ExpiresAt, LastUsedAt: record.LastUsedAt, RevokedAt: record.RevokedAt,
+		WriteLimitPerHour: record.WriteLimitPerHour,
 	}
 }

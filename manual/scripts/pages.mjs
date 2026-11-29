@@ -38,5 +38,6 @@ export const groups = [
   ] },
   { zh: '参考', en: 'Reference', pages: [
     ['admin-api', '管理API.zh-CN', 'Admin-API', '管理 API', 'Admin API'],
+    ['agent-cli', 'AI-Agent-CLI.zh-CN', 'AI-Agent-CLI', 'AI Agent 接入', 'AI Agent Access'],
   ] },
 ];

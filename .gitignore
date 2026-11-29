@@ -3,6 +3,7 @@
 /xianyu-server
 /xianyu-init-admin
 /init-admin
+/ydxianyu-cli
 *.exe
 *.test
 !/Dockerfile.test

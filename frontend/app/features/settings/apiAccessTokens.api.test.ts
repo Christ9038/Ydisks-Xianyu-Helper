@@ -15,7 +15,7 @@ vi.mock('../../../shared/api-contract/client', /* contractModuleFactory 提供�
   },
 }));
 
-import { createAPIAccessToken, listAPIAccessTokens, revokeAPIAccessToken } from './api';
+import { createAPIAccessToken, listAPIAccessTokenAudit, listAPIAccessTokens, revokeAPIAccessToken } from './api';
 
 describe('API 访问令牌适配器', /* 令牌适配器测试覆盖请求映射与错误传播。 */ () => {
   beforeEach(/* 当前回调重置所有契约方法替身。 */ () => {
@@ -53,5 +53,14 @@ describe('API 访问令牌适配器', /* 令牌适配器测试覆盖请求映射
     await expect(listAPIAccessTokens()).rejects.toThrow('contract-error');
     await expect(createAPIAccessToken({ name: 'x', scopes: ['chat:read'], expires_in_days: 0 })).rejects.toThrow('contract-error');
     await expect(revokeAPIAccessToken('k1')).rejects.toThrow('contract-error');
+  });
+});
+
+describe('API 访问令牌审计适配器', /* 审计读取映射测试。 */ () => {
+  test('审计读取把令牌标识放入路径参数', /* 验证 GET 路径与参数。 */ async () => {
+    getMock.mockReset();
+    getMock.mockResolvedValue({ data: { success: true, data: [] } });
+    await expect(listAPIAccessTokenAudit('k1')).resolves.toEqual({ success: true, data: [] });
+    expect(getMock).toHaveBeenCalledWith('/api/v1/access-tokens/{token_id}/audit', { params: { path: { token_id: 'k1' } }, signal: expect.any(AbortSignal) });
   });
 });

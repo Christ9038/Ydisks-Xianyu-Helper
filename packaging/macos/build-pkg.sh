@@ -18,7 +18,7 @@ case "$ARCH" in
   *) echo "不支持的 macOS 架构：$ARCH" >&2; exit 1 ;;
 esac
 
-if [ ! -x "$BIN_DIR/xianyu-server" ] || [ ! -x "$BIN_DIR/xianyu-tray" ]; then
+if [ ! -x "$BIN_DIR/xianyu-server" ] || [ ! -x "$BIN_DIR/xianyu-tray" ] || [ ! -x "$BIN_DIR/ydxianyu-cli" ]; then
   echo "缺少 $ARCH 架构的桌面二进制：$BIN_DIR" >&2
   exit 1
 fi
@@ -53,6 +53,7 @@ rm -rf "$ROOT_DIR"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN_DIR/xianyu-server" "$APP/Contents/Helpers/xianyu-server"
 cp "$BIN_DIR/xianyu-tray" "$APP/Contents/MacOS/Ydisks闲鱼助手"
+cp "$BIN_DIR/ydxianyu-cli" "$APP/Contents/Helpers/ydxianyu-cli"
 cp "$SCRIPT_DIR/uninstall.command" "$APP_DIR/卸载 Ydisks闲鱼助手.command"
 cp "$SCRIPT_DIR/com.ydisks.xianyu-helper.server.plist.template" "$APP/Contents/Resources/"
 cp "$SCRIPT_DIR/com.ydisks.xianyu-helper.tray.plist.template" "$APP/Contents/Resources/"
@@ -70,7 +71,7 @@ cp "$SCRIPT_DIR/Resources/zh-Hans.lproj/InfoPlist.strings" \
 cp "$SCRIPT_DIR/Resources/zh-Hant.lproj/InfoPlist.strings" \
   "$APP/Contents/Resources/zh-Hant.lproj/InfoPlist.strings"
 sed "s/__VERSION__/$VERSION/g" "$SCRIPT_DIR/Info.plist" > "$APP/Contents/Info.plist"
-chmod 0755 "$APP/Contents/MacOS/Ydisks闲鱼助手" "$APP/Contents/Helpers/xianyu-server" "$APP_DIR/卸载 Ydisks闲鱼助手.command"
+chmod 0755 "$APP/Contents/MacOS/Ydisks闲鱼助手" "$APP/Contents/Helpers/xianyu-server" "$APP/Contents/Helpers/ydxianyu-cli" "$APP_DIR/卸载 Ydisks闲鱼助手.command"
 
 # pkgbuild 会保留 runtime 文件的原始权限；Playwright 下载的 Node 和
 # Chromium Mach-O 可能只有所有者可执行。安装包由 root 安装后，普通用户
@@ -131,6 +132,7 @@ if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
 
   # macOS 代码签名必须从内部组件开始，最后再签名 App 包本身。
   sign_code "$APP/Contents/Helpers/xianyu-server"
+  sign_code "$APP/Contents/Helpers/ydxianyu-cli"
   sign_code "$APP/Contents/MacOS/Ydisks闲鱼助手"
   sign_code "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"

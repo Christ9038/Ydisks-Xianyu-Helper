@@ -27,8 +27,10 @@
 控制台主导航新增独立的「API 管理」页面。令牌代表当前 Ydisks 用户，不包含闲鱼 Cookie，也不会获得管理员权限。
 
 - `GET /api/v1/access-tokens`：读取当前用户已签发令牌的摘要。
-- `POST /api/v1/access-tokens`：签发令牌，请求字段为 `name`、`scopes` 和可选的 `expires_in_days`（默认 90 天，范围 1–365 天）。
+- `POST /api/v1/access-tokens`：签发令牌，请求字段为 `name`、`scopes` 和可选的 `expires_in_days`（默认 90 天，范围 1–365 天）、`write_limit_per_hour`（每小时写请求预算，默认 60，范围 1–3600）。
 - `DELETE /api/v1/access-tokens/{token_id}`：撤销当前用户拥有的令牌。撤销后，新请求立即失效。
+- `GET /api/v1/access-tokens/{token_id}/audit`：读取某令牌最近 200 条写请求记录（保留 30 天）。
+- `GET /api/v1/token-info`：携带 Bearer 令牌调用，返回该令牌的前缀、权限和写预算，不要求任何 scope。
 - 明文令牌只在签发响应中返回一次；服务端只保存 SHA-256 摘要。列表不返回明文或摘要。
 
 调用时使用标准 Bearer 请求头：
@@ -36,6 +38,8 @@
 ```http
 Authorization: Bearer ydk_live_…
 ```
+
+令牌发起的写请求会记入审计并计入每小时预算，超出返回 429 与 `Retry-After`。命令行接入见[AI Agent 接入](AI-Agent-CLI.zh-CN)。
 
 ### 快速调用示例
 

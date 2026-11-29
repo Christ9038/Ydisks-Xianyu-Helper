@@ -14,6 +14,10 @@ type fakeRepository struct {
 	// revoked 保存最近一次撤销请求的用户和令牌标识。
 	revokedUserID int64
 	revokedKeyID  string
+	// auditUserID、auditKeyID、auditLimit 记录最近一次审计查询参数。
+	auditUserID int64
+	auditKeyID  string
+	auditLimit  int
 }
 
 // Create 保存测试令牌记录，模拟数据库仓储成功写入。
@@ -117,5 +121,45 @@ func TestListAndRevokeAreUserScoped(t *testing.T) {
 	}
 	if repository.revokedUserID != 9 || repository.revokedKeyID != created.Summary.ID {
 		t.Fatalf("revoke ownership mismatch: user=%d key=%s", repository.revokedUserID, repository.revokedKeyID)
+	}
+}
+
+// ListAudit 返回预置审计条目，并记录收到的归属与条数。
+func (repository *fakeRepository) ListAudit(_ context.Context, userID int64, keyID string, limit int) ([]AuditEntry, error) {
+	repository.auditUserID, repository.auditKeyID, repository.auditLimit = userID, keyID, limit
+	return []AuditEntry{{ID: 1, Method: "POST", Path: "/x", Status: 200}}, nil
+}
+
+// TestWriteLimitAndAudit 覆盖写预算默认值、越界拒绝和审计读取的归属与条数收敛。
+func TestWriteLimitAndAudit(t *testing.T) {
+	// repository 记录写入与查询参数。
+	repository := &fakeRepository{}
+	// service 是被测应用服务。
+	service, err := NewService(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// limit、want 分别是请求上限与期望落库值；want 为 0 表示应拒绝。
+	for limit, want := range map[int]int{0: DefaultWriteLimitPerHour, 10: 10, MaxWriteLimitPerHour: MaxWriteLimitPerHour, -1: 0, MaxWriteLimitPerHour + 1: 0} {
+		// created、createErr 是签发结果。
+		created, createErr := service.Create(context.Background(), 1, CreateInput{Name: "n", Scopes: []string{ScopeItemsRead}, WriteLimitPerHour: limit})
+		if want == 0 {
+			if !errors.Is(createErr, ErrInvalidInput) {
+				t.Errorf("limit %d: err=%v", limit, createErr)
+			}
+		} else if createErr != nil || created.Summary.WriteLimitPerHour != want {
+			t.Errorf("limit %d: %+v %v", limit, created.Summary, createErr)
+		}
+	}
+	// entries、auditErr 是审计读取结果。
+	entries, auditErr := service.Audit(context.Background(), 7, " key ", 0)
+	if auditErr != nil || len(entries) != 1 || repository.auditUserID != 7 || repository.auditKeyID != "key" || repository.auditLimit != MaxAuditEntries {
+		t.Fatalf("audit: %+v %v %+v", entries, auditErr, repository)
+	}
+	if _, auditErr = service.Audit(context.Background(), 7, " ", 5); !errors.Is(auditErr, ErrInvalidInput) {
+		t.Fatalf("blank key: %v", auditErr)
+	}
+	if _, auditErr = service.Audit(context.Background(), 0, "k", 5); !errors.Is(auditErr, ErrInvalidUser) {
+		t.Fatalf("invalid user: %v", auditErr)
 	}
 }

@@ -112,6 +112,65 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/access-tokens/{token_id}/audit":
+    get:
+      operationId: getApiV1AccessTokensBytoken_idAudit
+      summary: 读取令牌最近 200 条写请求审计（保留 30 天）
+      security: [{cookieAuth: []}]
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIAccessTokenAuditResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 需要浏览器登录会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/token-info":
+    get:
+      operationId: getApiV1TokenInfo
+      summary: 外部令牌读取自身前缀、权限和写预算
+      security: [{bearerAuth: []}, {cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenInfoResponse'
+        '400':
+          description: 浏览器会话没有令牌信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 未认证
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/account-tasks/{cid}":
     get:
       operationId: getApiV1AccountTasksBycid
@@ -11907,10 +11966,39 @@ components:
             type: string
             enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
+        write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
+    APIAccessTokenAuditEntry:
+      type: object
+      required: [id, method, path, status, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer, description: 响应状态码；0 表示结果未知}
+        created_at: {type: integer, format: int64}
+    APIAccessTokenAuditResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/APIAccessTokenAuditEntry'}
+    APITokenInfoResponse:
+      type: object
+      required: [success, prefix, scopes, write_limit_per_hour]
+      properties:
+        success: {type: boolean}
+        prefix: {type: string}
+        scopes:
+          type: array
+          items: {type: string}
+        write_limit_per_hour: {type: integer, description: 0 表示不限}
     APIAccessTokenSummary:
       type: object
-      required: [id, name, prefix, scopes, created_at, expires_at, last_used_at, revoked_at]
+      required: [id, name, prefix, scopes, created_at, expires_at, last_used_at, revoked_at, write_limit_per_hour]
       properties:
+        write_limit_per_hour: {type: integer, description: 每小时写请求上限；0 表示不限（仅升级前签发的令牌）}
         id: {type: string}
         name: {type: string}
         prefix: {type: string}

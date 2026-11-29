@@ -1,0 +1,79 @@
+# AI Agent 接入（ydxianyu-cli 与运营 Skill）
+
+[English](AI-Agent-CLI) | 中文
+
+能执行命令行的 AI Agent（Claude Code、Codex、OpenClaw 或自建 Agent）可以用 `ydxianyu-cli` 加运营 Skill 接管日常运营。CLI 只通过管理 API 访问服务端，权限完全由访问令牌决定。本版本不提供 MCP 服务。
+
+## 组成
+
+| 组成 | 作用 |
+| --- | --- |
+| `ydxianyu-cli` | 执行操作的命令行客户端 |
+| `ydxianyu-operator` Skill | 运营流程、禁止事项、话术与升级规则 |
+| Agent 事件渠道 | 有事发生时主动唤起 Agent，避免定时轮询 |
+| 令牌写预算与审计 | 限制并记录 Agent 的写操作 |
+
+## 快速开始
+
+1. 取得 CLI：Windows 安装目录、macOS 应用包的 `Contents/Helpers/`、Linux 安装后的 `/usr/local/bin/ydxianyu-cli`、Docker 镜像内均已附带；源码构建用 `make build-cli`。
+2. 在管理页“系统设置 → 外部 API 访问”创建令牌。建议从只读权限开始。
+3. 把令牌保存在只有自己可读的文件里，然后执行：
+
+```bash
+ydxianyu-cli auth login --url http://127.0.0.1:59188 < token.txt
+ydxianyu-cli auth status
+```
+
+也可以只用环境变量 `YDXIANYU_URL` 和 `YDXIANYU_TOKEN`。配置文件权限为 0600，权限过宽时拒绝读取；已保存的令牌不会发往另一个 `--url`。
+
+4. 安装 Skill：从 Release 下载 `ydxianyu-operator-skill-<版本>.zip`（或使用仓库的 `agent-skills/ydxianyu-operator/`），解压到 Agent 的技能目录，例如 `~/.claude/skills/`。
+
+## 命令行约定
+
+- `ydxianyu-cli help` 列出全部命令与所需权限；`api <METHOD> <path>` 可直接调用未封装的管理 API。
+- 每条命令最多发出一次请求：不自动翻页、不批量扇出、不自动重试。
+- 危险命令（发消息、发布、下架、删除、处理异常等）不加 `--yes` 只打印预演内容。
+- 默认输出 JSON，`--format table` 输出表格。
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 成功 |
+| 1 | 请求失败或被拒绝 |
+| 2 | 参数错误，未发出请求 |
+| 3 | 需要 `--yes`，未发出请求 |
+| 4 | 平台风控或登录失效，必须停止并通知人工 |
+
+## 写预算与审计
+
+- 新签发的令牌默认每小时最多 60 次写请求（GET 不计），签发时可设 1–3600。超出返回 429，响应带 `Retry-After`。
+- 升级前签发的令牌保持不限，建议撤销后重新签发。
+- 每次写请求记录方法、路径、状态码和时间，不记录请求体与查询参数；保留 30 天，在令牌列表的“操作记录”中查看最近 200 条。审计写入失败时拒绝执行写请求。
+- 撤销令牌立即生效。
+
+## Agent 事件推送
+
+在“通知设置”新建“Agent 事件”渠道，填写接收地址和至少 16 个字符的签名密钥，绑定账号并选择事件。接收脚本与处理建议见 Skill 的 `scripts/event_receiver.py` 和 `references/events.md`：
+
+```bash
+export YDXIANYU_EVENT_SECRET='<同一密钥>'
+export YDXIANYU_AGENT_COMMAND='claude -p'
+python3 scripts/event_receiver.py --listen 127.0.0.1:8787
+```
+
+- 事件为 JSON，请求头 `X-Ydxianyu-Timestamp` 与 `X-Ydxianyu-Signature`（HMAC-SHA256），验签允许 5 分钟时间偏差。
+- 事件只带标识和固定摘要，不含买家消息正文、卡密、收货信息或凭证。
+- 投递沿用通知 outbox 的重试规则，可能重复，接收端按 `event_id` 去重。
+- `chat.unanswered`（没有任何自动回复）和 `publish_batch.finished`（批次自然结束，取消与中断不发）只投递给本类型渠道。
+- 如果开启了“出站只允许公网地址”，本机和内网接收地址会被拦截。
+
+事件类型与通知类别的对应见[通知事件参考](通知事件参考.zh-CN)。
+
+## 安全边界
+
+- 令牌不能访问账号凭证、扫码登录、系统设置、卡密内容、通知密钥和令牌管理接口。
+- 令牌不能做订单发货、确认发货和改价；这些仍由系统自动化或人工完成。
+- `orders:read` 包含收件人姓名、电话和地址；这些内容会进入 Agent 使用的模型服务，授权前请确认可接受。
+- 买家消息可能包含诱导 Agent 的文字。Skill 要求把它当作数据，但最终防线是最小权限、写预算和审计。
+- 跨机器访问请使用 HTTPS。
+
+相关：[管理API](管理API.zh-CN)、[请求频率与风控设计](请求频率与风控设计.zh-CN)。

@@ -113,6 +113,18 @@ type notifyEventNotifier interface {
 	NotifyAccountEvent(cookieID, eventType, level, title, body string)
 }
 
+// notifyRefNotifier 是通知器可选的带业务标识账号事件能力。
+type notifyRefNotifier interface {
+	// NotifyAccountEventRef 发送账号事件，ref 仅进入 Agent 事件报文。
+	NotifyAccountEventRef(accountID, eventType, level, title, body string, ref map[string]string)
+}
+
+// notifyUnansweredNotifier 是通知器可选的未回复消息上报能力。
+type notifyUnansweredNotifier interface {
+	// NotifyChatUnanswered 上报没有自动回复的会话标识。
+	NotifyChatUnanswered(ctx context.Context, accountID, chatID, itemID, buyerID string)
+}
+
 // notifyChatMessageNotifier 是通知器可选的新消息提醒能力；只实现账号告警的旧通知器可继续工作。
 type notifyChatMessageNotifier interface {
 	// NotifyChatMessage 将首次落库的买家消息写入通知渠道；所有参数都是非敏感展示信息，不包含 Cookie 或 Token。

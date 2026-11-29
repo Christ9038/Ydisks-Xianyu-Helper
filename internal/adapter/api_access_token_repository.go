@@ -27,7 +27,7 @@ func (adapter *APIAccessTokenRepository) Create(ctx context.Context, record apik
 	return adapter.repository.Create(ctx, db.APIAccessToken{
 		ID: record.ID, UserID: record.UserID, Name: record.Name, TokenHash: record.TokenHash,
 		Prefix: record.Prefix, Scopes: append([]string(nil), record.Scopes...),
-		CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt,
+		CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, WriteLimitPerHour: record.WriteLimitPerHour,
 	})
 }
 
@@ -46,6 +46,7 @@ func (adapter *APIAccessTokenRepository) List(ctx context.Context, userID int64)
 			ID: record.ID, UserID: record.UserID, Name: record.Name, Prefix: record.Prefix,
 			Scopes: append([]string(nil), record.Scopes...), CreatedAt: record.CreatedAt,
 			ExpiresAt: record.ExpiresAt, LastUsedAt: record.LastUsedAt, RevokedAt: record.RevokedAt,
+			WriteLimitPerHour: record.WriteLimitPerHour,
 		})
 	}
 	return result, nil
@@ -60,4 +61,20 @@ func (adapter *APIAccessTokenRepository) Revoke(ctx context.Context, userID int6
 		return apikeyapp.ErrNotFound
 	}
 	return err
+}
+
+// ListAudit 将数据库写请求审计投影为应用层条目。
+func (adapter *APIAccessTokenRepository) ListAudit(ctx context.Context, userID int64, keyID string, limit int) ([]apikeyapp.AuditEntry, error) {
+	// records、err 保存数据库审计记录及读取错误。
+	records, err := adapter.repository.ListWriteAudit(ctx, userID, keyID, limit)
+	if err != nil {
+		return nil, err
+	}
+	// entries 是应用层审计条目。
+	entries := make([]apikeyapp.AuditEntry, 0, len(records))
+	// record 是当前审计记录。
+	for _, record := range records {
+		entries = append(entries, apikeyapp.AuditEntry{ID: record.ID, Method: record.Method, Path: record.Path, Status: record.Status, CreatedAt: record.CreatedAt})
+	}
+	return entries, nil
 }

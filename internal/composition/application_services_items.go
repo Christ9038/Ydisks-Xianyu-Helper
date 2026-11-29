@@ -43,7 +43,7 @@ func buildItemBatchServices(dependencies Dependencies, sessionRecovery adapter.S
 		return itemBatchServices{}, fmt.Errorf("构造批量发布 publisher 失败: %w", itemBatchPublisherErr)
 	}
 	// itemBatchRunner、batchRunnerErr 分别保存批量发布 worker 及其必需端口装配错误。
-	itemBatchRunner, batchRunnerErr := adapter.NewItemBatchRunnerApplication(dependencies.ItemDependencies.NewItemBatchRepository(), itemBatchPublisher, publishBatchLease, publishBatchFailure)
+	itemBatchRunner, batchRunnerErr := adapter.NewItemBatchRunnerApplication(adapter.NewNotifyingItemBatchRepository(dependencies.ItemDependencies.NewItemBatchRepository(), dependencies.Notifier, dependencies.Logger), itemBatchPublisher, publishBatchLease, publishBatchFailure)
 	if batchRunnerErr != nil {
 		return itemBatchServices{}, fmt.Errorf("构造批量发布运行器失败: %w", batchRunnerErr)
 	}

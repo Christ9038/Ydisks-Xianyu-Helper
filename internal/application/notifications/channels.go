@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"xianyu-go/internal/agentevent"
 )
 
 var (
@@ -260,6 +262,10 @@ func (s *ChannelService) CreateChannel(ctx context.Context, userID int64, input 
 	if validationErr := validateChannelFields(input.Name, input.Type); validationErr != nil {
 		return 0, validationErr
 	}
+	// validationErr 表示 Agent 事件渠道的地址与签名密钥校验结果。
+	if validationErr := validateAgentEventConfig(input.Type, input.Config); validationErr != nil {
+		return 0, validationErr
+	}
 	return s.repository.CreateChannel(ctx, userID, input)
 }
 
@@ -305,6 +311,13 @@ func (s *ChannelService) UpdateChannel(ctx context.Context, userID, channelID in
 	// validationErr 表示合并后的渠道名称和协议类型校验结果。
 	if validationErr := validateChannelFields(record.Name, record.Type); validationErr != nil {
 		return validationErr
+	}
+	// 仅在类型或配置发生变化时校验，使启停等部分更新不受影响。
+	if patch.Type != nil || patch.Config != nil {
+		// validationErr 表示合并后的 Agent 事件渠道配置校验结果。
+		if validationErr := validateAgentEventConfig(record.Type, record.Config); validationErr != nil {
+			return validationErr
+		}
 	}
 	record.UserID = userID
 	return s.repository.UpdateChannel(ctx, userID, *record)
@@ -468,6 +481,26 @@ func (s *ChannelService) validateAccount(ctx context.Context, userID int64, cook
 // validateChannelFields 校验业务必填字段，避免将无名或无类型渠道写入存储。
 func validateChannelFields(name, channelType string) error {
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(channelType) == "" {
+		return ErrChannelInvalidInput
+	}
+	return nil
+}
+
+// validateAgentEventConfig 要求 Agent 事件渠道提供 http(s) 接收地址和足够长的签名密钥；错误不回显配置值。
+func validateAgentEventConfig(channelType, config string) error {
+	if channelType != agentevent.ChannelType {
+		return nil
+	}
+	// fields 是渠道配置中参与校验的字段；Secret 为敏感明文，只在此处检查长度。
+	var fields struct {
+		// WebhookURL 是事件接收地址。
+		WebhookURL string `json:"webhook_url"`
+		// Secret 是签名密钥。
+		Secret string `json:"secret"`
+	}
+	if json.Unmarshal([]byte(config), &fields) != nil ||
+		(!strings.HasPrefix(fields.WebhookURL, "http://") && !strings.HasPrefix(fields.WebhookURL, "https://")) ||
+		len(fields.Secret) < agentevent.MinSecretLength {
 		return ErrChannelInvalidInput
 	}
 	return nil

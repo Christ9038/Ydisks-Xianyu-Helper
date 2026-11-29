@@ -81,6 +81,23 @@ func TestAPIAccessTokenManagementAndBearerUse(t *testing.T) {
 	if manageRecorder.Code != http.StatusUnauthorized {
 		t.Fatalf("bearer must not manage tokens, status=%d body=%s", manageRecorder.Code, manageRecorder.Body.String())
 	}
+	// infoRequest 让令牌读取自身权限与默认写预算。
+	infoRequest := httptest.NewRequest(http.MethodGet, "/api/v1/token-info", nil)
+	infoRequest.Header.Set("Authorization", "Bearer "+created.Token)
+	// infoRecorder 捕获令牌信息响应。
+	infoRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(infoRecorder, infoRequest)
+	assertOpenAPISuccessResponse(t, infoRequest, infoRecorder)
+	if created.Data.WriteLimitPerHour != apikey.DefaultWriteLimitPerHour {
+		t.Fatalf("default write limit=%d", created.Data.WriteLimitPerHour)
+	}
+	// auditRequest 通过浏览器会话读取写请求审计。
+	auditRequest := httptest.NewRequest(http.MethodGet, "/api/v1/access-tokens/"+created.Data.ID+"/audit", nil)
+	auditRequest.AddCookie(sessionCookie)
+	// auditRecorder 捕获审计列表响应。
+	auditRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(auditRecorder, auditRequest)
+	assertOpenAPISuccessResponse(t, auditRequest, auditRecorder)
 	// revokeRequest 使用原浏览器会话撤销令牌。
 	revokeRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/access-tokens/"+created.Data.ID, nil)
 	revokeRequest.AddCookie(sessionCookie)

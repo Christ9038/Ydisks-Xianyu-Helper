@@ -483,3 +483,19 @@ func TestStageTwoRealSourceGate(t *testing.T) {
 		t.Fatalf("完成迁移后的真实源码仍违反阶段二门禁:\n%s", joined)
 	}
 }
+
+// TestCLIImportBoundary 验证命令行客户端只能依赖协议包。
+func TestCLIImportBoundary(t *testing.T) {
+	if !isForbiddenCLIImport("internal/ydcli/client.go", "xianyu-go/internal/db") {
+		t.Fatal("命令行客户端依赖数据库应被拒绝")
+	}
+	if !isForbiddenCLIImport("cmd/ydxianyu-cli/main.go", "xianyu-go/internal/server") {
+		t.Fatal("命令行入口依赖 Server 应被拒绝")
+	}
+	if isForbiddenCLIImport("internal/ydcli/run.go", "xianyu-go/internal/agentevent") || isForbiddenCLIImport("internal/ydcli/run.go", "net/http") {
+		t.Fatal("协议包与标准库不应被拒绝")
+	}
+	if isForbiddenCLIImport("internal/server/server.go", "xianyu-go/internal/db") {
+		t.Fatal("其他包不应套用命令行规则")
+	}
+}

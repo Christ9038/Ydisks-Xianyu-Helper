@@ -21,6 +21,7 @@ fi
 
 SERVER_SOURCE="${XIANYU_SERVER_SOURCE:-$SCRIPT_DIR/xianyu-server}"
 BROWSER_SOURCE="${XIANYU_BROWSER_INSTALL_SOURCE:-$SCRIPT_DIR/browser-install}"
+CLI_SOURCE="${XIANYU_CLI_SOURCE:-$SCRIPT_DIR/ydxianyu-cli}"
 RUNTIME_SOURCE="${XIANYU_PLAYWRIGHT_RUNTIME_SOURCE:-$SCRIPT_DIR/playwright-runtime}"
 ICON_SOURCE="${XIANYU_ICON_SOURCE:-$SCRIPT_DIR/icon.png}"
 if [[ ! -x "$SERVER_SOURCE" ]]; then
@@ -29,6 +30,10 @@ if [[ ! -x "$SERVER_SOURCE" ]]; then
 fi
 if [[ ! -x "$BROWSER_SOURCE" ]]; then
   echo "找不到 browser-install：$BROWSER_SOURCE" >&2
+  exit 1
+fi
+if [[ ! -x "$CLI_SOURCE" ]]; then
+  echo "找不到 ydxianyu-cli：$CLI_SOURCE" >&2
   exit 1
 fi
 case "$(uname -m)" in
@@ -64,6 +69,8 @@ chmod -R a+rX "$INSTALL_DIR/playwright-runtime"
 install -d -m 0750 "$CONFIG_DIR"
 install -m 0755 "$SERVER_SOURCE" "$INSTALL_DIR/xianyu-server"
 install -m 0755 "$BROWSER_SOURCE" "$INSTALL_DIR/browser-install"
+install -m 0755 "$CLI_SOURCE" "$INSTALL_DIR/ydxianyu-cli"
+ln -sfn "$INSTALL_DIR/ydxianyu-cli" /usr/local/bin/ydxianyu-cli
 install -D -m 0644 "$ICON_SOURCE" "/usr/share/icons/hicolor/512x512/apps/$APP_NAME.png"
 install -m 0644 "$SCRIPT_DIR/ydisks-xianyu-helper.service" "/etc/systemd/system/$SERVICE_NAME"
 
