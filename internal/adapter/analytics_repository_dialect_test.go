@@ -75,7 +75,22 @@ func TestAnalyticsRepositoryExternalDialects(t *testing.T) {
 				t.Fatalf("打开临时库失败: %v", err)
 			}
 			defer conn.Close()
-			assertAnalyticsCentsScenario(t, db.NewStore(conn, target.dialect), 0)
+			// store 是临时库上的仓储聚合；ctx 限制账号夹具写入。
+			store, ctx := db.NewStore(conn, target.dialect), context.Background()
+			// created、createErr 保存虚构归属用户的创建结果。
+			if created, createErr := store.Users.Create(ctx, "analytics", "analytics@example.invalid", "pw"); createErr != nil || !created {
+				t.Fatalf("创建夹具用户失败: created=%v err=%v", created, createErr)
+			}
+			// owner、ownerErr 保存夹具用户及读取错误。
+			owner, ownerErr := store.Users.GetByUsername(ctx, "analytics")
+			if ownerErr != nil {
+				t.Fatal(ownerErr)
+			}
+			// saveErr 保存场景订单外键所需账号的写入错误。
+			if saveErr := store.Cookies.Save(ctx, "cid", "unb=1", owner.ID); saveErr != nil {
+				t.Fatal(saveErr)
+			}
+			assertAnalyticsCentsScenario(t, store, 0)
 		})
 	}
 }

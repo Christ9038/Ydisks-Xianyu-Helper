@@ -156,16 +156,21 @@ func TestAnalyticsRepositoryIntegerCentsAndRangeExclusion(t *testing.T) {
 }
 
 // assertAnalyticsCentsScenario 在给定数据库方言的存储上写入历史脏订单并验证各聚合查询的整数分汇总与范围排除；
-// userID 为 0 时不按账号归属过滤（外部方言库没有预置账号数据）。
+// 调用方须预先建好账号 "cid"（订单外键要求）；userID 为 0 时验证不按账号归属过滤的全局口径。
 func assertAnalyticsCentsScenario(t *testing.T, store *db.Store, userID int64) {
 	t.Helper()
 	// ctx 限制本场景所有数据库操作的生命周期。
 	ctx := context.Background()
+	// longDigits 是超长数字脏金额的位数：MySQL 的 amount 列为 VARCHAR(64)，其余方言为 TEXT。
+	longDigits := 400
+	if store.Orders.Dialect == db.DialectMySQL {
+		longDigits = 64
+	}
 	// seeds 是直接 SQL 写入的订单（绕过写入校验以模拟历史脏数据）：正常小数金额、1 亿元、上限边界、超长数字与非法文本。
 	seeds := []struct{ id, amount, status, city string }{
 		{"c-a", "0.10", "cancelled", "上海"}, {"c-b", "0.20", "cancelled", "上海"}, {"c-c", "92.50", "6", "上海"},
 		{"c-limit", "10000000", "cancelled", "上海"}, {"c-dirty", "100000000", "cancelled", "上海"},
-		{"c-over", "10000000.01", "cancelled", "上海"}, {"c-long", strings.Repeat("9", 400), "cancelled", "上海"},
+		{"c-over", "10000000.01", "cancelled", "上海"}, {"c-long", strings.Repeat("9", longDigits), "cancelled", "上海"},
 		{"c-text", "abc", "cancelled", "上海"}, {"c-yuan", "¥1,000.05", "cancelled", "北京"},
 	}
 	// seed 是当前待写入订单。
