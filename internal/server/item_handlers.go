@@ -161,6 +161,11 @@ func (s *Server) publishItem(w http.ResponseWriter, r *http.Request) {
 	// res 用于本次流程后续判断的响应
 	res := outcome.Result
 	if callErr != nil {
+		// 风控与会话失效优先返回停止类错误码，避免被归入可重试的发布失败。
+		if writePlatformBlock(w, http.StatusBadGateway, "", callErr) {
+			logInternalFailure(r.Context(), http.StatusBadGateway, callErr)
+			return
+		}
 		// perr 用于本次流程后续判断的perr
 		var perr *itemapp.PublishError
 		if errors.As(callErr, &perr) {

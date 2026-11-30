@@ -274,6 +274,7 @@ var pagePairs = []zhEnPair{
 	{"AI、通知与运维.zh-CN.md", "AI-Notifications-and-Operations.md"},
 	{"通知事件参考.zh-CN.md", "Notification-Events.md"},
 	{"管理API.zh-CN.md", "Admin-API.md"},
+	{"AI-Agent-CLI.zh-CN.md", "AI-Agent-CLI.md"},
 	{"仪表盘.zh-CN.md", "Dashboard.md"},
 	{"销售统计.zh-CN.md", "Sales-Statistics.md"},
 	{"风控处理.zh-CN.md", "Risk-Control-Troubleshooting.md"},

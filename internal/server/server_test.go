@@ -30,6 +30,12 @@ import (
 
 func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer 构造已完成迁移且带固定管理员数据的 HTTP 测试服务器。
 	t.Helper()
+	return newTestServerWithCenter(t, nil)
+}
+
+// newTestServerWithCenter 与 newTestServer 相同，但可注入自动化中心；buildCenter 为 nil 时不启用账号任务执行器。
+func newTestServerWithCenter(t *testing.T, buildCenter func(*db.Store) *automation.Center) (*Server, *db.Store, func()) {
+	t.Helper()
 	dbPath := serverTestDatabasePath(t)      // dbPath 是已完成迁移且仅供当前测试使用的 SQLite 文件路径。
 	d, err := openServerTestDatabase(dbPath) // d 是当前测试连接；err 表示打开独立副本失败的原因。
 	if err != nil {
@@ -82,12 +88,20 @@ func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer
 	if chatDependencies == nil || systemDependencies == nil || databaseHealth == nil || adminSettingsDependencies == nil {
 		t.Fatal("显式 Server 依赖构造失败")
 	}
+	// autoCenter 是调用方注入的自动化中心；默认不启用。
+	var autoCenter *automation.Center
+	// taskRunner 是账号任务手动执行端口。
+	taskRunner := adapter.NewAccountTaskRunner(nil)
+	if buildCenter != nil {
+		autoCenter = buildCenter(store)
+		taskRunner = adapter.NewAccountTaskRunner(autoCenter)
+	}
 	// transportApplications 是测试组合根构造的 transport-facing 应用服务集合。
 	transportApplications, transportApplicationsErr := adapter.NewTransportApplicationServices(adapter.TransportApplicationServiceOptions{
 		AutomationDependencies:    automationDependencies,
 		MiscDependencies:          miscDependencies,
 		AdminSettingsDependencies: adminSettingsDependencies,
-		AccountTaskRunner:         adapter.NewAccountTaskRunner(nil),
+		AccountTaskRunner:         taskRunner,
 		ModelClient:               adapter.NewAIModelClient(),
 		RuntimeLogSource:          adapter.NewRuntimeLogSource(logging.CurrentRuntimeBuffer()),
 	})
@@ -104,7 +118,7 @@ func newTestServer(t *testing.T) (*Server, *db.Store, func()) { // newTestServer
 	// authentication 保存测试 HTTP 会话中间件需要的认证服务。
 	authentication := &auth.Service{Store: store}
 	// srv、err 保存测试 HTTP 服务构造结果及失败原因。
-	srv, err := newTestServerFromComposition(authentication, mgr, nil, nil, nil, orderDependencies, accountDependencies, itemDependencies, chatDependencies, automationDependencies, transportApplications, platformDependencies, databaseHealth, orderReconciliationRecovery)
+	srv, err := newTestServerFromComposition(authentication, mgr, autoCenter, nil, nil, orderDependencies, accountDependencies, itemDependencies, chatDependencies, automationDependencies, transportApplications, platformDependencies, databaseHealth, orderReconciliationRecovery)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

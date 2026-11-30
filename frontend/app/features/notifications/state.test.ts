@@ -1,4 +1,4 @@
-import { expect,test } from 'vitest';
+import { describe,expect,test } from 'vitest';
 import type { NotificationChannel } from './api';
 import { buildNotificationPayload,emptyNotificationForm,isCurrentNotificationRequest,manualNotificationChannelTypes,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,notificationChannelTypes,validateNotificationForm } from './state';
 import type { NotificationForm } from './types';
@@ -100,4 +100,13 @@ test('邮件编辑保留现有 SMTP，显式替换仍需完整配置', /* preser
   expect(validateNotificationForm({ ...form, preserveSMTP: false })).toContain('SMTP 服务器');
   expect(validateNotificationForm({ ...form, config: {} })).toContain('收件邮箱');
   expect(buildNotificationPayload({ ...form, preserveSMTP: false, config: { to_email: 'new@example.com', use_custom_smtp: false } })).toMatchObject({ config: { to_email: 'new@example.com', use_custom_smtp: false } });
+});
+
+describe('Agent 事件渠道校验', /* 覆盖签名密钥长度边界。 */ () => {
+  test('密钥不足 16 个字符被拒绝，足够时通过', /* 验证最短密钥规则。 */ () => {
+    // base 是除密钥外已填写完整的表单。
+    const base = { name: 'agent', type: 'agent_event' as const, enabled: true, event_types: [], account_ids: [] };
+    expect(validateNotificationForm({ ...base, config: { webhook_url: 'http://127.0.0.1:8787', secret: 'short' } })).toContain('16');
+    expect(validateNotificationForm({ ...base, config: { webhook_url: 'http://127.0.0.1:8787', secret: '0123456789abcdef' } })).toBe('');
+  });
 });

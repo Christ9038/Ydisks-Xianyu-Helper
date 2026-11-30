@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"xianyu-go/internal/agentevent"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/netguard"
@@ -68,6 +70,8 @@ type NotificationEvent struct {
 	Body    string
 	Fields  map[string]string
 	Time    time.Time
+	// Ref 是 Agent 事件回查用的业务标识；人工通知渠道不使用。
+	Ref map[string]string
 	// SubscriptionFallbackTypes 保存兼容旧订阅配置的候选类别；只参与渠道过滤，不改变实际入队类别和通知展示。
 	SubscriptionFallbackTypes []string
 }
@@ -223,6 +227,7 @@ func (n *Notifier) NotifyChatMessage(ctx context.Context, accountID, accountName
 		Title:     "收到买家消息",
 		Body:      "有新消息，请打开管理后台查看。",
 		Fields:    fields,
+		Ref:       map[string]string{"chat_id": chatID, "item_id": itemID, "buyer_id": peerID},
 	}, idempotencyKey)
 }
 
@@ -301,6 +306,7 @@ func (n *Notifier) automationRunEvent(eventType string, runID int64, accountID, 
 			"结果":   message,
 		},
 		SubscriptionFallbackTypes: fallbackTypes,
+		Ref:                       map[string]string{"run_id": strconv.FormatInt(runID, 10), "status": strings.TrimSpace(status), "item_id": itemID, "buyer_id": buyerID, "chat_id": chatID},
 	}, idempotencyKey, true
 }
 
@@ -329,6 +335,7 @@ func (n *Notifier) NotifyManualIntervention(ctx context.Context, triggerType, ac
 			"原因":   fallback(reason, "执行结果无法确认"),
 		},
 		SubscriptionFallbackTypes: []string{sourceEventType},
+		Ref:                       map[string]string{"order_id": orderID, "item_id": itemID, "buyer_id": buyerID, "chat_id": chatID},
 	}, strings.TrimSpace(idempotencyKey))
 }
 
@@ -412,7 +419,7 @@ func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempo
 	// 未启动 worker 的独立使用场景保持同步行为，便于 CLI 和单元测试显式使用。
 	for _, ch := range eligible {
 		if // err 用于本次流程后续判断的err
-		err := n.send(ch, full); err != nil {
+		err := n.send(ch, channelBody(ch, ev, full, idempotencyKey)); err != nil {
 			n.logger.Error("发送通知失败", "channel", ch.Type, "event_type", ev.Type, "err", logsafe.ExternalError(err))
 		} else {
 			n.logger.Info("通知已发送", "channel", ch.Type, "channel_id", ch.ID, "event_type", ev.Type)
@@ -442,7 +449,7 @@ func (n *Notifier) eligibleChannels(ctx context.Context, ev NotificationEvent) (
 			n.logger.Warn("通知事件订阅配置无效，跳过渠道", "channel", ch.ID, "event_types", ch.EventTypes, "err", err)
 			continue
 		}
-		if !allowed {
+		if !allowed || (agentOnlyEvent(ev.Type) && ch.Type != agentevent.ChannelType) {
 			continue
 		}
 		eligible = append(eligible, ch)
@@ -462,7 +469,7 @@ func buildOutboxMessages(eligible []db.NotificationChannel, ev NotificationEvent
 	messages := make([]db.NotificationOutboxInput, 0, len(eligible))
 	// ch 是一个允许接收该事件的渠道。
 	for _, ch := range eligible {
-		messages = append(messages, db.NotificationOutboxInput{ChannelID: ch.ID, EventType: ev.Type, Body: full, IdempotencyKey: idempotencyKey})
+		messages = append(messages, db.NotificationOutboxInput{ChannelID: ch.ID, EventType: ev.Type, Body: channelBody(ch, ev, full, idempotencyKey), IdempotencyKey: idempotencyKey})
 	}
 	return messages
 }

@@ -49,6 +49,7 @@ chinesetraditional.StartTray=启动托盘控制器
 [Files]
 Source: "{#WindowsDistDir}\xianyu-server.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WindowsDistDir}\xianyu-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#WindowsDistDir}\ydxianyu-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WindowsIconDir}\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#WindowsRuntimeDir}\*"; DestDir: "{app}\playwright-runtime"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "service-control.ps1"; Flags: dontcopy

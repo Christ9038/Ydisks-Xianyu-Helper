@@ -189,3 +189,8 @@ func TestListProjectsSummariesWithoutHash(t *testing.T) {
 		t.Fatalf("无记录应返回非 nil 空列表: %v %v", empty, err)
 	}
 }
+
+// ListAudit 返回预设故障。
+func (repository failingRepository) ListAudit(context.Context, int64, string, int) ([]AuditEntry, error) {
+	return nil, repository.err
+}

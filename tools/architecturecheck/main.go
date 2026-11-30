@@ -148,6 +148,15 @@ func checkGoFile(root, relativePath string, fset *token.FileSet, activeStage int
 				message: fmt.Sprintf("低层包禁止依赖上层应用包 %q", importedPath),
 			})
 		}
+		if isForbiddenCLIImport(importPath, importedPath) {
+			// line 是命令行客户端越界依赖所在的源码行号。
+			line := fset.Position(imp.Pos()).Line
+			violations = append(violations, violation{
+				file:    filepath.ToSlash(relativePath),
+				line:    line,
+				message: fmt.Sprintf("ydxianyu-cli 只能经 HTTP 访问服务端，禁止依赖 %q", importedPath),
+			})
+		}
 		if isForbiddenApplicationImport(importPath, normalizedImport) {
 			// line 是应用层导入基础设施所在的源码行号。
 			line := fset.Position(imp.Pos()).Line

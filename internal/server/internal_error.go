@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/go-chi/chi/v5/middleware"
+
 	"xianyu-go/internal/logging"
 	"xianyu-go/internal/logsafe"
 )
@@ -37,6 +39,9 @@ func logInternalFailureAt(ctx context.Context, skip int, status int, err error) 
 // r 提供请求上下文，status 与 msg 是返回给前端的状态码和固定文案，err 是仅写入日志的底层错误。
 func writeInternalErr(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
 	logInternalFailureAt(r.Context(), 3, status, err)
+	if writePlatformBlock(w, status, "", err) {
+		return
+	}
 	writeErr(w, status, msg)
 }
 
@@ -44,5 +49,8 @@ func writeInternalErr(w http.ResponseWriter, r *http.Request, status int, msg st
 // 参数含义同 writeInternalErr。
 func writeInternalErrRequest(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
 	logInternalFailureAt(r.Context(), 3, status, err)
+	if writePlatformBlock(w, status, middleware.GetReqID(r.Context()), err) {
+		return
+	}
 	writeErrRequest(w, r, status, msg)
 }

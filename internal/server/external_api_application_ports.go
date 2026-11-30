@@ -21,6 +21,8 @@ type APIAccessTokensPort interface {
 	List(context.Context, int64) ([]apikeyapp.Summary, error)
 	// Revoke 撤销当前用户拥有的指定令牌。
 	Revoke(context.Context, int64, string) error
+	// Audit 返回当前用户某个令牌的最近写请求记录。
+	Audit(context.Context, int64, string, int) ([]apikeyapp.AuditEntry, error)
 }
 
 // apiAccessTokensApplication 返回当前用户管理外部 API 访问令牌的用例 Port。

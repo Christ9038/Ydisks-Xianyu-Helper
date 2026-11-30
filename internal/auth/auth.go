@@ -15,8 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"xianyu-go/internal/application/apikey"
+	"github.com/go-chi/chi/v5/middleware"
 
+	"xianyu-go/internal/application/apikey"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/logging"
 )
@@ -138,7 +139,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 					// 外部令牌响应统一禁止缓存，避免账号、聊天和订单数据进入共享缓存。
 					w.Header().Set("Cache-Control", "no-store")
 					// identity 是放入请求上下文的非秘密令牌身份与权限快照。
-					identity := APIKeyIdentity{ID: principal.ID, Prefix: principal.Prefix, Scopes: append([]string(nil), principal.Scopes...)}
+					identity := APIKeyIdentity{ID: principal.ID, Prefix: principal.Prefix, Scopes: append([]string(nil), principal.Scopes...), WriteLimitPerHour: principal.WriteLimitPerHour}
 					// session 仅为复用既有 handler 的 user_id 归属判断构造，不代表浏览器会话或管理员权限。
 					session := &db.Session{UserID: principal.UserID, Username: principal.Username, IsAdmin: false}
 					// ctx 绑定令牌身份和兼容既有 handler 的最小用户会话。
@@ -148,7 +149,7 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 					if touchErr := s.Store.APIAccessTokens.TouchLastUsed(r.Context(), principal.ID, now); touchErr != nil && s.Logger != nil {
 						s.Logger.Debug("更新 API 访问令牌最近使用时间失败", "err", touchErr)
 					}
-					next.ServeHTTP(w, r.WithContext(ctx))
+					s.serveAPIKeyRequest(w, r.WithContext(ctx), next, principal)
 					return
 				}
 				if !errors.Is(lookupErr, db.ErrNotFound) && s.Logger != nil {
@@ -183,6 +184,59 @@ func parseBearerToken(authorization string) (string, bool) {
 	return parts[1], true
 }
 
+// serveAPIKeyRequest 对令牌写请求先登记审计并检查每小时预算，再执行业务处理并回填状态码。
+// 审计无法写入时拒绝写请求（失败关闭），避免出现无记录、无限额的写操作；只读请求直接放行。
+func (s *Service) serveAPIKeyRequest(w http.ResponseWriter, r *http.Request, next http.Handler, principal db.APIAccessPrincipal) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		next.ServeHTTP(w, r)
+		return
+	}
+	// now 是请求到达时间的 Unix 秒数。
+	now := time.Now().Unix()
+	// path 是截断到审计列宽的请求路径。
+	path := r.URL.Path
+	if len(path) > maxAuditPathBytes {
+		path = strings.ToValidUTF8(path[:maxAuditPathBytes], "")
+	}
+	// auditID、used、err 保存审计主键、最近一小时占用次数及数据库错误。
+	auditID, used, err := s.Store.APIAccessTokens.BeginWriteAudit(r.Context(), db.APIAccessTokenAudit{
+		TokenID: principal.ID, UserID: principal.UserID, TokenPrefix: principal.Prefix,
+		Method: r.Method, Path: path, CreatedAt: now,
+	}, now-3600)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Error("写入 API 访问令牌审计失败，拒绝写请求", "err", err)
+		}
+		writeAuthError(w, r, http.StatusServiceUnavailable, "service_unavailable", "暂时无法记录令牌操作，请稍后再试")
+		return
+	}
+	// recorder 捕获业务响应状态码，同时保留底层 writer 的 Flush 等能力。
+	recorder := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+	// finish 在请求结束后回填状态；使用脱离取消的上下文，客户端断开也能完成记录。
+	finish := func(status int) {
+		// auditCtx、cancel 限制审计回填耗时。
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer cancel()
+		// finishErr 是回填状态码的数据库错误；记录保持“结果未知”。
+		if finishErr := s.Store.APIAccessTokens.FinishWriteAudit(auditCtx, auditID, status); finishErr != nil && s.Logger != nil {
+			s.Logger.Warn("回填 API 访问令牌审计状态失败", "err", finishErr)
+		}
+	}
+	if principal.WriteLimitPerHour > 0 && used > principal.WriteLimitPerHour {
+		recorder.Header().Set("Retry-After", "3600")
+		writeAuthError(recorder, r, http.StatusTooManyRequests, "too_many_requests", "该访问令牌已超出每小时写请求预算")
+		finish(http.StatusTooManyRequests)
+		return
+	}
+	next.ServeHTTP(recorder, r)
+	// status 是最终状态码；handler 未显式写头时按 200 处理。
+	status := recorder.Status()
+	if status == 0 {
+		status = http.StatusOK
+	}
+	finish(status)
+}
+
 // RequireAuth 要求已登录，否则 401。
 func RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +245,7 @@ func RequireAuth(next http.Handler) http.Handler {
 			return
 		}
 		// identity 是已认证 Bearer 令牌的非秘密权限快照；浏览器 Cookie 会话时为空。
-		if identity := APIKeyFromContext(r.Context()); identity != nil {
+		if identity := APIKeyFromContext(r.Context()); identity != nil && (r.Method != http.MethodGet || r.URL.Path != tokenInfoPath) {
 			// requiredScope 是当前 API 方法和路径唯一允许的令牌权限；未登记路径默认拒绝。
 			requiredScope, allowed := requiredAPIKeyScope(r.Method, r.URL.Path)
 			if !allowed || !hasAPIKeyScope(identity.Scopes, requiredScope) {
@@ -257,6 +311,8 @@ type APIKeyIdentity struct {
 	ID string
 	// Prefix 是令牌管理界面使用的非秘密前缀。
 	Prefix string
+	// WriteLimitPerHour 是每小时写请求上限；0 表示不限。
+	WriteLimitPerHour int
 	// Scopes 是该令牌的权限快照，仅用于当前请求授权。
 	Scopes []string
 }
@@ -323,3 +379,10 @@ func InitAdmin(ctx context.Context, store *db.Store, email, password string) (cr
 	}
 	return true, store.Users.SetAdmin(ctx, "admin")
 }
+
+const (
+	// tokenInfoPath 是任何有效令牌都可读取自身权限的唯一免 scope 路径。
+	tokenInfoPath = "/api/v1/token-info"
+	// maxAuditPathBytes 与审计表 path 列宽一致。
+	maxAuditPathBytes = 512
+)

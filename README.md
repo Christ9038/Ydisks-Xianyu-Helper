@@ -86,6 +86,7 @@ links and view data.
 | Runtime logs | Administrator-only in-memory log viewer with level, source, and keyword filters; entries carry caller, route, run, and request IDs and are redacted. |
 | Request pacing | Per-account MTOP pacing, bounded batches that stop on risk control, and an account-level block of automatic reviews and polishing after a risk hit. |
 | Notifications | Bark, DingTalk, Feishu, WeCom, Telegram, email, and custom Webhooks. |
+| AI Agent operation | `ydxianyu-cli` and an operator Skill for shell-capable agents, signed agent event push, and per-token hourly write budgets with audit. See [AI Agent access](docs/wiki/AI-Agent-CLI.md). |
 | Storage and security | SQLite/MySQL/PostgreSQL, embedded Goose migrations, AES-256-GCM sensitive-field encryption, log redaction, and outbound-address validation. |
 | Container deployment | PostgreSQL 17, health checks, persistent volumes, and multi-architecture GHCR images. |
 

@@ -88,6 +88,7 @@ Ydisks 支持管理渠道、推广账号、原始链接、推广短链与域名�
 | 请求频率控制 | 账号级 MTOP 节流、遇风控立即中止的有界批次，以及风控后暂停该账号自动评价与擦亮的账号级阻断 |
 | 数据看板 | 活跃账号、订单、营收、库存、商品销量与金额统计 |
 | 通知告警 | Bark、钉钉、飞书、企业微信、Telegram、邮件和自定义 Webhook |
+| AI Agent 运营 | 供可执行命令行的 Agent 使用的 `ydxianyu-cli` 与运营 Skill、带签名的 Agent 事件推送、令牌每小时写预算与审计，见 [AI Agent 接入](docs/wiki/AI-Agent-CLI.zh-CN.md) |
 | 数据存储 | SQLite、MySQL、PostgreSQL，内置按方言执行的 Goose 数据库迁移 |
 | 安全能力 | 管理端会话、敏感字段 AES-256-GCM 加密、日志脱敏和出站地址校验 |
 | 容器部署 | PostgreSQL 17、健康检查、持久化卷、GHCR amd64/arm64 多架构镜像 |

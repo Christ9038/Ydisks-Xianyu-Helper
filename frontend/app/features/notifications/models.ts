@@ -39,7 +39,7 @@ export interface SystemSettings {
 }
 
 /** 由当前 feature adapter 归一后的 NotificationChannelType UI 模型；不直接暴露 HTTP DTO。 */
-export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email';
+export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email' | 'agent_event';
 /** 由当前 feature adapter 归一后的 NotificationEventType UI 模型；不直接暴露 HTTP DTO。 */
 export type NotificationEventType =
   | 'account_offline'
@@ -56,6 +56,8 @@ export type NotificationEventType =
   | 'manual_intervention_required'
   | 'chat_manual_requested'
   | 'chat_message_received'
+  | 'chat_unanswered'
+  | 'publish_batch_finished'
   | 'system_error';
 
 /** FeishuAppBindingStartResult 是开始飞书扫码绑定时返回的 UI 模型；二维码地址由后端直接生成。 */

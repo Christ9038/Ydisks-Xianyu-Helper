@@ -26,8 +26,12 @@ Notes:
 The console now provides a dedicated **API Management** page in the main navigation. A signed token represents the current Ydisks user; it does not expose any Xianyu Cookie.
 
 - `GET /api/v1/access-tokens` lists the current user's token summaries.
-- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default; 1–365 days allowed). The plaintext `token` is returned once, only in the creation response.
+- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default; 1–365 days allowed) and `write_limit_per_hour` (hourly write budget, 60 by default; 1–3600 allowed). The plaintext `token` is returned once, only in the creation response.
 - `DELETE /api/v1/access-tokens/{token_id}` revokes a token owned by the current user. New Bearer requests using it are rejected immediately.
+- `GET /api/v1/access-tokens/{token_id}/audit` returns the latest 200 write requests of a token (kept for 30 days).
+- `GET /api/v1/token-info` is called with a Bearer token and returns its prefix, scopes and write budget; no scope is required.
+
+Write requests made with a token are audited and counted against the hourly budget; over budget returns 429 with `Retry-After`. Command-line access is described in [AI Agent access](AI-Agent-CLI).
 
 Token-management endpoints require a browser Cookie session and cannot be called with an API token. The server stores only the token's SHA-256 digest. List responses expose `id`, `name`, `prefix`, `scopes`, and creation/expiry/last-used/revocation times; they never expose the digest or plaintext. Send the token in the standard header:
 

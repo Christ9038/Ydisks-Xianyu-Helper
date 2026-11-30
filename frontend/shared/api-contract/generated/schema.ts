@@ -39,6 +39,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access-tokens/{token_id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取令牌最近 200 条写请求审计（保留 30 天） */
+        get: operations["getApiV1AccessTokensBytoken_idAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/token-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 外部令牌读取自身前缀、权限和写预算 */
+        get: operations["getApiV1TokenInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account-tasks/{cid}": {
         parameters: {
             query?: never;
@@ -4475,8 +4509,33 @@ export interface components {
             scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage")[];
             /** @default 90 */
             expires_in_days: number;
+            /** @description 每小时写请求上限；0 或省略使用默认值 60 */
+            write_limit_per_hour?: number;
+        };
+        APIAccessTokenAuditEntry: {
+            /** Format: int64 */
+            id: number;
+            method: string;
+            path: string;
+            /** @description 响应状态码；0 表示结果未知 */
+            status: number;
+            /** Format: int64 */
+            created_at: number;
+        };
+        APIAccessTokenAuditResponse: {
+            success: boolean;
+            data: components["schemas"]["APIAccessTokenAuditEntry"][];
+        };
+        APITokenInfoResponse: {
+            success: boolean;
+            prefix: string;
+            scopes: string[];
+            /** @description 0 表示不限 */
+            write_limit_per_hour: number;
         };
         APIAccessTokenSummary: {
+            /** @description 每小时写请求上限；0 表示不限（仅升级前签发的令牌） */
+            write_limit_per_hour: number;
             id: string;
             name: string;
             prefix: string;
@@ -4664,6 +4723,93 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1AccessTokensBytoken_idAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIAccessTokenAuditResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 需要浏览器登录会话 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1TokenInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenInfoResponse"];
+                };
+            };
+            /** @description 浏览器会话没有令牌信息 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未认证 */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

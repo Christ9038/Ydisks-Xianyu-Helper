@@ -97,6 +97,7 @@ jobs:
           version_ldflags="-s -w -X xianyu-go/internal/version.Version=$BUILD_VERSION -X xianyu-go/internal/version.Commit=$GITHUB_SHA -X xianyu-go/internal/version.BuildTime=$BUILD_TIME"
           go build -trimpath -ldflags="$version_ldflags" -o "$package_dir/xianyu-server" ./cmd/server
           go build -trimpath -ldflags='-s -w' -o "$package_dir/browser-install" ./cmd/browser-install
+          go build -trimpath -ldflags='-s -w' -o "$package_dir/ydxianyu-cli" ./cmd/ydxianyu-cli
 
       - name: 恢复 Linux Chromium runtime 缓存
         id: cache-linux-playwright
@@ -241,6 +242,7 @@ jobs:
           $versionLdflags = "-s -w -X xianyu-go/internal/version.Version=$env:BUILD_VERSION -X xianyu-go/internal/version.Commit=$env:GITHUB_SHA -X xianyu-go/internal/version.BuildTime=$env:BUILD_TIME"
           go build -trimpath -ldflags $versionLdflags -o dist/windows/xianyu-server.exe ./cmd/server
           go build -trimpath -ldflags "-s -w" -o dist/windows/browser-install.exe ./cmd/browser-install
+          go build -trimpath -ldflags "-s -w" -o dist/windows/ydxianyu-cli.exe ./cmd/ydxianyu-cli
           go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/windows/xianyu-tray.exe ./cmd/tray
 
       - name: 恢复 Windows Chromium runtime 缓存
@@ -405,7 +407,7 @@ jobs:
         run: |
           & packaging/windows/sign.ps1 `
             -PfxPath $env:WINDOWS_SIGNING_PFX_PATH `
-            -Files 'dist/windows/xianyu-server.exe','dist/windows/xianyu-tray.exe'
+            -Files 'dist/windows/xianyu-server.exe','dist/windows/xianyu-tray.exe','dist/windows/ydxianyu-cli.exe'
 
       - name: 安装 Inno Setup
         shell: pwsh
@@ -431,6 +433,7 @@ jobs:
             $requiredSources = @(
               'dist/windows/xianyu-server.exe',
               'dist/windows/xianyu-tray.exe',
+              'dist/windows/ydxianyu-cli.exe',
               'dist/windows/playwright-runtime/amd64',
               'icon/windows/icon.ico',
               'packaging/windows/languages/ChineseSimplified.isl',
@@ -648,6 +651,7 @@ jobs:
           for arch in arm64 amd64; do
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -trimpath -ldflags="$version_ldflags" -o "dist/macos/$arch/xianyu-server" ./cmd/server
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "dist/macos/$arch/browser-install" ./cmd/browser-install
+            GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "dist/macos/$arch/ydxianyu-cli" ./cmd/ydxianyu-cli
             GOOS=darwin GOARCH="$arch" CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "dist/macos/$arch/xianyu-tray" ./cmd/tray
           done
 

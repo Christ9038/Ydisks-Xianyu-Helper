@@ -54,6 +54,14 @@ export const notificationChannelTypes: Record<NotificationChannelType, Notificat
     fields: [{ key: 'webhook_url', label: 'Webhook URL', placeholder: 'https://your-server/notify', required: true }],
     guide: { steps: ['仅适用于自己有服务器的用户：在你自己的机器上起一个 HTTP 接口收 JSON', '系统会 POST 这个 URL，Content-Type: application/json', '请求体固定为右侧 JSON 格式，按需解析 message 字段'], urlFormat: '{"message":"告警正文","timestamp":"2026-07-05 12:00:00","source":"xianyu-auto-reply"}', note: '若用 Server酱 / PushPlus 等第三方推送服务，格式不兼容，需写中间脚本转发，或改用对应专用渠道。' },
   },
+  agent_event: {
+    label: 'Agent 事件', icon: Bot,
+    fields: [
+      { key: 'webhook_url', label: '事件接收地址', placeholder: 'http://127.0.0.1:8787/ydxianyu-events', required: true },
+      { key: 'secret', label: '签名密钥', placeholder: '至少 16 个字符的随机字符串', required: true },
+    ],
+    guide: { steps: ['在运行 AI Agent 的机器上启动事件接收程序（见 Skill 附带示例）', '生成一个至少 16 个字符的随机密钥，两端填写一致', '填写接收地址并绑定账号', '接收端用 ydxianyu-cli events verify 校验签名后再处理'], urlFormat: '{"version":1,"event_id":"…","type":"order.paid_processed","account_id":"…","ref":{"run_id":"…"}}', note: '事件只携带标识与固定摘要，不含买家消息正文；“未回复消息”和“批量发布”两类事件只投递给本类型渠道。' },
+  },
   telegram: {
     label: 'Telegram', icon: Telegram,
     fields: [{ key: 'bot_token', label: 'Bot Token', placeholder: '123456:ABC-DEF...', required: true }, { key: 'chat_id', label: 'Chat ID', placeholder: '-1001234567890 或你的用户 ID', required: true }],
@@ -86,6 +94,8 @@ export const notificationEvents: NotificationEventMeta[] = [
   { value: 'manual_intervention_required', label: '需要人工处理', description: '自动化因结果不确定、状态缺失或无法安全续跑而停止，需要用户检查订单' },
   { value: 'chat_manual_requested', label: '人工客服', description: '买家消息命中勾选了“命中后通知人工”的关键词规则，需要人工接手会话' },
   { value: 'chat_message_received', label: '新消息', description: '买家发来新消息时通知；同一会话短时间连续消息会合并' },
+  { value: 'chat_unanswered', label: '未回复消息', description: '买家消息没有命中任何自动回复；仅投递给 Agent 事件渠道' },
+  { value: 'publish_batch_finished', label: '批量发布', description: '批量发布批次结束；仅投递给 Agent 事件渠道' },
   { value: 'token_renewal', label: '续期通知', description: 'Cookie/token 续期和自动恢复过程' },
   { value: 'system_error', label: '系统错误', description: '后台任务或系统级异常' },
 ];
@@ -127,6 +137,7 @@ export const validateNotificationForm = (form: NotificationForm): string => {
   );
   if (missingField) return `请填写 ${missingField.label}`;
   if (!form.name.trim()) return '请填写渠道名称';
+  if (form.type === 'agent_event' && String(form.config.secret || '').length < 16) return '签名密钥至少需要 16 个字符';
   if (form.type === 'email') {
     // config 是邮件渠道归一化后的提交配置。
     const config = buildEmailChannelConfig(form.config);

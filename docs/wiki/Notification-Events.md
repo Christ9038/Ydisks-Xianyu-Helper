@@ -22,6 +22,8 @@ A channel with no event selected under "Notification content" receives every eve
 | Manual handling required | `manual_intervention_required` | An automation stopped because the outcome is uncertain, state is missing, or it cannot safely continue, and you must check the order; critical level. |
 | Human agent requested (人工客服) | `chat_manual_requested` | A buyer message matched a keyword rule with "命中后通知人工" (notify a human on match) checked; the body includes the buyer nickname, conversation, product, and the buyer's words. At most one notification per conversation every 10 minutes; warning level. |
 | New message (新消息) | `chat_message_received` | A buyer message is first stored successfully; messages from the same conversation within the one-second debounce window are merged. When `XIANYU_PUBLIC_URL` is configured, the notification includes a link to that account and conversation. |
+| Unanswered message (未回复消息) | `chat_unanswered` | A buyer message got no automatic reply of any kind. Delivered only to agent event channels (`chat.unanswered`). |
+| Bulk listing batch (批量发布) | `publish_batch_finished` | A bulk-listing batch ends on its own. Delivered only to agent event channels (`publish_batch.finished`). |
 | System error | `system_error` | UI description: background task or system-level exception. |
 
 Notes:
@@ -41,6 +43,7 @@ Notes:
 | Telegram | Bot Token, Chat ID (`-100…` for groups, your user ID for private chat) | — |
 | Email | recipient address; sender is the system SMTP, or turn on "use separate SMTP" and fill in a complete set | in separate-SMTP mode: SMTP server, port (default 587), login, password/app password and sender address are all required; sender display name is optional; STARTTLS and SSL/TLS direct are mutually exclusive |
 | Custom webhook | Webhook URL | method (default POST), headers (JSON) |
+| Agent event (Agent 事件) | receiver URL, signing secret of at least 16 characters | — (signed JSON events, see [AI Agent access](AI-Agent-CLI)) |
 
 Three more points:
 

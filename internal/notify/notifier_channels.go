@@ -39,6 +39,8 @@ func (n *Notifier) send(ch db.NotificationChannel, message string) error {
 		return n.sendBark(cfg, message)
 	case "webhook":
 		return n.sendWebhook(cfg, message)
+	case "agent_event":
+		return n.sendAgentEvent(cfg, message)
 	case "wechat":
 		return n.sendWeChat(cfg, message)
 	case "telegram":

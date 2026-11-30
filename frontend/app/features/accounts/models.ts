@@ -150,7 +150,7 @@ export interface AIReplySettings {
 }
 
 /** 由当前 feature adapter 归一后的 NotificationChannelType UI 模型；不直接暴露 HTTP DTO。 */
-export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email';
+export type NotificationChannelType = 'dingtalk' | 'feishu' | 'feishu_app' | 'bark' | 'webhook' | 'wechat' | 'telegram' | 'email' | 'agent_event';
 
 /** notificationChannelTypeLabel 把账号编辑页的通知渠道类型转换为用户可读名称；未知类型保持原值便于诊断。 */
 export const notificationChannelTypeLabel = (type: NotificationChannelType | string): string => {
@@ -163,6 +163,7 @@ export const notificationChannelTypeLabel = (type: NotificationChannelType | str
     case 'wechat': return '企业微信机器人';
     case 'telegram': return 'Telegram';
     case 'email': return '邮件';
+    case 'agent_event': return 'Agent 事件';
     default: return String(type);
   }
 };
@@ -177,6 +178,8 @@ export type NotificationEventType =
   | 'manual_intervention_required'
   | 'chat_manual_requested'
   | 'chat_message_received'
+  | 'chat_unanswered'
+  | 'publish_batch_finished'
   | 'system_error';
 
 /** 由当前 feature adapter 归一后的 NotificationChannel UI 模型；不直接暴露 HTTP DTO。 */

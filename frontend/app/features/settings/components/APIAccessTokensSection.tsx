@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Copy, KeyRound, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { useAPIAccessTokenAudit } from '../useAPIAccessTokenAudit';
 import { useAPIAccessTokenList } from '../useAPIAccessTokenList';
 import {
   createAPIAccessToken,
@@ -46,6 +47,10 @@ const APIAccessTokensSection: React.FC = () => {
   const [scopes, setScopes] = useState<APIAccessScope[]>([]);
   // expiresInDays 保存新令牌的有效期。
   const [expiresInDays, setExpiresInDays] = useState(90);
+  // writeLimit 保存新令牌的每小时写请求上限。
+  const [writeLimit, setWriteLimit] = useState(60);
+  // audit 管理当前展开令牌的写请求记录。
+  const audit = useAPIAccessTokenAudit();
   // creating 表示当前是否正在签发令牌。
   const [creating, setCreating] = useState(false);
   // revokingId 保存正在撤销的令牌标识。
@@ -73,7 +78,7 @@ const APIAccessTokensSection: React.FC = () => {
     setNotice('');
     try {
       // result 是本次签发返回的一次性令牌和非敏感摘要。
-      const result = await createAPIAccessToken({ name: name.trim(), scopes, expires_in_days: expiresInDays });
+      const result = await createAPIAccessToken({ name: name.trim(), scopes, expires_in_days: expiresInDays, write_limit_per_hour: writeLimit });
       setCreatedToken(result.token);
       setName('');
       setScopes([]);
@@ -137,7 +142,7 @@ const APIAccessTokensSection: React.FC = () => {
         )}
 
         <form onSubmit={handleCreate} className="space-y-4 border-t border-gray-100 pt-5">
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px_160px] gap-3">
             <label className="space-y-1.5">
               <span className="block text-sm font-bold text-gray-800">令牌名称</span>
               <input value={name} onChange={/* event 是用户修改令牌用途名称时产生的输入事件。 */ event => setName(event.target.value)} maxLength={64} placeholder="例如：ChatGPT 商品客服 Agent" className="w-full ios-input px-3 py-2.5 rounded-lg text-sm" />
@@ -149,6 +154,15 @@ const APIAccessTokensSection: React.FC = () => {
                 <option value={90}>90 天</option>
                 <option value={180}>180 天</option>
                 <option value={365}>365 天</option>
+              </select>
+            </label>
+            <label className="space-y-1.5">
+              <span className="block text-sm font-bold text-gray-800">每小时写操作上限</span>
+              <select value={writeLimit} onChange={/* event 是用户切换写请求预算时产生的选择事件。 */ event => setWriteLimit(Number(event.target.value))} className="w-full ios-input px-3 py-2.5 rounded-lg text-sm">
+                <option value={30}>30 次</option>
+                <option value={60}>60 次</option>
+                <option value={300}>300 次</option>
+                <option value={1200}>1200 次</option>
               </select>
             </label>
           </div>
@@ -193,6 +207,20 @@ const APIAccessTokensSection: React.FC = () => {
                   </div>
                   <div className="flex flex-wrap gap-1">{token.scopes.map(/* scope 是当前令牌被授予的一项权限。 */ scope => <span key={scope} className="rounded bg-gray-100 px-1.5 py-1 font-mono text-[10px] text-gray-600">{scope}</span>)}</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 text-[11px] text-gray-500"><span>签发：{formatUnixTime(token.created_at)}</span><span>过期：{formatUnixTime(token.expires_at)}</span><span>最近使用：{formatUnixTime(token.last_used_at)}</span></div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
+                    <span>写操作上限：{token.write_limit_per_hour > 0 ? `每小时 ${token.write_limit_per_hour} 次` : '不限（旧令牌，建议撤销后重新签发）'}</span>
+                    <button type="button" onClick={/* 点击后展开或收起该令牌的写请求记录。 */ () => void audit.toggle(token.id)} className="font-semibold text-gray-600 hover:text-gray-900">{audit.openId === token.id ? '收起操作记录' : '操作记录'}</button>
+                  </div>
+                  {audit.openId === token.id && (
+                    <div className="max-h-48 overflow-auto rounded-lg bg-gray-50 p-2 font-mono text-[10px] text-gray-600">
+                      {audit.loading && <p>读取中...</p>}
+                      {audit.error && <p className="text-red-600">{audit.error}</p>}
+                      {!audit.loading && !audit.error && audit.entries.length === 0 && <p>最近 30 天没有写操作。</p>}
+                      {audit.entries.map(/* entry 是一条写请求记录。 */ entry => (
+                        <p key={entry.id} className="break-all">{formatUnixTime(entry.created_at)} {entry.method} {entry.path} → {entry.status || '结果未知'}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

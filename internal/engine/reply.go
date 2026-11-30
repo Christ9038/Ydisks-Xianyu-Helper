@@ -214,6 +214,28 @@ func (r *ReplyService) requestManualReply(ctx context.Context, m ChatMessage) {
 	r.logger.InfoContext(ctx, "买家请求人工客服，已发送通知")
 }
 
+// chatUnansweredHandler 是业务处理器可选实现的“买家消息未回复”上报端口。
+type chatUnansweredHandler interface {
+	// ReportUnanswered 接收没有任何自动回复的买家消息标识；实现不得阻塞回复链路做外部网络请求。
+	ReportUnanswered(ctx context.Context, request ChatManualRequest) error
+}
+
+// reportUnanswered 把未命中任何回复的会话交给可选端口；上报失败只记录日志。
+func (r *ReplyService) reportUnanswered(ctx context.Context, m ChatMessage) {
+	if strings.TrimSpace(m.ChatID) == "" || r.manualRequests == nil {
+		return
+	}
+	// reporter、supported 是可选上报端口及其实现判断。
+	reporter, supported := r.manualRequests().(chatUnansweredHandler)
+	if !supported {
+		return
+	}
+	// err 是上报失败原因。
+	if err := reporter.ReportUnanswered(ctx, ChatManualRequest{AccountID: r.cookieID, ChatID: m.ChatID, BuyerID: m.SenderUserID, ItemID: m.ItemID}); err != nil {
+		r.logger.WarnContext(ctx, "上报买家消息未回复失败", "err", err)
+	}
+}
+
 // NewReplyService 构造。
 func NewReplyService(cookieID string, store *db.Store, delivery ReplyDelivery,
 	api APIReplier, ai AIReplier, logger *slog.Logger) *ReplyService {
@@ -301,6 +323,10 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 			return nil
 		}
 		r.logger.DebugContext(ctx, "自动回复未命中任何规则，不回复")
+		// 人工介入窗口内的静默是预期行为，不能当作未回复上报给 Agent。
+		if !gate.skipGenerative() {
+			r.reportUnanswered(ctx, m)
+		}
 		return nil
 	}
 	if res.NotifyManual {

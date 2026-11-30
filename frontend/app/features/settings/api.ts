@@ -137,6 +137,22 @@ export interface APIAccessTokenSummary {
   last_used_at: number;
   /** 撤销时间；0 表示尚未撤销。 */
   revoked_at: number;
+  /** 每小时写请求上限；0 表示不限（仅升级前签发的令牌）。 */
+  write_limit_per_hour: number;
+}
+
+/** 一条令牌写请求审计记录。 */
+export interface APIAccessTokenAuditEntry {
+  /** 审计记录标识。 */
+  id: number;
+  /** HTTP 方法。 */
+  method: string;
+  /** 请求路径，不含查询串与请求体。 */
+  path: string;
+  /** 响应状态码；0 表示结果未知。 */
+  status: number;
+  /** 请求时间的 Unix 秒数。 */
+  created_at: number;
 }
 
 /** 令牌列表接口的响应。 */
@@ -169,6 +185,8 @@ export const createAPIAccessToken = async (input: {
   scopes: APIAccessScope[];
   /** 有效期天数，0 由服务端使用默认值。 */
   expires_in_days: number;
+  /** 每小时写请求上限；省略时由服务端使用默认值 60。 */
+  write_limit_per_hour?: number;
 }): Promise<APIAccessTokenCreatedResponse> =>
   runContractRequest(signal => contractClient.POST('/api/v1/access-tokens', { body: input, signal }));
 
@@ -178,3 +196,11 @@ export const revokeAPIAccessToken = async (tokenId: string): Promise<{ /** 撤�
     params: { path: { token_id: tokenId } },
     signal,
   }));
+
+/** 读取当前用户某个令牌的最近写请求审计；signal 由调用方用于取消过期读取。 */
+export const listAPIAccessTokenAudit = async (tokenId: string, signal?: AbortSignal): Promise<{ /** 读取是否成功。 */ success: boolean; /** 按时间倒序的记录。 */ data: APIAccessTokenAuditEntry[] }> =>
+  runContractRequest(
+    /* requestSignal 是合并调用方取消后的请求信号。 */
+    requestSignal => contractClient.GET('/api/v1/access-tokens/{token_id}/audit', { params: { path: { token_id: tokenId } }, signal: requestSignal }),
+    { signal },
+  );

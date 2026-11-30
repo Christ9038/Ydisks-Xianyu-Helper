@@ -30,6 +30,11 @@ func (port apiAccessTokensPortStub) List(context.Context, int64) ([]apikeyapp.Su
 	return nil, port.listErr
 }
 
+// Audit 返回撤销错误，复用同一错误映射场景。
+func (port apiAccessTokensPortStub) Audit(context.Context, int64, string, int) ([]apikeyapp.AuditEntry, error) {
+	return nil, port.revokeErr
+}
+
 // Revoke 返回预设错误。
 func (port apiAccessTokensPortStub) Revoke(context.Context, int64, string) error {
 	return port.revokeErr

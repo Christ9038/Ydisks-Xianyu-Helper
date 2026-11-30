@@ -93,7 +93,7 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		Dialect:             dialect,
 		Users:               &Users{DB: db},
 		Sessions:            &Sessions{DB: db, Dialect: dialect},
-		APIAccessTokens:     &APIAccessTokens{DB: db},
+		APIAccessTokens:     &APIAccessTokens{DB: db, Dialect: dialect},
 		Cookies:             &Cookies{DB: db, Dialect: dialect, codec: codec},
 		Items:               items,
 		Cards:               &Cards{DB: db, Dialect: dialect, codec: codec},

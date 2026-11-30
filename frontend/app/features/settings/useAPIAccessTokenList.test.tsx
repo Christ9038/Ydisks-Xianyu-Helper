@@ -14,7 +14,7 @@ const listMock = vi.mocked(listAPIAccessTokens);
 // tokenSummary 构造不包含令牌明文的测试管理摘要。
 const tokenSummary = (id: string): APIAccessTokenSummary => ({
   id, name: id, prefix: 'ydk_live_fixture', scopes: ['accounts:read'],
-  created_at: 1, expires_at: 4_100_000_000, last_used_at: 0, revoked_at: 0,
+  created_at: 1, expires_at: 4_100_000_000, last_used_at: 0, revoked_at: 0, write_limit_per_hour: 60,
 });
 
 // deferredList 让测试主动选择旧列表请求与新列表请求完成的顺序。
