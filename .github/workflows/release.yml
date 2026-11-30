@@ -203,7 +203,7 @@ jobs:
     needs:
       - prepare
       - publish
-    # 首次发布与可信发布配置完成后才由仓库变量开启，见 packaging/npm/README.md。
+    # 可信发布配置完成后由仓库变量开启，见 packaging/npm/README.md。
     if: vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-24.04
     permissions:
