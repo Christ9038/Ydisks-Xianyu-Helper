@@ -4,5 +4,8 @@
 UPDATE order_reconciliations SET status='abandoned', updated_at=CURRENT_TIMESTAMP
 WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM cookies c WHERE c.id=order_reconciliations.cookie_id);
 
+-- 清理此前删除账号时因 MySQL 上游缺陷 #121367 遗留的规则动作；变量绑定随动作级联删除。
+DELETE FROM automation_rule_actions WHERE rule_id NOT IN (SELECT id FROM automation_rules);
+
 -- +goose Down
 UPDATE order_reconciliations SET status='pending', updated_at=CURRENT_TIMESTAMP WHERE status='abandoned';

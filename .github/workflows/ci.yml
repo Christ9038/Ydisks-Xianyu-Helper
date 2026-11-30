@@ -139,6 +139,21 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
+      # 9.x 默认由 SQL 层处理外键（innodb_native_foreign_keys=OFF），级联行为与 8.4 不同。
+      mysql97:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: test-root-password
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: xianyu
+          TZ: UTC
+        ports:
+          - "3307:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -ptest-root-password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
       postgres:
         image: postgres:17
         env:
@@ -168,3 +183,8 @@ jobs:
 
       - name: 执行三方言实测回归
         run: make test-multidb
+
+      - name: 在 MySQL 9.7 上复核外键级联
+        env:
+          TEST_MYSQL_URL: "mysql://root:test-root-password@tcp(127.0.0.1:3307)/xianyu?parseTime=true&loc=UTC"
+        run: make test-mysql-cascade

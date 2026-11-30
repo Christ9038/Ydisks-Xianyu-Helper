@@ -13,7 +13,7 @@
 
 All three databases run embedded migrations automatically at application startup. Connection precedence is `DATABASE_URL` > `-db-url` > `-db`. Back up a production database before upgrading it.
 
-> **MySQL 9.6 and later**: foreign keys are handled by the SQL layer by default (`innodb_native_foreign_keys=OFF`). Upstream bug [#121367](https://github.com/mysql/mysql-server/pull/872) makes a multi-level cascade delete clean up the children of only the first row, so deleting an account, user or conversation leaves orphaned data (for example, a card that stays "in use by a rule"). Use MySQL 8.4, or set `innodb_native_foreign_keys=ON` under `[mysqld]` in `my.cnf` and restart the database (it cannot be changed at runtime). The application logs a warning at startup when it detects the affected setting.
+> **MySQL 9.x**: the community server handles foreign keys in the SQL layer by default, and upstream bug [#121367](https://bugs.mysql.com/bug.php?id=121367) makes some multi-level cascade deletes skip rows. The application deletes the affected data itself when an account is removed and cleans up previously orphaned rule actions during upgrade, so no database setting needs to change. Deleting account rows by hand in the database is still affected.
 
 ## Docker + PostgreSQL (recommended)
 

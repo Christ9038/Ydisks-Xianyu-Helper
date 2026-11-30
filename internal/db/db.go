@@ -104,9 +104,6 @@ func Open(ctx context.Context, dbURL string) (*sql.DB, Dialect, error) {
 		_ = db.Close()
 		return nil, "", err
 	}
-	if dialect == DialectMySQL {
-		warnUnsafeMySQLCascade(ctx, db)
-	}
 	return db, dialect, nil
 }
 

@@ -3,7 +3,7 @@
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 
-.PHONY: smoke build build-cli build-int build-browser-install build-tray test test-server test-server-race test-multidb test-int vet lint architecture api-generate api-check docs-check cover cover-browser cover-frontend tidy frontend fmt comments check
+.PHONY: smoke build build-cli build-int build-browser-install build-tray test test-server test-server-race test-multidb test-mysql-cascade test-int vet lint architecture api-generate api-check docs-check cover cover-browser cover-frontend tidy frontend fmt comments check
 
 ## build: 编译 server（默认，跳过 integration build tag）
 build:
@@ -44,6 +44,13 @@ test-multidb:
 	REQUIRE_MULTIDB=1 $(GO) test ./internal/db -run '^TestMultiDB_' -v -count=1
 	REQUIRE_MULTIDB=1 $(GO) test ./internal/adapter -run '^TestAnalyticsRepositoryExternalDialects$$' -v -count=1
 	REQUIRE_MULTIDB=1 $(GO) test ./internal/server -run '^TestMultiDB_' -count=1
+
+## test-mysql-cascade: 只跑外键级联相关用例，用于在另一个 MySQL 版本上复核
+test-mysql-cascade:
+	@test -n "$${TEST_MYSQL_URL:-}" || (echo '缺少 TEST_MYSQL_URL，无法执行 MySQL 实测' >&2; exit 2)
+	@test -n "$${TEST_POSTGRES_URL:-}" || (echo '缺少 TEST_POSTGRES_URL，无法执行 PostgreSQL 实测' >&2; exit 2)
+	REQUIRE_MULTIDB=1 $(GO) test ./internal/db -run '^TestMultiDB_(ForeignKey|SessionForeignKey)' -count=1 -v
+	REQUIRE_MULTIDB=1 $(GO) test ./internal/server -run '^TestMultiDB_ForeignKeyLifecycle' -count=1
 
 ## test-int: 带 integration tag 跑测试（含 browser，需 Chromium）
 test-int:
