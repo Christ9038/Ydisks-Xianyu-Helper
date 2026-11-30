@@ -28,7 +28,7 @@ pending = queue.Queue(maxsize=MAX_PENDING)
 
 
 def verify(headers, body):
-    """调用 ydxianyu-cli 校验签名，成功返回事件对象，失败返回 None。"""
+    """调用 ydxianyu-cli 校验签名；验签失败返回 None，签名正确但不是 JSON 对象返回空字典。"""
     result = subprocess.run(
         [
             os.environ.get("YDXIANYU_CLI", "ydxianyu-cli"), "events", "verify",
@@ -39,7 +39,11 @@ def verify(headers, body):
     )
     if result.returncode != 0:
         return None
-    return json.loads(body)
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return {}
+    return event if isinstance(event, dict) else {}
 
 
 def accept(event):
@@ -92,6 +96,9 @@ class Handler(BaseHTTPRequestHandler):
         event = verify(self.headers, self.rfile.read(length))
         if event is None:
             self.send_error(401)
+            return
+        if not event:
+            self.send_error(400)
             return
         if not accept(event):
             self.send_error(503)

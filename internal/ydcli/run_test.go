@@ -409,3 +409,25 @@ func TestCommandsMatchOpenAPI(t *testing.T) {
 		}
 	}
 }
+
+// TestSkillCommandListMatchesHelp 验证运营 Skill 的命令清单与实际帮助输出一致。
+func TestSkillCommandListMatchesHelp(t *testing.T) {
+	// document、err 是 Skill 命令参考。
+	document, err := os.ReadFile("../../agent-skills/ydxianyu-operator/references/commands.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// _、rest、found 定位首个文本代码块。
+	_, rest, found := strings.Cut(string(document), "```text\n")
+	// listed 是代码块内容。
+	listed, _, closed := strings.Cut(rest, "\n```")
+	if !found || !closed {
+		t.Fatal("命令参考缺少文本代码块")
+	}
+	// output 捕获帮助输出。
+	var output bytes.Buffer
+	Run(context.Background(), []string{"help"}, Environment{Stdin: strings.NewReader(""), Stdout: &output, Stderr: &output, Getenv: func(string) string { return "" }})
+	if strings.TrimSpace(listed) != strings.TrimSpace(output.String()) {
+		t.Fatalf("命令参考与 help 输出不一致:\n%s", output.String())
+	}
+}

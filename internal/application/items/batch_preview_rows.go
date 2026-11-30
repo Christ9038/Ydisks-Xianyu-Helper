@@ -29,7 +29,7 @@ func (service *BatchPreviewService) PreviewRows(ctx context.Context, input Batch
 		if strings.TrimSpace(row.Description) == "" {
 			row.Description = row.Title
 		}
-		row.PostageMode = normalizePostageMode(row.PostageMode)
+		row.PostageMode = NormalizePostageMode(row.PostageMode)
 		service.validateRow(ctx, input, row)
 		if (row.Category.CatID != "" || row.Category.CatName != "" || row.Category.ChannelCatID != "" || row.Category.TBCatID != "") &&
 			(row.Category.CatID == "" || row.Category.CatName == "" || row.Category.ChannelCatID == "") {

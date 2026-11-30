@@ -54,7 +54,7 @@ func serverTestDatabasePath(t *testing.T) string {
 			return
 		}
 		// seedErr 表示向模板写入固定管理员和账号夹具时的错误。
-		if seedErr := seedServerTestTemplate(templateDB); seedErr != nil {
+		if seedErr := seedServerTestTemplate(templateDB, db.DialectSQLite); seedErr != nil {
 			serverTestTemplateErr = seedErr
 			_ = templateDB.Close()
 			return
@@ -82,11 +82,11 @@ func serverTestDatabasePath(t *testing.T) string {
 }
 
 // seedServerTestTemplate 向已迁移的模板写入所有普通 server 测试共同需要的固定数据。
-func seedServerTestTemplate(database *sql.DB) error {
+func seedServerTestTemplate(database *sql.DB, dialect db.Dialect) error {
 	// ctx 是模板初始化期间复用的无取消数据库上下文。
 	ctx := context.Background()
 	// store 聚合模板初始化所需的用户和账号 repository。
-	store := db.NewStore(database, db.DialectSQLite)
+	store := db.NewStore(database, dialect)
 	// createErr 表示创建固定管理员账户失败的原因。
 	if _, createErr := store.Users.Create(ctx, "admin", "a@e.com", "pw"); createErr != nil {
 		return fmt.Errorf("创建 server 测试管理员: %w", createErr)

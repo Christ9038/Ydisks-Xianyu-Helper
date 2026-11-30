@@ -95,7 +95,7 @@ var tokenRules = []tokenRule{
 	{
 		name:    "批量铺货邮费模式及别名必须出现在批量铺货页",
 		sources: []string{"internal/application/items/batch_preview.go"},
-		scope:   regexp.MustCompile(`(?s)func normalizePostageMode\(.*?\n\}`),
+		scope:   regexp.MustCompile(`(?s)func NormalizePostageMode\(.*?\n\}`),
 		pattern: regexp.MustCompile(`"([^"]+)"`),
 		docs:    []string{"批量铺货.zh-CN.md", "Bulk-Listing.md"},
 	},

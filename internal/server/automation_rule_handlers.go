@@ -17,10 +17,37 @@ import (
 type automationTemplateBindingRequest struct {
 	// Key 是模板变量键。
 	Key string `json:"key"`
+	// VariableKey 是读取接口返回的同一变量键，接受它使“读出后原样提交”可用；与 Key 同时给出时必须一致。
+	VariableKey string `json:"variable_key"`
 	// CardID 是绑定卡密组标识。
 	CardID int64 `json:"card_id"`
 	// DeliveryCount 是每件商品准备的卡密份数。
 	DeliveryCount int `json:"delivery_count"`
+}
+
+// variableKey 返回绑定的变量键；两个字段给出不同值时返回 false。
+func (b automationTemplateBindingRequest) variableKey() (string, bool) {
+	// key、alias 是两个字段去除首尾空白后的值。
+	key, alias := strings.TrimSpace(b.Key), strings.TrimSpace(b.VariableKey)
+	if key == "" {
+		return alias, true
+	}
+	return key, alias == "" || alias == key
+}
+
+// consistentBindingKeys 判断全部绑定的两个变量键字段是否一致。
+func consistentBindingKeys(req automationRuleRequest) bool {
+	// action 是当前检查的动作。
+	for _, action := range req.Actions {
+		// binding 是当前检查的变量绑定。
+		for _, binding := range action.TemplateBindings {
+			// ok 表示两个字段没有冲突。
+			if _, ok := binding.variableKey(); !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // automationActionRequest 是自动化动作请求 DTO。
@@ -206,6 +233,10 @@ func (s *Server) createAutomationRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
+	if !consistentBindingKeys(req) {
+		writeErr(w, http.StatusBadRequest, "模板变量绑定的 key 与 variable_key 不一致")
+		return
+	}
 	// in、err 用于本次流程后续判断的in、err
 	in, err := s.automationRulesApplication().Normalize(r.Context(), sess.UserID, automationRuleDraft(req))
 	if err != nil {
@@ -248,6 +279,10 @@ func (s *Server) updateAutomationRule(w http.ResponseWriter, r *http.Request) {
 	if // err 用于本次流程后续判断的err
 	err := decodeJSON(r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	if !consistentBindingKeys(req) {
+		writeErr(w, http.StatusBadRequest, "模板变量绑定的 key 与 variable_key 不一致")
 		return
 	}
 	// in、err 用于本次流程后续判断的in、err
@@ -319,7 +354,9 @@ func automationRuleDraft(req automationRuleRequest) automationapp.RuleDraft {
 		// bindings 保存当前动作的模板变量绑定。
 		bindings := make([]automationapp.TemplateBinding, 0, len(action.TemplateBindings))
 		for /* binding 表示请求中的模板变量绑定。 */ _, binding := range action.TemplateBindings {
-			bindings = append(bindings, automationapp.TemplateBinding{VariableKey: strings.TrimSpace(binding.Key), CardID: binding.CardID, DeliveryCount: binding.DeliveryCount})
+			// variableKey 是归一化后的变量键；字段冲突已在处理器入口拒绝。
+			variableKey, _ := binding.variableKey()
+			bindings = append(bindings, automationapp.TemplateBinding{VariableKey: variableKey, CardID: binding.CardID, DeliveryCount: binding.DeliveryCount})
 		}
 		actions = append(actions, automationapp.ActionDraft{ID: action.ID, ActionType: action.ActionType, CardID: action.CardID,
 			DeliveryCount: action.DeliveryCount, MessageTemplate: action.MessageTemplate, DelaySeconds: action.DelaySeconds,

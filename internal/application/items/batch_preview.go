@@ -263,7 +263,7 @@ func (service *BatchPreviewService) parseRow(ctx context.Context, input BatchPre
 	if row.PostageMode == "" {
 		row.PostageMode = "free"
 	}
-	row.PostageMode = normalizePostageMode(row.PostageMode)
+	row.PostageMode = NormalizePostageMode(row.PostageMode)
 	row.Quantity = parseIntDefault(firstString(fields, "quantity", "库存", "数量"), 1)
 	row.Category = parseCategory(fields, input.FallbackCategory)
 	row.Automation = parseAutomation(fields)
@@ -634,8 +634,8 @@ func parseIntDefault(raw string, fallback int) int {
 	return int(value)
 }
 
-// normalizePostageMode 将用户邮费模式映射为平台使用的稳定值。
-func normalizePostageMode(raw string) string {
+// NormalizePostageMode 将用户邮费模式映射为平台使用的稳定值。
+func NormalizePostageMode(raw string) string {
 	// value 保存归一化前的邮费模式文本。
 	value := strings.ToLower(strings.TrimSpace(raw))
 	switch value {

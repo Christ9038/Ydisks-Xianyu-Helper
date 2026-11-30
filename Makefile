@@ -43,6 +43,7 @@ test-multidb:
 	@test -n "$${TEST_POSTGRES_URL:-}" || (echo '缺少 TEST_POSTGRES_URL，无法执行 PostgreSQL 实测' >&2; exit 2)
 	REQUIRE_MULTIDB=1 $(GO) test ./internal/db -run '^TestMultiDB_' -v -count=1
 	REQUIRE_MULTIDB=1 $(GO) test ./internal/adapter -run '^TestAnalyticsRepositoryExternalDialects$$' -v -count=1
+	REQUIRE_MULTIDB=1 $(GO) test ./internal/server -run '^TestMultiDB_' -count=1
 
 ## test-int: 带 integration tag 跑测试（含 browser，需 Chromium）
 test-int:

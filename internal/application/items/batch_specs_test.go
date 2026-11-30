@@ -341,8 +341,8 @@ func TestNormalizePostageModeAcceptsAllPublishModes(t *testing.T) {
 	// input、want 是当前输入与期望模式。
 	for input, want := range cases {
 		// got 是实际归一化结果。
-		if got := normalizePostageMode(input); got != want {
-			t.Fatalf("normalizePostageMode(%q)=%q want %q", input, got, want)
+		if got := NormalizePostageMode(input); got != want {
+			t.Fatalf("NormalizePostageMode(%q)=%q want %q", input, got, want)
 		}
 	}
 	// service 是用于校验邮费模式的预检服务。

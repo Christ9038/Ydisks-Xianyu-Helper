@@ -31,7 +31,7 @@ Single-specification products use one total inventory value. Multi-specification
 
 ### Postage mode
 
-A single listing offers four modes: **free shipping**, **by distance**, **fixed postage** (enter an amount greater than 0) and **no shipping needed** (typical for virtual goods). Product templates and bulk listing support the same modes; see [Bulk Listing](Bulk-Listing) for the table values.
+A single listing offers four modes: **free shipping**, **by distance**, **fixed postage** (enter an amount greater than 0) and **no shipping needed** (typical for virtual goods). Through the API or CLI, `postage_mode` accepts only `free`, `distance`, `fixed`, `none` and the synonyms used by bulk tables; it defaults to free when omitted, and unrecognised values are rejected (previously they were published as free shipping). Product templates and bulk listing support the same modes; see [Bulk Listing](Bulk-Listing) for the table values.
 
 ## Edit and delete
 

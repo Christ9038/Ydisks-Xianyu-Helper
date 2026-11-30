@@ -2705,8 +2705,10 @@ export interface components {
             card_id: number;
             delivery_count: number;
         };
+        /** @description 变量键用 key 或 variable_key 给出（后者与读取接口一致），同时给出时必须相同。 */
         AutomationTemplateBindingRequest: {
-            key: string;
+            key?: string;
+            variable_key?: string;
             card_id: number;
             delivery_count: number;
         };
@@ -3097,7 +3099,11 @@ export interface components {
             price: string;
             original_price: string;
             quantity: number;
-            postage_mode: string;
+            /**
+             * @description 省略或为空按 free 处理；服务端也接受批量铺货使用的同义写法（如 包邮、free_shipping）
+             * @enum {string}
+             */
+            postage_mode: "free" | "distance" | "fixed" | "none";
             postage: string;
             location?: string;
             /** @description 可选的闲鱼类目主键 */
