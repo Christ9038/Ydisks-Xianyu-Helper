@@ -37,7 +37,7 @@ ydxianyu-cli auth status
 
 也可以只用环境变量 `YDXIANYU_URL` 和 `YDXIANYU_TOKEN`。配置文件默认位于 `$XDG_CONFIG_HOME/ydxianyu-cli/config.json`（未设置时为 `~/.config/ydxianyu-cli/config.json`，Windows 为 `%AppData%\ydxianyu-cli\config.json`），可用 `YDXIANYU_CONFIG` 指定其他路径。配置文件权限为 0600，类 Unix 系统上权限过宽时拒绝读取；已保存的令牌不会发往另一个 `--url`。
 
-4. 安装 Skill：从 Release 下载 `ydxianyu-operator-skill-<版本>.zip`（或使用仓库的 `agent-skills/ydxianyu-operator/`），解压到 Agent 的技能目录，例如 `~/.claude/skills/`。
+4. 安装 Skill：从 Release 下载 `ydxianyu-operator-skill-<版本>.zip`（或使用仓库的 `skills/ydxianyu-operator/`），解压到 Agent 的技能目录，例如 `~/.claude/skills/`。
 
 ## 命令行约定
 

@@ -137,7 +137,7 @@ jobs:
           find dist/release -maxdepth 1 -type f -printf '%f\n' | sort
           echo "准备发布的 Docker 摘要："
           find dist/digests -maxdepth 1 -type f -printf '%f\n' | sort
-          (cd agent-skills && zip -qr "$GITHUB_WORKSPACE/dist/release/ydxianyu-operator-skill-$APP_VERSION.zip" ydxianyu-operator)
+          (cd skills && zip -qr "$GITHUB_WORKSPACE/dist/release/ydxianyu-operator-skill-$APP_VERSION.zip" ydxianyu-operator)
           bash tools/release/build-cli-archives.sh "$APP_VERSION" dist/release
           (cd dist/release && sha256sum * > SHA256SUMS)
 

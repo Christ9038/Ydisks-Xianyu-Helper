@@ -7,6 +7,7 @@ The active application contains:
 - `cmd/server/` — server entrypoint, administrator bootstrap (`/initialize` and `-init-admin`), and HTTP server.
 - `cmd/init-admin/` — interactive administrator initialization CLI.
 - `cmd/ydxianyu-cli/` — management-API command-line client for AI agents (implementation in `internal/ydcli/`).
+- `skills/` — agent Skills shipped with releases (`skills/ydxianyu-operator/`).
 - `packaging/npm/` — builds and publishes the CLI as `@ydisks/ydxianyu-cli` plus per-platform binary packages (`node --test packaging/npm/npm.test.mjs`).
 - `cmd/dbverify/` — migration + core CRUD verification tool across SQLite/MySQL/Postgres.
 - `cmd/dbseed/` — Docker functional-test data seeder; `cmd/browser-install/` — Playwright Chromium installer; `cmd/tray/` — Windows/macOS tray controller; `cmd/spike/` — `debug`/`tools` build-tag protocol feasibility program (not part of the default build).
