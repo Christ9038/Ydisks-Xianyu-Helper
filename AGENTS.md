@@ -7,6 +7,7 @@ The active application contains:
 - `cmd/server/` — server entrypoint, administrator bootstrap (`/initialize` and `-init-admin`), and HTTP server.
 - `cmd/init-admin/` — interactive administrator initialization CLI.
 - `cmd/ydxianyu-cli/` — management-API command-line client for AI agents (implementation in `internal/ydcli/`).
+- `skills/` — agent Skills shipped with releases (`skills/ydxianyu-operator/`).
 - `packaging/npm/` — builds and publishes the CLI as `@ydisks/ydxianyu-cli` plus per-platform binary packages (`node --test packaging/npm/npm.test.mjs`).
 - `cmd/dbverify/` — migration + core CRUD verification tool across SQLite/MySQL/Postgres.
 - `cmd/dbseed/` — Docker functional-test data seeder; `cmd/browser-install/` — Playwright Chromium installer; `cmd/tray/` — Windows/macOS tray controller; `cmd/spike/` — `debug`/`tools` build-tag protocol feasibility program (not part of the default build).
@@ -352,7 +353,8 @@ must not use QEMU or cross-architecture emulation. Docker publishing also builds
 runner: pushes to `dev` publish `dev` plus a full-commit `sha-*` tag (pushes to `main` build no image; a manual
 dispatch on `main` publishes `main`), while formal builds publish semantic
 version tags, `latest`, and the full-commit `sha-*` tag only after the `production-release` Environment approval.
-Version tags create a GitHub Release containing all platform packages and SHA-256 checksums. Never publish a Docker
+Version tags create a GitHub Release containing all platform packages, standalone `ydxianyu-cli` archives
+(`tools/release/build-cli-archives.sh`), the operator Skill archive and SHA-256 checksums. Never publish a Docker
 manifest until Go/frontend tests, an actual Chromium launch, and the packaged server health check have passed for
 every architecture.
 

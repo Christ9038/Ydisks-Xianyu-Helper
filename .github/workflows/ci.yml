@@ -236,3 +236,16 @@ jobs:
           code=0
           ydxianyu-cli nosuch || code=$?
           test "$code" -eq 2
+
+      - name: 演练 Release 的 CLI 独立压缩包
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash tools/release/build-cli-archives.sh 0.0.0-ci dist/cli
+          test "$(find dist/cli -type f | wc -l)" -eq 6
+          mkdir -p dist/cli-check
+          tar -xzf dist/cli/ydxianyu-cli-linux-amd64-0.0.0-ci.tar.gz -C dist/cli-check
+          test -f dist/cli-check/LICENSE
+          dist/cli-check/ydxianyu-cli version | grep -F '0.0.0-ci'
+          unzip -l dist/cli/ydxianyu-cli-windows-amd64-0.0.0-ci.zip | grep -F ydxianyu-cli.exe

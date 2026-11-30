@@ -16,7 +16,7 @@ var pathParameter = regexp.MustCompile(`\{[^}]+\}`)
 // TestSkillDocumentedAPIsAreAllowed 验证 Skill 列出的接口存在于 OpenAPI，且权限与令牌映射一致。
 func TestSkillDocumentedAPIsAreAllowed(t *testing.T) {
 	// document、documentErr 是 Skill 命令参考。
-	document, documentErr := os.ReadFile("../../agent-skills/ydxianyu-operator/references/commands.md")
+	document, documentErr := os.ReadFile("../../skills/ydxianyu-operator/references/commands.md")
 	// specification、specificationErr 是接口契约。
 	specification, specificationErr := os.ReadFile("../../api/openapi.yaml")
 	if documentErr != nil || specificationErr != nil {

@@ -14,7 +14,7 @@ import (
 func skillExample(t *testing.T, name string) string {
 	t.Helper()
 	// document、err 是 Skill 命令参考。
-	document, err := os.ReadFile("../../agent-skills/ydxianyu-operator/references/commands.md")
+	document, err := os.ReadFile("../../skills/ydxianyu-operator/references/commands.md")
 	if err != nil {
 		t.Fatal(err)
 	}
