@@ -431,3 +431,20 @@ func TestSkillCommandListMatchesHelp(t *testing.T) {
 		t.Fatalf("命令参考与 help 输出不一致:\n%s", output.String())
 	}
 }
+
+// TestVersionCommandIsLocal 验证版本命令只输出构建版本，不需要任何连接配置。
+func TestVersionCommandIsLocal(t *testing.T) {
+	// 每个用例给出注入版本与期望输出。
+	for injected, want := range map[string]string{"1.2.3": "1.2.3", "": "dev"} {
+		// stdout 收集命令输出。
+		var stdout bytes.Buffer
+		// code 是版本命令退出码。
+		code := Run(context.Background(), []string{"version"}, Environment{
+			Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: io.Discard,
+			Getenv: func(string) string { return "" }, Version: injected,
+		})
+		if code != ExitOK || !strings.Contains(stdout.String(), `"`+want+`"`) {
+			t.Fatalf("version 输出异常: code=%d out=%s", code, stdout.String())
+		}
+	}
+}

@@ -53,6 +53,8 @@ type Environment struct {
 	Stderr io.Writer
 	// Getenv 读取环境变量。
 	Getenv func(string) string
+	// Version 是构建时注入的 CLI 版本号，空值按开发构建处理。
+	Version string
 }
 
 // invocation 是解析后的命令行输入。
@@ -384,6 +386,8 @@ func Run(ctx context.Context, args []string, env Environment) int {
 		return ExitOK
 	}
 	switch {
+	case len(in.words) == 1 && in.words[0] == "version":
+		return printVersion(env)
 	case len(in.words) == 2 && in.words[0] == "auth" && in.words[1] == "login":
 		return login(env, in)
 	case len(in.words) == 2 && in.words[0] == "events" && in.words[1] == "verify":
@@ -429,6 +433,17 @@ func Run(ctx context.Context, args []string, env Environment) int {
 		return fail(env, err)
 	}
 	return render(env, body, in.value("format"))
+}
+
+// printVersion 输出本地 CLI 版本，不读取配置也不访问服务端。
+func printVersion(env Environment) int {
+	// version 是构建版本；未注入时标记为开发构建。
+	version := env.Version
+	if version == "" {
+		version = "dev"
+	}
+	writeJSON(env.Stdout, map[string]string{"version": version})
+	return ExitOK
 }
 
 // preview 输出危险操作的预演内容，不发送请求。
@@ -616,6 +631,7 @@ func printHelp(w io.Writer) {
 退出码: 0 成功，1 失败，2 用法错误，3 需要 --yes，4 风控或登录失效（必须停止）
 
 命令（* 表示需要 --yes）:
+  version                                   显示 CLI 版本（不访问服务端）
   auth login                                从标准输入保存访问令牌
   events verify --timestamp T --signature S  校验事件签名（报文走标准输入）
   api <METHOD> <path> [--file body.json]    直接调用管理 API（非 GET 需要 --yes）

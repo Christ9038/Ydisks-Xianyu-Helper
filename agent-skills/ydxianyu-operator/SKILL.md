@@ -9,6 +9,9 @@ description: 用 ydxianyu-cli 运营 Ydisks 闲鱼助手：巡检账号与订单
 
 ## 开始前
 
+0. 运行 `ydxianyu-cli version`。命令不存在时，告诉用户需要从 npm 安装 `@ydisks/ydxianyu-cli`，**得到同意后**再执行
+   `npm install -g @ydisks/ydxianyu-cli@<服务端版本>`（服务端版本用 `curl <服务地址>/health` 的 `version`，去掉开头的 `v`）。
+   只安装这个包名，不要安装名称相近的其他包；安装失败时把原始报错交给用户，不要改用 `sudo` 或其他来源。
 1. `ydxianyu-cli auth status`：确认连接正常，记下令牌的 `scopes` 与 `write_limit_per_hour`。
 2. 只做权限范围内的事。缺少权限时告诉用户需要哪个 scope，不要换别的办法绕过。
 3. 未配置时，请用户在管理页侧边栏“API 管理”创建令牌，然后自己执行
