@@ -39,6 +39,25 @@ func (s *Server) mountItemsReal(r chi.Router) {
 	r.Put("/items/{cookie_id}/{item_id}/multi-quantity-delivery", s.setItemMultiQuantity)
 }
 
+// parsePublishPostage 解析单品发布的邮费模式与邮费（分）；省略模式按包邮。
+// 未知模式在平台层会按包邮处理，必须在任何平台请求之前拒绝；message 非空表示输入无效。
+func parsePublishPostage(rawMode, rawFee string) (mode string, cents int64, message string) {
+	mode = itemapp.NormalizePostageMode(rawMode)
+	switch mode {
+	case "":
+		mode = "free"
+	case "free", "distance", "fixed", "none":
+	default:
+		return "", 0, "邮费模式必须是 free、distance、fixed 或 none"
+	}
+	// amount、err 是邮费解析结果。
+	amount, err := parseMoneyCents(rawFee)
+	if err != nil || amount < 0 || (mode == "fixed" && amount <= 0) {
+		return "", 0, "固定邮费必须大于 0"
+	}
+	return mode, amount, ""
+}
+
 // publishItem 解析 HTTP 发布请求并调用商品发布应用服务完成单商品发布。
 func (s *Server) publishItem(w http.ResponseWriter, r *http.Request) {
 	// 最多 9 张 10 MiB 图片，额外预留 multipart 元数据空间；解析失败会区分请求格式、boundary 损坏和超限。
@@ -78,15 +97,10 @@ func (s *Server) publishItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "库存数量必须大于 0")
 		return
 	}
-	// postageMode 用于本次流程后续判断的postage模式
-	postageMode := strings.TrimSpace(r.FormValue("postage_mode"))
-	if postageMode == "" {
-		postageMode = "free"
-	}
-	// postageCents、err 用于本次流程后续判断的postageCents、err
-	postageCents, err := parseMoneyCents(r.FormValue("postage"))
-	if err != nil || postageCents < 0 || (postageMode == "fixed" && postageCents <= 0) {
-		writeErr(w, http.StatusBadRequest, "固定邮费必须大于 0")
+	// postageMode、postageCents、postageError 是校验后的邮费配置与输入错误说明。
+	postageMode, postageCents, postageError := parsePublishPostage(r.FormValue("postage_mode"), r.FormValue("postage"))
+	if postageError != "" {
+		writeErr(w, http.StatusBadRequest, postageError)
 		return
 	}
 	// images、err 用于本次流程后续判断的images、err

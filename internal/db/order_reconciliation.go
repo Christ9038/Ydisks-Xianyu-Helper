@@ -21,7 +21,7 @@ type OrderReconciliation struct {
 	Kind string
 	// IdempotencyKey 将同一外部动作的重复本地失败收敛为同一条补偿记录。
 	IdempotencyKey string
-	// Status 是补偿状态：pending、resolved 或 failed。
+	// Status 是补偿状态：pending、resolved、failed，或账号删除后停止重试的 abandoned。
 	Status string
 	// ErrorMessage 保存最近一次本地持久化失败原因。
 	ErrorMessage string

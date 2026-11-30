@@ -123,8 +123,8 @@ func TestBatchPreviewFieldNormalization(t *testing.T) {
 	// raw、want 表示当前遍历中的邮费模式及预期值。
 	for raw, want := range postageCases {
 		// got 保存当前邮费模式归一化后的平台值。
-		if got := normalizePostageMode(raw); got != want {
-			t.Errorf("normalizePostageMode(%q)=%q want %q", raw, got, want)
+		if got := NormalizePostageMode(raw); got != want {
+			t.Errorf("NormalizePostageMode(%q)=%q want %q", raw, got, want)
 		}
 	}
 }

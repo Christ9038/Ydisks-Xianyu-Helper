@@ -13,6 +13,8 @@
 
 All three databases run embedded migrations automatically at application startup. Connection precedence is `DATABASE_URL` > `-db-url` > `-db`. Back up a production database before upgrading it.
 
+> **MySQL 9.x**: the community server handles foreign keys in the SQL layer by default, and upstream bug [#121367](https://bugs.mysql.com/bug.php?id=121367) makes some multi-level cascade deletes skip rows. The application deletes the affected data itself when an account is removed and cleans up previously orphaned rule actions during upgrade, so no database setting needs to change. Deleting account rows by hand in the database is still affected.
+
 ## Docker + PostgreSQL (recommended)
 
 1. Copy configuration: `cp .env.example .env`.

@@ -16,7 +16,7 @@ AI agents that can run shell commands (Claude Code, Codex, OpenClaw, or your own
 ## Quick start
 
 1. Get the CLI: it ships in the Windows install directory, in `Contents/Helpers/` of the macOS app, as `/usr/local/bin/ydxianyu-cli` after a Linux install, and inside the Docker image; from source run `make build-cli`.
-2. Create a token in the console under external API access (系统设置 → 外部 API 访问). Start with read-only scopes.
+2. Create a token in the console on the **API 管理** (API access) page in the sidebar. Start with read-only scopes.
 3. Save the token to a file only you can read, then run:
 
 ```bash

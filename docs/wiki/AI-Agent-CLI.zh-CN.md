@@ -16,7 +16,7 @@
 ## 快速开始
 
 1. 取得 CLI：Windows 安装目录、macOS 应用包的 `Contents/Helpers/`、Linux 安装后的 `/usr/local/bin/ydxianyu-cli`、Docker 镜像内均已附带；源码构建用 `make build-cli`。
-2. 在管理页“系统设置 → 外部 API 访问”创建令牌。建议从只读权限开始。
+2. 在管理页侧边栏的“API 管理”页面创建令牌。建议从只读权限开始。
 3. 把令牌保存在只有自己可读的文件里，然后执行：
 
 ```bash

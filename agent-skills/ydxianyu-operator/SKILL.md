@@ -11,7 +11,7 @@ description: 用 ydxianyu-cli 运营 Ydisks 闲鱼助手：巡检账号与订单
 
 1. `ydxianyu-cli auth status`：确认连接正常，记下令牌的 `scopes` 与 `write_limit_per_hour`。
 2. 只做权限范围内的事。缺少权限时告诉用户需要哪个 scope，不要换别的办法绕过。
-3. 未配置时，请用户在管理页“系统设置 → 外部 API 访问”创建令牌，然后自己执行
+3. 未配置时，请用户在管理页侧边栏“API 管理”创建令牌，然后自己执行
    `ydxianyu-cli auth login --url http://127.0.0.1:59188 < 令牌文件`。不要让用户把令牌贴进对话。
 
 建议的权限档位：
@@ -47,6 +47,16 @@ ydxianyu-cli automation audit --status failed --page_size 50
 然后按需深入单个订单或会话（`orders get`、`chat messages`）。只翻你确实需要的页。
 
 日报包含：账号在线情况、待发货订单数与最早的一单、待处理异常及建议动作、本次已执行的操作、需要人工决定的事项。区分“已核实”和“推测”。
+
+## 商品数据
+
+`items list` 与 `items get` 读的是本地数据，不访问闲鱼。确实需要最新商品时（例如新账号、列表为空或刚在手机上改过），对**一个账号同步一次**：
+
+```bash
+echo '{"cookie_id":"<账号>"}' | ydxianyu-cli api POST /api/v1/items/get-all-from-account --file - --yes
+```
+
+它会访问闲鱼。不要对多个账号循环执行，不要定时执行；退出码 4 立即停止。
 
 ## 回复买家
 
