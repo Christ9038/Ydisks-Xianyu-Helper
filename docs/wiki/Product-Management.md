@@ -20,7 +20,7 @@ Add Product creates a local association for a product that already exists on Xia
 ## Publish one product
 
 1. Click Publish Product and select the publishing account.
-2. Enter title, inventory, description (the title is used when blank), price, original price (optional), and postage mode. The optional shipping origin may be omitted for a virtual product.
+2. Enter title, inventory, description (the title is used when blank), price, original price (optional), and postage mode. The optional shipping origin may be omitted for a virtual product. The title and description are submitted to Xianyu separately, so the item page shows the title you entered (bulk listing behaves the same).
 3. Optionally enter a category keyword and fetch a category. One request returns the recommended category plus the other candidates Xianyu offers; when more than one exists, candidate buttons appear under the selected category so you can switch to another. If blank, Xianyu attempts automatic recognition, then uses Electronic Materials as the fallback.
 4. Add specifications when needed. Up to two specification types are supported, with at least two values per type, and at most 1500 combinations in total.
 5. Fill price and inventory for each generated combination; upload specification images when needed.
