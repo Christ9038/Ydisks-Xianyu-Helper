@@ -115,6 +115,10 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
       立即执行评价或擦亮（会请求闲鱼；--task_type auto_rate|auto_polish） [automation:manage]
 ```
 
+`events verify` 的签名密钥读取环境变量 `YDXIANYU_EVENT_SECRET`，也可以用 `--secret-file <文件>` 指定（优先于环境变量）。
+
+`auth login` 保存的配置位于 `$XDG_CONFIG_HOME/ydxianyu-cli/config.json`（未设置时为 `~/.config/ydxianyu-cli/config.json`），Windows 为 `%AppData%\ydxianyu-cli\config.json`；环境变量 `YDXIANYU_CONFIG` 可指定其他路径。
+
 默认输出服务端原始 JSON；加 `--format table` 便于阅读。`--file -` 从标准输入读 JSON。
 
 ## 请求体示例
@@ -199,7 +203,7 @@ ydxianyu-cli items batch get <batch_id>
 {"cookie_id":"ACCOUNT","item_id":"ITEM","name":"付款发码","trigger_type":"order_paid","enabled":true,"priority":100,"config_json":"{}","actions":[{"action_type":"send_template","delivery_template_id":1,"template_bindings":[{"key":"code","card_id":1,"delivery_count":1}],"delivery_count":1,"enabled":true,"sort_order":0,"config_json":"{}"}]}
 ```
 
-- `trigger_type`：`order_paid`、`order_created`、`bargain_pending`、`buyer_reviewed`、`order_completed`、`review_missing_timeout`。
+- `trigger_type`：`order_paid`、`order_created`、`buyer_reviewed`、`review_missing_timeout`，其他取值会被拒绝。砍价订单的发货用 `order_paid`，不需要也不能为“待刀成”阶段单独建规则。
 - `action_type`：`send_card`、`send_template`、`send_text`、`confirm_shipment`、`adjust_price`、`send_review_copy`。
 - 不限定商品的 `order_paid` 规则必须在 `config_json` 里写 `{"allow_all_items":true}`，先向人工确认。
 - 修改规则时读出现有对象，改动后整体提交；绑定里的 `variable_key` 与 `key` 等价。

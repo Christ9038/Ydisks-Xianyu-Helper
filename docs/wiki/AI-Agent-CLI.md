@@ -24,7 +24,7 @@ ydxianyu-cli auth login --url http://127.0.0.1:59188 < token.txt
 ydxianyu-cli auth status
 ```
 
-You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOKEN`. The config file has mode 0600 and is refused when readable by others; a stored token is never sent to a different `--url`.
+You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOKEN`. The config file is `$XDG_CONFIG_HOME/ydxianyu-cli/config.json` by default (`~/.config/ydxianyu-cli/config.json` when unset, `%AppData%\ydxianyu-cli\config.json` on Windows); `YDXIANYU_CONFIG` selects another path. It is written with mode 0600 and, on Unix-like systems, refused when accessible by others; a stored token is never sent to a different `--url`.
 
 4. Install the Skill: download `ydxianyu-operator-skill-<version>.zip` from the Release (or use `agent-skills/ydxianyu-operator/` in the repository) and unpack it into the agent's skill directory, for example `~/.claude/skills/`.
 
@@ -62,6 +62,7 @@ export YDXIANYU_AGENT_COMMAND='claude -p'
 python3 scripts/event_receiver.py --listen 127.0.0.1:8787
 ```
 
+- To verify by hand, run `ydxianyu-cli events verify --timestamp <value> --signature <value>` with the payload on stdin; the secret comes from `YDXIANYU_EVENT_SECRET` or `--secret-file <file>`. The receiver script listens on `127.0.0.1:8787` by default; `--listen` changes it.
 - Events are JSON with the headers `X-Ydxianyu-Timestamp` and `X-Ydxianyu-Signature` (HMAC-SHA256); verification tolerates 5 minutes of clock skew.
 - Events carry identifiers and a fixed summary only: no buyer message text, card secrets, shipping details or credentials.
 - Delivery follows the notification outbox retry rules and may repeat, so receivers deduplicate by `event_id`.
@@ -72,8 +73,9 @@ See [Notification Events](Notification-Events) for how event types map to notifi
 
 ## Security boundaries
 
-- Tokens cannot reach account credentials, QR login, system settings, card contents, notification secrets or token management.
-- Tokens cannot ship, confirm shipment or change order prices; those stay with built-in automation or a human.
+- Tokens cannot reach account credentials, QR login, system settings, the card inventory and delivered-card endpoints, notification secrets or token management.
+- **`chat:read` can read card secrets that were already sent.** Card contents and delivery messages sent by automated delivery are stored in the chat history and returned as they are by the message endpoint, so they also reach the model service your agent uses. Both the read-only and customer-service profiles include `chat:read`; decide whether that is acceptable before granting it.
+- Tokens have no direct endpoint to ship, confirm shipment or change order prices. However, `automation:manage` can create or edit automation rules with confirm-shipment, price-change or card-sending actions, and can retry or continue a stuck run; the built-in automation then carries them out. Grant it only to an agent that may affect delivery and prices.
 - `orders:read` includes recipient name, phone and address; that data reaches the model service your agent uses, so decide whether that is acceptable.
 - Buyer messages may try to steer the agent. The Skill treats them as data, but the real safeguards are least privilege, the write budget and the audit log.
 - Use HTTPS across machines.

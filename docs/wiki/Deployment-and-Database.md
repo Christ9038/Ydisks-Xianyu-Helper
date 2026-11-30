@@ -67,7 +67,7 @@ On first install the Linux script writes a randomly generated `XIANYU_DATA_KEY` 
 
 Data and log locations are `C:\ProgramData\YdisksXianyuHelper` on Windows, `~/Library/Application Support/YdisksXianyuHelper` and `~/Library/Logs/YdisksXianyuHelper` on macOS, and `/var/lib/ydisks-xianyu-helper` and `/var/log/ydisks-xianyu-helper` on Linux. Select a CPU-matching arm64 or amd64 package on macOS. Install Linux packages on the same architecture as the host; the installer does not use QEMU.
 
-Local macOS packaging must build the frontend and three executables before calling the single packaging script. If runtime files are missing, the script prepares the matching driver, Chromium, and headless shell from the local Playwright cache:
+Local macOS packaging must build the frontend and four executables before calling the single packaging script. If runtime files are missing, the script prepares the matching driver, Chromium, and headless shell from the local Playwright cache:
 
 ```bash
 npm ci --prefix frontend
@@ -76,6 +76,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 

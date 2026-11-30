@@ -6,7 +6,7 @@
 
 The system-level connection is configured under System and AI and can be changed only by an administrator:
 
-1. Enter the OpenAI-compatible API base URL, such as `https://api.openai.com/v1` or the Qwen-compatible endpoint `https://dashscope.aliyuncs.com/compatible-mode/v1` (used when the field is empty). Enter the version root, not `/chat/completions`.
+1. Choose the interface protocol (OpenAI-compatible or Anthropic, see [System and AI](System-and-AI)). For OpenAI-compatible, enter the API base URL, such as `https://api.openai.com/v1` or the Qwen-compatible endpoint `https://dashscope.aliyuncs.com/compatible-mode/v1` (used when the field is empty). Enter the version root, not `/chat/completions`.
 2. Enter the API key and click Read Models. If the service does not support model listing, enter the model name manually.
 3. Click Save All Configuration. The API key is stored as a sensitive field; still restrict database and administrator access. You can also click Test connection first to verify the URL, key and model.
 4. Open Account Management and click the AI Settings icon on the target account to open the AI Assistant Settings dialog.
@@ -22,7 +22,7 @@ The “向 AI 提供买家订单阶段” (provide the buyer's order stage to AI
 ## Configure notifications
 
 1. Open Notification Settings. Configure system SMTP when using email. Email inherits system SMTP by default; enable Use Independent SMTP when another sender is required and fill in the complete independent configuration.
-2. Click New Channel and choose Bark, DingTalk bot, Feishu bot, WeCom bot, Telegram, email, or custom Webhook. Enter the address or token required by that channel; the fields of each channel are listed in [Notification Events](Notification-Events).
+2. Click New Channel and choose Bark, DingTalk bot, Feishu bot, WeCom bot, Telegram, email, custom Webhook, or Agent event (Agent 事件). Enter the address or token required by that channel; the fields of each channel are listed in [Notification Events](Notification-Events).
 3. Select events. Selecting none means all events. The four automation categories—拍下改价 (price adjustment after order creation), 付款发货 (paid-order delivery), 评价赠品 (review gifts), and 求评价 (review requests)—can now be disabled independently. Other options are 掉线通知 (offline), 恢复通知 (recovered), 禁用通知 (disabled), 风控验证 (security verification), 续期通知 (renewal), 手动发货结果 (manual delivery result), 需要人工处理 (manual intervention required), 人工客服 (human agent requested by a buyer keyword), 新消息 (new buyer message), and 系统错误 (system error); when each fires is described in [Notification Events](Notification-Events). Two further categories, 未回复消息 (unanswered message) and 批量发布 (bulk-listing batch), are delivered only to "Agent 事件" channels; see [AI Agent access](AI-Agent-CLI).
 4. Save and click Test on the channel row. Confirm delivery in the target channel.
 5. In the same dialog, below Enable channel, tick the accounts to bind under **Bound accounts** (all accounts are pre-ticked for a new channel). Only bound accounts send notifications through this channel; the selection is the same data as Account Management → Edit → notification channel binding, so changing either side updates the other. If the accounts fail to load, saving leaves the existing bindings untouched and you can retry.

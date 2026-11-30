@@ -9,7 +9,7 @@
 | Price change for unpaid order | A buyer’s unpaid order card arrives | Match product/specification → change to target price → optionally send a reminder. |
 | Paid delivery | A payment system card arrives | Match product/specification → send cards → confirm shipment only when the account setting enables it. |
 | Review gift | A review system card arrives | Match product/specification → send gift cards. |
-| Review reminder | A scheduled scan finds a shipped, unreviewed order | Wait until the threshold → send the reminder copy. |
+| Review reminder | A scheduled scan finds an unreviewed order (timed from shipment or receipt confirmation) | Wait until the threshold → send the enabled review messages in order. |
 
 System notification cards enter automation decisions only. ordinary buyer messages go through keyword replies, Agent replies (enabled in the Agent Reply tab), AI replies, and default replies in that order.
 
@@ -45,9 +45,9 @@ Review gifts use the same configuration pattern as paid delivery, with Review Gi
 To configure review reminders:
 
 1. Click New automation, choose Review Reminder, and select account and product.
-2. Set hours to wait after shipment (default 72), hours between reminders (default 24), and the maximum number of reminders (default 1).
-3. Set "Only process orders shipped within the last N hours". Orders shipped earlier than this window are never reminded, so re-enabling a rule after a pause does not message old orders. The default is the time needed to finish all reminders plus 24 hours, and it is never below the first wait time.
-4. Enter the reminder copy, save, and enable the rule.
+2. In the "求评价计划" (review plan) section choose the "计时起点" timing start (after shipment, or after the buyer confirms receipt), then set the wait hours (default 72), hours between reminders (default 24), and the maximum number of reminders (default 1).
+3. Set "仅处理最近 N 小时内发货（或确认收货）的订单" (only process orders shipped or received within the last N hours). Orders whose timing start is older than this window are never reminded, so re-enabling a rule after a pause does not message old orders. The default is the time needed to finish all reminders plus 24 hours, and it is never below the first wait time.
+4. Enable and fill in the messages to send: lead-in, review text for the buyer to copy, and copy hint (at least one; see [Chat and Account Automation](Chat-and-Account-Automation)), then save and enable the rule.
 5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
 
 ## Exceptions and manual delivery
@@ -70,7 +70,7 @@ In Automation → Keyword Replies tab, select an account, click Add keyword (新
 - **Reply type and content:** choose Text or Image, then enter the reply text or the reply image.
 - **Notify a human on match (命中后通知人工):** when ticked, a matching buyer message still gets the rule's reply, and you are also alerted through the "Human agent requested" notification category (`chat_manual_requested`); the conversation then enters the account's manual takeover pause (see [Account Management](Account-Management)). Use it for keywords such as "转人工" (transfer to a human) or "人工客服" (human agent); at most one notification per conversation every 10 minutes.
 
-Default replies are the last level of the current production chain: keyword reply first, AI reply second, and default reply last. By default AI handles bargaining only (the account AI setting “Bargaining only”); when the account’s AI mode is Full Service, it also answers ordinary consultation, shipping, and after-sales messages that no keyword rule matched. A product can also force AI on or off (see [Product Management](Product-Management)). If AI is disabled, lacks an API key, does not apply to the message, has no usable result, or fails, the system continues to the default reply. The account default reply is maintained on the Account Default Reply tab (button “Edit default reply”) and has an enable switch, text, an image, and “send the default reply only once per conversation”. A product-specific default reply takes precedence over the account default. The external API extension point, if later wired, takes precedence over keyword replies.
+Default replies are the last level of the current production chain: keyword reply first, Agent reply second (when enabled), AI reply third, and default reply last; the item first reply is sent on its own before this chain. By default AI handles bargaining only (the account AI setting “Bargaining only”); when the account’s AI mode is Full Service, it also answers ordinary consultation, shipping, and after-sales messages that no keyword rule matched. A product can also force AI on or off (see [Product Management](Product-Management)). If AI is disabled, lacks an API key, does not apply to the message, has no usable result, or fails, the system continues to the default reply. The account default reply is maintained on the Account Default Reply tab (button “Edit default reply”) and has an enable switch, text, an image, and “send the default reply only once per conversation”. A product-specific default reply takes precedence over the account default. Agent reply configuration is described in the next section.
 
 ## Agent reply
 
@@ -103,11 +103,11 @@ Protocol v1: the helper POSTs JSON to the configured address with an optional `A
 
 ## Item first-reply (greeting)
 
-Rules page → **Item first reply** tab (button “Add first reply”). When a buyer first inquires about a selected item, the system sends one preset text (and optional image URL) automatically.
+Rules page → **Item first reply** tab (button “Add first reply”). When a buyer first inquires about a selected item, the system sends one preset text (with an optional image: an image URL or a resource-library image) automatically.
 
-- A rule has a name, enabled switch, reply text, optional image URL and one or more items of the account. Within one account **an item can belong to only one rule** (a conflict is rejected).
+- A rule has a name, enabled switch, reply text, an optional image (URL or image-library picture, not both) and one or more items of the account. Within one account **an item can belong to only one rule** (a conflict is rejected).
 - Text may use `{send_user_name}`, `{send_user_id}`, `{send_message}` and `{item_id}`.
-- It is sent once per buyer conversation and item; sent records can be cleared. If it fails, only a log line is written and the normal reply chain continues. For a conversation that already received it, the account default reply set to "只回复一次" (reply once) yields to it.
+- It is sent once per buyer conversation (switching items inside the same conversation does not send it again); sent records can be cleared. If it fails, only a log line is written and the normal reply chain continues. For a conversation that already received it, the account default reply set to "只回复一次" (reply once) yields to it.
 
 ## Rule log
 

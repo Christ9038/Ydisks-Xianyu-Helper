@@ -87,7 +87,7 @@ Ydisks 支持管理渠道、推广账号、原始链接、推广短链与域名�
 | 运行日志 | 仅管理员可见的内存日志查看页，支持等级、来源与关键词过滤，条目带调用位置、路由、运行与请求 ID 并已脱敏 |
 | 请求频率控制 | 账号级 MTOP 节流、遇风控立即中止的有界批次，以及风控后暂停该账号自动评价与擦亮的账号级阻断 |
 | 数据看板 | 活跃账号、订单、营收、库存、商品销量与金额统计 |
-| 通知告警 | Bark、钉钉、飞书、企业微信、Telegram、邮件和自定义 Webhook |
+| 通知告警 | Bark、钉钉、飞书、企业微信、Telegram、邮件、自定义 Webhook 和 Agent 事件 |
 | AI Agent 运营 | 供可执行命令行的 Agent 使用的 `ydxianyu-cli` 与运营 Skill、带签名的 Agent 事件推送、令牌每小时写预算与审计，见 [AI Agent 接入](docs/wiki/AI-Agent-CLI.zh-CN.md) |
 | 数据存储 | SQLite、MySQL、PostgreSQL，内置按方言执行的 Goose 数据库迁移 |
 | 安全能力 | 管理端会话、敏感字段 AES-256-GCM 加密、日志脱敏和出站地址校验 |
@@ -249,7 +249,7 @@ Linux 安装包的 `install.sh` 必须在与安装包相同架构的 Linux 主�
 包含对应架构的 Playwright driver、Chromium 和 headless shell；安装时只安装 Chromium 所需
 系统库，不会从 Debian 仓库重新安装 Chromium。
 
-本地 macOS 打包必须先构建嵌入式前端和三个随包分发的可执行文件；`build-pkg.sh` 在 runtime 缺失时会自动调用
+本地 macOS 打包必须先构建嵌入式前端和四个随包分发的可执行文件；`build-pkg.sh` 在 runtime 缺失时会自动调用
 `prepare-runtime.sh`，不需要手工复制 Chromium、driver 或 headless shell：
 
 ```bash
@@ -259,6 +259,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 

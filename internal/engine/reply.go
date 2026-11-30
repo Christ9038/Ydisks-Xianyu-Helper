@@ -18,6 +18,9 @@ import (
 	"xianyu-go/internal/xianyu/ws"
 )
 
+// errOnceReplyNotClaimed 表示一次性回复的投递权不可领取（已发送、发送中或结果待核对），本次没有向买家发送任何内容。
+var errOnceReplyNotClaimed = errors.New("一次性回复投递权不可领取")
+
 // ReplyResult 回复结果。
 type ReplyResult struct {
 	Text     string // 文本回复（可空）
@@ -314,7 +317,8 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 		return nil
 	}
 	// 商品首次回复失败只记录日志，不得阻断买家本条消息的正常回复链路。
-	r.handleItemGreeting(ctx, m)
+	// greeted 表示本条消息刚发出了商品首次回复，后续各级静默时不能再当作未回复上报。
+	greeted := r.handleItemGreeting(ctx, m)
 	// res 用于本次流程后续判断的响应
 	res := r.resolveWithGate(ctx, m, gate)
 	if res == nil {
@@ -324,7 +328,7 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 		}
 		r.logger.DebugContext(ctx, "自动回复未命中任何规则，不回复")
 		// 人工介入窗口内的静默是预期行为，不能当作未回复上报给 Agent。
-		if !gate.skipGenerative() {
+		if !gate.skipGenerative() && !greeted {
 			r.reportUnanswered(ctx, m)
 		}
 		return nil
@@ -361,7 +365,14 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 	// started 是投递开始时刻，用于输出一条消息一行的回复决策摘要耗时。
 	started := time.Now()
 	// err 是本次回复投递失败的原因，非空时不输出成功摘要。
-	if err := r.deliver(sendCtx, m, res); err != nil {
+	if err := r.deliver(sendCtx, m, res); errors.Is(err, errOnceReplyNotClaimed) {
+		// 一次性默认回复用过后本条消息实际没有任何回复，与全链路未命中按同一条件上报。
+		r.logger.DebugContext(ctx, "一次性回复已使用过，本条消息不再发送", "reply_source", res.Source)
+		if !gate.skipGenerative() && !greeted {
+			r.reportUnanswered(ctx, m)
+		}
+		return nil
+	} else if err != nil {
 		return err
 	}
 	r.logger.InfoContext(ctx, "自动回复已发送", "reply_source", res.Source, "duration", time.Since(started).Round(time.Millisecond))
@@ -370,18 +381,19 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 
 // handleItemGreeting 在会话首条命中商品规则的消息上发送一次商品首次回复。
 // 规则、记录读取或发送失败都只记录日志；一次性记录保证每个会话最多触发一次。
-func (r *ReplyService) handleItemGreeting(ctx context.Context, m ChatMessage) {
+// 返回值仅在本次调用完成了首次回复投递时为 true。
+func (r *ReplyService) handleItemGreeting(ctx context.Context, m ChatMessage) bool {
 	if m.ItemID == "" || m.ChatID == "" || r.delivery == nil || r.store == nil || r.store.ItemGreetings == nil {
-		return
+		return false
 	}
 	// rule、err 保存覆盖当前商品的已启用规则；未配置时直接返回。
 	rule, err := r.store.ItemGreetings.FindEnabledForItem(ctx, r.cookieID, m.ItemID)
 	if errors.Is(err, db.ErrNotFound) {
-		return
+		return false
 	}
 	if err != nil {
 		r.logger.ErrorContext(ctx, "读取商品首次回复规则失败", "err", err)
-		return
+		return false
 	}
 	// res 保存首次回复内容，使用商品首次回复专属的一次性记录。
 	res := &ReplyResult{Source: "商品首次回复", ReplyOnce: true, onceRecords: r.store.ItemGreetings}
@@ -393,16 +405,20 @@ func (r *ReplyService) handleItemGreeting(ctx context.Context, m ChatMessage) {
 	}
 	res.LibraryImageID = rule.ReplyLibraryImageID
 	if res.Text == "" && res.ImageURL == "" && res.LibraryImageID == 0 {
-		return
+		return false
 	}
 	// deliverErr 保存首次回复投递错误，仅记录日志不阻断后续回复。
-	if deliverErr := r.deliver(ctx, m, res); deliverErr != nil {
+	if deliverErr := r.deliver(ctx, m, res); errors.Is(deliverErr, errOnceReplyNotClaimed) {
+		return false
+	} else if deliverErr != nil {
 		r.logger.ErrorContext(ctx, "商品首次回复发送失败", "err", deliverErr)
+		return false
 	}
+	return r.delivery != nil
 }
 
 // deliver 发送一条已解析的回复：图片优先，文本随后。ReplyOnce 回复使用持久化分段状态，
-// 失败时只重试尚未成功的部分。
+// 失败时只重试尚未成功的部分；投递权不可领取时返回 errOnceReplyNotClaimed。
 func (r *ReplyService) deliver(ctx context.Context, m ChatMessage, res *ReplyResult) error {
 	if r.delivery == nil {
 		return nil
@@ -419,7 +435,7 @@ func (r *ReplyService) deliver(ctx context.Context, m ChatMessage, res *ReplyRes
 			return fmt.Errorf("领取%s回复发送任务: %w", res.Source, err)
 		}
 		if !claimed {
-			return nil
+			return errOnceReplyNotClaimed
 		}
 	}
 	return r.handleWithDelivery(ctx, m, res, record)

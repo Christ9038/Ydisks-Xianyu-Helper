@@ -17,20 +17,20 @@ Do not paste Cookies, notification tokens, or database passwords here. Sensitive
 ## Configure AI
 
 1. Choose the interface protocol: OpenAI-compatible (default, `chat/completions`) or Anthropic (Messages API, default URL `https://api.anthropic.com` and model `claude-opus-5-5` when left empty; the key is sent as `x-api-key`). Read Models and Test connection follow the selected protocol.
-1. Enter an OpenAI-compatible API base URL such as `https://api.openai.com/v1`; do not enter the complete `/chat/completions` path. If left empty, the Qwen-compatible endpoint `https://dashscope.aliyuncs.com/compatible-mode/v1` is used.
-2. Enter the API key and click Read Models. If the provider does not expose a model list, enter the model name manually.
-3. Click Save All Configuration.
-4. Open the target account's AI Settings in Account Management, enable automatic AI replies, and set bargaining limits.
+2. Enter the API base URL. For the OpenAI-compatible protocol, for example `https://api.openai.com/v1`; do not enter the complete `/chat/completions` path. If left empty with the OpenAI-compatible protocol, the Qwen-compatible endpoint `https://dashscope.aliyuncs.com/compatible-mode/v1` is used.
+3. Enter the API key and click Read Models. If the provider does not expose a model list, enter the model name manually.
+4. Click Save All Configuration.
+5. Open the target account's AI Settings in Account Management, enable automatic AI replies, and set bargaining limits.
 
 Optional **Recognize buyer images** (off by default): when ticked and the account runs in Full Service mode, an image the buyer just sent is passed to the model (the image URL is sent to the AI provider you configured; only the current image, never earlier ones, and nothing is stored locally besides the `[图片]` placeholder). If the endpoint or model rejects images (HTTP 400/415/422) the helper retries once as plain text and logs a warning. In Bargaining Only mode images are still ignored. Use a vision-capable model.
 
-AI handles bargaining by default; an account can switch to Full Service mode to also answer consultation, shipping, and after-sales messages, and each product can override the account setting. The reply priority is external API reply, keyword reply, AI, then default reply, so keywords always win over AI and messages AI does not handle continue to the default reply. Test discount amount, percentage, and maximum rounds with a low-risk account before enabling it. The account-side settings are explained in [AI, Notifications and Operations](AI-Notifications-and-Operations).
+AI handles bargaining by default; an account can switch to Full Service mode to also answer consultation, shipping, and after-sales messages, and each product can override the account setting. After the item first reply (sent on its own), the priority is keyword reply, Agent reply, AI reply, then default reply, so keywords always win over the Agent and AI, and messages the earlier levels do not handle continue to the default reply. Test discount amount, percentage, and maximum rounds with a low-risk account before enabling it. The account-side settings are explained in [AI, Notifications and Operations](AI-Notifications-and-Operations).
 
-Read Models uses the URL and key currently entered on the page (they need not be saved) and requests `<API URL>/models`; with the key left empty the saved key is used, and an empty list or an error from the service is shown on the page. Models are read once automatically when the page opens, and if the model field is empty the first model read is filled in. Saving clears the model list; click Read Models again if you need it.
+Read Models uses the URL and key currently entered on the page (they need not be saved) and requests the model list over the selected protocol (`<API URL>/models` for OpenAI-compatible); with the key left empty the saved key is used, and an empty list or an error from the service is shown on the page. Models are read once automatically when the page opens, and if the model field is empty the first model read is filled in. Saving clears the model list; click Read Models again if you need it.
 
 ## AI connection test
 
-**Test connection** sends one real minimal chat request ("你好", at most 64 tokens in the reply) to `<API URL>/chat/completions` with the API URL, key and model currently entered on the page, so you can verify the whole chain before enabling AI for an account. On success it shows the model name, latency and the AI's reply; on failure it shows the error returned upstream. An empty URL, key or model falls back to the saved value, and if there is still no model it asks you to enter a model name or click Read Models. For OpenAI-compatible providers the base URL usually ends with `/v1`.
+**Test connection** sends one real minimal chat request ("你好", at most 64 tokens in the reply) over the selected protocol (`<API URL>/chat/completions` for OpenAI-compatible, the Messages API for Anthropic) with the API URL, key and model currently entered on the page, so you can verify the whole chain before enabling AI for an account. On success it shows the model name, latency and the AI's reply; on failure it shows the error returned upstream. An empty URL, key or model falls back to the saved value, and if there is still no model it asks you to enter a model name or click Read Models. For OpenAI-compatible providers the base URL usually ends with `/v1`.
 
 ## Remote slider verification
 

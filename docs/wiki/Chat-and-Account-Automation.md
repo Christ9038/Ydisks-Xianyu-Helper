@@ -68,7 +68,7 @@ Automatic Reviews/Daily Refresh handles account-level tasks. Automation handles 
 - price change for unpaid orders;
 - review gifts;
 - review reminders (see the next section);
-- keyword replies, default replies, and AI replies;
+- item first replies, keyword replies, Agent replies, AI replies, and default replies;
 - delivery templates, which are limited to paid delivery and review gifts.
 
 Official system messages are for platform-event recognition only and should not be configured as ordinary buyer keyword triggers.

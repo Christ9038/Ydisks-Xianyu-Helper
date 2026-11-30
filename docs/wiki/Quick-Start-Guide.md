@@ -87,7 +87,7 @@ More: [AI, Notifications and Operations](AI-Notifications-and-Operations) and [N
 3. Check three things: the buyer received the card text in the chat, the card inventory changed (for batch inventory), and the order status is what you expect for your auto-confirm setting.
 4. Open **Online Chat** to see the conversation, and **Runtime Logs** (administrator) if something looks wrong.
 
-Only when this works should you link the same kind of rule to your real products. If the card was not sent, go through the checklist in the [FAQ](FAQ).
+Only when this works should you link the same kind of rule to your real products. If the card was not sent, go through the troubleshooting order in [AI, Notifications and Operations](AI-Notifications-and-Operations).
 
 ## Step 9: Optional upgrades, in a sensible order
 
@@ -118,7 +118,7 @@ The console adapts to small screens. The bottom bar offers Dashboard, Chat, Acco
 | --- | --- |
 | Console page does not open | Service running? Correct address and port 59188? Firewall? See [Deployment and Database](Deployment-and-Database). |
 | QR login fails or the account goes offline | Re-scan from Account Management → reauthorize; for security verification use the official Xianyu app. |
-| Card was not sent after payment | Account online and enabled? Auto delivery on? Rule enabled and linked to the right product/specification? Card group enabled with stock? See [FAQ](FAQ). |
+| Card was not sent after payment | Account online and enabled? Auto delivery on? Rule enabled and linked to the right product/specification? Card group enabled with stock? See the troubleshooting order in [AI, Notifications and Operations](AI-Notifications-and-Operations). |
 | Order stays “pending shipment” | Auto confirm shipping is off, or the platform rejected it; use Orders → Deliver Now. |
 | “Risk control” or `RGV587` in logs | Stop bulk actions and follow [Risk-Control Troubleshooting](Risk-Control-Troubleshooting). |
 

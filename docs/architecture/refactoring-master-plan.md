@@ -16,6 +16,10 @@
 
 ## 当前状态
 
+2026-11-30（#136 文档核验与未回复上报修正，本地未提交）：紧急范围说明：按用户要求独立于六阶段计划做缺陷与文档修正，六阶段状态未变。缺陷：“只回复一次”的默认回复用过后，后续无任何回复的买家消息不上报 `chat_unanswered`；本条消息刚发出商品首次回复时反而误报。`internal/engine/reply.go` 以投递权不可领取的内部错误区分前者，并让商品首次回复返回是否实际投递；空内容规则、人工介入暂停期和 Agent 接手仍不上报，不改回复优先级与投递状态机。文档：运营 Skill 触发类型清单、令牌安全边界（`chat:read` 可读到已发卡密，`automation:manage` 可间接触发发卡、确认发货与改价；此前记录的“令牌不能做订单发货与改价”仅指直接接口）、回复优先级、事件类型对应表、续期通知与飞书扫码授权、CLI 配置路径与验签参数的中英文说明。
+
+2026-11-30（Wiki 逐页核对，本地未提交）：纯文档与界面文案修正，不改后端行为，六阶段状态未变。“API 管理”页令牌权限说明补充 `chat:read` 可见已发卡密、`automation:manage` 可间接发卡、确认发货与改价，并重建嵌入前端。Wiki 中英文修正：求评价规则步骤更新为三段消息与两种计时起点；商品首次回复改为每个买家会话一次（不区分商品）并说明可用图片库图片；常见问题的“没有关键词通知”改为现有“命中后通知人工”；AI 接口说明补充 Anthropic 协议；自动回复链路补齐商品首次回复与 Agent；新手入门的排查链接指向实际存在的清单；README 与部署页的 macOS 本地打包命令补上打包脚本必需的 `ydxianyu-cli`。代理指令文件 `AGENTS.md`（`CLAUDE.md` 为其软链接）同步补上该编译命令，并把桌面端与 Docker 的分支触发说明改为与现行工作流一致（push 仅 `dev`）。
+
 2026-11-29（#136 AI Agent 运营接入，分支 feat/ydxianyu-cli）：新增命令行客户端 `cmd/ydxianyu-cli`、`internal/ydcli`（只经 HTTP 访问管理 API，每条命令最多一次请求，不翻页、不扇出、不重试，危险命令需 `--yes`，风控或会话失效退出码 4）、协议包 `internal/agentevent` 与运营 Skill `agent-skills/ydxianyu-operator/`；`architecturecheck` 增加基线门禁，CLI 只允许依赖 `ydcli`、`agentevent`、`httpapi`、`application/apikey`。通知新增 `agent_event` 渠道（HMAC-SHA256 签名、沿用 outbox 重试、报文只含标识与固定摘要）及仅供该渠道的 `chat_unanswered`、`publish_batch_finished` 类别。访问令牌新增每小时写预算（新令牌默认 60，历史令牌 0 即不限）与写请求审计（保留 30 天，审计写入失败即拒绝），迁移 00071 三方言对齐；新增 `GET /api/v1/access-tokens/{token_id}/audit` 与 `GET /api/v1/token-info`。紧急范围说明：本任务按用户明确要求独立于六阶段计划实施，六阶段状态未变。不新增 MTOP 请求路径，CLI 触发的平台操作仍经原接口与账号级节流器；令牌仍不能做订单发货与改价；不改发货/免拼/确认发货顺序与冻结 CAPTCHA。验证见 PR 说明。
 
 2026-11-29（#136 回归修复）：MTOP 模拟测试发现下架等接口在风控或会话失效时返回可重试的通用 502（CLI 退出码 1），以及 CLI 上传图片附件固定为 `application/octet-stream` 导致发布被拒。平台错误类型实现 `PlatformBlockCode()`，Server 以本地接口识别（不依赖 `internal/xianyu`），在 `writeInternalErr*` 与发布出口返回 `platform_risk_verification` / `platform_session_expired`；CLI 按内容声明附件类型。新增“CLI → 真实路由 → 真实 MTOP 客户端 → mtopsim”回归测试。不新增 MTOP 请求或重试。
