@@ -5,13 +5,13 @@
 ```text
 ydxianyu-cli：Ydisks 闲鱼助手管理命令行
 
-配置: YDXIANYU_URL、YDXIANYU_TOKEN 环境变量，或 auth login [--url 地址] < 令牌文件
+配置: YDXIANYU_URL、YDXIANYU_TOKEN 环境变量，或 auth login [--url 地址]（终端中按提示粘贴令牌，也可用 < 令牌文件）
 全局: --format json|table  --url 地址  --yes（确认危险操作）
 退出码: 0 成功，1 失败，2 用法错误，3 需要 --yes，4 风控或登录失效（必须停止）
 
 命令（* 表示需要 --yes）:
   version                                   显示 CLI 版本（不访问服务端）
-  auth login                                从标准输入保存访问令牌
+  auth login                                保存访问令牌（终端提示输入或标准输入）
   events verify --timestamp T --signature S  校验事件签名（报文走标准输入）
   api <METHOD> <path> [--file body.json]    直接调用管理 API（非 GET 需要 --yes）
   auth status
