@@ -35,6 +35,8 @@ ydxianyu-cli auth login --url http://127.0.0.1:59188 < token.txt
 ydxianyu-cli auth status
 ```
 
+You can also run `ydxianyu-cli auth login` on its own and paste the token at the prompt, then press Enter (input is hidden; `Ctrl+C` cancels). Without `--url` it uses `YDXIANYU_URL`, falling back to `http://127.0.0.1:59188`.
+
 You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOKEN`. The config file is `$XDG_CONFIG_HOME/ydxianyu-cli/config.json` by default (`~/.config/ydxianyu-cli/config.json` when unset, `%AppData%\ydxianyu-cli\config.json` on Windows); `YDXIANYU_CONFIG` selects another path. It is written with mode 0600 and, on Unix-like systems, refused when accessible by others; a stored token is never sent to a different `--url`.
 
 4. Install the Skill: download `ydxianyu-operator-skill-<version>.zip` from the Release (or use `skills/ydxianyu-operator/` in the repository) and unpack it into the agent's skill directory, for example `~/.claude/skills/`.

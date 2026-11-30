@@ -55,6 +55,8 @@ type Environment struct {
 	Getenv func(string) string
 	// Version 是构建时注入的 CLI 版本号，空值按开发构建处理。
 	Version string
+	// ReadSecret 在标准输入是交互终端时不回显地读取一行敏感输入；非终端时为 nil。
+	ReadSecret func(ctx context.Context) ([]byte, error)
 }
 
 // invocation 是解析后的命令行输入。
@@ -374,8 +376,9 @@ func rawCommand(env Environment, in invocation) (request, bool, error) {
 	return result, method != http.MethodGet, nil
 }
 
-// Run 执行一条命令并返回退出码。ctx 取消会中止正在进行的请求。
+// Run 执行一条命令并返回退出码。ctx 取消会中止正在进行的请求和标准输入读取。
 func Run(ctx context.Context, args []string, env Environment) int {
+	env.Stdin = cancellableReader{ctx: ctx, source: env.Stdin}
 	// in、err 保存解析后的命令输入。
 	in, err := parseArguments(args)
 	if err != nil {
@@ -389,7 +392,7 @@ func Run(ctx context.Context, args []string, env Environment) int {
 	case len(in.words) == 1 && in.words[0] == "version":
 		return printVersion(env)
 	case len(in.words) == 2 && in.words[0] == "auth" && in.words[1] == "login":
-		return login(env, in)
+		return login(ctx, env, in)
 	case len(in.words) == 2 && in.words[0] == "events" && in.words[1] == "verify":
 		return verifyEvent(env, in, time.Now())
 	}
@@ -460,23 +463,23 @@ func preview(env Environment, outgoing request) int {
 	return ExitConfirm
 }
 
-// login 将地址与从标准输入读取的令牌写入配置文件；令牌不接受命令行参数，避免进入进程列表和历史。
-func login(env Environment, in invocation) int {
-	// content、err 保存标准输入中的令牌。
-	content, err := io.ReadAll(io.LimitReader(env.Stdin, 4096))
+// login 将地址与访问令牌写入配置文件；ctx 取消会放弃等待输入且不写文件。
+// 令牌来自交互终端的隐藏输入或标准输入，不接受命令行参数，避免进入进程列表和历史。
+func login(ctx context.Context, env Environment, in invocation) int {
+	// config 是待保存的连接配置，令牌在读取后填入。
+	config := Config{URL: firstNonEmpty(in.value("url"), env.Getenv(EnvURL), DefaultURL)}
+	// err 是地址格式校验错误；在要求输入令牌之前报告。
+	if _, err := resolveURL(config.URL, "", nil); err != nil {
+		return fail(env, usageError(err.Error()))
+	}
+	// content、err 保存输入的令牌及读取错误。
+	content, err := readToken(ctx, env, config.URL)
 	if err != nil {
 		return fail(env, err)
 	}
-	// token 是去除空白后的访问令牌。
-	token := strings.TrimSpace(string(content))
-	if !strings.HasPrefix(token, apikey.TokenPrefix) {
-		return fail(env, usageError("标准输入中没有有效的访问令牌（应以 "+apikey.TokenPrefix+" 开头）"))
-	}
-	// config 是待保存的连接配置。
-	config := Config{URL: firstNonEmpty(in.value("url"), env.Getenv(EnvURL), DefaultURL), Token: token}
-	// err 是地址格式校验错误。
-	if _, err := resolveURL(config.URL, "", nil); err != nil {
-		return fail(env, usageError(err.Error()))
+	config.Token = strings.TrimSpace(string(content))
+	if !strings.HasPrefix(config.Token, apikey.TokenPrefix) {
+		return fail(env, usageError("没有读到有效的访问令牌（应以 "+apikey.TokenPrefix+" 开头）"))
 	}
 	// path、err 保存写入位置及错误。
 	path, err := saveConfig(env.Getenv, config)
@@ -485,6 +488,19 @@ func login(env Environment, in invocation) int {
 	}
 	writeJSON(env.Stdout, map[string]any{"saved": path, "url": config.URL})
 	return ExitOK
+}
+
+// readToken 读取访问令牌：交互终端下向标准错误输出提示并隐藏输入，否则读取标准输入到结束。
+func readToken(ctx context.Context, env Environment, address string) ([]byte, error) {
+	if env.ReadSecret == nil {
+		return io.ReadAll(io.LimitReader(env.Stdin, 4096))
+	}
+	_, _ = fmt.Fprintf(env.Stderr, "服务地址: %s（可用 --url 修改）\n请粘贴访问令牌后回车（输入不显示，Ctrl+C 取消）: ", address)
+	// content、err 保存隐藏输入的内容及读取错误。
+	content, err := env.ReadSecret(ctx)
+	// 回车不回显，补一个换行让后续输出另起一行。
+	_, _ = fmt.Fprintln(env.Stderr)
+	return content, err
 }
 
 // verifyEvent 校验从标准输入读取的事件报文签名；密钥来自环境变量或 --secret-file。
@@ -626,13 +642,13 @@ func printTable(w io.Writer, rows []map[string]any) {
 func printHelp(w io.Writer) {
 	_, _ = fmt.Fprintf(w, `ydxianyu-cli：Ydisks 闲鱼助手管理命令行
 
-配置: %s、%s 环境变量，或 auth login [--url 地址] < 令牌文件
+配置: %s、%s 环境变量，或 auth login [--url 地址]（终端中按提示粘贴令牌，也可用 < 令牌文件）
 全局: --format json|table  --url 地址  --yes（确认危险操作）
 退出码: 0 成功，1 失败，2 用法错误，3 需要 --yes，4 风控或登录失效（必须停止）
 
 命令（* 表示需要 --yes）:
   version                                   显示 CLI 版本（不访问服务端）
-  auth login                                从标准输入保存访问令牌
+  auth login                                保存访问令牌（终端提示输入或标准输入）
   events verify --timestamp T --signature S  校验事件签名（报文走标准输入）
   api <METHOD> <path> [--file body.json]    直接调用管理 API（非 GET 需要 --yes）
 `, EnvURL, EnvToken)
