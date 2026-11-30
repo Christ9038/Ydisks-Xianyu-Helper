@@ -16,6 +16,7 @@ import { DEFAULT_AI_API_URL,DEFAULT_ANTHROPIC_API_URL,LOG_LEVELS } from '../cons
 import { aiProtocolOf,aiVisionEnabledOf } from '../state';
 import { useNotificationSoundPreference } from '../../../../shared/browser/notificationSound';
 import { useSettings } from '../hooks';
+import { NetworkAccessSection } from '../components/NetworkAccessSection';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 // Settings 展示系统配置、AI 模型和登录凭据编辑页面。
 const Settings: React.FC = () => {
@@ -131,6 +132,8 @@ const Settings: React.FC = () => {
                   <span className="mt-1 block text-xs leading-5 text-gray-500">收到买家新消息并弹出浏览器通知时播放默认提示音。仅对当前浏览器生效，需要先在在线聊天页开启浏览器提醒；浏览器可能要求页面至少交互过一次才允许发声。</span>
                 </span>
               </label>
+
+              <NetworkAccessSection />
 
               <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 cursor-pointer">
                 <input type="checkbox" className="mt-1" checked={settings.outbound_http_public_only || false} onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setSettings({ ...settings, outbound_http_public_only: event.target.checked })} />

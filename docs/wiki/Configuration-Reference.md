@@ -23,6 +23,7 @@ Every way to configure the server: command-line flags, environment variables and
 | `-init-admin` | off | Create or reset the `admin` user, then exit. |
 | `-ensure-admin` | off | Create `admin` only if it does not exist; never changes an existing password. |
 | `-admin-password`, `-admin-email` | empty / `admin@example.com` | Credentials for `-init-admin` / `-ensure-admin`. The password can also come from `XIANYU_ADMIN_PASSWORD`. |
+| `-lan-access-setting` | off | Let the "Allow LAN access" switch in System Settings decide the listening scope. Only desktop installers pass it; it works only when `-addr` is a loopback address. Without it (Docker, command line) the switch is hidden and `-addr` is used as given. |
 | `-service` | off | Run as a Windows Service (set by the installer). |
 | `-version` | off | Print version and build info, then exit. |
 

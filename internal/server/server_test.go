@@ -18,6 +18,7 @@ import (
 	apikeyapp "xianyu-go/internal/application/apikey"
 	lifecycleapp "xianyu-go/internal/application/lifecycle"
 	orderapp "xianyu-go/internal/application/orders"
+	settingsapp "xianyu-go/internal/application/settings"
 	"xianyu-go/internal/auth"
 	"xianyu-go/internal/automation"
 	"xianyu-go/internal/chat"
@@ -385,6 +386,8 @@ func testServerDependencies(authentication *auth.Service, databaseHealth Databas
 	ports := services.TransportPorts()
 	// apiAccessTokens 是测试服务器使用的 SQLite 访问令牌管理用例。
 	apiAccessTokens, _ := apikeyapp.NewService(adapter.NewAPIAccessTokenRepository(authentication.Store.APIAccessTokens))
+	// networkAccess 是默认不可配置（等同 Docker 与命令行部署）的局域网访问用例。
+	networkAccess, _ := settingsapp.NewNetworkAccessService(adapter.NewSettingsRepository(authentication.Store), settingsapp.NetworkAccessRuntime{ListenAddress: ":0"})
 	return Dependencies{Auth: authentication, Addr: ":0", DatabaseHealth: databaseHealth, Applications: NewApplicationPorts(ApplicationPortsInput{
 		Orders: testOrdersTransport{services: ports.Orders}, OrderRefreshJobs: testOrderRefreshJobsTransport{service: ports.OrderRefreshJobs}, ItemSinglePublish: ports.ItemSinglePublish,
 		ItemBatchPreview: ports.ItemBatchPreview, ItemBatchManagement: ports.ItemBatchManagement, ItemCategoryRecommendation: ports.ItemCategoryRecommendation,
@@ -399,7 +402,7 @@ func testServerDependencies(authentication *auth.Service, databaseHealth Databas
 		AutomationIssues: ports.AutomationIssues, AutomationAudit: ports.AutomationAudit, AutomationRules: ports.AutomationRules, Cards: ports.Cards,
 		DeliveryTemplates:      ports.DeliveryTemplates,
 		PublishAutomationRules: ports.PublishAutomationRules, DefaultReplies: ports.DefaultReplies, ItemGreetings: ports.ItemGreetings, AgentReplies: ports.AgentReplies, Library: ports.Library, Keywords: ports.Keywords,
-		Settings: ports.Settings, Admin: ports.Admin, RuntimeLogs: ports.RuntimeLogs, APIAccessTokens: apiAccessTokens,
+		Settings: ports.Settings, Admin: ports.Admin, RuntimeLogs: ports.RuntimeLogs, APIAccessTokens: apiAccessTokens, NetworkAccess: networkAccess,
 	})}
 }
 
