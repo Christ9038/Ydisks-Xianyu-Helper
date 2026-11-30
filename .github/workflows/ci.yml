@@ -101,9 +101,6 @@ jobs:
       - name: 安装前端依赖
         run: npm ci --prefix frontend
 
-      - name: 检查 CLI 的 npm 分发脚本
-        run: node --test packaging/npm/npm.test.mjs
-
       - name: 检查中文注释
         run: npm run comments:check --prefix frontend
 
@@ -191,3 +188,51 @@ jobs:
         env:
           TEST_MYSQL_URL: "mysql://root:test-root-password@tcp(127.0.0.1:3307)/xianyu?parseTime=true&loc=UTC"
         run: make test-mysql-cascade
+
+  cli-npm:
+    name: CLI npm 分发演练（${{ matrix.os }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v6
+
+      - name: 配置 Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: 运行 npm 分发脚本测试
+        run: node --test packaging/npm/npm.test.mjs
+
+      - name: 打包并演练发布（不向 npm 上传）
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          node packaging/npm/build.mjs --version 0.0.0-ci
+          node packaging/npm/publish.mjs --dry-run
+
+      - name: 安装打包产物并经 PATH 运行
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          platform="$(node -p 'process.platform + "-" + process.arch')"
+          mkdir -p dist/tgz
+          npm pack "./dist/npm/ydxianyu-cli-$platform" --pack-destination dist/tgz
+          npm pack ./dist/npm/ydxianyu-cli --pack-destination dist/tgz
+          npm install -g --offline dist/tgz/*.tgz
+          ydxianyu-cli version | grep -F '0.0.0-ci'
+          # 退出码必须穿过 npm 启动器保持原值：未知命令为 2。
+          code=0
+          ydxianyu-cli nosuch || code=$?
+          test "$code" -eq 2
