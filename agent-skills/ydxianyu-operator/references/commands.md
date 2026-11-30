@@ -10,6 +10,7 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
 退出码: 0 成功，1 失败，2 用法错误，3 需要 --yes，4 风控或登录失效（必须停止）
 
 命令（* 表示需要 --yes）:
+  version                                   显示 CLI 版本（不访问服务端）
   auth login                                从标准输入保存访问令牌
   events verify --timestamp T --signature S  校验事件签名（报文走标准输入）
   api <METHOD> <path> [--file body.json]    直接调用管理 API（非 GET 需要 --yes）

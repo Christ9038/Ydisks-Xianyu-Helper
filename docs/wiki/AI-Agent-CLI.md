@@ -15,7 +15,16 @@ AI agents that can run shell commands (Claude Code, Codex, OpenClaw, or your own
 
 ## Quick start
 
-1. Get the CLI: it ships in the Windows install directory, in `Contents/Helpers/` of the macOS app, as `/usr/local/bin/ydxianyu-cli` after a Linux install, and inside the Docker image; from source run `make build-cli`.
+1. Install the CLI on the machine that runs the agent (Node.js 18 or later; it does not have to be the server's machine):
+
+```bash
+npm install -g @ydisks/ydxianyu-cli@<server-version>
+ydxianyu-cli version
+```
+
+`<server-version>` looks like `1.2.3` and is shown at the bottom of the console sidebar; omit it to install the latest. To run without installing, use `npx -y @ydisks/ydxianyu-cli@<server-version> help`. macOS, Linux and Windows on x64 and arm64 are supported; do not pass `--omit=optional`, because the binary arrives through an optional dependency. The npm package is published with formal releases, so server versions older than the first npm release have no matching package.
+
+The server packages and Docker image also contain a copy (the Windows install directory, `Contents/Helpers/` of the macOS app, `/usr/local/bin/ydxianyu-cli` after a Linux install; Windows and macOS do not add it to `PATH`). From source, run `make build-cli`.
 2. Create a token in the console on the **API 管理** (API access) page in the sidebar. Start with read-only scopes.
 3. Save the token to a file only you can read, then run:
 

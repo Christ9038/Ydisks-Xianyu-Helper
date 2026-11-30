@@ -15,7 +15,16 @@
 
 ## 快速开始
 
-1. 取得 CLI：Windows 安装目录、macOS 应用包的 `Contents/Helpers/`、Linux 安装后的 `/usr/local/bin/ydxianyu-cli`、Docker 镜像内均已附带；源码构建用 `make build-cli`。
+1. 在运行 Agent 的机器上安装 CLI（需要 Node.js 18 及以上；不需要和服务端在同一台机器）：
+
+```bash
+npm install -g @ydisks/ydxianyu-cli@<服务端版本>
+ydxianyu-cli version
+```
+
+`<服务端版本>` 形如 `1.2.3`，见管理页侧边栏底部；不写版本则安装最新版。也可以不安装，直接用 `npx -y @ydisks/ydxianyu-cli@<服务端版本> help`。支持 macOS、Linux、Windows 的 x64 与 arm64；安装时不要带 `--omit=optional`，二进制通过可选依赖下发。npm 包随正式版本发布，早于首个 npm 发布版本的服务端没有对应版本。
+
+服务端安装包与 Docker 镜像内也附带一份 CLI（Windows 安装目录、macOS 应用包的 `Contents/Helpers/`、Linux 安装后的 `/usr/local/bin/ydxianyu-cli`；Windows 和 macOS 不会加入 `PATH`），源码构建用 `make build-cli`。
 2. 在管理页侧边栏的“API 管理”页面创建令牌。建议从只读权限开始。
 3. 把令牌保存在只有自己可读的文件里，然后执行：
 

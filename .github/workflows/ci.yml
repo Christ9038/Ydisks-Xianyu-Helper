@@ -101,6 +101,9 @@ jobs:
       - name: 安装前端依赖
         run: npm ci --prefix frontend
 
+      - name: 检查 CLI 的 npm 分发脚本
+        run: node --test packaging/npm/npm.test.mjs
+
       - name: 检查中文注释
         run: npm run comments:check --prefix frontend
 

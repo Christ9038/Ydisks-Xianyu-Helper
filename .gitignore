@@ -4,6 +4,7 @@
 /xianyu-init-admin
 /init-admin
 /ydxianyu-cli
+/dist/
 *.exe
 *.test
 !/Dockerfile.test
