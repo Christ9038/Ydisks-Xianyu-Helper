@@ -6,6 +6,7 @@ The active application contains:
 
 - `cmd/server/` — server entrypoint, administrator bootstrap (`/initialize` and `-init-admin`), and HTTP server.
 - `cmd/init-admin/` — interactive administrator initialization CLI.
+- `cmd/ydxianyu-cli/` — management-API command-line client for AI agents (implementation in `internal/ydcli/`).
 - `cmd/dbverify/` — migration + core CRUD verification tool across SQLite/MySQL/Postgres.
 - `cmd/dbseed/` — Docker functional-test data seeder; `cmd/browser-install/` — Playwright Chromium installer; `cmd/tray/` — Windows/macOS tray controller; `cmd/spike/` — `debug`/`tools` build-tag protocol feasibility program (not part of the default build).
 - `internal/server/` — chi HTTP API and SPA serving.
@@ -344,10 +345,11 @@ All desktop packages contain the matching Playwright driver, Chromium and headle
 Debian Chromium package or download a second browser during installation. The Docker final image uses
 `node:24-trixie-slim`, copies the cached runtime prepared by CI, installs only the Chromium system libraries
 through the bundled Playwright driver, and clears apt indexes and temporary caches in the same image layer.
-The desktop CI workflow runs on `main` and `dev`; formal desktop builds are invoked by the unified
+The desktop CI workflow runs on pushes to `dev` (and manual dispatch); formal desktop builds are invoked by the unified
 `release.yml` workflow for `v*.*.*` version tags. Linux amd64 and arm64 jobs use native GitHub-hosted runners and
 must not use QEMU or cross-architecture emulation. Docker publishing also builds each architecture on its native
-runner: branch builds publish `main` or `dev` plus a full-commit `sha-*` tag, while formal builds publish semantic
+runner: pushes to `dev` publish `dev` plus a full-commit `sha-*` tag (pushes to `main` build no image; a manual
+dispatch on `main` publishes `main`), while formal builds publish semantic
 version tags, `latest`, and the full-commit `sha-*` tag only after the `production-release` Environment approval.
 Version tags create a GitHub Release containing all platform packages and SHA-256 checksums. Never publish a Docker
 manifest until Go/frontend tests, an actual Chromium launch, and the packaged server health check have passed for
@@ -377,6 +379,7 @@ mkdir -p dist/macos/arm64
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-server ./cmd/server
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/browser-install ./cmd/browser-install
 go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/xianyu-tray ./cmd/tray
+go build -trimpath -ldflags='-s -w' -o dist/macos/arm64/ydxianyu-cli ./cmd/ydxianyu-cli
 packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 

@@ -13,6 +13,7 @@ A channel with no event selected under "Notification content" receives every eve
 | Offline | `account_offline` | The account's message connection drops, goes offline, its login credential expires, or automatic recovery fails (critical level once consecutive failures reach the limit); one notification per offline episode. |
 | Recovered | `account_recovered` | The account reconnects to the Xianyu message service and is online again; the body includes when it went offline. |
 | Disabled | `account_disabled` | UI description: the account was stopped because of consecutive failures, wrong account password and similar. |
+| Renewal (续期通知) | `token_renewal` | Problems in Cookie/token renewal and automatic recovery; sent once when scheduled API renewal has failed 3 times in a row. |
 | Risk verification | `security_verification` | Xianyu asks for a slider, face or QR-code security check, including when scheduled API renewal is answered with a security-verification redirect (sent on the first occurrence, once per 10 minutes per account; the message never contains the verification link). |
 | Order-created price change | `automation_order_created` | The "order-created price change" automation task reaches a success or failure end state. |
 | Paid delivery | `automation_order_paid` | The "paid delivery" automation task reaches a success or failure end state (post-payment delivery of bargain orders belongs here too). |
@@ -22,7 +23,7 @@ A channel with no event selected under "Notification content" receives every eve
 | Manual handling required | `manual_intervention_required` | An automation stopped because the outcome is uncertain, state is missing, or it cannot safely continue, and you must check the order; critical level. |
 | Human agent requested (人工客服) | `chat_manual_requested` | A buyer message matched a keyword rule with "命中后通知人工" (notify a human on match) checked; the body includes the buyer nickname, conversation, product, and the buyer's words. At most one notification per conversation every 10 minutes; warning level. |
 | New message (新消息) | `chat_message_received` | A buyer message is first stored successfully; messages from the same conversation within the one-second debounce window are merged. When `XIANYU_PUBLIC_URL` is configured, the notification includes a link to that account and conversation. |
-| Unanswered message (未回复消息) | `chat_unanswered` | A buyer message got no automatic reply of any kind. Delivered only to agent event channels (`chat.unanswered`). |
+| Unanswered message (未回复消息) | `chat_unanswered` | A buyer message got no automatic reply (including when a send-once default reply has already been used). Not sent when the message just received the item first reply, matched a reply rule configured with empty content, the conversation is in a manual takeover pause, or the Agent took it over. Delivered only to agent event channels (`chat.unanswered`). |
 | Bulk listing batch (批量发布) | `publish_batch_finished` | A bulk-listing batch ends on its own. Delivered only to agent event channels (`publish_batch.finished`). |
 | System error | `system_error` | UI description: background task or system-level exception. |
 
@@ -32,13 +33,37 @@ Notes:
 - The legacy combined "trade" subscription (`delivery_result`) still works: it lets through the four automation events, "Manual delivery result" and "Manual handling required", and editing that channel in the UI expands it into those six. "Human agent requested" is not a trade category and must be ticked separately (a channel with no category ticked receives everything).
 - The first line of every notification is "[Type] success/failure" (no suffix for events without a success/failure meaning), so a phone push preview shows the event at a glance; it is followed by the level (info/warning/critical), account, time and event details.
 
+## Agent event types
+
+Agent event channels subscribe to the same categories as above; the `type` field of the delivered payload is converted as follows. The channel's "Test" button sends `system.test`, and categories outside this table become `system.other`.
+
+| Category code | Event type |
+| --- | --- |
+| `manual_intervention_required` | `automation.needs_review` |
+| `automation_order_created` | `order.created_processed` |
+| `automation_order_paid` | `order.paid_processed` |
+| `automation_buyer_reviewed` | `order.reviewed_processed` |
+| `automation_review_missing_timeout` | `order.review_request_processed` |
+| `delivery_result` | `order.delivery_result` |
+| `manual_delivery_result` | `order.manual_delivery` |
+| `chat_message_received` | `chat.message_received` |
+| `chat_manual_requested` | `chat.manual_requested` |
+| `chat_unanswered` | `chat.unanswered` |
+| `security_verification` | `account.risk_blocked` |
+| `token_renewal` | `account.credential_expired` |
+| `account_offline` | `account.offline` |
+| `account_recovered` | `account.recovered` |
+| `account_disabled` | `account.disabled` |
+| `publish_batch_finished` | `publish_batch.finished` |
+| `system_error` | `system.error` |
+
 ## Channel types and fields
 
 | Channel | Required | Optional |
 | --- | --- | --- |
 | Bark | Bark server (e.g. `https://api.day.app`), Device Key | title (defaults to the first line of the notification), sound (default `default`), group (default `xianyu`) |
 | DingTalk bot | Webhook URL | signing secret (generated when "sign" is ticked, starts with `SEC`) |
-| Feishu bot | Webhook URL | signature secret (generated when "signature verification" is chosen) |
+| Feishu bot | one of two connection methods: "Webhook link" needs a Webhook URL; "QR authorization" needs only a Feishu scan, no keys | for the Webhook method, the signature secret (generated when "signature verification" is chosen) |
 | WeCom bot | Webhook URL | — |
 | Telegram | Bot Token, Chat ID (`-100…` for groups, your user ID for private chat) | — |
 | Email | recipient address; sender is the system SMTP, or turn on "use separate SMTP" and fill in a complete set | in separate-SMTP mode: SMTP server, port (default 587), login, password/app password and sender address are all required; sender display name is optional; STARTTLS and SSL/TLS direct are mutually exclusive |
@@ -47,7 +72,7 @@ Notes:
 
 Three more points:
 
-- DingTalk receives a Markdown message, with timestamp and signature added when a signing secret is set; Feishu receives a text message, signed when a secret is set; WeCom and Telegram receive text messages. Telegram always goes through `api.telegram.org`.
+- DingTalk receives a Markdown message, with timestamp and signature added when a signing secret is set; Feishu receives a text message: the Webhook method signs it when a secret is set, and with QR authorization the automatically created app bot sends it to the authorizing user as a direct message; WeCom and Telegram receive text messages. Telegram always goes through `api.telegram.org`.
 - A custom webhook receives a JSON body: `{"message": "...", "timestamp": "2026-01-02 15:04:05", "source": "xianyu-auto-reply"}`, always with `Content-Type: application/json` (the "headers" field can add or override headers); a status below 300 counts as success and 300+ as failure, and the response body is not inspected.
 - For the other HTTP channels (Bark, DingTalk, Feishu, WeCom, Telegram) the status must be below 300 and, if the response is JSON, it must not carry a failure marker (`errcode` or `StatusCode` non-zero, `code` neither 0 nor 200, or `ok` equal to `false`); otherwise the send counts as failed.
 

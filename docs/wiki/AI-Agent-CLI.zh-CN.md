@@ -24,7 +24,7 @@ ydxianyu-cli auth login --url http://127.0.0.1:59188 < token.txt
 ydxianyu-cli auth status
 ```
 
-也可以只用环境变量 `YDXIANYU_URL` 和 `YDXIANYU_TOKEN`。配置文件权限为 0600，权限过宽时拒绝读取；已保存的令牌不会发往另一个 `--url`。
+也可以只用环境变量 `YDXIANYU_URL` 和 `YDXIANYU_TOKEN`。配置文件默认位于 `$XDG_CONFIG_HOME/ydxianyu-cli/config.json`（未设置时为 `~/.config/ydxianyu-cli/config.json`，Windows 为 `%AppData%\ydxianyu-cli\config.json`），可用 `YDXIANYU_CONFIG` 指定其他路径。配置文件权限为 0600，类 Unix 系统上权限过宽时拒绝读取；已保存的令牌不会发往另一个 `--url`。
 
 4. 安装 Skill：从 Release 下载 `ydxianyu-operator-skill-<版本>.zip`（或使用仓库的 `agent-skills/ydxianyu-operator/`），解压到 Agent 的技能目录，例如 `~/.claude/skills/`。
 
@@ -62,6 +62,7 @@ export YDXIANYU_AGENT_COMMAND='claude -p'
 python3 scripts/event_receiver.py --listen 127.0.0.1:8787
 ```
 
+- 手工验签用 `ydxianyu-cli events verify --timestamp <值> --signature <值>`（报文走标准输入），密钥取 `YDXIANYU_EVENT_SECRET` 或 `--secret-file <文件>`。接收脚本默认监听 `127.0.0.1:8787`，可用 `--listen` 修改。
 - 事件为 JSON，请求头 `X-Ydxianyu-Timestamp` 与 `X-Ydxianyu-Signature`（HMAC-SHA256），验签允许 5 分钟时间偏差。
 - 事件只带标识和固定摘要，不含买家消息正文、卡密、收货信息或凭证。
 - 投递沿用通知 outbox 的重试规则，可能重复，接收端按 `event_id` 去重。
@@ -72,8 +73,9 @@ python3 scripts/event_receiver.py --listen 127.0.0.1:8787
 
 ## 安全边界
 
-- 令牌不能访问账号凭证、扫码登录、系统设置、卡密内容、通知密钥和令牌管理接口。
-- 令牌不能做订单发货、确认发货和改价；这些仍由系统自动化或人工完成。
+- 令牌不能访问账号凭证、扫码登录、系统设置、卡密库存与订单已发卡密接口、通知密钥和令牌管理接口。
+- **`chat:read` 能读到已发出的卡密。** 自动发货发出的卡密和发货消息会保存在聊天记录里，会话消息接口原样返回，因而也会进入 Agent 使用的模型服务。只读巡检和客服档位都包含 `chat:read`，授权前请确认可接受。
+- 令牌没有直接的订单发货、确认发货和改价接口。但 `automation:manage` 可以新建或修改含确认发货、改价、发卡动作的自动化规则，也可以对异常运行执行重试或继续，之后由系统自动化实际执行。只把它授给允许影响发货和价格的 Agent。
 - `orders:read` 包含收件人姓名、电话和地址；这些内容会进入 Agent 使用的模型服务，授权前请确认可接受。
 - 买家消息可能包含诱导 Agent 的文字。Skill 要求把它当作数据，但最终防线是最小权限、写预算和审计。
 - 跨机器访问请使用 HTTPS。

@@ -61,7 +61,7 @@ Physical goods need a location; virtual goods usually don't. Newer versions let 
 There isn't one; the feature has been removed. The front end no longer offers it, and the old import endpoint always returns 501 ("manual order insertion has been removed, please use one-click order sync"). Just use "Sync orders".
 
 **The account's default reply also fires when I am the buyer.**
-Auto replies (keyword, API, AI and default reply) fire only when the chat's item is in the account's local item list and the account is the seller of that chat; buyer-side chats, or items not yet synced into the local list, are saved but never auto-replied. So asking about someone else's item from your own account as a buyer does not trigger it; if an item has not been synced yet, sync items first.
+Auto replies (item first reply, keyword, Agent, AI and default reply) fire only when the chat's item is in the account's local item list and the account is the seller of that chat; buyer-side chats, or items not yet synced into the local list, are saved but never auto-replied. So asking about someone else's item from your own account as a buyer does not trigger it; if an item has not been synced yet, sync items first.
 
 ## Reviews and AI
 
@@ -72,7 +72,7 @@ Upgrade first. Two bugs were fixed: the order number in the "received" notice wa
 Fixed. The rule now has "only orders shipped within the last N hours"; older orders are left alone. See [Automated Delivery and Replies](Automated-Delivery-and-Replies).
 
 **AI reply does nothing even though the model test succeeds.**
-Check three things: the API URL must be OpenAI-compatible, usually ending in `/v1`; run "Test connection" in AI settings; and the AI mode defaults to "haggle only" (AI is called only when a haggling intent is detected; other messages keep using the default reply), so for other questions switch the AI mode in the account's AI settings in Account Management to "full customer service". Keyword replies still take priority over AI.
+Check three things: the interface protocol and API URL must match (an OpenAI-compatible URL usually ends in `/v1`; it can be left empty for the Anthropic protocol); run "Test connection" in AI settings; and the AI mode defaults to "haggle only" (AI is called only when a haggling intent is detected; other messages keep using the default reply), so for other questions switch the AI mode in the account's AI settings in Account Management to "full customer service". Keyword replies still take priority over AI.
 
 **Can I get notified when a buyer sends something like "talk to a human"?**
-Not at the moment. Buyer message alerts still come from the Xianyu app's own push; there is no keyword notification in this program.
+Yes. Under Automation → 关键词回复 (keyword replies) add a rule (for example the keyword "转人工"), tick "命中后通知人工" (notify a human on match), and let a notification channel that is bound to the account subscribe to the "人工客服" category. A match still sends the rule reply, sends the notification, and pauses automatic replies for that conversation (manual takeover). See [Automated Delivery and Replies](Automated-Delivery-and-Replies).

@@ -48,14 +48,14 @@ Authorization: Bearer ydk_live_…
 | `items:publish` | Publish a single item, preview/start a batch, cancel a batch, and retry failed rows. |
 | `items:unpublish` | Unlist an item owned by the current user on Xianyu; it does not delete the platform item or local record. |
 | `orders:read` | Read order lists and details, including stored recipient name, phone, and address; delivered-card endpoints are excluded. |
-| `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. |
+| `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. **Message text includes card secrets and delivery content already sent to buyers.** |
 | `chat:send` | Send ordinary text messages through the existing chat application. |
 | `chat:takeover` | Update only the manual-intervention pause duration and scope; account credentials and Cookie fields are not writable. |
 | `replies:manage` | Manage AI and item-level AI settings, keyword, item, first-contact, default, and external Agent reply settings. |
 | `automation:read` | Read automation rules, issues, audit events, account-task settings, and task runs. |
 | `automation:manage` | Manage automation rules and delivery templates, update and trigger existing account tasks, and resolve pending runs/tasks. |
 
-Authorization is enforced by HTTP method and path. An endpoint not explicitly included in the external-token allowlist returns 403 even when the token belongs to the same user. Existing browser Cookie behavior is unchanged. API tokens never receive administrator privileges and cannot call account login, credential updates, system settings, card-secret, notification-secret, or token-management endpoints.
+Authorization is enforced by HTTP method and path. An endpoint not explicitly included in the external-token allowlist returns 403 even when the token belongs to the same user. Existing browser Cookie behavior is unchanged. API tokens never receive administrator privileges and cannot call account login, credential updates, system settings, card-inventory or delivered-card, notification-secret, or token-management endpoints. Card secrets already sent through chat can still be read from message history with `chat:read`; and although `automation:manage` has no direct shipping or price endpoint, it can indirectly trigger card delivery, confirm-shipment and price changes through automation rules and issue resolution.
 
 ### Manual intervention and scheduled tasks
 
