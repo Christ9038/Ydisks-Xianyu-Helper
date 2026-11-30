@@ -24,6 +24,8 @@ ydxianyu-cli version
 
 `<server-version>` looks like `1.2.3` and is shown at the bottom of the console sidebar; omit it to install the latest. To run without installing, use `npx -y @ydisks/ydxianyu-cli@<server-version> help`. macOS, Linux and Windows on x64 and arm64 are supported; do not pass `--omit=optional`, because the binary arrives through an optional dependency. The npm package is published with formal releases, so server versions older than the first npm release have no matching package.
 
+Without Node.js, download `ydxianyu-cli-<linux|macos|windows>-<amd64|arm64>-<version>` from the GitHub Release (`.zip` for Windows, `.tar.gz` otherwise), verify it against `SHA256SUMS`, and unpack it into a directory on `PATH`. These binaries are not code-signed, so macOS or Windows may block them; prefer npm when you can.
+
 The server packages and Docker image also contain a copy (the Windows install directory, `Contents/Helpers/` of the macOS app, `/usr/local/bin/ydxianyu-cli` after a Linux install; Windows and macOS do not add it to `PATH`). From source, run `make build-cli`.
 2. Create a token in the console on the **API 管理** (API access) page in the sidebar. Start with read-only scopes.
 3. Save the token to a file only you can read, then run:

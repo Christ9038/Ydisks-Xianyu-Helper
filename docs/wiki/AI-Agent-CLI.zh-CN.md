@@ -24,6 +24,8 @@ ydxianyu-cli version
 
 `<服务端版本>` 形如 `1.2.3`，见管理页侧边栏底部；不写版本则安装最新版。也可以不安装，直接用 `npx -y @ydisks/ydxianyu-cli@<服务端版本> help`。支持 macOS、Linux、Windows 的 x64 与 arm64；安装时不要带 `--omit=optional`，二进制通过可选依赖下发。npm 包随正式版本发布，早于首个 npm 发布版本的服务端没有对应版本。
 
+没有 Node.js 时，可从 GitHub Release 单独下载 `ydxianyu-cli-<linux|macos|windows>-<amd64|arm64>-<版本>`（Windows 为 `.zip`，其余为 `.tar.gz`），用 `SHA256SUMS` 校验后解压到 `PATH` 中的目录。这些二进制没有代码签名，macOS 或 Windows 可能拦截，能用 npm 时优先用 npm。
+
 服务端安装包与 Docker 镜像内也附带一份 CLI（Windows 安装目录、macOS 应用包的 `Contents/Helpers/`、Linux 安装后的 `/usr/local/bin/ydxianyu-cli`；Windows 和 macOS 不会加入 `PATH`），源码构建用 `make build-cli`。
 2. 在管理页侧边栏的“API 管理”页面创建令牌。建议从只读权限开始。
 3. 把令牌保存在只有自己可读的文件里，然后执行：

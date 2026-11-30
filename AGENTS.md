@@ -352,7 +352,8 @@ must not use QEMU or cross-architecture emulation. Docker publishing also builds
 runner: pushes to `dev` publish `dev` plus a full-commit `sha-*` tag (pushes to `main` build no image; a manual
 dispatch on `main` publishes `main`), while formal builds publish semantic
 version tags, `latest`, and the full-commit `sha-*` tag only after the `production-release` Environment approval.
-Version tags create a GitHub Release containing all platform packages and SHA-256 checksums. Never publish a Docker
+Version tags create a GitHub Release containing all platform packages, standalone `ydxianyu-cli` archives
+(`tools/release/build-cli-archives.sh`), the operator Skill archive and SHA-256 checksums. Never publish a Docker
 manifest until Go/frontend tests, an actual Chromium launch, and the packaged server health check have passed for
 every architecture.
 
