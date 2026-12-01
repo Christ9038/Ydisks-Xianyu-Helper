@@ -126,7 +126,10 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
           <article key={template.id} className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-black text-slate-900">{template.name}</h2>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-black text-slate-900">{template.name}</h2>
+                  <span title="批量铺货 Excel 的「付款发货内容」填这个编号" className="rounded-md bg-sky-50 px-2 py-0.5 font-mono text-xs font-bold text-sky-700">T{template.id}</span>
+                </div>
                 <p className="mt-1 text-xs text-slate-500">{template.messages.length} 条消息 · {template.enabled ? '已启用' : '已停用'}</p>
               </div>
               <FileStack className="h-5 w-5 text-sky-500" />
@@ -150,7 +153,7 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
             <div className="modal-header flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-black uppercase tracking-[0.2em] text-sky-600">Delivery template editor</p>
-                <h2 id="delivery-template-editor-title" className="mt-1 text-2xl font-black tracking-tight text-gray-950">{editingID === null ? '新建发货模板' : '编辑发货模板'}</h2>
+                <h2 id="delivery-template-editor-title" className="mt-1 text-2xl font-black tracking-tight text-gray-950">{editingID === null ? '新建发货模板' : `编辑发货模板 · T${editingID}`}</h2>
                 <p className="mt-1 text-sm font-medium text-gray-500">消息按顺序发送，卡密变量在自动化规则中绑定库存。</p>
               </div>
               <button type="button" onClick={closeEditor} className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-gray-100 transition-colors hover:bg-gray-200" aria-label="关闭编辑器"><X className="h-5 w-5 text-gray-600" /></button>

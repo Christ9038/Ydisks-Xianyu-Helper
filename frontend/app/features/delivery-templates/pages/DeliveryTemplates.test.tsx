@@ -50,4 +50,29 @@ describe('DeliveryTemplates 页面组合行为', /* 当前回调验证模板编�
     fireEvent.click(cancelButton);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  test('列表与编辑器展示批量铺货可引用的模板编号', /* 当前回调验证模板编号在列表卡片和编辑器标题上可见。 */ async () => {
+    // templateFixture 是带编号的发货模板，用于核对页面展示的编号与主键一致。
+    const templateFixture: DeliveryTemplate[] = [{
+      id: 12,
+      name: '数字产品发货',
+      enabled: true,
+      messages: [{ id: 1, sort_order: 1, content: '链接：{{custom.link}}' }],
+      keys: [],
+      custom_keys: ['link'],
+      created_at: '2026-11-30T00:00:00Z',
+      updated_at: '2026-11-30T00:00:00Z',
+    }];
+    listDeliveryTemplatesMock.mockResolvedValue(templateFixture);
+    render(<DeliveryTemplates />);
+    await waitFor(/* listAssertion 等待模板列表渲染出卡片名称。 */ () => expect(screen.getByText('数字产品发货')).toBeTruthy());
+
+    expect(screen.getByText('T12')).toBeTruthy();
+
+    // editButton 是模板卡片上打开该模板编辑器的用户操作入口。
+    const editButton = screen.getByRole('button', { name: '编辑' });
+    fireEvent.click(editButton);
+
+    expect(screen.getByText('编辑发货模板 · T12')).toBeTruthy();
+  });
 });
