@@ -39,6 +39,7 @@ func TestSetNoBrowserFallbackFingerprint(t *testing.T) {
 
 	SetBrowserFingerprint(BrowserFingerprint{UserAgent: "measured-ua"})
 	SetNoBrowserFallbackFingerprint()
+	// got 是兜底调用后的 UA，应仍为实测值。
 	if got := CurrentBrowserFingerprint().UserAgent; got != "measured-ua" {
 		t.Fatalf("不得覆盖已有实测指纹: %q", got)
 	}

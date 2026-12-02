@@ -53,6 +53,7 @@ func TestNewRuntimeBrowserManagerNoBrowser(t *testing.T) {
 	t.Cleanup(func() { xianyu.SetBrowserFingerprint(original) })
 	xianyu.SetBrowserFingerprint(xianyu.BrowserFingerprint{})
 
+	// manager 是禁用浏览器时的管理器结果，期望为 nil。
 	if manager := newRuntimeBrowserManager(true, nil); manager != nil {
 		t.Fatal("无浏览器模式不应创建浏览器管理器")
 	}
