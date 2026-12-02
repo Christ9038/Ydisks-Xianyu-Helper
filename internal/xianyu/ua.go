@@ -6,6 +6,28 @@ import (
 	"sync"
 )
 
+// noBrowserFingerprint 是 -no-browser 模式的兜底浏览器指纹，与镜像内置
+// Chromium（Chrome for Testing 149.0.7827.55, linux64）的 UA 完全一致：
+// 该参数下没有 Chromium 可读取运行时指纹，但 WS 注册等协议请求仍要求
+// 携带 UA（request.ua.empty 会被平台拒绝）。使用镜像同款 UA 保证与
+// 浏览器模式下同一部署的指纹连续，不引入新的浏览器版本。
+var noBrowserFingerprint = BrowserFingerprint{
+	UserAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+	SecChUA:   `"Chromium";v="149", "Not?A_Brand";v="24", "Google Chrome";v="149"`,
+	Platform:  "Linux",
+	Mobile:    "?0",
+}
+
+// SetNoBrowserFallbackFingerprint 在无浏览器模式初始化兜底指纹：仅当当前
+// 指纹为空（Chromium 尚未提供运行时指纹）时写入，不覆盖任何实测值。
+func SetNoBrowserFallbackFingerprint() {
+	browserFingerprint.Lock()
+	defer browserFingerprint.Unlock()
+	if strings.TrimSpace(browserFingerprint.value.UserAgent) == "" {
+		browserFingerprint.value = noBrowserFingerprint
+	}
+}
+
 // BrowserFingerprint is populated from Playwright's bundled Chromium at
 // runtime. It is the sole source for browser-identifying HTTP headers.
 // BrowserFingerprint 用于本次流程后续判断的浏览器Fingerprint
