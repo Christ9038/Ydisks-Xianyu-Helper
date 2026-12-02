@@ -22,3 +22,24 @@ func TestApplyBrowserFingerprintUsesRuntimeValues(t *testing.T) {
 		t.Fatalf("runtime browser fingerprint not applied: %v", h)
 	}
 }
+
+// TestSetNoBrowserFallbackFingerprint 验证兜底指纹只在指纹为空时写入，且不覆盖 Chromium 实测值。
+func TestSetNoBrowserFallbackFingerprint(t *testing.T) {
+	// original 保存测试前的全局指纹，结束时还原，避免污染其他用例。
+	original := CurrentBrowserFingerprint()
+	t.Cleanup(func() { SetBrowserFingerprint(original) })
+
+	SetBrowserFingerprint(BrowserFingerprint{})
+	SetNoBrowserFallbackFingerprint()
+	// fallback 是空指纹下写入后的兜底值，UA 必须非空以避免 request.ua.empty。
+	fallback := CurrentBrowserFingerprint()
+	if fallback.UserAgent == "" || fallback.SecChUA == "" || fallback.Platform != "Linux" {
+		t.Fatalf("空指纹应写入兜底值: %+v", fallback)
+	}
+
+	SetBrowserFingerprint(BrowserFingerprint{UserAgent: "measured-ua"})
+	SetNoBrowserFallbackFingerprint()
+	if got := CurrentBrowserFingerprint().UserAgent; got != "measured-ua" {
+		t.Fatalf("不得覆盖已有实测指纹: %q", got)
+	}
+}

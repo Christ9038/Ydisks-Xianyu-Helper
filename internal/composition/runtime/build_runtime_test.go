@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"xianyu-go/internal/xianyu"
 
 	"xianyu-go/internal/db"
 )
@@ -42,5 +43,20 @@ func TestBuildRuntimeWiresCompleteRuntimeAndLifecycle(t *testing.T) {
 	// closeErr 保存生命周期关闭返回的错误，非空表示逆序关闭失败。
 	if closeErr := built.Lifecycle.Close(startCtx); closeErr != nil {
 		t.Fatal(closeErr)
+	}
+}
+
+// TestNewRuntimeBrowserManagerNoBrowser 验证禁用浏览器时返回 nil 管理器并写入兜底 UA 指纹。
+func TestNewRuntimeBrowserManagerNoBrowser(t *testing.T) {
+	// original 保存测试前的全局指纹，结束时还原。
+	original := xianyu.CurrentBrowserFingerprint()
+	t.Cleanup(func() { xianyu.SetBrowserFingerprint(original) })
+	xianyu.SetBrowserFingerprint(xianyu.BrowserFingerprint{})
+
+	if manager := newRuntimeBrowserManager(true, nil); manager != nil {
+		t.Fatal("无浏览器模式不应创建浏览器管理器")
+	}
+	if xianyu.CurrentBrowserFingerprint().UserAgent == "" {
+		t.Fatal("无浏览器模式应写入兜底 UA 指纹")
 	}
 }
