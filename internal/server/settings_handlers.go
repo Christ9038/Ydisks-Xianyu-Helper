@@ -196,6 +196,9 @@ func collectSystemSettingValues(raw map[string]json.RawMessage, values map[strin
 		if key == "" || len(key) > 100 {
 			return errors.New("设置键无效")
 		}
+		if settingsapp.IsReservedSettingKey(key) {
+			return settingsapp.ErrReservedSettingKey
+		}
 		if isSensitive(key) {
 			return fmt.Errorf("敏感设置 %q 必须使用 secrets 命令", key)
 		}
@@ -272,6 +275,10 @@ func (s *Server) allSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setSetting(w http.ResponseWriter, r *http.Request) {
 	// key 用于本次流程后续判断的key
 	key := chi.URLParam(r, "key")
+	if settingsapp.IsReservedSettingKey(key) {
+		writeErr(w, http.StatusBadRequest, settingsapp.ErrReservedSettingKey.Error())
+		return
+	}
 	// req 用于本次流程后续判断的req
 	var req systemSettingUpdateRequest
 	if // err 用于本次流程后续判断的err

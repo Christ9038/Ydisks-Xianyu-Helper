@@ -10,7 +10,8 @@ Only administrators can see System and AI (the page header reads "System Setting
 2. Set the log output level (Debug / Info / Warn / Error) and log output format (Text / JSON) for the deployment. After saving, JSON format takes effect only after a service restart.
 3. "Renewal log retention (days)" is described below. "New-message browser notification sound" is stored only in the current browser: it plays a sound when a new buyer message raises a browser notification, and requires browser reminders to be turned on first in the online chat page.
 4. To restrict user-configured HTTP requests to public-network destinations, enable "Restrict user-configured outbound HTTP requests to the public network" and save. It constrains API delivery, AI, HTTP notifications, remote images, and the remote slider service, takes effect immediately after saving, and may block private-network services.
-5. Click Save All Configuration at the bottom right. Restart the service for settings the page says require it.
+5. Desktop installers also show an "Allow LAN access" switch: it is saved immediately and takes effect after the background service restarts, see [Deployment and Database](Deployment-and-Database). Docker and command-line deployments do not show it.
+6. Click Save All Configuration at the bottom right. Restart the service for settings the page says require it.
 
 Do not paste Cookies, notification tokens, or database passwords here. Sensitive values in system settings (AI API key, SMTP password, remote slider secret and so on) are stored encrypted with `XIANYU_DATA_KEY`, so back that key up; after saving the page never echoes them, it only shows that they are configured.
 

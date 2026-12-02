@@ -88,6 +88,7 @@ links and view data.
 | Notifications | Bark, DingTalk, Feishu, WeCom, Telegram, email, custom Webhooks, and the Agent event channel. |
 | AI Agent operation | `ydxianyu-cli` (`npm install -g @ydisks/ydxianyu-cli`, published with formal releases) and an operator Skill for shell-capable agents, signed agent event push, and per-token hourly write budgets with audit. See [AI Agent access](docs/wiki/AI-Agent-CLI.md). |
 | Storage and security | SQLite/MySQL/PostgreSQL, embedded Goose migrations, AES-256-GCM sensitive-field encryption, log redaction, and outbound-address validation. |
+| LAN access | Desktop installers can choose in System Settings whether other devices on the network may open the management page (local-only by default; applies after a service restart). |
 | Container deployment | PostgreSQL 17, health checks, persistent volumes, and multi-architecture GHCR images. |
 
 ## Architecture

@@ -107,6 +107,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 
 ### AI 客服与 Agent 回复
 
+- `GET/PUT /api/v1/settings/network-access`（管理员会话）：读取/保存桌面版“允许局域网访问”开关。响应含 `configurable`、`allow_lan_access`、`listen_addr`、`restart_required`；部署不支持切换时保存返回 `409`。通用系统设置接口不读写该键。
 - `GET/PUT /api/v1/settings/ai-reply/{cookie_id}`：读取/更新账号 AI 回复配置。
 - `GET/PUT /api/v1/agent-replies/{cookie_id}`：读取/更新账号外部 Agent 回复配置；配置另含 `protocol`（`v1` 默认、`openai`、`anthropic`、`dify`、`fastgpt`；后两者的 `endpoint_url` 是用户自定义的平台地址，令牌是应用 API Key）、`model` 与 `system_prompt`（写入时省略表示保留已存值）。`POST /api/v1/settings/ai-models` 与 `/ai-test` 可选携带 `protocol`（`openai`/`anthropic`，缺省取已保存的 `ai_api_protocol`），测试请求可携带 `protocol` 与 `model`。API 地址为空或格式错误、未选择模型时这两个接口返回 `400` 并附原因；调用 AI 服务失败时返回 `502` 并附原因；本地设置读取或审计写入失败时返回 `500`。
 - `POST /api/v1/agent-replies/{cookie_id}/test`：按提交的地址和令牌草稿测试 Agent 连接。令牌写入支持 `retain`、`replace`、`clear`；读取响应只返回 `token_configured`，不会返回令牌明文。

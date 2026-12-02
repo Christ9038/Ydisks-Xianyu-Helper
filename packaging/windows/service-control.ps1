@@ -235,6 +235,24 @@ function Write-ServiceControlFailure {
     }
 }
 
+function Remove-FirewallRule {
+    # 规则不存在时 netsh 返回非零，属于正常情况。
+    & "$env:SystemRoot\System32\netsh.exe" advfirewall firewall delete rule "name=$ServiceName" 2>&1 | Out-Null
+    $global:LASTEXITCODE = 0
+}
+
+function Set-FirewallRule {
+    # 仅放行本服务程序在专用网络上的管理端口；默认仅监听本机时该规则不产生任何暴露。
+    Remove-FirewallRule
+    $output = & "$env:SystemRoot\System32\netsh.exe" advfirewall firewall add rule "name=$ServiceName" `
+        dir=in action=allow "program=$ExePath" protocol=TCP localport=59188 profile=private 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        # 防火墙服务被停用等情况不应阻断安装，用户可手动放行。
+        Write-Warning "添加防火墙规则失败 ($LASTEXITCODE): $($output -join ' ')"
+        $global:LASTEXITCODE = 0
+    }
+}
+
 function Register-InstalledService {
     Assert-ServiceInstallParameters
     Stop-InstalledComponents
@@ -243,7 +261,7 @@ function Register-InstalledService {
     New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'data') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'logs') | Out-Null
 
-    $binaryPath = '"{0}" -service -workdir "{1}" -data-key-file "{1}\data-key" -addr 127.0.0.1:59188 -playwright-runtime-root "{2}"' -f `
+    $binaryPath = '"{0}" -service -workdir "{1}" -data-key-file "{1}\data-key" -addr 127.0.0.1:59188 -lan-access-setting -playwright-runtime-root "{2}"' -f `
         $ExePath, $WorkDir, $RuntimeRoot
     if (-not (Test-ServiceInstalled)) {
         Create-InstalledService -BinaryPath $binaryPath
@@ -261,6 +279,7 @@ function Register-InstalledService {
     if (-not (Test-ServiceInstalled)) {
         throw "Windows 服务 $ServiceName 注册后无法查询"
     }
+    Set-FirewallRule
 }
 
 function Start-InstalledService {
@@ -322,6 +341,7 @@ try {
                 Mark-InstalledServiceForDeletion
                 Wait-ServiceDeleted
             }
+            Remove-FirewallRule
         }
     }
 } catch {

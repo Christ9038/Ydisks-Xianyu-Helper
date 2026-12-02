@@ -204,3 +204,31 @@ export const listAPIAccessTokenAudit = async (tokenId: string, signal?: AbortSig
     requestSignal => contractClient.GET('/api/v1/access-tokens/{token_id}/audit', { params: { path: { token_id: tokenId } }, signal: requestSignal }),
     { signal },
   );
+
+/** 局域网访问开关的 UI 模型。 */
+export interface NetworkAccessState {
+  /** 当前部署是否允许切换监听范围；false 时界面不展示开关。 */
+  configurable: boolean;
+  /** 已保存、服务重启后生效的开关值。 */
+  allowLanAccess: boolean;
+  /** 服务当前实际监听地址。 */
+  listenAddr: string;
+  /** 已保存的值是否仍需重启服务才能生效。 */
+  restartRequired: boolean;
+}
+
+/** 把局域网访问响应归一为 UI 模型。 */
+const toNetworkAccessState = (response: { /** 是否可配置。 */ configurable: boolean; /** 已保存开关。 */ allow_lan_access: boolean; /** 监听地址。 */ listen_addr: string; /** 是否需重启。 */ restart_required: boolean }): NetworkAccessState => ({
+  configurable: response.configurable === true,
+  allowLanAccess: response.allow_lan_access === true,
+  listenAddr: response.listen_addr,
+  restartRequired: response.restart_required === true,
+});
+
+/** 读取当前部署的局域网访问状态。 */
+export const getNetworkAccess = async (options?: RequestControlOptions): Promise<NetworkAccessState> =>
+  toNetworkAccessState(await runContractRequest(/* signal 是本次读取请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/settings/network-access', { signal }), options));
+
+/** 保存局域网访问开关；新的监听范围在服务重启后生效。 */
+export const updateNetworkAccess = async (allowLanAccess: boolean, options?: RequestControlOptions): Promise<NetworkAccessState> =>
+  toNetworkAccessState(await runContractRequest(/* signal 是本次保存请求的超时与取消控制信号。 */ signal => contractClient.PUT('/api/v1/settings/network-access', { body: { allow_lan_access: allowLanAccess }, signal }), options));

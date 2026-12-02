@@ -91,6 +91,7 @@ Ydisks 支持管理渠道、推广账号、原始链接、推广短链与域名�
 | AI Agent 运营 | 供可执行命令行的 Agent 使用的 `ydxianyu-cli`（`npm install -g @ydisks/ydxianyu-cli`，随正式版本发布）与运营 Skill、带签名的 Agent 事件推送、令牌每小时写预算与审计，见 [AI Agent 接入](docs/wiki/AI-Agent-CLI.zh-CN.md) |
 | 数据存储 | SQLite、MySQL、PostgreSQL，内置按方言执行的 Goose 数据库迁移 |
 | 安全能力 | 管理端会话、敏感字段 AES-256-GCM 加密、日志脱敏和出站地址校验 |
+| 局域网访问 | 桌面安装版可在系统设置中选择是否允许局域网设备访问管理页面（默认仅本机，重启服务后生效） |
 | 容器部署 | PostgreSQL 17、健康检查、持久化卷、GHCR amd64/arm64 多架构镜像 |
 
 ## 系统架构

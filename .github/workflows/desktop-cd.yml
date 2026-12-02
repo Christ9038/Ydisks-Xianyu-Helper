@@ -333,6 +333,7 @@ jobs:
               $serverPath,
               '-service',
               "-workdir $workDir",
+              '-lan-access-setting',
               "-playwright-runtime-root $runtimeRoot"
             )
             $invalidServiceArgument = $requiredServiceArguments |

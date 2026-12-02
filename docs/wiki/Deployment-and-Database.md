@@ -30,7 +30,7 @@ All three databases run embedded migrations automatically at application startup
 
 Automatic renewal in Docker uses the Linux-native browser fingerprint detected by Chromium inside the container when requesting Xianyu. It does not skip silent renewal just because the host is Linux. The result still depends on the Xianyu response and account login state.
 
-The source service defaults to `-addr :59188` and listens on all interfaces. Docker Compose also defaults to `XIANYU_BIND_ADDRESS=0.0.0.0`. Desktop packages explicitly bind `127.0.0.1:59188`. Remote deployments must restrict the management port at the firewall, security group, or reverse proxy; `:59188` in source examples does not mean localhost-only.
+The source service defaults to `-addr :59188` and listens on all interfaces. Docker Compose also defaults to `XIANYU_BIND_ADDRESS=0.0.0.0`. Desktop packages explicitly bind `127.0.0.1:59188` unless [LAN access](#allow-lan-access-desktop-installers) is turned on. Remote deployments must restrict the management port at the firewall, security group, or reverse proxy; `:59188` in source examples does not mean localhost-only.
 
 ## Versions, images, and releases
 
@@ -82,6 +82,18 @@ packaging/macos/build-pkg.sh 0.0.0-local "$PWD/dist/macos" arm64
 ```
 
 For Intel macOS, replace `arm64` with `amd64` and prepare the matching x64 runtime. Without a signing identity, the result is an unsigned pkg and must not be represented as a signed distributable.
+
+## Allow LAN access (desktop installers)
+
+Desktop installs listen on `127.0.0.1:59188` only. To open the management page from other devices on the same network:
+
+1. Sign in, open System and AI, and turn on "Allow LAN access" (「允许局域网访问」). It is saved immediately.
+2. Restart the background service: Restart Service in the tray menu, or `sudo systemctl restart ydisks-xianyu-helper.service` on Linux.
+3. On another device open `http://<this-computer's-LAN-IP>:59188`.
+
+The connection is plain HTTP, so enable it only on a trusted network and use a strong password. Turning it off also takes effect after a restart. The switch is shown only by desktop installers; Docker and command-line deployments keep using `-addr`. The service stays local-only while no administrator exists.
+
+Firewalls: the Windows installer adds an inbound rule for TCP 59188 limited to the **Private** network profile, so on a network Windows classifies as Public you must change the network type or add a rule yourself. macOS may ask whether to accept incoming connections. On Linux, open the port in your own firewall if one is enabled.
 
 ## Desktop logs and operations
 
