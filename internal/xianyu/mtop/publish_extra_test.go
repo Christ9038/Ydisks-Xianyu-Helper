@@ -241,6 +241,11 @@ func TestPublishItemDescriptionDefaultsToTitle(t *testing.T) {
 	if !ok || addr["gps"] != "31.9,118.7" {
 		t.Fatalf("itemAddrDTO=%+v, gps should be latitude,longitude", publishedData["itemAddrDTO"])
 	}
+	// text、textOK 是发布载荷中的标题描述节点；标题必须声明为独立于描述（issue #143）。
+	text, textOK := publishedData["itemTextDTO"].(map[string]any)
+	if !textOK || text["title"] != "测试商品" || text["titleDescSeparate"] != true {
+		t.Fatalf("itemTextDTO=%+v", publishedData["itemTextDTO"])
+	}
 }
 
 // TestPublishItemUploadImageFailure: 图片上传失败导致 PublishItem 失败。

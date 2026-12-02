@@ -19,6 +19,8 @@
 2026-11-30（桌面版“允许局域网访问”开关，分支 feat/desktop-lan-access-toggle）：独立于六阶段计划的用户需求，六阶段状态未变。桌面三平台启动参数增加 `-lan-access-setting`；只有带该参数且 `-addr` 为回环地址时，组合根才在监听前读取系统设置键 `allow_lan_access`，开启后改听 `0.0.0.0`，读取失败或尚无管理员时保持仅本机。新增 `GET/PUT /api/v1/settings/network-access`，通用系统设置接口不读写该键；不带参数的部署（Docker、命令行）前端不显示开关、写入返回 409。Windows 安装器增删仅限专用网络配置文件的入站防火墙规则。无数据库迁移。
 2026-11-30（#136 文档核验与未回复上报修正，本地未提交）：紧急范围说明：按用户要求独立于六阶段计划做缺陷与文档修正，六阶段状态未变。缺陷：“只回复一次”的默认回复用过后，后续无任何回复的买家消息不上报 `chat_unanswered`；本条消息刚发出商品首次回复时反而误报。`internal/engine/reply.go` 以投递权不可领取的内部错误区分前者，并让商品首次回复返回是否实际投递；空内容规则、人工介入暂停期和 Agent 接手仍不上报，不改回复优先级与投递状态机。文档：运营 Skill 触发类型清单、令牌安全边界（`chat:read` 可读到已发卡密，`automation:manage` 可间接触发发卡、确认发货与改价；此前记录的“令牌不能做订单发货与改价”仅指直接接口）、回复优先级、事件类型对应表、续期通知与飞书扫码授权、CLI 配置路径与验签参数的中英文说明。
 
+2026-11-30（发布标题不生效 #143，分支 fix/143-publish-title）：紧急缺陷修复，独立于六阶段计划，六阶段状态未变。发布载荷 `itemTextDTO.titleDescSeparate` 由 `false` 改为 `true`；编辑全量覆盖时把平台返回的同名标志规范为布尔值，缺失时不补值。不新增 MTOP 请求或重试。报告者在本地验证过发布路径；本次未用真实账号复测，库存调整与自动上架后标题是否保持也待真机确认。
+
 2026-11-30（Release 附带独立 CLI，分支 release/v1.1.0-cli-assets）：独立于六阶段计划的发布产物补充，六阶段状态未变。新增 `tools/release/build-cli-archives.sh`，发布任务编译 6 个平台的 `ydxianyu-cli` 压缩包并纳入 `SHA256SUMS`；PR 门禁用同一脚本演练。二进制未签名，npm 仍是首选安装方式。同时把运营 Skill 目录由 `agent-skills/` 移到根目录 `skills/`（此前记录中的旧路径指同一内容）。
 
 2026-11-30（CLI 经 npm 分发，分支 feat/cli-npm）：独立于六阶段计划的发布方式调整，六阶段状态未变。原因：CLI 随服务端安装包分发时，Windows、macOS 不在 `PATH`，Docker 内的副本宿主机 Agent 无法直接使用。新增 `packaging/npm/`：主包 `@ydisks/ydxianyu-cli` 只含启动器，6 个平台二进制包经 `optionalDependencies` 安装，不使用安装脚本；CLI 新增本地 `version` 命令，各构建入口注入版本号。`release.yml` 在审批发布成功后按仓库变量 `NPM_PUBLISH` 以可信发布方式推送 npm。安装包与镜像内附带的副本保留。

@@ -545,6 +545,13 @@ func normalizeItemEditBooleans(payload map[string]any) {
 			}
 		}
 	}
+	// text 是标题描述节点；全量覆盖时分离标志须保持布尔值，避免已填标题被描述顶替。
+	if text := mapFromAny(payload["itemTextDTO"]); text != nil {
+		// value、exists 是平台返回的分离标志及其是否存在；缺失时不凭空补值。
+		if value, exists := text["titleDescSeparate"]; exists {
+			text["titleDescSeparate"] = boolLike(value)
+		}
+	}
 	// protocols 是服务承诺列表，每项的 enable 需要是布尔值。
 	protocols, _ := payload["userRightsProtocols"].([]any)
 	// protocol 是当前服务承诺项。
