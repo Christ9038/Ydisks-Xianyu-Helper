@@ -17,6 +17,7 @@ import (
 	"xianyu-go/internal/netguard"
 	"xianyu-go/internal/renewal"
 	"xianyu-go/internal/server"
+	"xianyu-go/internal/xianyu"
 )
 
 // RuntimeOptions 是 cmd 已解析后交给组合根的运行时配置。
@@ -65,11 +66,8 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 		}
 		return services.RefreshRuntimeAccount(ctx, accountID)
 	}
-	// browserManager 是可选 Chromium 生命周期拥有者；禁用浏览器时保持 nil。
-	var browserManager *browser.Manager
-	if !options.NoBrowser {
-		browserManager = browser.NewManager(infrastructure.Logger)
-	}
+	// browserManager 是可选 Chromium 生命周期拥有者；禁用浏览器时启用静态兜底 UA 指纹。
+	browserManager := newRuntimeBrowserManager(options.NoBrowser, infrastructure.Logger)
 	// runtimeBundle、bundleErr 分别是账号运行时依赖集合及其构造失败原因；对外地址只影响通知链接生成。
 	runtimeBundle, bundleErr := adapter.NewRuntimeBundle(infrastructure.Store, browserManager, infrastructure.Logger, initialOrderSync,
 		adapter.RuntimeBundleOptions{PublicBaseURL: options.PublicBaseURL, SoldItemRelist: func(ctx context.Context, accountID, itemID, orderID string) {
@@ -225,4 +223,17 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 		}
 	}
 	return Runtime{HTTPServer: httpServer, Lifecycle: lifecycleCoordinator}, nil
+}
+
+// newRuntimeBrowserManager 按启动模式返回浏览器管理器；禁用浏览器模式时写入静态兜底 UA 指纹，
+// 避免 WS /reg 等协议请求因无 Chromium 运行时指纹而触发 request.ua.empty。
+func newRuntimeBrowserManager(noBrowser bool, logger *slog.Logger) *browser.Manager {
+	if !noBrowser {
+		return browser.NewManager(logger)
+	}
+	xianyu.SetNoBrowserFallbackFingerprint()
+	if logger != nil {
+		logger.Info("无浏览器模式：已启用静态兜底浏览器指纹", "user_agent", xianyu.CurrentBrowserFingerprint().UserAgent)
+	}
+	return nil
 }
