@@ -465,6 +465,11 @@ func extractImageObservationContent(value any) string {
 			// image 保存平台图片消息的对象；pics 保存其中按发送顺序排列的图片数组。
 			// imageFound 表示当前对象是否包含图片正文；picsFound 表示是否找到图片数组。
 			if image, imageFound := typed["image"].(map[string]any); imageFound {
+				// directURL 兼容买家入站图片帧：contentType=2 时 image 直挂 url（无 pics 数组，区别于回显帧）。
+				if directURL := strings.TrimSpace(toString(image["url"])); strings.HasPrefix(directURL, "http://") || strings.HasPrefix(directURL, "https://") {
+					imageURL = directURL
+					return
+				}
 				// pics、picsFound 保存图片数组及其存在性，避免把非图片节点误当作可确认正文。
 				if pics, picsFound := image["pics"].([]any); picsFound {
 					// picValue 保存图片数组中的单个协议节点，后续只读取其中的 URL 字段。
