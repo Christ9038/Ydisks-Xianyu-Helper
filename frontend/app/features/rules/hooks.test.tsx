@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act,renderHook } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach,describe,expect,test,vi } from 'vitest';
 import type { AccountDetail,Card,DefaultReply,Item,ReplyRule,ShippingRule } from './api';
 import {
@@ -156,7 +157,48 @@ describe('useRulesData', /* 当前回调处理规则页参考数据、分页和�
     hook.unmount();
   });
 
-  test('参考账号为空时清空当前账号选择', /* 当前回调验证参考数据无账号的默认选择分支。 */ async () => {
+  test('选择全部账号后刷新不会被回填为首个账号，已选账号被删除则回退全部账号', /* 当前回调验证“全部账号”被保持的回归场景。 */ async () => {
+    // accountTwo 是第二个账号，用于验证删除后的回退。
+    const accountTwo = { ...accountFixture, id: 'account-2', nickname: '账号二' };
+    accountsMock.mockResolvedValue([accountFixture, accountTwo]);
+    // hook 使用真实 useState 承载账号选择，复现页面行为。
+    const hook = renderHook(/* 创建带真实选择状态的规则 Hook。 */ () => {
+      // [selectedAccountId, 页面当前选中的账号，空串表示全部账号。
+      const [selectedAccountId, setSelectedAccountId] = useState('');
+      // data 是规则数据 Hook 的返回值。
+      const data = useRulesData({ activeTab: 'default', selectedAccountId, automationTriggerFilter: '', automationStatusFilter: 'all', debouncedAutomationSearch: '', automationPage: 1, automationPageSize: 10, setSelectedAccountId });
+      return { selectedAccountId, setSelectedAccountId, data };
+    });
+    await act(/* 首次加载回填首个账号。 */ async () => hook.result.current.data.loadReferenceData());
+    expect(hook.result.current.selectedAccountId).toBe('account-1');
+    act(/* 用户切换到全部账号。 */ () => hook.result.current.setSelectedAccountId(''));
+    await act(/* 刷新不得覆盖全部账号。 */ async () => hook.result.current.data.refresh());
+    expect(hook.result.current.selectedAccountId).toBe('');
+    await act(/* 再次刷新仍保持全部账号。 */ async () => hook.result.current.data.refresh());
+    expect(hook.result.current.selectedAccountId).toBe('');
+    act(/* 用户选择第二个账号。 */ () => hook.result.current.setSelectedAccountId('account-2'));
+    accountsMock.mockResolvedValue([accountFixture]);
+    await act(/* 第二个账号已被删除。 */ async () => hook.result.current.data.refresh());
+    expect(hook.result.current.selectedAccountId).toBe('');
+    hook.unmount();
+  });
+
+  test('首次账号为空不回填，后续刷新拿到账号后回填首个账号', /* 当前回调验证空账号后的延迟回填。 */ async () => {
+    accountsMock.mockResolvedValueOnce([]);
+    // hook 使用真实 useState 承载账号选择。
+    const hook = renderHook(/* 创建带真实选择状态的规则 Hook。 */ () => {
+      // [selectedAccountId, 页面当前选中的账号。
+      const [selectedAccountId, setSelectedAccountId] = useState('');
+      return { selectedAccountId, data: useRulesData({ activeTab: 'default', selectedAccountId, automationTriggerFilter: '', automationStatusFilter: 'all', debouncedAutomationSearch: '', automationPage: 1, automationPageSize: 10, setSelectedAccountId }) };
+    });
+    await act(/* 空账号列表加载。 */ async () => hook.result.current.data.loadReferenceData());
+    expect(hook.result.current.selectedAccountId).toBe('');
+    await act(/* 新增账号后刷新。 */ async () => hook.result.current.data.loadReferenceData());
+    expect(hook.result.current.selectedAccountId).toBe('account-1');
+    hook.unmount();
+  });
+
+  test('参考账号为空时不改写当前账号选择', /* 当前回调验证参考数据无账号的默认选择分支。 */ async () => {
     // setSelectedAccountId 是空账号参考数据的选择状态替身。
     const setSelectedAccountId = vi.fn();
     accountsMock.mockResolvedValueOnce([]);
@@ -169,7 +211,7 @@ describe('useRulesData', /* 当前回调处理规则页参考数据、分页和�
       // referenceAction 加载空账号参考数据。
       async () => hook.result.current.loadReferenceData(),
     );
-    expect(setSelectedAccountId).toHaveBeenCalledWith(expect.any(Function));
+    expect(setSelectedAccountId).not.toHaveBeenCalled();
     hook.unmount();
   });
 
