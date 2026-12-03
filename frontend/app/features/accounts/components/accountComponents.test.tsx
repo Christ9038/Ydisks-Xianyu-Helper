@@ -159,6 +159,9 @@ describe('账号 feature 展示组件', /* 当前回调覆盖账号页面子模�
     const view = render(<AccountAISettingsModal account={accountFixture} settings={aiSettingsFixture} saving={false} onChange={onChange} onClose={noopAccountAction} onSave={noopAccountAction} />);
     fireEvent.click(screen.getByLabelText('切换向 AI 提供买家订单阶段'));
     expect(onChange).not.toHaveBeenCalled();
+    // AI 回复关闭时，转人工通知开关同样不可操作。
+    fireEvent.click(screen.getByLabelText('切换 AI 判断需要人工时通知'));
+    expect(onChange).not.toHaveBeenCalled();
     // enabledSettings 是已启用 AI 回复、订单阶段开关仍关闭的受控草稿。
     const enabledSettings = { ...aiSettingsFixture, ai_enabled: true };
     view.rerender(<AccountAISettingsModal account={accountFixture} settings={enabledSettings} saving={false} onChange={onChange} onClose={noopAccountAction} onSave={noopAccountAction} />);
