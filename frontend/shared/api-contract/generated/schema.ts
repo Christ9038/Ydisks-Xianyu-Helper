@@ -3051,6 +3051,7 @@ export interface components {
             /** @enum {string} */
             ai_mode: "bargain_only" | "full_service";
             order_context_enabled: boolean;
+            handoff_enabled: boolean;
         };
         AIReplySettingsUpdateRequest: {
             ai_enabled: boolean;
@@ -3063,6 +3064,8 @@ export interface components {
             ai_mode?: "bargain_only" | "full_service";
             /** @description 是否向 AI 提供买家在当前商品下的本地订单阶段；省略时保留已保存的值。 */
             order_context_enabled?: boolean;
+            /** @description AI 判断需要人工时是否发送“买家请求人工客服”通知并让会话进入人工介入暂停；省略时保留已保存的值。 */
+            handoff_enabled?: boolean;
         };
         AIReplySettingsMapResponse: {
             [key: string]: components["schemas"]["AIReplySettingsResponse"];

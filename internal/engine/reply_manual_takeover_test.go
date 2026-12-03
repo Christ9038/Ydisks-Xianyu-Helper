@@ -305,5 +305,5 @@ func TestReplyKeywordNotifyManualEdgeCases(t *testing.T) {
 	fixture.service.manualRequests = nil
 	fixture.service.Handle(ctx, chatMsg("人工", "", "chat-4"))
 	// 缺少会话 ID 的消息不领取通知。
-	fixture.service.requestManualReply(ctx, ChatMessage{})
+	fixture.service.requestManualReply(ctx, ChatMessage{}, ManualTriggerKeyword)
 }

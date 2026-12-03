@@ -90,6 +90,8 @@ type AIReplySettings struct {
 	AIMode string
 	// OrderContextEnabled 表示是否把买家在当前商品下的本地订单阶段作为事实提供给 AI；默认关闭。
 	OrderContextEnabled bool
+	// HandoffEnabled 表示是否允许 AI 判断需要人工时发送“买家请求人工客服”通知并暂停 AI；默认关闭。
+	HandoffEnabled bool
 }
 
 // AuditRecord 是敏感设置访问审计的非敏感应用模型。
