@@ -36,6 +36,8 @@ type ReplyResult struct {
 	AutoPriceQuote *AIPriceQuoteProposal
 	// NotifyManual 表示命中的关键词规则要求通知人工客服，并让会话进入人工介入暂停窗口。
 	NotifyManual bool
+	// NotifyTrigger 是 NotifyManual 的触发来源（ManualTriggerKeyword 或 ManualTriggerAI）；为空按关键词处理。
+	NotifyTrigger string
 	// Persist 是回复确认可以发送（本轮未被新消息顶替、已提交）之后、发送之前执行的本地持久化，例如保存 AI 对话历史。
 	// 被顶替而放弃发送的回复不会执行它，所以被中断的生成不会在历史里留下“已回答”的记录。返回错误则不发送回复。
 	Persist func(ctx context.Context) error
@@ -132,6 +134,13 @@ type ReplyService struct {
 	turns replyTurnCoordinator
 }
 
+const (
+	// ManualTriggerKeyword 表示“请求人工客服”由关键词规则触发。
+	ManualTriggerKeyword = "keyword"
+	// ManualTriggerAI 表示“请求人工客服”由 AI 回复自行判断触发。
+	ManualTriggerAI = "ai"
+)
+
 // ChatManualRequest 是买家消息命中“通知人工”关键词规则后交给业务层的非敏感通知摘要。
 type ChatManualRequest struct {
 	// AccountID 是收到消息的卖家账号标识。
@@ -146,6 +155,8 @@ type ChatManualRequest struct {
 	ItemID string
 	// Text 是买家原话，用于让人工客服判断紧急程度；不含任何凭证。
 	Text string
+	// Trigger 是通知触发来源：ManualTriggerKeyword 或 ManualTriggerAI。
+	Trigger string
 }
 
 // chatManualRequestHandler 是业务处理器可选实现的“请求人工客服”通知端口；实现方负责通知渠道选择和失败降级。
@@ -187,7 +198,7 @@ func (r *ReplyService) loadManualTakeoverGate(ctx context.Context, chatID string
 
 // requestManualReply 在命中“通知人工”关键词后让会话进入人工介入窗口，并在去重窗口内最多发送一次通知。
 // 通知失败只记录日志，不影响本条消息的回复结果。
-func (r *ReplyService) requestManualReply(ctx context.Context, m ChatMessage) {
+func (r *ReplyService) requestManualReply(ctx context.Context, m ChatMessage, trigger string) {
 	if strings.TrimSpace(m.ChatID) == "" {
 		return
 	}
@@ -210,7 +221,7 @@ func (r *ReplyService) requestManualReply(ctx context.Context, m ChatMessage) {
 		return
 	}
 	// err 保存通知发送失败原因；通知是旁路，不阻断回复。
-	if err := notifier.RequestManualReply(ctx, ChatManualRequest{AccountID: r.cookieID, ChatID: m.ChatID, BuyerID: m.SenderUserID, BuyerName: m.SenderName, ItemID: m.ItemID, Text: m.Text}); err != nil {
+	if err := notifier.RequestManualReply(ctx, ChatManualRequest{AccountID: r.cookieID, ChatID: m.ChatID, BuyerID: m.SenderUserID, BuyerName: m.SenderName, ItemID: m.ItemID, Text: m.Text, Trigger: trigger}); err != nil {
 		r.logger.WarnContext(ctx, "发送买家请求人工客服通知失败", "err", err)
 		return
 	}
@@ -311,7 +322,7 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 	if gate.skipAll() {
 		// 全部暂停时不发送任何自动回复，但买家再次要求人工仍需通知（受去重窗口限制）。
 		if res := r.keywordReply(ctx, m); res != nil && res.NotifyManual {
-			r.requestManualReply(ctx, m)
+			r.requestManualReply(ctx, m, ManualTriggerKeyword)
 		}
 		r.logger.DebugContext(ctx, "会话处于人工介入暂停窗口，跳过全部自动回复", "reply_skipped", "manual_takeover")
 		return nil
@@ -333,14 +344,20 @@ func (r *ReplyService) Handle(ctx context.Context, m ChatMessage) error {
 		}
 		return nil
 	}
-	if res.NotifyManual {
-		// 先让会话进入人工介入窗口并通知人工，再发送规则回复；规则回复为空或发送失败都不影响通知。
-		r.requestManualReply(ctx, m)
-	}
 	if res.Source == "AI" && r.manualTakeover.isPaused(m.ChatID, gate.window) {
 		// AI 生成耗时期间人工可能已经回复；发送前只读内存再检查一次，避免与人工抢答。
+		// 该检查必须在 AI 触发的转人工通知之前：通知会把会话标成暂停，否则 AI 自己这条回复会被误丢弃。
 		r.logger.InfoContext(ctx, "AI 回复生成期间检测到人工介入，放弃发送", "reply_skipped", "manual_takeover")
 		return nil
+	}
+	if res.NotifyManual {
+		// 先让会话进入人工介入窗口并通知人工，再发送规则回复；规则回复为空或发送失败都不影响通知。
+		// trigger 是通知触发来源，缺省按关键词处理。
+		trigger := res.NotifyTrigger
+		if trigger == "" {
+			trigger = ManualTriggerKeyword
+		}
+		r.requestManualReply(ctx, m, trigger)
 	}
 	if res.Skip {
 		if m.Turn.Superseded() {

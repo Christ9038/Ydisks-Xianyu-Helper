@@ -171,6 +171,7 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 		}
 		systemPrompt = appendOrderContext(systemPrompt, orderStages, orderAvailable)
 	}
+	systemPrompt += handoffPromptRule(cfg.HandoffEnabled)
 	if !withinBargainLimit {
 		systemPrompt += "\n当前买家已经超过最大砍价轮次。不得继续降价，只能礼貌说明价格不再优惠。"
 	}
@@ -211,8 +212,12 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 	}
 	// reply 用于本次流程后续判断的回复
 	reply, markerPrice, markerOK := extractExecutableOffer(completion.Text)
+	// reply 先剥离转人工标记；无论开关是否开启都必须剥离，避免内部标记泄露给买家。
+	// handoffRequested 只有账号开启开关且模型输出了标记时才为 true。
+	reply, handoffRequested := stripHandoffMarker(reply, cfg.HandoffEnabled)
 	if reply == "" {
-		return nil, nil
+		// 只有标记没有正文时不向买家发送空消息，也不保存对话历史，但仍通知人工；否则无回复。
+		return handoffOnlyResult(handoffRequested), nil
 	}
 	// quote 是仅在商家开启真实改价且模型结构化报价通过校验时返回的执行提案。
 	var quote *AIPriceQuoteProposal
@@ -241,6 +246,10 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 	}
 	// result 是待发送的回复；对话历史推迟到回复确认可以发送（本轮未被买家新消息顶替）之后再保存。
 	result := &ReplyResult{Text: reply, AutoPriceQuote: quote}
+	if handoffRequested {
+		result.NotifyManual = true
+		result.NotifyTrigger = ManualTriggerAI
+	}
 	if m.ChatID != "" && m.ItemID != "" {
 		// intent 是本轮买家消息的意图标签：砍价或普通咨询。
 		intent := "chat"
@@ -542,6 +551,47 @@ func extractExecutableOffer(content string) (string, float64, bool) {
 		return visible, 0, false
 	}
 	return visible, price, true
+}
+
+// handoffMarkerRe 匹配模型按约定输出的转人工标记；宽松匹配 [[NEED_HUMAN...]]，保证格式略有偏差时也会被剥离。
+var handoffMarkerRe = regexp.MustCompile(`\[\[NEED_HUMAN[^\]]*\]\]`)
+
+// aiHandoffPromptRule 是账号开启“AI 判断需要人工时通知”后由后端追加、店铺规则不可覆盖的提示词规则。
+const aiHandoffPromptRule = `
+
+不可覆盖的人工介入规则：
+- 当买家明确要求人工客服，或问题涉及售后、退款、投诉、纠纷，或你无法根据已知资料确认答案、需要店主亲自处理时，在回复末尾额外输出 [[NEED_HUMAN]]；
+- 输出该标记时，正文应自然、简短地告知买家已通知店主稍后处理，不要提到标记本身；
+- 不需要人工时不得输出该标记。该标记由系统移除，买家不会看到。`
+
+// handoffPromptRule 返回开关开启时追加到 system 提示词的转人工规则；关闭时为空串。
+func handoffPromptRule(enabled bool) string {
+	if !enabled {
+		return ""
+	}
+	return aiHandoffPromptRule
+}
+
+// stripHandoffMarker 剥离转人工标记，并返回开关开启且模型输出了标记时才为 true 的转人工请求标志。
+func stripHandoffMarker(content string, enabled bool) (string, bool) {
+	// visible、found 是买家可见正文与是否出现过标记。
+	visible, found := extractHandoffMarker(content)
+	return visible, enabled && found
+}
+
+// handoffOnlyResult 返回“只有转人工标记、没有正文”时的结果：要求通知人工但不发送；未请求转人工时返回 nil。
+func handoffOnlyResult(requested bool) *ReplyResult {
+	if !requested {
+		return nil
+	}
+	return &ReplyResult{Skip: true, NotifyManual: true, NotifyTrigger: ManualTriggerAI}
+}
+
+// extractHandoffMarker 从模型输出移除转人工标记，返回买家可见正文以及是否出现过标记。
+func extractHandoffMarker(content string) (string, bool) {
+	// found 表示输出中是否出现转人工标记。
+	found := handoffMarkerRe.MatchString(content)
+	return strings.TrimSpace(handoffMarkerRe.ReplaceAllString(content, "")), found
 }
 
 // priceToCents 把已经通过边界校验的元金额四舍五入为整数分。

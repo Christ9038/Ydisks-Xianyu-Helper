@@ -35,6 +35,11 @@ export const AccountAISettingsModal: React.FC<AccountAISettingsModalProps> = ({ 
     if (!settings.ai_enabled) return;
     updateSettings({ order_context_enabled: !settings.order_context_enabled });
   };
+  // handleHandoffChange 切换“AI 判断需要人工时通知人工客服”开关，AI 回复关闭时不允许操作。
+  const handleHandoffChange = () => {
+    if (!settings.ai_enabled) return;
+    updateSettings({ handoff_enabled: !settings.handoff_enabled });
+  };
   // handleDiscountPercentChange 更新最大折扣比例。
   const handleDiscountPercentChange = (event: React.ChangeEvent<HTMLInputElement>) => updateSettings({ max_discount_percent: parseInt(event.target.value, 10) || 0 });
   // handleDiscountAmountChange 更新最大折扣金额。
@@ -85,6 +90,13 @@ export const AccountAISettingsModal: React.FC<AccountAISettingsModalProps> = ({ 
             <div className="pr-4"><div className="font-bold text-gray-900">向 AI 提供买家订单阶段</div><div className="text-xs text-gray-600 mt-1">开启后，AI 能知道买家在当前商品下是未下单、已拍下未付款、已付款、已发货还是已完成，可在店铺规则中写“仅买家已付款时才提供教程”。只读取本地订单记录，可能滞后于平台；不会发送订单号、金额和收货信息。需要保密的内容仍建议走付款后自动发货。</div></div>
             <button type="button" onClick={handleOrderContextChange} disabled={!settings.ai_enabled} className={`w-14 h-8 rounded-full transition-colors duration-300 relative flex-shrink-0 ${settings.order_context_enabled ? 'bg-sky-500' : 'bg-gray-300'} ${!settings.ai_enabled ? 'opacity-50 cursor-not-allowed' : ''}`} aria-label="切换向 AI 提供买家订单阶段">
               <span className={`absolute left-1 top-1 w-6 h-6 bg-on-accent rounded-full shadow-md transition-transform duration-300 ${settings.order_context_enabled ? 'translate-x-6' : 'translate-x-0'}`} />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between p-4 bg-rose-50 border border-rose-200 rounded-xl">
+            <div className="pr-4"><div className="font-bold text-gray-900">AI 判断需要人工时通知我</div><div className="text-xs text-gray-600 mt-1">开启后，AI 在买家明确要求人工、涉及售后退款投诉，或无法确认答案时，会推送一条“人工客服”通知（与关键词转人工使用同一通知类别），并按账号的人工介入设置暂停该会话的 AI 回复，方便你第一时间接手。同一会话 10 分钟内只通知一次。</div></div>
+            <button type="button" onClick={handleHandoffChange} disabled={!settings.ai_enabled} className={`w-14 h-8 rounded-full transition-colors duration-300 relative flex-shrink-0 ${settings.handoff_enabled ? 'bg-rose-500' : 'bg-gray-300'} ${!settings.ai_enabled ? 'opacity-50 cursor-not-allowed' : ''}`} aria-label="切换 AI 判断需要人工时通知">
+              <span className={`absolute left-1 top-1 w-6 h-6 bg-on-accent rounded-full shadow-md transition-transform duration-300 ${settings.handoff_enabled ? 'translate-x-6' : 'translate-x-0'}`} />
             </button>
           </div>
 

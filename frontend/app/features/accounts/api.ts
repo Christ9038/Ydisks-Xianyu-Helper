@@ -382,6 +382,8 @@ export const updateAccountAISettings = async (cookieId: string, settings: Partia
     ai_mode: settings.ai_mode ?? 'bargain_only',
     // 调用方未提供订单阶段开关时省略该字段，由服务端保留已保存的值，避免局部更新把开关意外重置。
     ...(settings.order_context_enabled === undefined ? {} : { order_context_enabled: settings.order_context_enabled }),
+    // 同理，未提供 AI 转人工通知开关时省略，由服务端保留已保存的值。
+    ...(settings.handoff_enabled === undefined ? {} : { handoff_enabled: settings.handoff_enabled }),
   };
   return runContractRequest(/* signal 控制账号 AI 设置更新的取消和超时。 */ signal => contractClient.PUT('/api/v1/settings/ai-reply/{cookie_id}', { params: { path: { cookie_id: cookieId } }, body: payload, signal }), options);
 }

@@ -66,3 +66,24 @@ func TestFormatManualRequestBodyFallbacks(t *testing.T) {
 var _ interface {
 	RequestManualReply(context.Context, engine.ChatManualRequest) error
 } = (*Adapter)(nil)
+
+// TestRequestManualReplyAITriggerTitleAndBody 验证 AI 判断触发的通知使用独立标题与正文，事件类别不变。
+func TestRequestManualReplyAITriggerTitleAndBody(t *testing.T) {
+	// notifier 记录转发的账号事件。
+	notifier := &fakeNotifier{}
+	// adapter 是注入通知器的适配器。
+	adapter := New(nil, nil, nil)
+	adapter.notifier = notifier
+	// err 保存 RequestManualReply 调用的返回错误，非空即说明该步骤未按预期完成。
+	if err := adapter.RequestManualReply(context.Background(), engine.ChatManualRequest{AccountID: "acc1", ChatID: "chat-1", BuyerName: "小明", Trigger: engine.ManualTriggerAI}); err != nil {
+		t.Fatalf("RequestManualReply: %v", err)
+	}
+	if len(notifier.events) != 1 {
+		t.Fatalf("应转发一条事件: %#v", notifier.events)
+	}
+	// event 是转发的事件。
+	event := notifier.events[0]
+	if event.eventType != engine.EventChatManualRequested || event.title != "AI 判断需要人工客服" || !strings.Contains(event.body, "AI 在与 小明 的对话中判断需要人工客服") {
+		t.Fatalf("AI 触发的标题或正文不符: %#v", event)
+	}
+}
