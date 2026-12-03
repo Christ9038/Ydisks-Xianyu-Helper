@@ -15,12 +15,20 @@ const manualRequestTextLimit = 200
 func (a *Adapter) RequestManualReply(ctx context.Context, request engine.ChatManualRequest) error {
 	// notifier、supported 是能携带会话标识的通知器；旧通知器继续走账号事件。
 	if notifier, supported := a.notifier.(notifyRefNotifier); supported {
-		notifier.NotifyAccountEventRef(request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, "买家请求人工客服", formatManualRequestBody(request),
+		notifier.NotifyAccountEventRef(request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, manualRequestTitle(request), formatManualRequestBody(request),
 			map[string]string{"chat_id": request.ChatID, "item_id": request.ItemID, "buyer_id": request.BuyerID})
 		return nil
 	}
-	a.OnAccountEvent(ctx, request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, "买家请求人工客服", formatManualRequestBody(request))
+	a.OnAccountEvent(ctx, request.AccountID, engine.EventChatManualRequested, engine.AlertLevelWarn, manualRequestTitle(request), formatManualRequestBody(request))
 	return nil
+}
+
+// manualRequestTitle 返回通知标题；AI 自行判断触发时单独标明，便于人工区分来源。
+func manualRequestTitle(request engine.ChatManualRequest) string {
+	if request.Trigger == engine.ManualTriggerAI {
+		return "AI 判断需要人工客服"
+	}
+	return "买家请求人工客服"
 }
 
 // ReportUnanswered 把未命中任何自动回复的会话标识写入 Agent 事件 outbox；不传递消息正文。
@@ -44,6 +52,9 @@ func formatManualRequestBody(request engine.ChatManualRequest) string {
 	}
 	// lines 按展示顺序收集通知正文行。
 	lines := []string{buyer + " 请求人工客服，请尽快在会话中回复。"}
+	if request.Trigger == engine.ManualTriggerAI {
+		lines = []string{"AI 在与 " + buyer + " 的对话中判断需要人工客服，请尽快在会话中接手。"}
+	}
 	// chatID 是平台会话标识，便于在聊天页定位。
 	if chatID := strings.TrimSpace(request.ChatID); chatID != "" {
 		lines = append(lines, "会话: "+chatID)
