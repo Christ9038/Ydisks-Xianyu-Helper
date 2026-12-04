@@ -59,8 +59,39 @@ export const collectSiblingPeerNames = (
   return names;
 };
 
-/** 判断是否为「买自家另一托管店」的互拍买家侧会话；这类会话会在对店卖家页签出现，本店再显示等于重复错乱。 */
-export const isSiblingShopBuyerSession = (session: ChatSession, siblingPeerNames: ReadonlySet<string> = new Set()): boolean => {
+/** 收集同管理员下其他店铺的平台用户 ID，用于按对端 ID 识别互拍会话。 */
+export const collectSiblingPeerIDs = (
+  // accounts 是当前管理员已加载的店铺账号摘要列表。
+  accounts: Array<{
+    // id 是店铺账号稳定标识，与会话 peer_user_id 同源。
+    id: string;
+  }>,
+  // excludeAccountID 是当前页签店铺，收集时排除自身。
+  excludeAccountID: string,
+): Set<string> => {
+  // ids 保存其他托管店的平台用户标识。
+  const ids = new Set<string>();
+  accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
+    if (account.id === excludeAccountID) return;
+    // peerID 是去空白后的对端候选 ID。
+    const peerID = (account.id || '').trim();
+    if (peerID) ids.add(peerID);
+  });
+  return ids;
+};
+
+/** 判断是否为「买自家另一托管店」的互拍买家侧（或未解析角色）会话；对店卖家侧保留。 */
+export const isSiblingShopBuyerSession = (
+  session: ChatSession,
+  siblingPeerNames: ReadonlySet<string> = new Set(),
+  siblingPeerIDs: ReadonlySet<string> = new Set(),
+): boolean => {
+  // peerUserID 是会话对端平台用户标识。
+  const peerUserID = (session.peer_user_id || '').trim();
+  // 对端就是另一托管店时：卖家侧保留（本店卖给另一托管店）；买家侧与 unknown 旧脏数据一律隐藏。
+  if (peerUserID !== '' && siblingPeerIDs.has(peerUserID)) {
+    return session.account_role !== 'seller';
+  }
   if (session.account_role !== 'buyer') return false;
   if (session.role_source === 'sibling_account_item') return true;
   // peerName 是对端展示名；与同管理员其他店铺昵称/备注撞名时，视为互拍买家侧（兼容尚未写入 role_source 的旧行）。
@@ -75,11 +106,12 @@ export const filterChatSessions = (
   search: string,
   unreadOnly: boolean,
   siblingPeerNames: ReadonlySet<string> = new Set(),
+  siblingPeerIDs: ReadonlySet<string> = new Set(),
 ): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
-    if (isSiblingShopBuyerSession(session, siblingPeerNames)) return false;
+    if (isSiblingShopBuyerSession(session, siblingPeerNames, siblingPeerIDs)) return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]
