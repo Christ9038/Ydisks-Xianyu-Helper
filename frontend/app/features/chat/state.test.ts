@@ -36,12 +36,13 @@ test('Chat 会话筛选和历史消息合并保持账号内顺序',
     expect(mergeOlderMessages([messageFixture], [{ ...messageFixture, id: 0, message_key: 'm0', content: '更早' }])).toHaveLength(2);
   });
 
-test('Chat 仅卖家会话隐藏买家侧并保留未知角色',
-  // 卖家侧视图测试验证 buyer 被隐藏，seller/unknown 仍可见，且可与未读筛选组合。
+test('Chat 仅卖家会话只保留已确认卖家侧',
+  // 卖家侧视图测试验证 buyer 与 unknown 均被隐藏（互拍买家侧多为 unknown），且可与未读筛选组合。
   () => {
-    expect(filterChatSessions(sessionFixture, '', false, true).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c3']);
+    expect(filterChatSessions(sessionFixture, '', false, true).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1']);
     expect(filterChatSessions(sessionFixture, '', true, true)).toEqual([sessionFixture[0]]);
     expect(filterChatSessions(sessionFixture, '李四', false, true)).toEqual([]);
+    expect(filterChatSessions(sessionFixture, '王五', false, true)).toEqual([]);
   });
 
 test('Chat 仅卖家偏好未设置时默认开启',

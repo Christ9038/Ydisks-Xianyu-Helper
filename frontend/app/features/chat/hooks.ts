@@ -694,7 +694,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     setActiveChatIDState(/* current 是切换前选中的会话。 */ current => {
       // selected 是切换前的会话摘要。
       const selected = sessions.find(/* session 用于比对当前选中会话。 */ session => session.chat_id === current);
-      if (!selected || selected.account_role !== 'buyer') return current;
+      // 仅卖家视图只保留 seller；unknown/buyer（互拍买家侧）都要退出当前选中。
+      if (!selected || selected.account_role === 'seller') return current;
       return visible[0]?.chat_id || '';
     });
   }, [activeAccountID, sessionsByAccount]);

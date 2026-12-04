@@ -15,6 +15,12 @@ type replyLocalItemOwnership interface {
 	ItemBelongsToAccount(ctx context.Context, accountID, itemID string) (bool, error)
 }
 
+// replySiblingItemOwnership 在本账号不拥有商品时，查找同管理员另一托管号是否拥有该商品（互拍买家侧）。
+type replySiblingItemOwnership interface {
+	// SiblingCookieOwningItem 返回同管理员下拥有该商品的另一账号 ID；空串表示没有。
+	SiblingCookieOwningItem(ctx context.Context, accountID, itemID string) (string, error)
+}
+
 // replySessionRoleStore 是消息处理器读取和保存会话级买卖角色所需的最小本地能力。
 type replySessionRoleStore interface {
 	// ChatSessionRole 读取账号、会话和商品共同绑定的角色结论。
@@ -83,8 +89,28 @@ func (d *messageDispatcher) resolveLocalItemOwnership(ctx context.Context, messa
 		if session.AccountRole == "seller" || session.AccountRole == "buyer" {
 			return false, true
 		}
-		if session.RoleSource == "platform_unresolved" {
+		if session.RoleSource == "platform_unresolved" || session.RoleSource == "sibling_account_item" {
 			return false, true
+		}
+		// siblingOwner、siblingSupported 表示是否可查询同管理员互拍商品归属。
+		siblingOwner, siblingSupported := handler.(replySiblingItemOwnership)
+		if siblingSupported {
+			// siblingCookieID、siblingErr 保存拥有该商品的兄弟账号；命中则当前号为买家侧。
+			siblingCookieID, siblingErr := siblingOwner.SiblingCookieOwningItem(ctx, message.AccountID, message.ItemID)
+			if siblingErr != nil {
+				d.logger.Warn("读取同管理员商品归属失败，跳过自动回复", "chat_id", message.ChatID)
+				return false, true
+			}
+			if siblingCookieID != "" {
+				// buyerClaimErr 把互拍买家侧角色写入会话，供仅卖家视图过滤。
+				buyerClaimErr := roleStore.SaveChatSessionRole(ctx, message.AccountID, message.ChatID, message.ItemID, "buyer", selfID, message.SenderUserID, "sibling_account_item")
+				if buyerClaimErr != nil {
+					d.logger.Warn("保存互拍买家侧会话角色失败，跳过自动回复", "chat_id", message.ChatID)
+					return false, true
+				}
+				d.logger.Warn("商品属于同管理员另一账号，跳过自动回复", "chat_id", message.ChatID)
+				return false, true
+			}
 		}
 		// claimErr 固定当前商品暂未能以本地事实确认；后续商品同步成功后仍可在此分支恢复卖家角色。
 		claimErr := roleStore.SaveChatSessionRole(ctx, message.AccountID, message.ChatID, message.ItemID, "unknown", "", "", "platform_unresolved")

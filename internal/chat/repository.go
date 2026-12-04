@@ -37,6 +37,8 @@ type Repository interface {
 type sessionRoleRepository interface {
 	// ItemExists 判断指定商品是否属于当前本地账号且仍处于可用商品集合。
 	ItemExists(ctx context.Context, accountID, itemID string) (bool, error)
+	// SiblingCookieOwningItem 查找同管理员下另一托管账号是否拥有该商品；空串表示没有。
+	SiblingCookieOwningItem(ctx context.Context, accountID, itemID string) (string, error)
 	// SessionRole 读取会话与商品绑定的角色结论。
 	SessionRole(ctx context.Context, accountID, chatID, itemID string) (db.ChatSession, error)
 	// UpdateSessionRole 保存会话与商品绑定的角色结论。
@@ -82,6 +84,14 @@ func (r storeRepository) ItemExists(ctx context.Context, accountID, itemID strin
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// SiblingCookieOwningItem 委托同管理员互拍商品归属查询，不读取凭证明文。
+func (r storeRepository) SiblingCookieOwningItem(ctx context.Context, accountID, itemID string) (string, error) {
+	if r.store == nil || r.store.Items == nil {
+		return "", nil
+	}
+	return r.store.Items.SiblingCookieOwningItem(ctx, accountID, itemID)
 }
 
 // SessionRole 委托聊天会话角色查询。

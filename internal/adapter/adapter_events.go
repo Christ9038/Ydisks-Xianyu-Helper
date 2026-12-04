@@ -96,6 +96,14 @@ func (a *Adapter) ItemBelongsToAccount(ctx context.Context, accountID, itemID st
 	return lookupErr == nil, lookupErr
 }
 
+// SiblingCookieOwningItem 查找同管理员下另一托管账号是否拥有该商品；用于互拍买家侧会话角色写入。
+func (a *Adapter) SiblingCookieOwningItem(ctx context.Context, accountID, itemID string) (string, error) {
+	if a == nil || a.store == nil || a.store.Items == nil {
+		return "", errors.New("商品归属仓储未初始化")
+	}
+	return a.store.Items.SiblingCookieOwningItem(ctx, accountID, itemID)
+}
+
 // SaveChatSessionRole 保存一次本地商品归属核验得到的会话角色，不修改 Cookie 或 Token。
 func (a *Adapter) SaveChatSessionRole(ctx context.Context, accountID, chatID, itemID, accountRole, buyerUserID, sellerUserID, roleSource string) error {
 	if a == nil || a.chat == nil {

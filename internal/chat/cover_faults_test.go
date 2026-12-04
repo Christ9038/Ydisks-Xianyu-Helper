@@ -31,6 +31,11 @@ func (r faultRepository) ItemExists(ctx context.Context, accountID, itemID strin
 	return r.Repository.(sessionRoleRepository).ItemExists(ctx, accountID, itemID)
 }
 
+// SiblingCookieOwningItem 委托真实仓储，满足 sessionRoleRepository 的互拍归属查询。
+func (r faultRepository) SiblingCookieOwningItem(ctx context.Context, accountID, itemID string) (string, error) {
+	return r.Repository.(sessionRoleRepository).SiblingCookieOwningItem(ctx, accountID, itemID)
+}
+
 // SessionRole 委托真实仓储，满足 sessionRoleRepository。
 func (r faultRepository) SessionRole(ctx context.Context, accountID, chatID, itemID string) (db.ChatSession, error) {
 	return r.Repository.(sessionRoleRepository).SessionRole(ctx, accountID, chatID, itemID)

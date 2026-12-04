@@ -31,12 +31,13 @@ export const collectChatReadReceipts = (messages: ChatMessage[], chatID: string)
     conversationType: 1,
   }));
 
-/** 按搜索、未读和卖家侧视图筛选会话列表；sellerOnly 时隐藏明确的买家侧会话，保留 seller/unknown。 */
+/** 按搜索、未读和卖家侧视图筛选会话列表；sellerOnly 时只保留已确认的卖家侧会话。
+ * 互拍买家侧在库里常为 unknown（生产路径几乎不写 buyer），因此不能只藏 buyer，否则开关无效。 */
 export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean, sellerOnly = false): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
-    if (sellerOnly && session.account_role === 'buyer') return false;
+    if (sellerOnly && session.account_role !== 'seller') return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]

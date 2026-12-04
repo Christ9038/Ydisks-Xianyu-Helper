@@ -7,46 +7,58 @@ import (
 	"xianyu-go/internal/db"
 )
 
-// TestSessionCreationUsesLocalItemRole 验证实时消息和联系人创建会话时会用本地商品确定买卖双方且不访问平台。
-func TestSessionCreationUsesLocalItemRole(t *testing.T) {
-	// store 和 cleanup 提供迁移后的隔离 SQLite 数据库及关闭责任。
-	store, cleanup := chatTestStore(t)
-	defer cleanup()
-	// ctx 控制当前测试的纯本地仓储操作。
+// roleRepoFake 是 applyLocalSessionRole 的最小归属替身。
+type roleRepoFake struct {
+	owned   bool
+	sibling string
+}
+
+// ItemExists 返回预设本账号商品归属。
+func (f roleRepoFake) ItemExists(context.Context, string, string) (bool, error) {
+	return f.owned, nil
+}
+
+// SiblingCookieOwningItem 返回预设兄弟账号商品归属。
+func (f roleRepoFake) SiblingCookieOwningItem(context.Context, string, string) (string, error) {
+	return f.sibling, nil
+}
+
+// SessionRole 满足接口，测试中不调用。
+func (f roleRepoFake) SessionRole(context.Context, string, string, string) (db.ChatSession, error) {
+	return db.ChatSession{}, nil
+}
+
+// UpdateSessionRole 满足接口，测试中不调用。
+func (f roleRepoFake) UpdateSessionRole(context.Context, string, string, string, string, string, string, string) error {
+	return nil
+}
+
+// TestApplyLocalSessionRoleSellerAndSiblingBuyer 验证本账号商品写 seller、兄弟账号商品写 buyer。
+func TestApplyLocalSessionRoleSellerAndSiblingBuyer(t *testing.T) {
+	// ctx 是测试上下文。
 	ctx := context.Background()
-	// itemErr 保存账号本地商品夹具写入结果。
-	if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "account-1", ItemID: "owned-item", ItemTitle: "本地商品"}); itemErr != nil {
-		t.Fatal(itemErr)
+	// sellerSession 接收本账号卖家角色写入。
+	sellerSession := db.ChatSession{}
+	if err := applyLocalSessionRole(ctx, roleRepoFake{owned: true}, &sellerSession, "acc-a", "item-1", "me", "peer"); err != nil {
+		t.Fatal(err)
 	}
-	// service 是使用生产仓储适配器的聊天领域服务。
-	service := New(store)
-	// stored、inserted 和 recordErr 是实时消息落库及去重结果。
-	stored, inserted, recordErr := service.RecordIncoming(ctx, Incoming{
-		AccountID: "account-1", AccountUserID: "seller-self", ChatID: "live-chat", BuyerID: "buyer-peer",
-		BuyerName: "对方", ItemID: "owned-item", MessageID: "live-message", Text: "你好", ObservedAt: 1000,
-	})
-	if recordErr != nil || !inserted || stored == nil {
-		t.Fatalf("record incoming message=%+v inserted=%v err=%v", stored, inserted, recordErr)
+	if sellerSession.AccountRole != "seller" || sellerSession.BuyerUserID != "peer" || sellerSession.SellerUserID != "me" || sellerSession.RoleSource != "local_item" {
+		t.Fatalf("sellerSession=%+v", sellerSession)
 	}
-	// liveRole 和 liveRoleErr 验证实时会话在首次创建时已经固定当前账号为卖家。
-	liveRole, liveRoleErr := store.Chats.SessionRole(ctx, "account-1", "live-chat", "owned-item")
-	if liveRoleErr != nil || liveRole.AccountRole != "seller" || liveRole.BuyerUserID != "buyer-peer" || liveRole.SellerUserID != "seller-self" || liveRole.RoleSource != "local_item" {
-		t.Fatalf("live role=%+v err=%v", liveRole, liveRoleErr)
+	// buyerSession 接收互拍买家侧角色写入。
+	buyerSession := db.ChatSession{}
+	if err := applyLocalSessionRole(ctx, roleRepoFake{sibling: "acc-b"}, &buyerSession, "acc-a", "item-1", "me", "peer"); err != nil {
+		t.Fatal(err)
 	}
-	// body 是联系人接口返回的本地合成会话页，商品同样已在当前账号商品表中。
-	body := map[string]any{"userConvs": []any{map[string]any{"singleChatUserConversation": map[string]any{
-		"visible": float64(1), "modifyTime": float64(2000),
-		"singleChatConversation": map[string]any{"cid": "contact-chat@goofish", "pairFirst": "seller-self@goofish", "pairSecond": "contact-peer@goofish", "extension": map[string]any{"itemId": "owned-item"}},
-		"lastMessage":            map[string]any{"message": map[string]any{"createAt": float64(2000), "content": map[string]any{"custom": map[string]any{"summary": "联系人消息"}}}},
-	}}}}
-	// page 和 pageErr 保存联系人页解析结果。
-	page, pageErr := service.RecordConversationPage(ctx, "account-1", "seller-self", body)
-	if pageErr != nil || page.HasMore {
-		t.Fatalf("record conversations page=%+v err=%v", page, pageErr)
+	if buyerSession.AccountRole != "buyer" || buyerSession.BuyerUserID != "me" || buyerSession.SellerUserID != "peer" || buyerSession.RoleSource != "sibling_account_item" {
+		t.Fatalf("buyerSession=%+v", buyerSession)
 	}
-	// contactRole 和 contactRoleErr 验证联系人会话在创建阶段已经固定双方身份。
-	contactRole, contactRoleErr := store.Chats.SessionRole(ctx, "account-1", "contact-chat", "owned-item")
-	if contactRoleErr != nil || contactRole.AccountRole != "seller" || contactRole.BuyerUserID != "contact-peer" || contactRole.SellerUserID != "seller-self" || contactRole.RoleSource != "local_item" {
-		t.Fatalf("contact role=%+v err=%v", contactRole, contactRoleErr)
+	// unknownSession 在无本地证据时保持不变。
+	unknownSession := db.ChatSession{AccountRole: "unknown"}
+	if err := applyLocalSessionRole(ctx, roleRepoFake{}, &unknownSession, "acc-a", "item-1", "me", "peer"); err != nil {
+		t.Fatal(err)
+	}
+	if unknownSession.AccountRole != "unknown" {
+		t.Fatalf("unknownSession=%+v", unknownSession)
 	}
 }

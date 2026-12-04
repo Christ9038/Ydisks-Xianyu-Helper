@@ -16,6 +16,7 @@
 
 ## 当前状态
 
+2026-12-05（聊天仅卖家过滤修正）：生产路径几乎不写 `account_role=buyer`，互拍买家侧多为 `unknown`，旧过滤只藏 `buyer` 导致开关无效。现「仅卖家会话」只保留 `seller`；联系人/消息/自动回复路径在同管理员兄弟号拥有商品时写入 `buyer`（`sibling_account_item`）。不改 OpenAPI、迁移、发货顺序或冻结 CAPTCHA。
 2026-12-05（聊天仅卖家默认开启）：「仅卖家会话」在本机无偏好时默认开启，按钮在含买家侧时用醒目样式提示；避免互拍时默认看到对方店铺发来的卡密。与出站回显语义相等修复一并验证。
 2026-12-05（出站回显语义相等误判待人工）：真实账号日志显示 `sendByReceiverScope` 常返回 `content_bytes_differ` 且 `semantic_equal=true`（字段顺序/转义差异），原逐字节核验拒收导致评价赠品等模板动作已实际送达仍收口 `needs_review`。现于已核验 `messageId` 与发送者后接受 JSON 语义相等回显；正文真正不同仍拒绝。不改 OpenAPI、数据库、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（互拍错绑人工改挂 + 聊天仅卖家会话）：新增 `POST /api/v1/orders/{order_id}/reassign`（确认后把同管理员错绑订单改挂到真正卖家账号；校验目标账号拥有该商品；迁移 `automation_runs`/`card_sale_records`；已发卡时写入 `order_automation_guards`；完整发货按 order_id 全局痕迹拒绝再次领卡；零平台请求）。订单页「改挂」入口与聊天「仅卖家会话」开关（前端过滤 `account_role=buyer`，偏好存本机）。中英文 Wiki（订单管理、在线聊天）与 OpenAPI 已同步。不改数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
