@@ -269,6 +269,65 @@ func (s *Server) manualShipOrders(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// manualReviewGift 处理单个订单评价赠品手动补发；无请求体，业务规则全部在应用层。
+func (s *Server) manualReviewGift(w http.ResponseWriter, r *http.Request) {
+	// sess 是当前登录会话，用于订单归属校验。
+	sess := auth.SessionFromContext(r.Context())
+	// result、err 是评价赠品补发用例结果和错误。
+	result, err := s.orders().ManualReviewGift(r.Context(), orderapp.ManualReviewGiftRequest{UserID: sess.UserID, OrderID: chi.URLParam(r, "order_id")})
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, manualReviewGiftResponseDTO{Success: true, OrderID: result.OrderID, SentCount: result.SentCount, Status: result.Status, Message: result.Message})
+	case errors.Is(err, orderapp.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "订单不存在")
+	case errors.Is(err, orderapp.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "无权操作此订单")
+	case errors.Is(err, orderapp.ErrReviewGiftUnavailable):
+		writeInternalErr(w, r, http.StatusServiceUnavailable, err.Error(), err)
+	case errors.Is(err, orderapp.ErrReviewGiftRejected):
+		writeInternalErr(w, r, http.StatusConflict, err.Error(), err)
+	default:
+		writeInternalErr(w, r, http.StatusInternalServerError, "评价赠品补发失败", err)
+	}
+}
+
+// reassignOrder 处理互拍错绑订单的人工改挂；仅改本地归属，不发起平台请求。
+func (s *Server) reassignOrder(w http.ResponseWriter, r *http.Request) {
+	// req 保存具名改挂请求。
+	var req reassignOrderRequestDTO
+	// err 是改挂请求体解码错误。
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	// sess 是当前登录会话，用于订单与账号归属校验。
+	sess := auth.SessionFromContext(r.Context())
+	// result、err 是改挂用例结果和错误。
+	result, err := s.orders().Reassign(r.Context(), orderapp.ReassignRequest{
+		UserID:         sess.UserID,
+		OrderID:        chi.URLParam(r, "order_id"),
+		TargetCookieID: req.TargetCookieID,
+		Confirm:        req.Confirm,
+	})
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, reassignOrderResponseDTO{
+			Success: true, OrderID: result.OrderID, OldCookieID: result.OldCookieID, NewCookieID: result.NewCookieID,
+			CardsAlreadyDelivered: result.CardsAlreadyDelivered, Message: result.Message,
+		})
+	case errors.Is(err, orderapp.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "订单不存在")
+	case errors.Is(err, orderapp.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "无权操作此订单或目标账号")
+	case errors.Is(err, orderapp.ErrReassignNotConfirmed):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, orderapp.ErrReassignConflict):
+		writeErr(w, http.StatusConflict, err.Error())
+	default:
+		writeInternalErr(w, r, http.StatusInternalServerError, "订单改挂失败", err)
+	}
+}
+
 // adjustOrderPrice 处理单个未付款订单改价；请求体 price 为元文本，业务规则全部在应用层。
 func (s *Server) adjustOrderPrice(w http.ResponseWriter, r *http.Request) {
 	// req 保存具名改价请求。

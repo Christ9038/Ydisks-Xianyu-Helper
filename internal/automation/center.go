@@ -140,6 +140,8 @@ type centerDependencies struct {
 	accountTaskClient AccountTaskClient
 	// fetcher 是订单详情查询器。
 	fetcher OrderDetailFetcher
+	// buyerReviewChecker 是评价赠品兜底使用的平台买家已评核对器，可能为空。
+	buyerReviewChecker BuyerReviewStatusChecker
 	// recoverer 是凭证恢复器。
 	recoverer CredentialRecoverer
 	// notifier 是发货结果通知器。
@@ -188,6 +190,7 @@ func NewWithDependencies(store *db.Store, senders SenderProvider, logger *slog.L
 			mtop:                client,
 			accountTaskClient:   accountTaskClient,
 			fetcher:             dependencies.OrderDetailFetcher,
+			buyerReviewChecker:  dependencies.BuyerReviewStatusChecker,
 			notifier:            dependencies.Notifier,
 			cookieSrc:           dependencies.CookieSource,
 			apiFetcher:          dependencies.APICardFetcher,
@@ -328,6 +331,13 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 			}
 			c.audit.queued(ctx, task, 0, 0, "等待本地卖家事实后再判断买卖方向："+rejectReason)
 			return true, nil
+		}
+		if expectedBuyerSideSkipReason(rejectReason) {
+			// 买家侧副本、非本店商品或缺订单号简化卡是多账号在线的预期噪声；降为 Debug 且不写规则审计，避免淹没真实卖家日志。
+			if c.logger != nil {
+				c.logger.Debug("买家侧或非本店事件已忽略", "account", task.AccountID, "order_id", task.OrderID, "trigger", task.TriggerType, "reason", rejectReason)
+			}
+			return false, nil
 		}
 		if c.logger != nil {
 			c.logger.Info("未知角色发货事件未通过本地卖家核验，未执行外部动作", "account", task.AccountID, "order_id", task.OrderID, "trigger", task.TriggerType, "reason", rejectReason)

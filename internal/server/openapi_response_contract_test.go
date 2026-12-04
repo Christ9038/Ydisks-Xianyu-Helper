@@ -74,6 +74,8 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "credential-verification", run: TestCredentialVerificationHandlersContract},
 		{name: "order-adjust-price", run: TestAdjustOrderPriceEndToEnd},
 		{name: "network-access", run: TestNetworkAccessHandlers},
+		{name: "order-manual-review-gift", run: TestManualReviewGiftEndToEnd},
+		{name: "order-reassign", run: TestReassignOrderEndToEnd},
 	}
 	// scenario 是当前执行的领域真实响应场景。
 	for _, scenario := range scenarios {

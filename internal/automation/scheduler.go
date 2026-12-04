@@ -90,6 +90,8 @@ type Scheduler struct {
 	pendingShipObserved map[string]pendingShipObservation
 	// pendingShipCooldown 记录兜底扫描最近尝试过的订单时间，避免同一订单反复重试。
 	pendingShipCooldown map[string]time.Time
+	// buyerReviewedCatchupCooldown 记录评价赠品兜底最近尝试时间，与待发货冷却共用 pendingShipMu。
+	buyerReviewedCatchupCooldown map[string]time.Time
 	// pendingShipScanBudget 限制付款兜底和续跑扫描共享的单轮执行时间；零值使用生产默认值。
 	pendingShipScanBudget time.Duration
 	// pendingShipSettleWindow 是候选订单等待实时付款卡片的窗口；零值使用生产默认值，负值表示不等待（仅测试使用）。
@@ -257,6 +259,8 @@ func (s *Scheduler) scan(ctx context.Context) {
 	// 待发货续跑扫描：运行已经产生但未做完（例如消息动作结果不确定后被隔离），需从检查点继续。
 	s.scanPendingShipResumesWithContextAndLimit(pendingCtx, pendingTasksLeft)
 	pendingCancel()
+	// 评价赠品兜底：仅在本地诊断帧/聊天痕迹证明买家已评卖家时补触发，不发起平台评价查询。
+	s.scanBuyerReviewedCatchups(ctx)
 	// accountID、count 表示当前遍历过程中的账号ID、count
 	for accountID, count := range waitingForWS {
 		s.center.logger.Debug("账号 WebSocket 尚未就绪，求评价任务等待下次扫描", "account", accountID, "orders", count)

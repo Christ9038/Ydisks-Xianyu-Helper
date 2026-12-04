@@ -28,6 +28,10 @@ type orderAdapterPortFake struct {
 	importFn func(context.Context, int64, []orderapp.ImportOrder) (orderapp.ImportResult, error)
 	// manualShipFn 保存手动发货测试行为。
 	manualShipFn func(context.Context, orderapp.ManualShipRequest) (orderapp.ManualShipResult, error)
+	// manualReviewGiftFn 保存评价赠品补发测试行为。
+	manualReviewGiftFn func(context.Context, orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error)
+	// reassignFn 保存人工改挂测试行为。
+	reassignFn func(context.Context, orderapp.ReassignRequest) (orderapp.ReassignResult, error)
 	// adjustPriceFn 保存订单改价测试行为。
 	adjustPriceFn func(context.Context, orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error)
 }
@@ -35,6 +39,16 @@ type orderAdapterPortFake struct {
 // AdjustPrice 返回测试配置的订单改价结果。
 func (f orderAdapterPortFake) AdjustPrice(ctx context.Context, request orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error) {
 	return f.adjustPriceFn(ctx, request)
+}
+
+// ManualReviewGift 返回测试配置的评价赠品补发结果。
+func (f orderAdapterPortFake) ManualReviewGift(ctx context.Context, request orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error) {
+	return f.manualReviewGiftFn(ctx, request)
+}
+
+// Reassign 返回测试配置的人工改挂结果。
+func (f orderAdapterPortFake) Reassign(ctx context.Context, request orderapp.ReassignRequest) (orderapp.ReassignResult, error) {
+	return f.reassignFn(ctx, request)
 }
 
 // RefreshSingle 返回测试配置的单订单刷新结果。

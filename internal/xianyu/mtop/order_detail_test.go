@@ -33,6 +33,54 @@ func TestFetchOrderDetailSuccessWithSpecAndStatus(t *testing.T) {
 	}
 }
 
+// TestFetchOrderDetailParsesBuyerRatedFlag 验证订单详情可解析明确的买家已评布尔字段。
+func TestFetchOrderDetailParsesBuyerRatedFlag(t *testing.T) {
+	// server 返回含 rateInfo.buyerRate=true 的订单详情。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"ret":["SUCCESS::调用成功"],"data":{"components":[{"render":"orderInfoVO","data":{"itemInfo":{"buyAmount":"1"},"priceInfo":{"amount":{"value":"1.00"}},"rateInfo":{"buyerRate":true}}}]}}`)
+	}))
+	defer server.Close()
+	// client 使用本地服务替代平台接口。
+	client := &ClientImpl{HTTPClient: server.Client(), OrderDetailURL: server.URL + "/"}
+	// result、err 保存解析结果。
+	result, err := client.FetchOrderDetail(context.Background(), consignCookies, "order-rated")
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if !result.BuyerRatedKnown || !result.BuyerRated {
+		t.Fatalf("应识别买家已评: %+v", result)
+	}
+}
+
+// TestFetchOrderDetailBuyerInviteCopyIsNotRated 验证“快给ta一个评价吧”不得被当成买家已评。
+func TestFetchOrderDetailBuyerInviteCopyIsNotRated(t *testing.T) {
+	// server 返回卖家侧评价邀请文案，不含买家已评布尔字段。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"ret":["SUCCESS::调用成功"],"data":{"components":[{"render":"orderInfoVO","data":{"itemInfo":{"buyAmount":"1"},"tip":"快给ta一个评价吧"}}]}}`)
+	}))
+	defer server.Close()
+	// client 使用本地服务替代平台接口。
+	client := &ClientImpl{HTTPClient: server.Client(), OrderDetailURL: server.URL + "/"}
+	// result、err 保存解析结果。
+	result, err := client.FetchOrderDetail(context.Background(), consignCookies, "order-invite")
+	if err != nil {
+		t.Fatalf("err=%v", err)
+	}
+	if result.BuyerRatedKnown || result.BuyerRated {
+		t.Fatalf("评价邀请文案不得当作买家已评: %+v", result)
+	}
+}
+
+// TestMergeBuyerRatedFromOppositeTip 验证“对方已评价”固定文案可确认为买家已评。
+func TestMergeBuyerRatedFromOppositeTip(t *testing.T) {
+	// result 保存合并后的详情字段。
+	result := &OrderDetailResult{}
+	mergeBuyerRatedFromOrderDetailNode(map[string]any{"tip": "对方已评价"}, result)
+	if !result.BuyerRatedKnown || !result.BuyerRated {
+		t.Fatalf("对方已评价应确认为已评: %+v", result)
+	}
+}
+
 // TestFetchOrderDetailSuccessWithCombinedSKUText 验证多规格订单以 skuText 返回时仍能提取规则匹配字段。
 func TestFetchOrderDetailSuccessWithCombinedSKUText(t *testing.T) {
 	// server 返回闲鱼多规格订单详情的组合 SKU 文本形状。

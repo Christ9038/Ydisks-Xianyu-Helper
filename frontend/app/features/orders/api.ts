@@ -8,6 +8,8 @@ OrderBatchResponse,
 OrderDTOResponse,
 OrderDeliveredCard,
 OrderPriceAdjustResult,
+OrderReassignResult,
+OrderReviewGiftResult,
 OrderRefreshJobCancelResponse,
 OrderRefreshResponse,
 OrderSingleRefreshResponse,
@@ -310,6 +312,40 @@ export const adjustOrderPrice = async (orderId: string, price: string): Promise<
     orderId: response.order_id,
     amount: response.amount,
     status: response.status,
+    message: response.message,
+  };
+};
+
+// manualReviewGiftOrder 手动补发评价赠品；确认买家已评价后按规则发卡或发模板。
+// 每次调用对应一次本地补发，调用方必须自行防止重复提交；失败以 ApiError 抛出，不在此重试。
+export const manualReviewGiftOrder = async (orderId: string): Promise<OrderReviewGiftResult> => {
+  // response 是生成契约约束的评价赠品补发 transport DTO，随后归一化为 UI 模型。
+  const response = await runContractRequest(/* signal 是本次评价赠品补发请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/manual-review-gift', {
+    params: { path: { order_id: orderId } },
+    signal,
+  }));
+  return {
+    orderId: response.order_id,
+    sentCount: response.sent_count,
+    status: response.status,
+    message: response.message,
+  };
+};
+
+// reassignOrder 将错绑订单改挂到目标卖家账号；仅改本地归属，不发起平台请求。
+// 每次调用对应一次本地改挂，调用方必须自行防止重复提交；失败以 ApiError 抛出，不在此重试。
+export const reassignOrder = async (orderId: string, targetCookieId: string): Promise<OrderReassignResult> => {
+  // response 是生成契约约束的改挂 transport DTO，随后归一化为 UI 模型。
+  const response = await runContractRequest(/* signal 是本次改挂请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/reassign', {
+    params: { path: { order_id: orderId } },
+    body: { target_cookie_id: targetCookieId, confirm: true },
+    signal,
+  }));
+  return {
+    orderId: response.order_id,
+    oldCookieId: response.old_cookie_id,
+    newCookieId: response.new_cookie_id,
+    cardsAlreadyDelivered: response.cards_already_delivered,
     message: response.message,
   };
 };

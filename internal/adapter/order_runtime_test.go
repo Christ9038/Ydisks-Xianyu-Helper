@@ -22,6 +22,11 @@ func (f *orderRuntimeAutomationFake) ManualFullDelivery(context.Context, *db.Ord
 	return 2, nil
 }
 
+// ManualReviewGift 返回固定发送数量，满足 OrderAutomation 接口。
+func (f *orderRuntimeAutomationFake) ManualReviewGift(context.Context, *db.Order) (int, error) {
+	return 1, nil
+}
+
 // orderRuntimeNotifierFake 是订单运行时测试使用的通知能力替身。
 type orderRuntimeNotifierFake struct {
 	// calls 记录发货通知调用次数。

@@ -1920,6 +1920,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{order_id}/manual-review-gift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 手动补发评价赠品
+         * @description 在平台未推送买家评价事件、或本地未触发评价赠品时，由卖家确认后按“评价后发送赠品”规则补发；每次调用最多对应一次本地发卡/模板发送，不自动重试。成功后会补记 buyer_reviewed_at。
+         */
+        post: operations["postApiV1OrdersByorder_idManualReviewGift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{order_id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 人工改挂订单到本账号
+         * @description 用于同管理员互拍导致订单写到买家侧账号的人工修正。将订单归属改挂到目标卖家账号（须同属当前用户，且该商品属于目标账号），迁移既有自动化运行与售出台账，清空买家侧 chat_id。
+         *     不发起任何平台请求。若改挂前已有发卡痕迹，会写入守卫并禁止再次完整发货。请求必须 confirm=true。
+         *
+         */
+        post: operations["postApiV1OrdersByorder_idReassign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/import": {
         parameters: {
             query?: never;
@@ -4078,6 +4120,30 @@ export interface components {
             amount: string;
             /** @enum {string} */
             status: "succeeded" | "local_sync_pending";
+            message: string;
+        };
+        ManualReviewGiftResponse: {
+            success: boolean;
+            order_id: string;
+            /** @description 本次实际发送给买家的消息数量 */
+            sent_count: number;
+            /** @enum {string} */
+            status: "succeeded";
+            message: string;
+        };
+        ReassignOrderRequest: {
+            /** @description 目标卖家账号标识，须同属当前用户且拥有该订单商品 */
+            target_cookie_id: string;
+            /** @description 必须为 true，表示用户已二次确认改挂 */
+            confirm: boolean;
+        };
+        ReassignOrderResponse: {
+            success: boolean;
+            order_id: string;
+            old_cookie_id: string;
+            new_cookie_id: string;
+            /** @description 改挂前是否已有发卡或发货痕迹 */
+            cards_already_delivered: boolean;
             message: string;
         };
         ManualShipRequest: {
@@ -14520,6 +14586,171 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrdersByorder_idManualReviewGift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualReviewGiftResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrdersByorder_idReassign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReassignOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReassignOrderResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -22,6 +22,9 @@ const roleVerificationRetryInterval = time.Minute
 // reasonOrderCreatedNotLocalItem 表示无角色拍下事件的商品不在本账号本地商品库；该原因不可重试，调用方静默跳过。
 const reasonOrderCreatedNotLocalItem = "order_created_not_local_item"
 
+// reasonSiblingAccountItem 表示商品属于同管理员下另一托管账号；当前账号只是买家侧副本，不得写卖家订单或执行卖家自动化。
+const reasonSiblingAccountItem = "sibling_account_item"
+
 // errSellerRoleEvidencePending 表示待核验任务暂时没有足够的本地卖家事实；调度器会按既有延期队列退避并最终通知人工。
 var errSellerRoleEvidencePending = errors.New("未知角色事件暂缺本地卖家事实")
 
@@ -40,6 +43,97 @@ func isWebSocketSellerOrderTask(task Task) bool {
 	return strings.TrimSpace(task.Source) == "ws" && strings.TrimSpace(task.TriggerType) == TriggerOrderCreated
 }
 
+// isWebSocketReviewLifecycleTask 判断是否为需要卖家商品归属核验的评价生命周期 WebSocket 事件。
+// 确认收货与买家评价不走待发货门禁，但仍必须挡住同管理员买家侧副本写错订单。
+func isWebSocketReviewLifecycleTask(task Task) bool {
+	// source、triggerType 保存规范化后的来源与触发类型。
+	source, triggerType := strings.TrimSpace(task.Source), strings.TrimSpace(task.TriggerType)
+	return source == "ws" && (triggerType == TriggerOrderCompleted || triggerType == TriggerBuyerReviewed)
+}
+
+// siblingAccountItemRejectReason 在商品不属于当前账号、但属于同管理员另一托管号时返回拒绝原因。
+// 互拍时买家号也会收到带卖家角色的交易卡片；若放行会把订单先写到买家号，真实卖家号随后被 ErrForbidden 挡住。
+func (c *Center) siblingAccountItemRejectReason(ctx context.Context, task Task) (string, error) {
+	// itemID 是事件携带的商品标识；缺失时无法证明跨账号互拍，交由后续订单归属保护。
+	itemID := strings.TrimSpace(task.ItemID)
+	if itemID == "" || c == nil || c.store == nil || c.store.Items == nil {
+		return "", nil
+	}
+	// owned、ownedErr 保存当前账号是否拥有该商品（含软删除历史）。
+	owned, ownedErr := c.store.Items.ExistsByCookieItem(ctx, task.AccountID, itemID)
+	if ownedErr != nil {
+		return "", fmt.Errorf("核对商品本账号归属: %w", ownedErr)
+	}
+	if owned {
+		return "", nil
+	}
+	// siblingCookieID、siblingErr 保存同管理员下拥有该商品的另一账号。
+	siblingCookieID, siblingErr := c.store.Items.SiblingCookieOwningItem(ctx, task.AccountID, itemID)
+	if siblingErr != nil {
+		return "", fmt.Errorf("核对同管理员商品归属: %w", siblingErr)
+	}
+	if siblingCookieID != "" {
+		return reasonSiblingAccountItem, nil
+	}
+	return "", nil
+}
+
+// authorizeWebSocketReviewLifecycleTask 校验确认收货/买家评价事件的买卖方向，避免买家侧副本写订单或触发赠品。
+func (c *Center) authorizeWebSocketReviewLifecycleTask(ctx context.Context, task Task) (Task, bool, string, error) {
+	switch task.OrderRole {
+	case OrderRoleBuyer:
+		return task, false, "explicit_buyer_role", nil
+	case OrderRoleSeller:
+		// siblingReason、siblingErr 保存明确卖家角色下的互拍商品拒绝结果。
+		siblingReason, siblingErr := c.siblingAccountItemRejectReason(ctx, task)
+		if siblingErr != nil {
+			return task, false, "", siblingErr
+		}
+		if siblingReason != "" {
+			return task, false, siblingReason, nil
+		}
+		return task, true, "", nil
+	}
+	// siblingReason、siblingErr 保存未知角色时的互拍商品拒绝结果。
+	siblingReason, siblingErr := c.siblingAccountItemRejectReason(ctx, task)
+	if siblingErr != nil {
+		return task, false, "", siblingErr
+	}
+	if siblingReason != "" {
+		return task, false, siblingReason, nil
+	}
+	// itemID 用于在未知角色时尽量用本账号商品库证明卖家身份。
+	itemID := strings.TrimSpace(task.ItemID)
+	if itemID != "" && c != nil && c.store != nil && c.store.Items != nil {
+		// owned、ownedErr 保存未知角色事件的本账号商品归属。
+		owned, ownedErr := c.store.Items.ExistsByCookieItem(ctx, task.AccountID, itemID)
+		if ownedErr != nil {
+			return task, false, "", fmt.Errorf("核对评价生命周期商品归属: %w", ownedErr)
+		}
+		if owned {
+			task.OrderRole = OrderRoleSeller
+			return task, true, "", nil
+		}
+	}
+	if strings.TrimSpace(task.OrderID) != "" && c != nil && c.store != nil && c.store.Orders != nil {
+		// order、orderErr 保存已有本地订单；若已归属本账号则允许推进完成/评价事实。
+		order, orderErr := c.store.Orders.Get(ctx, task.OrderID)
+		if orderErr != nil && !errors.Is(orderErr, db.ErrNotFound) {
+			return task, false, "", fmt.Errorf("核对评价生命周期订单归属: %w", orderErr)
+		}
+		if order != nil && sameOrderIdentity(order.CookieID, task.AccountID) {
+			task.OrderRole = OrderRoleSeller
+			return task, true, "", nil
+		}
+		if order != nil {
+			return task, false, "order_account_mismatch", nil
+		}
+	}
+	// 无商品证据且本地尚无订单时，保持历史兼容：允许卖家首条评价事件创建订单事实。
+	task.OrderRole = OrderRoleSeller
+	return task, true, "", nil
+}
+
 // authorizeWebSocketSellerTask 校验缺少 role 的 WebSocket 发货事件是否能由本地卖家事实证明；
 // 任何来源、任何角色的付款事件缺订单号时一律拒绝（missing_order_id，可重试）。
 // 未通过校验时返回 false 且不写订单事实；数据库读取失败返回错误，调用方必须停止外部动作并保留后续扫描机会。
@@ -52,11 +146,22 @@ func (c *Center) authorizeWebSocketSellerTask(ctx context.Context, task Task) (T
 		}
 		return task, false, "missing_order_id", nil
 	}
+	if isWebSocketReviewLifecycleTask(task) {
+		return c.authorizeWebSocketReviewLifecycleTask(ctx, task)
+	}
 	if !isWebSocketSellerOrderTask(task) {
 		return task, true, "", nil
 	}
 	switch task.OrderRole {
 	case OrderRoleSeller:
+		// siblingReason、siblingErr 保存同管理员互拍时的商品归属拒绝原因；卖家角色也必须挡住买家侧误标。
+		siblingReason, siblingErr := c.siblingAccountItemRejectReason(ctx, task)
+		if siblingErr != nil {
+			return task, false, "", siblingErr
+		}
+		if siblingReason != "" {
+			return task, false, siblingReason, nil
+		}
 		return task, true, "", nil
 	case OrderRoleBuyer:
 		return task, false, "explicit_buyer_role", nil
@@ -200,6 +305,16 @@ func paidAmountBlockedReason(raw string) string {
 func roleVerificationRetryable(reason string) bool {
 	switch reason {
 	case "missing_local_order", "incomplete_local_order_identity", "missing_local_item", "order_store_unavailable", "item_store_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
+// expectedBuyerSideSkipReason 判断拒绝原因是否属于买家侧/非本店预期跳过，应降为 Debug 且不写规则审计噪音。
+func expectedBuyerSideSkipReason(reason string) bool {
+	switch reason {
+	case "explicit_buyer_role", reasonOrderCreatedNotLocalItem, "missing_order_id", reasonSiblingAccountItem, "order_account_mismatch":
 		return true
 	default:
 		return false

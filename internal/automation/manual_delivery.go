@@ -106,6 +106,17 @@ func (c *Center) handlePriorManualDelivery(ctx context.Context, task Task, manua
 	priorRun, priorErr := c.store.Automation.GetLatestOrderDeliveryRun(ctx, task.AccountID, task.OrderID)
 	if priorErr != nil {
 		if errors.Is(priorErr, db.ErrNotFound) {
+			// 改挂后运行可能仍挂在旧账号，或仅有售出台账/守卫；按 order_id 全局痕迹阻止再次完整领卡。
+			if c.store.Orders != nil {
+				// hasTrace、traceErr 保存跨账号履约痕迹。
+				hasTrace, traceErr := c.store.Orders.HasOrderDeliveryTrace(ctx, task.OrderID)
+				if traceErr != nil {
+					return true, 0, traceErr
+				}
+				if hasTrace {
+					return true, 0, fmt.Errorf("该订单已有发卡或发货痕迹；如仅需补记闲鱼状态，请选择仅修改闲鱼发货状态")
+				}
+			}
 			return false, 0, nil
 		}
 		return true, 0, priorErr

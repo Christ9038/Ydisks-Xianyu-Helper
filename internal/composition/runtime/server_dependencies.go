@@ -170,6 +170,16 @@ func (transport ordersTransport) ManualShip(ctx context.Context, request orderap
 	return transport.services.ManualShip.ManualShip(ctx, request)
 }
 
+// ManualReviewGift 转发评价赠品补发用例。
+func (transport ordersTransport) ManualReviewGift(ctx context.Context, request orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error) {
+	return transport.services.ManualReviewGift.ManualReviewGift(ctx, request)
+}
+
+// Reassign 转发人工改挂订单归属用例。
+func (transport ordersTransport) Reassign(ctx context.Context, request orderapp.ReassignRequest) (orderapp.ReassignResult, error) {
+	return transport.services.Reassign.Reassign(ctx, request)
+}
+
 // AdjustPrice 转发未付款订单改价用例。
 func (transport ordersTransport) AdjustPrice(ctx context.Context, request orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error) {
 	return transport.services.AdjustPrice.AdjustPrice(ctx, request)

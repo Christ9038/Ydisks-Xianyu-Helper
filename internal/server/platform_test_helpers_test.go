@@ -124,6 +124,16 @@ func (transport testOrdersTransport) ManualShip(ctx context.Context, request ord
 	return transport.services.ManualShip.ManualShip(ctx, request)
 }
 
+// ManualReviewGift 转发测试的评价赠品补发用例。
+func (transport testOrdersTransport) ManualReviewGift(ctx context.Context, request orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error) {
+	return transport.services.ManualReviewGift.ManualReviewGift(ctx, request)
+}
+
+// Reassign 转发测试的人工改挂用例。
+func (transport testOrdersTransport) Reassign(ctx context.Context, request orderapp.ReassignRequest) (orderapp.ReassignResult, error) {
+	return transport.services.Reassign.Reassign(ctx, request)
+}
+
 // AdjustPrice 转发测试的未付款订单改价用例。
 func (transport testOrdersTransport) AdjustPrice(ctx context.Context, request orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error) {
 	return transport.services.AdjustPrice.AdjustPrice(ctx, request)

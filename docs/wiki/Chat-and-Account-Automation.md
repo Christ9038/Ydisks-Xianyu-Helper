@@ -11,7 +11,7 @@ Chat supports:
 - Contact, avatar, nickname, user ID, product summary, and unread count; conversations are ordered by the last Xianyu message.
 - Local cache is read first when opening a conversation, then the Xianyu history API fills missing messages. Older messages and more historical contacts can be loaded at the bottom.
 - Text, Xianyu text emojis, and image sending (paste, choose a local file, or pick from the image library); received voice messages can be played in the window. Video sending from the management console is not supported, so no video button is shown.
-- Sender labels for the other party and the account owner, with corresponding avatars. Conversations and live messages are isolated between accounts.
+- Sender labels for the other party and the account owner, with corresponding avatars. Conversations and live messages are isolated between accounts. Switching accounts reselects that account’s own conversation and never reuses the previous account’s chat window, even when two accounts happen to share the same conversation id.
 - Real-time events through `/api/v1/chat/ws`. After refresh or reconnect, history API data and the local database remain authoritative; the UI does not rely only on messages received while a WebSocket was open.
 
 ### Conversation actions
@@ -19,7 +19,7 @@ Chat supports:
 - **Send item**: pick an item card (switch between the buyer's items and your account's items, with search) and send it straight into the chat.
 - **Message status**: your messages show sending, failed (with retry), sent-unread and read by the other side.
 - **Delete conversation**: clears the chat messages with that buyer from this machine and hides the conversation. Orders, automation and AI memory are untouched, and the conversation reappears when the buyer writes again.
-- The search box ("搜索用户、商品或消息") finds users, items or message text, and a toggle switches between all conversations and unread only; paste or choose images to send (up to 10 MB).
+- The search box ("搜索用户、商品或消息") finds users, items or message text; toggles switch between all conversations and unread only, and an “仅卖家会话” (seller-only) filter hides conversations where this account is the buyer (seller and unknown roles stay visible; preference is stored in this browser). Paste or choose images to send (up to 10 MB).
 
 ### Official-message recognition
 

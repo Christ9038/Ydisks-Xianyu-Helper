@@ -64,6 +64,36 @@ func (i *Items) ExistsByCookieItem(ctx context.Context, cookieID, itemID string)
 	return marker != 0, nil
 }
 
+// SiblingCookieOwningItem 查找同管理员下另一账号是否拥有该商品（含软删除）。
+// 用于互拍场景：买家侧账号收到交易卡片时，若商品实际挂在同用户的卖家号上，则不得把订单写入买家号。
+// 返回空字符串表示未发现兄弟账号归属；不读取商品详情或账号凭证明文。
+func (i *Items) SiblingCookieOwningItem(ctx context.Context, cookieID, itemID string) (string, error) {
+	// normalizedCookieID 是规范化后的账号标识。
+	normalizedCookieID := strings.TrimSpace(cookieID)
+	// normalizedItemID 是规范化后的商品标识。
+	normalizedItemID := strings.TrimSpace(itemID)
+	if i == nil || i.DB == nil || normalizedCookieID == "" || normalizedItemID == "" {
+		return "", nil
+	}
+	// siblingCookieID 保存同用户下拥有该商品的另一账号标识。
+	var siblingCookieID string
+	// err 保存兄弟账号商品归属查询错误。
+	err := i.DB.QueryRowContext(ctx, `
+SELECT i.cookie_id
+  FROM item_info i
+  JOIN cookies self_cookie ON self_cookie.id=?
+  JOIN cookies other_cookie ON other_cookie.user_id=self_cookie.user_id AND other_cookie.id=i.cookie_id
+ WHERE i.item_id=? AND i.cookie_id<>?
+ LIMIT 1`, normalizedCookieID, normalizedItemID, normalizedCookieID).Scan(&siblingCookieID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return siblingCookieID, nil
+}
+
 // ListForUser 一次查询用户范围内的全部商品，可选按账号 ID 过滤。
 func (i *Items) ListForUser(ctx context.Context, userID int64, cookieID string) ([]ItemInfoRow, error) {
 	// rows、err 保存用户范围商品查询结果及错误。

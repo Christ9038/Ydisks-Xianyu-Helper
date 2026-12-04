@@ -44,6 +44,7 @@ const createActionHook = () => {
   // hook 是订单动作 Hook 的渲染结果。
   const hook = renderHook(/* hookFactory 创建订单动作 Hook。 */ () => useOrderActions({
     orders: [orderFixture],
+    accounts: [],
     page: 2,
     accountFilter: 'account-1',
     filter: 'pending_ship',
@@ -159,7 +160,7 @@ describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动
     // loadOrders、setPage 分别记录列表刷新与分页操作。
     const loadOrders = vi.fn().mockResolvedValue(undefined), setPage = vi.fn();
     // hook 的筛选属性可在请求过程中切换。
-    const hook = renderHook(/* props 保存当前账号与状态筛选条件。 */ (props) => useOrderActions({ orders: [], page: 1, setPage, loadOrders, ...props }), {
+    const hook = renderHook(/* props 保存当前账号与状态筛选条件。 */ (props) => useOrderActions({ orders: [], accounts: [], page: 1, setPage, loadOrders, ...props }), {
       initialProps: { accountFilter: 'account-a', filter: 'pending_ship' },
     });
     // pending 是离开旧筛选上下文前发起的同步操作。
@@ -182,7 +183,7 @@ describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动
     if (phase === 'sync-error') orderActionMocks.syncOrders.mockReturnValueOnce(pendingResponse);
     else loadOrders.mockReturnValueOnce(pendingResponse);
     // hook 使用动态账号筛选以模拟离开再返回同一账号。
-    const hook = renderHook(/* accountFilter 是本次渲染的账号标识。 */ ({ accountFilter }) => useOrderActions({ orders: [], page: 1, setPage, loadOrders, accountFilter, filter: 'all' }), { initialProps: { accountFilter: 'account-a' } });
+    const hook = renderHook(/* accountFilter 是本次渲染的账号标识。 */ ({ accountFilter }) => useOrderActions({ orders: [], accounts: [], page: 1, setPage, loadOrders, accountFilter, filter: 'all' }), { initialProps: { accountFilter: 'account-a' } });
     // pending 是需要跨筛选上下文隔离的旧任务。
     const pending = hook.result.current.handleSync();
     if (phase !== 'sync-error') await act(/* 等待同步成功后进入尚未完成的列表读取。 */ async () => { await Promise.resolve(); });

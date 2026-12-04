@@ -31,16 +31,35 @@ export const collectChatReadReceipts = (messages: ChatMessage[], chatID: string)
     conversationType: 1,
   }));
 
-/** 按搜索条件筛选会话列表。 */
-export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean): ChatSession[] => {
+/** 按搜索、未读和卖家侧视图筛选会话列表；sellerOnly 时隐藏明确的买家侧会话，保留 seller/unknown。 */
+export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean, sellerOnly = false): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
+    if (sellerOnly && session.account_role === 'buyer') return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]
       .some(/* 当前回调处理集合中的单个元素。 */ value => (value || '').toLowerCase().includes(keyword));
   });
+};
+
+/** 读取本机「仅卖家会话」偏好；读失败或非法值时返回 false。 */
+export const readSellerOnlyPreference = (): boolean => {
+  try {
+    return window.localStorage.getItem('ydisks.chat.sellerOnly.v1') === '1';
+  } catch {
+    return false;
+  }
+};
+
+/** 写入本机「仅卖家会话」偏好；写失败时静默忽略，界面仍可按内存开关工作。 */
+export const writeSellerOnlyPreference = (sellerOnly: boolean): void => {
+  try {
+    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', sellerOnly ? '1' : '0');
+  } catch {
+    // 隐私模式等场景下 localStorage 不可用，不影响当前会话内的筛选。
+  }
 };
 
 /** 合并历史消息并按消息键去重。 */

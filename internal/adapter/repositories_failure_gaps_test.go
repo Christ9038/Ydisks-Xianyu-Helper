@@ -43,6 +43,8 @@ func TestOrderRepositoryPropagatesDatabaseFailures(t *testing.T) {
 	_, errs["ListOwnedIDs"] = repository.ListOwnedIDs(ctx, 1)
 	_, _, errs["ListOrdersForUser"] = repository.ListOrdersForUser(ctx, orderapp.ListFilter{UserID: 1})
 	_, errs["GetOrder"] = repository.GetOrder(ctx, "o")
+	_, errs["ItemExistsOnCookie"] = repository.ItemExistsOnCookie(ctx, "cid", "i")
+	_, errs["ManualReassignOwnership"] = repository.ManualReassignOwnership(ctx, 1, "o", "cid2", 1)
 	_, _, errs["FindOrder"] = repository.FindOrder(ctx, "o")
 	_, errs["FindOrdersByIDs"] = repository.FindOrdersByIDs(ctx, "cid", []string{"o"})
 	_, errs["FindChatIDsByBuyerAndItem"] = repository.FindChatIDsByBuyerAndItem(ctx, "cid", "b", "i")

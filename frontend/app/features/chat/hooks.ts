@@ -5,7 +5,7 @@ import { emojiURL,renderXianyuText,xianyuEmojis } from '../../../chatEmojis';
 import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
-import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime } from './state';
+import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime,readSellerOnlyPreference,writeSellerOnlyPreference } from './state';
 import type { ChatFeatureState,ChatLiveState,SessionsByAccount } from './types';
 import type { ChatDeepLink } from '../../../shared/browser/chatDeepLink';
 import { libraryImageContentUrl,type LibraryImageChoice } from '../../../shared/ui/imageSource';
@@ -46,6 +46,8 @@ export type UseChatResult = ChatFeatureState & {
   setSearch: React.Dispatch<React.SetStateAction<string>>;
   /** 更新未读筛选。 */
   setUnreadOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  /** 更新「仅卖家会话」筛选，并同步本机偏好。 */
+  setSellerOnly: (sellerOnly: boolean) => void;
   /** 更新消息草稿。 */
   setDraft: React.Dispatch<React.SetStateAction<string>>;
   /** 更新表情选择器状态。 */
@@ -125,6 +127,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   const [search, setSearch] = useState('');
   // unreadOnly 控制是否仅展示未读会话。
   const [unreadOnly, setUnreadOnly] = useState(false);
+  // sellerOnly 控制是否隐藏买家侧会话；初始值来自本机偏好。
+  const [sellerOnly, setSellerOnlyState] = useState(/* 读取本机「仅卖家会话」偏好作为初始值。 */ () => readSellerOnlyPreference());
   // draft 保存待发送文本。
   const [draft, setDraft] = useState('');
   // pendingImage 保存等待用户确认的本地图片和临时预览地址。
@@ -221,8 +225,10 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
 	const deletingAccountIDRef = useRef('');
 	// deletingSessionIDRef 保存正在删除的会话，目标实时事件在删除收口前不得触发平台刷新。
 	const deletingSessionIDRef = useRef('');
-	// deletionNeedsLocalReloadRef 记录删除隔离期间是否收到目标事件，收口后只追加一次本地读取。
-	const deletionNeedsLocalReloadRef = useRef(false);
+  // deletionNeedsLocalReloadRef 记录删除隔离期间是否收到目标事件，收口后只追加一次本地读取。
+  const deletionNeedsLocalReloadRef = useRef(false);
+  // previousActiveAccountIDRef 记录上一次已处理的账号，用于区分“切换账号”与“同账号会话列表刷新”。
+  const previousActiveAccountIDRef = useRef('');
 
   /** setActiveAccountID 处理用户主动切换账号，并丢弃尚未消费的深链目标；调用语义与 React setState 一致。 */
   const setActiveAccountID = useCallback<React.Dispatch<React.SetStateAction<string>>>(/* action 是新的账号标识或基于旧标识的更新函数。 */ action => {
@@ -406,16 +412,33 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     window.localStorage.setItem('ydisks.chat.account.v1', activeAccountID);
     // sessions 保存当前账号已加载的会话列表；深链会话可能分布在后续分页中。
     const sessions = sessionsByAccount[activeAccountID] || [];
+    // accountChanged 表示本次是切换到另一个闲鱼账号，而不是同账号会话列表刷新。
+    const accountChanged = previousActiveAccountIDRef.current !== activeAccountID;
     // deepLink 保存尚未消费的深链目标；只有账号匹配且目标会话已加载时才消费，未命中时保留等待后续会话更新。
     const deepLink = pendingDeepLinkChatRef.current;
     if (deepLink && deepLink.accountID === activeAccountID && sessions.some(/* 当前回调判断深链会话是否已出现在当前账号列表中。 */ session => session.chat_id === deepLink.chatID)) {
       pendingDeepLinkChatRef.current = undefined;
+      previousActiveAccountIDRef.current = activeAccountID;
       setActiveChatIDState(deepLink.chatID);
       return;
     }
+    // visibleSessions 是应用「仅卖家」视图后的可选会话，自动选中不得落到被隐藏的买家侧。
+    const visibleSessions = filterChatSessions(sessions, '', false, sellerOnly);
+    if (accountChanged) {
+      previousActiveAccountIDRef.current = activeAccountID;
+      // 切换账号时禁止复用旧账号的 chat_id：买卖双方或跨店会话可能共享相同标识，复用会把另一账号的消息面板带到当前页签。
+      // 即便当前处于删除隔离（suppress）也必须先清空，避免旧 chat_id 残留到新账号。
+      if (suppressAutoSelectAccountRef.current === activeAccountID && !activeChatRef.current) {
+        setActiveChatIDState('');
+        return;
+      }
+      setActiveChatIDState(visibleSessions[0]?.chat_id || '');
+      return;
+    }
+    previousActiveAccountIDRef.current = activeAccountID;
     if (suppressAutoSelectAccountRef.current === activeAccountID && !activeChatRef.current) return;
-    setActiveChatIDState(/* 当前回调在会话上下文失效时回退到首条会话。 */ current => sessions.some(/* 当前回调判断当前会话是否仍属于最新会话列表。 */ session => session.chat_id === current) ? current : sessions[0]?.chat_id || '');
-  }, [activeAccountID, sessionsByAccount]);
+    setActiveChatIDState(/* 当前回调在会话上下文失效时回退到首条可见会话。 */ current => visibleSessions.some(/* 当前回调判断当前会话是否仍属于可见列表。 */ session => session.chat_id === current) ? current : visibleSessions[0]?.chat_id || '');
+  }, [activeAccountID, sellerOnly, sessionsByAccount]);
 
   useEffect(/* 当前副作用将所有已加载账号会话的未读聚合状态回传给应用壳，红点只能在没有任何未读时消失。 */ () => {
     // loadedAccountCount 保存已成功写入会话列表状态的账号数量；初始请求尚未完成或失败时不得错误发布无未读。
@@ -655,9 +678,26 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   // selectedSession 处理当前选择（ed会话）。
   const selectedSession = activeSessions.find(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === activeChatID);
   // filteredSessions 过滤后的会话列表，负责当前功能中的对应处理。
-  const filteredSessions = useMemo(/* 当前回调计算并缓存派生数据。 */ () => filterChatSessions(activeSessions, search, unreadOnly), [activeSessions, search, unreadOnly]);
+  const filteredSessions = useMemo(/* 当前回调计算并缓存派生数据。 */ () => filterChatSessions(activeSessions, search, unreadOnly, sellerOnly), [activeSessions, search, unreadOnly, sellerOnly]);
   // unreadForAccount unreadFor账号，负责当前功能中的对应处理。
   const unreadForAccount = useCallback(/* 当前回调处理集合中的单个元素。 */ (accountID: string) => (sessionsByAccount[accountID] || []).reduce(/* 当前回调处理集合中的单个元素。 */ (sum, session) => sum + session.unread_count, 0), [sessionsByAccount]);
+
+  // setSellerOnly 切换「仅卖家会话」并持久化本机偏好；开启时若当前选中买家侧则回退到首条可见会话。
+  const setSellerOnly = useCallback(/* next 是用户选择的卖家侧视图开关。 */ (next: boolean) => {
+    setSellerOnlyState(next);
+    writeSellerOnlyPreference(next);
+    if (!next) return;
+    // sessions 是当前账号完整会话列表。
+    const sessions = sessionsByAccount[activeAccountID] || [];
+    // visible 是开启仅卖家后仍可见的会话。
+    const visible = filterChatSessions(sessions, '', false, true);
+    setActiveChatIDState(/* current 是切换前选中的会话。 */ current => {
+      // selected 是切换前的会话摘要。
+      const selected = sessions.find(/* session 用于比对当前选中会话。 */ session => session.chat_id === current);
+      if (!selected || selected.account_role !== 'buyer') return current;
+      return visible[0]?.chat_id || '';
+    });
+  }, [activeAccountID, sessionsByAccount]);
 
   /** 加载当前账号下一页联系人。 */
   const loadMoreContacts = useCallback(/* 当前回调封装可复用的交互处理逻辑。 */ async (): Promise<void> => {
@@ -948,8 +988,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
 	}, []);
 
   return {
-    accounts, activeAccountID, activeSessions, selectedSession, activeAccount, messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading, hasMoreContacts: platformHasMoreContacts[activeAccountID] === true || storedHasMoreContacts[activeAccountID] === true, emojiOpen, sending, error, sendNotice, liveState, pendingImage,
-    activeChatID, filteredSessions, scrollRef, imageInputRef, setActiveAccountID, setActiveChatID, setSearch, setUnreadOnly, setDraft, setEmojiOpen,
+    accounts, activeAccountID, activeSessions, selectedSession, activeAccount, messages, search, unreadOnly, sellerOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading, hasMoreContacts: platformHasMoreContacts[activeAccountID] === true || storedHasMoreContacts[activeAccountID] === true, emojiOpen, sending, error, sendNotice, liveState, pendingImage,
+    activeChatID, filteredSessions, scrollRef, imageInputRef, setActiveAccountID, setActiveChatID, setSearch, setUnreadOnly, setSellerOnly, setDraft, setEmojiOpen,
 		reloadSessions, loadMoreContacts, loadOlderMessages, handleMessageScroll, showJumpToBottom, scrollToBottom, handleSend, handleQuickReply, handleQuickReplyImage, handleLibraryImage, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, retrySend, retryAvailable: Boolean(retryText || retryImage), deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount,
     emojiURL, xianyuEmojis, renderXianyuText, formatClock, messageTime,
   };

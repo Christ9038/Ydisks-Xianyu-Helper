@@ -60,12 +60,18 @@ func (a *AutomationRules) GetRunByRuleAndTrigger(ctx context.Context, ruleID int
 // GetLatestOrderDeliveryRun 读取订单最近一次付款发货运行；ctx 控制查询取消，cookieID 防止跨账号复用快照。
 // 返回的快照可能来自自动或人工流程，调用方必须先根据运行终态决定补发、仅补记状态或人工核对。
 func (a *AutomationRules) GetLatestOrderDeliveryRun(ctx context.Context, cookieID, orderID string) (*AutomationRun, error) {
-	// runID 保存同一账号订单最近更新的付款发货运行标识；readErr 表示读取失败。
+	return a.GetLatestOrderRunByTrigger(ctx, cookieID, orderID, "order_paid")
+}
+
+// GetLatestOrderRunByTrigger 读取同一账号订单在指定触发类型下最近更新的运行；ctx 控制查询取消。
+// cookieID 与 orderID 共同限定归属，避免跨账号复用运行快照；triggerType 例如 order_paid 或 buyer_reviewed。
+func (a *AutomationRules) GetLatestOrderRunByTrigger(ctx context.Context, cookieID, orderID, triggerType string) (*AutomationRun, error) {
+	// runID 保存同一账号订单最近更新的目标触发运行标识。
 	var runID int64
-	// readErr 保存读取同一订单最近付款发货运行失败的数据库错误。
+	// readErr 保存读取最近运行失败的数据库错误。
 	readErr := a.DB.QueryRowContext(ctx, `SELECT id FROM automation_runs
-		WHERE cookie_id=? AND order_id=? AND trigger_type='order_paid'
-		ORDER BY updated_at DESC,id DESC LIMIT 1`, cookieID, orderID).Scan(&runID)
+		WHERE cookie_id=? AND order_id=? AND trigger_type=?
+		ORDER BY updated_at DESC,id DESC LIMIT 1`, cookieID, orderID, triggerType).Scan(&runID)
 	if readErr != nil {
 		if errors.Is(readErr, sql.ErrNoRows) {
 			return nil, ErrNotFound

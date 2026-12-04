@@ -110,6 +110,28 @@ func (r OrderRepository) GetOrder(ctx context.Context, orderID string) (*orderap
 	return orderFromDB(order), nil
 }
 
+// ItemExistsOnCookie 判断商品是否属于指定账号（含软删除），供人工改挂核验目标卖家。
+func (r OrderRepository) ItemExistsOnCookie(ctx context.Context, cookieID, itemID string) (bool, error) {
+	return r.store.Items.ExistsByCookieItem(ctx, cookieID, itemID)
+}
+
+// ManualReassignOwnership 委托人工改挂事务，并把冲突/越权映射为应用层稳定错误。
+func (r OrderRepository) ManualReassignOwnership(ctx context.Context, userID int64, orderID, targetCookieID string, expectedVersion int) (orderapp.ReassignPersistenceResult, error) {
+	// result、err 保存数据库改挂摘要与错误。
+	result, err := r.store.Orders.ManualReassignOwnership(ctx, userID, orderID, targetCookieID, expectedVersion)
+	if errors.Is(err, db.ErrOrderConflict) {
+		return orderapp.ReassignPersistenceResult{}, orderapp.ErrReassignConflict
+	}
+	if err != nil {
+		return orderapp.ReassignPersistenceResult{}, NormalizeOrderError(err)
+	}
+	return orderapp.ReassignPersistenceResult{
+		OldCookieID:           result.OldCookieID,
+		NewCookieID:           result.NewCookieID,
+		CardsAlreadyDelivered: result.CardsAlreadyDelivered,
+	}, nil
+}
+
 // FindOrder 委托订单查询并把数据库的不存在错误转换为 exists=false。
 func (r OrderRepository) FindOrder(ctx context.Context, orderID string) (*orderapp.Order, bool, error) {
 	// order、err 保存数据库订单查询结果及其错误。

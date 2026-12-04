@@ -14,6 +14,8 @@ type CenterDependencies struct {
 	AccountTaskClient AccountTaskClient
 	// OrderDetailFetcher 提供自动发货前的订单详情查询能力。
 	OrderDetailFetcher OrderDetailFetcher
+	// BuyerReviewStatusChecker 提供评价赠品兜底的平台侧买家已评核对；为空时仅使用本地证据。
+	BuyerReviewStatusChecker BuyerReviewStatusChecker
 	// Notifier 接收发货结果通知；为空时不发送通知。
 	Notifier Notifier
 	// CookieSource 提供自动发货读取 Cookie 的可替换边界；为空时读取仓储。

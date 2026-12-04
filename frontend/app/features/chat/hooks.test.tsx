@@ -1033,6 +1033,35 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
     hook.unmount();
   });
 
+  test('切换账号即使会话标识相同也不会复用旧账号的 chat_id', /* 当前回调验证买卖双方或跨店共享同一 chat_id 时必须重新选择当前账号会话。 */ async () => {
+    // secondAccount 是切换后的目标账号。
+    const secondAccount: AccountDetail = { ...accountFixture, id: 'account-2', nickname: '企业店' };
+    // sharedChatID 模拟买卖双方或跨店会话可能共享的同一会话标识。
+    const sharedChatID = 'shared-chat';
+    // firstSession 是个人店账号下的共享标识会话。
+    const firstSession: ChatSession = { ...sessionFixture, account_id: 'account-1', chat_id: sharedChatID, peer_user_id: 'buyer-1', peer_name: '买家甲' };
+    // secondSession 是企业店账号下同标识但应对应不同消息上下文的会话。
+    const secondSession: ChatSession = { ...sessionFixture, account_id: 'account-2', chat_id: sharedChatID, peer_user_id: 'buyer-2', peer_name: '买家乙' };
+    // secondOnlySession 是企业店的另一条会话，用于验证切换后选中的是目标账号列表首条而不是“碰巧相同的旧 chat_id”。
+    const secondOnlySession: ChatSession = { ...secondSession, chat_id: 'chat-enterprise-2', peer_user_id: 'buyer-3', peer_name: '买家丙' };
+    getDetailsMock.mockResolvedValue([accountFixture, secondAccount]);
+    getRuntimeMock.mockResolvedValue({
+      'account-1': { state: 'online', connected: true, failures: 0, updated_at: '2026-08-15T00:00:00Z' },
+      'account-2': { state: 'online', connected: true, failures: 0, updated_at: '2026-08-15T00:00:00Z' },
+    });
+    getSessionPageMock.mockImplementation(/* accountID 指定当前初始化请求返回哪个账号的隔离会话。 */ async accountID => ({
+      sessions: accountID === 'account-2' ? [secondOnlySession, secondSession] : [firstSession],
+      has_more: false,
+    }));
+    // hook 是跨账号相同 chat_id 隔离场景的聊天 Hook。
+    const hook = renderHook(/* sharedChatHookFactory 创建两个账号且会话标识可能碰撞的聊天 Hook。 */ () => useChat());
+    await waitFor(/* firstChatAssertion 等待个人店共享标识会话被选中。 */ () => expect(hook.result.current.activeChatID).toBe(sharedChatID));
+    await act(/* switchAccountAction 切换到企业店账号。 */ () => { hook.result.current.setActiveAccountID('account-2'); });
+    await waitFor(/* secondChatAssertion 等待企业店首条会话被选中，而不是复用旧账号的相同 chat_id。 */ () => expect(hook.result.current.activeChatID).toBe('chat-enterprise-2'));
+    expect(hook.result.current.activeAccountID).toBe('account-2');
+    hook.unmount();
+  });
+
   test('切换账号或会话会清空草稿、错误和发送重试状态', /* 当前回调验证旧上下文的发送状态不会带到新账号或新会话。 */ async () => {
     // secondAccount 是账号切换测试的目标账号。
     const secondAccount: AccountDetail = { ...accountFixture, id: 'account-2', nickname: '第二账号' };

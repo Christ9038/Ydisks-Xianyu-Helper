@@ -23,6 +23,10 @@ type OrderDetailResult struct {
 	OrderStatus    string
 	Amount         string
 	UpdatedCookies string
+	// BuyerRatedKnown 表示平台详情是否明确给出了买家是否已评价卖家；未知时不得推断为已评。
+	BuyerRatedKnown bool
+	// BuyerRated 仅在 BuyerRatedKnown 为真时有效：true 表示买家已评卖家，false 表示尚未评价。
+	BuyerRated bool
 }
 
 // FetchOrderDetail 用 ctx 和 cookiesStr 获取 orderID 的成交详情；c 仅在 Token 过期时刷新并重试一次。
@@ -159,6 +163,7 @@ func collectOrderDetailData(node any, result *OrderDetailResult, depth int) {
 				result.Amount = mtopString(amount["value"])
 			}
 		}
+		mergeBuyerRatedFromOrderDetailNode(value, result)
 		// key、child 表示当前对象的字段名和子节点；对象形状不固定时继续向下扫描。
 		for key, child := range value {
 			if key == "priceInfo" || key == "utArgs" {
@@ -512,6 +517,65 @@ func splitOrderSpecSegment(segment string) (string, string, bool) {
 	// value 保存分隔符右侧清理空白后的规格值。
 	value := strings.TrimSpace(segment[separatorIndex+separatorLength:])
 	return name, value, name != "" && value != ""
+}
+
+// mergeBuyerRatedFromOrderDetailNode 从订单详情节点提取买家是否已评卖家的明确证据。
+// 只接受稳定的布尔字段或卖家侧“对方/买家已评价”固定文案；“快给ta一个评价吧”只表示邀请卖家评买家，不得当作买家已评。
+func mergeBuyerRatedFromOrderDetailNode(node map[string]any, result *OrderDetailResult) {
+	if node == nil || result == nil || result.BuyerRatedKnown {
+		return
+	}
+	// key、raw 遍历当前节点字段，优先读取明确布尔评价状态。
+	for key, raw := range node {
+		// normalizedKey 是去掉下划线并小写后的字段名，兼容 buyerRate / buyer_rated 等命名。
+		normalizedKey := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), "_", ""))
+		switch normalizedKey {
+		case "buyerrate", "buyerrated", "buyerhasrated", "hasbuyerrate", "buyerratestatus":
+			// rated、known 保存当前布尔字段解析出的买家评价状态。
+			rated, known := parseBuyerRatedFlag(raw)
+			if known {
+				result.BuyerRatedKnown = true
+				result.BuyerRated = rated
+				return
+			}
+		}
+	}
+	// tipText 汇总卖家侧评价展示文案，仅匹配“对方/买家已评价”固定短语。
+	tipText := strings.Join([]string{
+		mtopString(node["tip"]), mtopString(node["tips"]), mtopString(node["title"]),
+		mtopString(node["subTitle"]), mtopString(node["content"]), mtopString(node["text"]),
+		mtopString(node["buttonText"]), mtopString(node["desc"]),
+	}, "\n")
+	if strings.Contains(tipText, "对方已评价") || strings.Contains(tipText, "买家已评价") {
+		result.BuyerRatedKnown = true
+		result.BuyerRated = true
+	}
+}
+
+// parseBuyerRatedFlag 把平台返回的买家评价标记解析为 (已评价, 是否明确)。
+func parseBuyerRatedFlag(raw any) (bool, bool) {
+	// typed 是按 JSON 解码类型分支后的原始标记值。
+	switch typed := raw.(type) {
+	case bool:
+		return typed, true
+	case float64:
+		if typed == 1 {
+			return true, true
+		}
+		if typed == 0 {
+			return false, true
+		}
+	case string:
+		// text 是规范化后的文本标记。
+		text := strings.ToLower(strings.TrimSpace(typed))
+		switch text {
+		case "1", "true", "yes", "y", "rated", "done":
+			return true, true
+		case "0", "false", "no", "n", "unrated", "pending":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // buildOrderDetailQuery 封装build订单Detail查询业务协调。

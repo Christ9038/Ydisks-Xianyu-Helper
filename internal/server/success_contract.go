@@ -636,6 +636,20 @@ type adjustOrderPriceResponseDTO struct {
 	Message string `json:"message"`
 }
 
+// manualReviewGiftResponseDTO 是评价赠品手动补发接口的具名响应 DTO。
+type manualReviewGiftResponseDTO struct {
+	// Success 表示评价赠品补发已完成。
+	Success bool `json:"success"`
+	// OrderID 是已处理的订单标识。
+	OrderID string `json:"order_id"`
+	// SentCount 是本次实际发送给买家的消息数量。
+	SentCount int `json:"sent_count"`
+	// Status 是结果状态：succeeded。
+	Status string `json:"status"`
+	// Message 是面向用户的结果说明。
+	Message string `json:"message"`
+}
+
 // qrVerificationRequestDTO 是扫码风控验证完成接口的具名请求 DTO。
 type qrVerificationRequestDTO struct {
 	// TargetAccountID 是可选的待重新授权本地账号标识。

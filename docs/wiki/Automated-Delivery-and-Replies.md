@@ -40,7 +40,7 @@ For result notifications, bind a notification channel to the account and select 
 
 ## Configure review gifts and reminders
 
-Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit.
+Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit. The live path still requires the platform buyer-review system message (business key `BUYER_RATE_SELLER`). If that message arrived and was stored in local diagnostics but did not finish executing, the scheduler may catch up about 2 minutes after the order is completed or system-shipped, using local evidence first (zero MTOP). When local evidence is missing, the same scan may check the platform order-detail API for an explicit “buyer already rated seller” flag (background pacing, at most 3 platform checks per scan, at most 20 gift triggers, at least 10 minutes between attempts on the same order; risk verification aborts further platform checks in that round). If neither local evidence nor a clear platform rated flag is available, it will not auto-send; use Resend Gift on a shipped/completed order in Orders instead (see [Orders](Orders)).
 
 To configure review reminders:
 

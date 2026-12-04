@@ -256,6 +256,16 @@ func (p orderGapPort) ManualShip(context.Context, orderapp.ManualShipRequest) (o
 	return orderapp.ManualShipResult{}, p.err
 }
 
+// ManualReviewGift 返回预设错误。
+func (p orderGapPort) ManualReviewGift(context.Context, orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error) {
+	return orderapp.ManualReviewGiftResult{}, p.err
+}
+
+// Reassign 返回预设错误。
+func (p orderGapPort) Reassign(context.Context, orderapp.ReassignRequest) (orderapp.ReassignResult, error) {
+	return orderapp.ReassignResult{}, p.err
+}
+
 // TestOrderHandlerRound2 覆盖订单接口的 403 映射、默认发货模式和端口失败。
 func TestOrderHandlerRound2(t *testing.T) {
 	// srv、cleanup 是基础测试服务及资源释放函数。

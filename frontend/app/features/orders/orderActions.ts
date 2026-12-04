@@ -1,6 +1,6 @@
 import { useCallback,useEffect,useRef,useState,type Dispatch,type SetStateAction } from 'react';
-import type { Order } from './api';
-import { adjustOrderPrice,deleteOrder,manualShipOrder,syncOrders,syncSingleOrder,updateOrder } from './api';
+import type { AccountDetail,Order } from './api';
+import { adjustOrderPrice,deleteOrder,manualReviewGiftOrder,manualShipOrder,reassignOrder,syncOrders,syncSingleOrder,updateOrder } from './api';
 import { parseAdjustPriceInput } from './priceInput';
 import { OrderRefreshStillRunningError } from './refreshErrors';
 import { formatOrderSyncResult } from './syncResult';
@@ -28,6 +28,8 @@ export interface OrderPriceResult {
 export interface OrderActionsOptions {
   // orders 保存当前分页中的订单，用于删除后的分页判断。
   orders: Order[];
+  // accounts 保存当前用户的非敏感账号摘要，供改挂选择目标卖家。
+  accounts: AccountDetail[];
   // page 保存当前订单列表页码。
   page: number;
   // accountFilter 保存当前账号筛选条件。
@@ -74,12 +76,20 @@ export interface OrderActionsState {
   syncingOrderId: string | null;
   // deletingOrderId 保存当前正在删除的订单号。
   deletingOrderId: string | null;
+  // reviewGiftLoadingOrderId 保存当前正在补发评价赠品的订单号。
+  reviewGiftLoadingOrderId: string | null;
+  // reassignLoadingOrderId 保存当前正在改挂的订单号。
+  reassignLoadingOrderId: string | null;
   // handleSync 同步当前筛选条件下的订单。
   handleSync: () => Promise<void>;
   // handleShip 打开发货弹窗并选择待发货订单。
   handleShip: (orderId: string) => void;
   // executeShip 执行指定模式的订单发货。
   executeShip: (mode: OrderShipMode) => Promise<void>;
+  // handleManualReviewGift 在卖家确认买家已评价后，按规则补发评价赠品。
+  handleManualReviewGift: (orderId: string) => Promise<void>;
+  // handleReassign 将互拍错绑订单改挂到目标卖家账号。
+  handleReassign: (order: Order) => Promise<void>;
   // handleAdjustPrice 打开指定未付款订单的改价弹窗。
   handleAdjustPrice: (order: Order) => void;
   // setPriceDraft 更新改价输入框草稿。
@@ -111,8 +121,11 @@ export interface OrderActionsState {
 // orderErrorMessage 将未知异常转换为稳定的订单动作提示。
 const orderErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
 
+// accountDisplayName 生成改挂确认中使用的账号展示名。
+const accountDisplayName = (account: AccountDetail): string => account.remark || account.nickname || account.username || account.id;
+
 // useOrderActions 集中管理订单同步、发货、编辑、删除和弹窗生命周期。
-export const useOrderActions = ({ orders, page, accountFilter, filter, searchText = '', setPage, loadOrders }: OrderActionsOptions): OrderActionsState => {
+export const useOrderActions = ({ orders, accounts, page, accountFilter, filter, searchText = '', setPage, loadOrders }: OrderActionsOptions): OrderActionsState => {
   // showDetailModal 表示订单详情弹窗是否打开。
   const [showDetailModal, setShowDetailModal] = useState(false);
   // selectedOrder 保存当前查看详情的订单。
@@ -143,8 +156,16 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   // deletingOrderId 保存当前正在删除的订单号。
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  // reviewGiftLoadingOrderId 保存当前正在补发评价赠品的订单号，防止同一订单重复提交。
+  const [reviewGiftLoadingOrderId, setReviewGiftLoadingOrderId] = useState<string | null>(null);
+  // reassignLoadingOrderId 保存当前正在改挂的订单号，防止同一订单重复提交。
+  const [reassignLoadingOrderId, setReassignLoadingOrderId] = useState<string | null>(null);
   // syncGeneration 区分连续发起的批量刷新，旧任务完成后不得覆盖最新一次用户操作的列表和提示。
   const syncGeneration = useRef(0);
+  // reviewGiftBusy 防止同一 Hook 在评价赠品补发未收束前重复提交。
+  const reviewGiftBusy = useRef(false);
+  // reassignBusy 防止同一 Hook 在改挂未收束前重复提交。
+  const reassignBusy = useRef(false);
 
   // shipGeneration 绑定当前发货弹窗；关闭、换单或卸载会使旧结果失效，平台动作本身继续完成。
   const shipGeneration = useRef(0);
@@ -241,6 +262,76 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
       if (mounted.current) setShipLoading(false);
     }
   }, [loadOrders, shipOrderId]);
+
+  // handleManualReviewGift 确认后补发评价赠品；平台未推送评价事件时由卖家人工确认触发。
+  const handleManualReviewGift = useCallback(/* reviewGiftAction 确认并提交评价赠品补发。 */ async (orderId: string) => {
+    if (reviewGiftBusy.current || !orderId) return;
+    if (!window.confirm('确认买家已给出评价后补发赠品？请确认本账号已配置“评价后发送赠品”规则，且该订单尚未成功发过赠品。')) {
+      return;
+    }
+    reviewGiftBusy.current = true;
+    setReviewGiftLoadingOrderId(orderId);
+    try {
+      // result 保存评价赠品补发接口归一后的结果。
+      const result = await manualReviewGiftOrder(orderId);
+      if (!mounted.current) return;
+      alert(result.message);
+      void loadOrders();
+    } catch (/* error 表示评价赠品补发请求异常。 */ error: unknown) {
+      if (!mounted.current) return;
+      alert(orderErrorMessage(error, '评价赠品补发失败，请重试'));
+    } finally {
+      reviewGiftBusy.current = false;
+      if (mounted.current) setReviewGiftLoadingOrderId(null);
+    }
+  }, [loadOrders]);
+
+  // handleReassign 确认后把错绑订单改挂到目标卖家账号；优先使用当前筛选账号。
+  const handleReassign = useCallback(/* reassignAction 选择目标账号并提交改挂。 */ async (order: Order) => {
+    if (reassignBusy.current || !order?.order_id) return;
+    // targets 是除当前归属外的可选卖家账号。
+    const targets = accounts.filter(/* account 是候选目标账号。 */ account => account.id !== order.cookie_id);
+    if (targets.length === 0) {
+      alert('没有可改挂的其他账号');
+      return;
+    }
+    // preferred 优先使用上方筛选中的目标卖家账号。
+    const preferred = targets.find(/* account 是与当前筛选匹配的目标。 */ account => account.id === accountFilter);
+    // target 是最终确认的目标账号。
+    let target = preferred || (targets.length === 1 ? targets[0] : null);
+    if (!target) {
+      // optionsText 列出可选账号供用户输入序号。
+      const optionsText = targets.map(/* 当前回调生成序号选项。 */ (account, index) => `${index + 1}. ${accountDisplayName(account)}`).join('\n');
+      // picked 是用户输入的序号文本。
+      const picked = window.prompt(`该订单当前归属可能有误。请输入要改挂到的卖家账号序号：\n${optionsText}`);
+      if (!picked) return;
+      // index 是解析后的选项下标。
+      const index = Number.parseInt(picked.trim(), 10) - 1;
+      if (!Number.isFinite(index) || index < 0 || index >= targets.length) {
+        alert('序号无效');
+        return;
+      }
+      target = targets[index];
+    }
+    if (!window.confirm(`确认把订单改挂到「${accountDisplayName(target)}」？\n改挂只修正本地归属，不请求闲鱼。若此前已发卡，完整发货将被禁用。`)) {
+      return;
+    }
+    reassignBusy.current = true;
+    setReassignLoadingOrderId(order.order_id);
+    try {
+      // result 保存改挂接口归一后的结果。
+      const result = await reassignOrder(order.order_id, target.id);
+      if (!mounted.current) return;
+      alert(result.message);
+      void loadOrders();
+    } catch (/* error 表示改挂请求异常。 */ error: unknown) {
+      if (!mounted.current) return;
+      alert(orderErrorMessage(error, '订单改挂失败，请重试'));
+    } finally {
+      reassignBusy.current = false;
+      if (mounted.current) setReassignLoadingOrderId(null);
+    }
+  }, [accountFilter, accounts, loadOrders]);
 
   // handleAdjustPrice 打开指定订单的改价弹窗，草稿预填当前金额；换单会使上一弹窗的迟到结果失效。
   const handleAdjustPrice = useCallback(/* adjustPriceOpenAction 打开订单改价弹窗并预填当前金额。 */ (order: Order) => {
@@ -404,9 +495,13 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     priceResult,
     syncingOrderId,
     deletingOrderId,
+    reviewGiftLoadingOrderId,
+    reassignLoadingOrderId,
     handleSync,
     handleShip,
     executeShip,
+    handleManualReviewGift,
+    handleReassign,
     handleAdjustPrice,
     setPriceDraft,
     executeAdjustPrice,

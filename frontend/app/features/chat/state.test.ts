@@ -2,10 +2,11 @@ import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
 import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
-// sessionFixture 是覆盖搜索、未读筛选和联系人隔离的最小会话数据。
+// sessionFixture 是覆盖搜索、未读筛选、卖家侧视图和联系人隔离的最小会话数据。
 const sessionFixture: ChatSession[] = [
-  { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2 },
-  { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0 },
+  { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2, account_role: 'seller' },
+  { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0, account_role: 'buyer' },
+  { account_id: 'a1', chat_id: 'c3', peer_user_id: 'b3', peer_name: '王五', item_title: '未知角色', last_message: '在吗', last_message_at: 3, unread_count: 0, account_role: 'unknown' },
 ];
 
 // messageFixture 是覆盖消息去重和实时替换的最小消息数据。
@@ -32,6 +33,14 @@ test('Chat 会话筛选和历史消息合并保持账号内顺序',
     expect(filterChatSessions(sessionFixture, '张三', false)).toHaveLength(1);
     expect(filterChatSessions(sessionFixture, '', true)).toEqual([sessionFixture[0]]);
     expect(mergeOlderMessages([messageFixture], [{ ...messageFixture, id: 0, message_key: 'm0', content: '更早' }])).toHaveLength(2);
+  });
+
+test('Chat 仅卖家会话隐藏买家侧并保留未知角色',
+  // 卖家侧视图测试验证 buyer 被隐藏，seller/unknown 仍可见，且可与未读筛选组合。
+  () => {
+    expect(filterChatSessions(sessionFixture, '', false, true).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c3']);
+    expect(filterChatSessions(sessionFixture, '', true, true)).toEqual([sessionFixture[0]]);
+    expect(filterChatSessions(sessionFixture, '李四', false, true)).toEqual([]);
   });
 test('Chat 实时消息替换同键记录并拒绝过期请求',
   // 请求边界测试验证实时回执不会产生重复消息，切换会话后的旧请求不能写入。

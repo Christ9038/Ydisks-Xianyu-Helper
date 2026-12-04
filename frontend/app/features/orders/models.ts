@@ -253,6 +253,32 @@ export interface OrderPriceAdjustResult {
   message: string;
 }
 
+/** 评价赠品手动补发后的 UI 模型；由 feature adapter 从 transport DTO 归一，不直接暴露 HTTP DTO。 */
+export interface OrderReviewGiftResult {
+  /** 已处理的订单标识。 */
+  orderId: string;
+  /** 本次实际发送给买家的消息数量。 */
+  sentCount: number;
+  /** 结果状态：succeeded 表示补发完成。 */
+  status: 'succeeded';
+  /** 面向用户的结果说明。 */
+  message: string;
+}
+
+/** 人工改挂订单归属后的 UI 模型；由 feature adapter 从 transport DTO 归一。 */
+export interface OrderReassignResult {
+  /** 已改挂的订单标识。 */
+  orderId: string;
+  /** 改挂前账号。 */
+  oldCookieId: string;
+  /** 改挂后账号。 */
+  newCookieId: string;
+  /** 改挂前是否已有发卡痕迹。 */
+  cardsAlreadyDelivered: boolean;
+  /** 面向用户的结果说明。 */
+  message: string;
+}
+
 /** 订单批量变更接口的具名响应。 */
 /** 由当前 feature adapter 归一后的 OrderBatchResponse UI 模型；不直接暴露 HTTP DTO。 */
 export interface OrderBatchResponse {

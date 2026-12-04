@@ -17,18 +17,24 @@ func TestNewWithDependenciesFixesCenterDependencies(t *testing.T) {
 	client := &fakeMTop{}
 	// taskClient 保存账号任务使用的独立协议客户端。
 	taskClient := &fakeAccountTaskClient{}
+	// reviewChecker 保存评价赠品平台核对测试依赖。
+	reviewChecker := &fakeBuyerReviewStatusChecker{}
 	// center 保存通过显式依赖构造器创建的自动化中心。
 	center := NewWithDependencies(store, sender, nil, CenterDependencies{
-		MTop:               client,
-		AccountTaskClient:  taskClient,
-		OrderDetailFetcher: fetcher,
-		Notifier:           notifier,
+		MTop:                     client,
+		AccountTaskClient:        taskClient,
+		OrderDetailFetcher:       fetcher,
+		BuyerReviewStatusChecker: reviewChecker,
+		Notifier:                 notifier,
 	})
 	if center.dependencies.mtop != client || center.dependencies.accountTaskClient != taskClient {
 		t.Fatal("协议依赖未在构造阶段固定")
 	}
 	if center.dependencies.fetcher != fetcher || center.dependencies.recoverer != fetcher || center.dependencies.notifier != notifier {
 		t.Fatal("订单详情、凭证恢复或通知依赖未在构造阶段固定")
+	}
+	if center.dependencies.buyerReviewChecker != reviewChecker {
+		t.Fatal("买家评价平台核对依赖未在构造阶段固定")
 	}
 	if center.dependencies.cookieSrc != nil {
 		t.Fatal("未注入 CookieSource 时不应保存读取函数")

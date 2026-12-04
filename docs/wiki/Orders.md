@@ -8,7 +8,7 @@
 2. Use status tabs for All, Processing, Shipped, Pending Shipment, Completed, Cancelled, or Refunding.
 3. Filter by a specific Xianyu account.
 4. Search in the search box (placeholder “搜索订单号/商品/买家...”). Besides order ID, product, and buyer, it also matches product ID, receiver name, and phone number.
-5. The list shows 20 orders per page. The icons on each row are, in order: view on Xianyu (opens the Xianyu order page), view details, edit order, sync order, and delete order; a refresh-list button sits at the top right. Pending-shipment orders also show Deliver Now, and unpaid (Processing) orders also show Change Price. Orders whose paid amount has not been fetched yet show “待获取” (pending).
+5. The list shows 20 orders per page. The icons on each row are, in order: view on Xianyu (opens the Xianyu order page), view details, edit order, sync order, and delete order; a refresh-list button sits at the top right. Pending-shipment orders also show Deliver Now, unpaid (Processing) orders also show Change Price, shipped or completed orders also show Resend Gift, and when you manage more than one account each row also shows Reassign. Orders whose paid amount has not been fetched yet show “待获取” (pending).
 
 ## Sync orders
 
@@ -36,6 +36,29 @@ Only orders the buyer has not yet paid for (status Processing in the list) can b
 - Repricing does not trigger automatic delivery, bargain-free-group, or confirm-shipment; after the buyer pays, delivery is still driven by the original WebSocket payment message. If the account login is expired or risk control interrupts, the change fails with a reason; restore the account login first, then retry.
 
 The endpoint is `POST /api/v1/orders/{order_id}/adjust-price` with body `{"price": "8.80"}`.
+
+## Manually resend a review gift
+
+Shipped or completed orders can manually resend a review gift (list action “补赠品” / Resend Gift, also available in order details). Use this when the buyer already reviewed on Xianyu, but the platform did not push the review system message, local diagnostics have no buyer-review evidence, the bounded platform order-detail check also could not confirm a rated flag, and the automatic catch-up therefore did not run.
+
+- After you confirm the buyer has reviewed, the app matches the account’s review-gift rule, sends the card or template, and records local `buyer_reviewed_at`.
+- The order must belong to one of your accounts and have a usable review-gift rule. The account must be enabled and not paused, and the order needs a product ID, chat_id, and buyer ID.
+- If the order already has a successful review-gift run, rematch is refused. Uncertain prior results without a safe replay snapshot ask you to check automation exceptions first.
+- Each confirmation runs exactly one local rematch; failures are never retried automatically, and the page blocks duplicate submits until the request finishes. This does not call Xianyu’s review API and does not replace paid-order delivery.
+
+The endpoint is `POST /api/v1/orders/{order_id}/manual-review-gift` with no request body.
+
+## Reassign a wrongly bound order
+
+When the same admin hosts both the buyer and seller accounts (mutual buy), an order can land on the buyer-side account even though the item belongs to the seller. Use **改挂** (Reassign) on the list row or in order details to move local ownership to the real seller account.
+
+- Prefer selecting the target seller in the account filter first; otherwise pick the target from the prompt when several accounts exist.
+- The target account must already own the item (including soft-deleted item rows). Both the current and target accounts must belong to you.
+- Reassign only changes local ownership, migrates automation runs and card-sale ledger rows, and clears the buyer-side `chat_id`. It never calls Xianyu.
+- If cards were already delivered before reassign, guards are written and full delivery is refused afterward; use “change Xianyu shipping status only” when the platform status still needs updating.
+- You must confirm before submit. Each confirmation runs exactly one local reassignment; failures are never retried automatically.
+
+The endpoint is `POST /api/v1/orders/{order_id}/reassign` with body `{"target_cookie_id":"...","confirm":true}`.
 
 ## Edit and delete
 

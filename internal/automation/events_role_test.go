@@ -89,10 +89,10 @@ func TestExtractTaskFromWS_TransactionRoles(t *testing.T) {
 func TestIsBuyerReviewedEvent_RoleDefense(t *testing.T) {
 	// role 是接收方角色；评价动作名称中的 BUYER 并不代表接收方角色。
 	for _, role := range []string{"buyer", "seller", ""} {
-		// key 覆盖大小写兼容以及没有交易业务键的普通评价邀请。
+		// key 覆盖大小写兼容以及没有交易业务键但保留双段固定文案的兼容路径。
 		for _, key := range []string{"chat:order:10:BUYER_RATE_SELLER:26", "chat:order:10:buyer_rate_seller:26", ""} {
-			// want 仅允许非买家接收方携带交易评价业务键时被识别。
-			want := role != "buyer" && key != ""
+			// want 仅允许非买家接收方：有业务键，或业务键缺失但同时具备交易评价固定文案。
+			want := role != "buyer"
 			if isBuyerReviewedEvent(rawFields{orderRole: role, updateKey: key, text: "[我完成了评价]", redReminder: "有新交易评价"}) != want {
 				t.Errorf("评价角色=%q 业务键=%q，期望识别=%v", role, key, want)
 			}

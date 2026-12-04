@@ -42,7 +42,7 @@ test.each(['account', 'status', 'search', 'page', 'roundtrip'])('删除期间切
     // searchText、setSearchText 管理文本筛选。
     const [searchText, setSearchText] = useState('');
     // actions 处理当前查询的订单操作。
-    const actions = useOrderActions({ page, accountFilter, filter, searchText, orders: [order], setPage, loadOrders });
+    const actions = useOrderActions({ page, accountFilter, filter, searchText, orders: [order], accounts: [], setPage, loadOrders });
     return { ...actions, page, setPage, setAccountFilter, setFilter, setSearchText };
   });
   // task 保留第二页尚未完成的删除。
@@ -69,7 +69,7 @@ test.each(['success', 'failure', 'unmount'])('旧发货 %s 结果不得写入另
   // loadOrders 记录过期发货是否错误刷新列表。
   const loadOrders = vi.fn().mockResolvedValue(undefined);
   // hook 是当前订单动作状态实例。
-  const hook = renderHook(/* 创建可切换弹窗的动作状态。 */ () => useOrderActions({ orders: [], page: 1, accountFilter: '', filter: 'all', setPage: vi.fn(), loadOrders }));
+  const hook = renderHook(/* 创建可切换弹窗的动作状态。 */ () => useOrderActions({ orders: [], accounts: [], page: 1, accountFilter: '', filter: 'all', setPage: vi.fn(), loadOrders }));
   act(/* 选择旧订单。 */ () => hook.result.current.handleShip('a'));
   // task 保存订单 A 的在途发货请求。
   let task!: Promise<void>;
@@ -105,7 +105,7 @@ test('旧删除失败不能清理新删除的忙碌状态或弹出过期错误',
   // loadOrders 只应由当前删除刷新。
   const loadOrders = vi.fn().mockResolvedValue(undefined);
   // hook 管理相同查询中的连续删除。
-  const hook = renderHook(/* 使用第一页确保成功删除走列表刷新。 */ () => useOrderActions({ orders: [order], page: 1, accountFilter: 'a', filter: 'all', setPage: vi.fn(), loadOrders }));
+  const hook = renderHook(/* 使用第一页确保成功删除走列表刷新。 */ () => useOrderActions({ orders: [order], accounts: [], page: 1, accountFilter: 'a', filter: 'all', setPage: vi.fn(), loadOrders }));
   // oldTask 保存旧删除任务。
   let oldTask!: Promise<void>;
   // newTask 保存当前删除任务。

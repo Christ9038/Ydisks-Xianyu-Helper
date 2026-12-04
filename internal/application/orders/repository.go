@@ -13,6 +13,10 @@ type Repository interface {
 	ListOrdersForUser(ctx context.Context, filter ListFilter) ([]OrderRow, int, error)
 	// GetOrder 查询单个订单。
 	GetOrder(ctx context.Context, orderID string) (*Order, error)
+	// ItemExistsOnCookie 判断商品是否属于指定账号（含软删除），供人工改挂核验。
+	ItemExistsOnCookie(ctx context.Context, cookieID, itemID string) (bool, error)
+	// ManualReassignOwnership 在同管理员账号间人工改挂订单归属。
+	ManualReassignOwnership(ctx context.Context, userID int64, orderID, targetCookieID string, expectedVersion int) (ReassignPersistenceResult, error)
 	// GetItem 查询账号下的商品信息。
 	GetItem(ctx context.Context, cookieID, itemID string) (*ItemInfo, error)
 	// SoftDeleteOrder 逻辑删除订单。

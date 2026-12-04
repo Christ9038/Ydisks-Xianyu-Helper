@@ -224,9 +224,10 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	automationSenders := NewAutomationImageSenderProvider(store, manager, func() mtop.Client { return mtop.NewClient() })
 	// autoCenter 依赖已构造但尚未启动的 manager 与 adapter，避免运行期形成部分可用状态。
 	autoCenter := automation.NewWithDependencies(store, automationSenders, logger, automation.CenterDependencies{
-		OrderDetailFetcher: runtimeAdapter,
-		Notifier:           notifier,
-		APICardFetcher:     newAPIDeliveryClient(store, logger),
+		OrderDetailFetcher:       runtimeAdapter,
+		BuyerReviewStatusChecker: runtimeAdapter,
+		Notifier:                 notifier,
+		APICardFetcher:           newAPIDeliveryClient(store, logger),
 		// 求评价规则的 AI 好评文案复用全局 AI 配置，构造期固定。
 		ReviewCopyGenerator: newReviewCopyGenerator(store),
 	})

@@ -15,10 +15,12 @@ import (
 	"xianyu-go/internal/xianyu/mtop"
 )
 
-// OrderAutomation 定义订单手动发货所需的最小自动化能力，避免订单适配器依赖具体 Center 类型。
+// OrderAutomation 定义订单手动发货与评价赠品所需的最小自动化能力，避免订单适配器依赖具体 Center 类型。
 type OrderAutomation interface {
 	// ManualFullDelivery 执行一次订单完整发货并返回实际发送数量。
 	ManualFullDelivery(context.Context, *db.Order) (int, error)
+	// ManualReviewGift 执行一次订单评价赠品补发并返回实际发送数量。
+	ManualReviewGift(context.Context, *db.Order) (int, error)
 }
 
 // OrderNotifier 定义订单发货结果所需的最小通知能力，通知实现不进入订单应用层。
@@ -45,6 +47,8 @@ type OrderRuntimeHooks struct {
 	AutomationReady func() bool
 	// ManualFullDelivery 执行完整自动化发货；订单模型转换由装配回调负责。
 	ManualFullDelivery func(context.Context, *orderapp.Order) (int, error)
+	// ManualReviewGift 执行评价赠品补发；订单模型转换由装配回调负责。
+	ManualReviewGift func(context.Context, *orderapp.Order) (int, error)
 	// UpdateRunningCookie 同步平台响应中的最新 Cookie 到账号运行实例。
 	UpdateRunningCookie func(context.Context, string, string)
 	// NotifyDelivery 发送手动发货结果通知。
@@ -71,6 +75,12 @@ func NewOrderRuntimeHooks(client func() mtop.Client, manager *accountmanager.Man
 				return 0, errors.New("自动化中心未初始化")
 			}
 			return automation.ManualFullDelivery(ctx, OrderForAutomation(order))
+		},
+		ManualReviewGift: func(ctx context.Context, order *orderapp.Order) (int, error) {
+			if automation == nil {
+				return 0, errors.New("自动化中心未初始化")
+			}
+			return automation.ManualReviewGift(ctx, OrderForAutomation(order))
 		},
 		UpdateRunningCookie: updateCookie,
 		NotifyDelivery: func(cookieID, buyerID, itemID, chatID, message string) {
@@ -127,6 +137,14 @@ func (r *OrderRuntime) ManualFullDelivery(ctx context.Context, order *orderapp.O
 		return 0, errors.New("自动化中心未初始化")
 	}
 	return r.hooks.ManualFullDelivery(ctx, order)
+}
+
+// ManualReviewGift 执行评价赠品补发。
+func (r *OrderRuntime) ManualReviewGift(ctx context.Context, order *orderapp.Order) (int, error) {
+	if r == nil || r.hooks.ManualReviewGift == nil {
+		return 0, errors.New("自动化中心未初始化")
+	}
+	return r.hooks.ManualReviewGift(ctx, order)
 }
 
 // MTopAvailable 判断平台客户端是否已由 Server 显式装配。
@@ -589,7 +607,8 @@ func (r *OrderRuntime) persistCurrentOrderCookieSession(ctx context.Context, det
 // orderRuntimeMaxSoldOrderPages 限制一次订单发现最多请求的平台页数。
 const orderRuntimeMaxSoldOrderPages = 100
 
-// 确保订单运行时覆盖手动发货和订单刷新应用层端口。
+// 确保订单运行时覆盖手动发货、评价赠品和订单刷新应用层端口。
 var _ orderapp.ManualShipRuntime = (*OrderRuntime)(nil)
+var _ orderapp.ManualReviewGiftRuntime = (*OrderRuntime)(nil)
 var _ orderapp.RefreshRuntime = (*OrderRuntime)(nil)
 var _ orderapp.AdjustPriceRuntime = (*OrderRuntime)(nil)

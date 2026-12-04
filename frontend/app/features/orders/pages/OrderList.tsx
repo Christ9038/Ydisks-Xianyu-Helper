@@ -1,4 +1,4 @@
-import { ChevronLeft,ChevronRight,Edit,ExternalLink,Eye,PackageCheck,RefreshCw,Save,Tag,Trash2,Truck,User as UserIcon,X } from 'lucide-react';
+import { ChevronLeft,ChevronRight,Edit,ExternalLink,Eye,Gift,PackageCheck,RefreshCw,Replace,Save,Tag,Trash2,Truck,User as UserIcon,X } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { formatLocalDateTime } from '../../../../dateTime';
@@ -47,7 +47,7 @@ const OrderList: React.FC = () => {
   // { 解构得到当前 Hook 返回的状态和操作函数。
   const { orders, accounts, filter, setFilter, accountFilter, setAccountFilter, searchText, setSearchText, page, setPage, totalPages, loading, loadOrders, accountName, accountNickname, getItemNameById } = orderQuery;
   // orderActions 集中管理订单动作、弹窗状态和异步结果。
-  const orderActions = useOrderActions({ orders, page, accountFilter, filter, searchText, setPage, loadOrders });
+  const orderActions = useOrderActions({ orders, accounts, page, accountFilter, filter, searchText, setPage, loadOrders });
   // actionState 解构得到页面动作协调器的状态和操作函数。
   const {
     showDetailModal,
@@ -64,9 +64,13 @@ const OrderList: React.FC = () => {
     priceResult,
     syncingOrderId,
     deletingOrderId,
+    reviewGiftLoadingOrderId,
+    reassignLoadingOrderId,
     handleSync,
     handleShip,
     executeShip,
+    handleManualReviewGift,
+    handleReassign,
     handleAdjustPrice,
     setPriceDraft,
     executeAdjustPrice,
@@ -209,6 +213,28 @@ const OrderList: React.FC = () => {
                         >
                             <Tag className="w-3.5 h-3.5" />
                             改价
+                        </button>
+                    )}
+                    {(order.status === 'shipped' || order.status === 'completed') && (
+                        <button
+                            onClick={/* 确认买家已评价后补发评价赠品。 */ () => { void handleManualReviewGift(order.order_id); }}
+                            disabled={reviewGiftLoadingOrderId === order.order_id}
+                            className="mr-2 inline-flex items-center gap-1 text-violet-700 bg-violet-50 hover:bg-violet-100 text-xs font-bold px-3 py-2 rounded-xl transition-all active:scale-95 disabled:opacity-50"
+                            title="买家已评价但未自动赠品时，手动补发评价赠品"
+                        >
+                            <Gift className={`w-3.5 h-3.5 ${reviewGiftLoadingOrderId === order.order_id ? 'animate-pulse' : ''}`} />
+                            补赠品
+                        </button>
+                    )}
+                    {accounts.length > 1 && (
+                        <button
+                            onClick={/* 把互拍错绑订单改挂到真正的卖家账号。 */ () => { void handleReassign(order); }}
+                            disabled={reassignLoadingOrderId === order.order_id}
+                            className="mr-2 inline-flex items-center gap-1 text-sky-700 bg-sky-50 hover:bg-sky-100 text-xs font-bold px-3 py-2 rounded-xl transition-all active:scale-95 disabled:opacity-50"
+                            title="同管理员互拍写错归属时，改挂到真正的卖家账号"
+                        >
+                            <Replace className={`w-3.5 h-3.5 ${reassignLoadingOrderId === order.order_id ? 'animate-pulse' : ''}`} />
+                            改挂
                         </button>
                     )}
                     <a
@@ -400,6 +426,28 @@ const OrderList: React.FC = () => {
                     className="flex-1 px-6 py-3 rounded-xl ios-btn-primary font-bold shadow-lg shadow-blue-200"
                   >
                     立即发货
+                  </button>
+                )}
+                {(selectedOrder.status === 'shipped' || selectedOrder.status === 'completed') && (
+                  <button
+                    onClick={/* 详情弹窗内补发评价赠品。 */ () => {
+                      void handleManualReviewGift(selectedOrder.order_id);
+                    }}
+                    disabled={reviewGiftLoadingOrderId === selectedOrder.order_id}
+                    className="flex-1 px-6 py-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold shadow-lg shadow-violet-200 disabled:opacity-50"
+                  >
+                    {reviewGiftLoadingOrderId === selectedOrder.order_id ? '补发中…' : '补发评价赠品'}
+                  </button>
+                )}
+                {accounts.length > 1 && (
+                  <button
+                    onClick={/* 详情弹窗内改挂订单归属。 */ () => {
+                      void handleReassign(selectedOrder);
+                    }}
+                    disabled={reassignLoadingOrderId === selectedOrder.order_id}
+                    className="flex-1 px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold shadow-lg shadow-sky-200 disabled:opacity-50"
+                  >
+                    {reassignLoadingOrderId === selectedOrder.order_id ? '改挂中…' : '改挂到卖家账号'}
                   </button>
                 )}
               </div>

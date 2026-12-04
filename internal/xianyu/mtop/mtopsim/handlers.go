@@ -193,6 +193,8 @@ func (g *Gateway) handleOrderDetail(acct *account, data map[string]any) ([]strin
 		"components": []any{map[string]any{"render": "orderInfoVO", "data": map[string]any{
 			"itemInfo":  itemInfo,
 			"priceInfo": map[string]any{"amount": map[string]any{"value": order.Amount}},
+			// rateInfo.buyerRate 明确给出买家是否已评价卖家，供评价赠品平台兜底解析。
+			"rateInfo": map[string]any{"buyerRate": order.BuyerRated},
 		}}},
 	})
 }

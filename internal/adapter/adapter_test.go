@@ -435,6 +435,38 @@ func TestFetchOrderDetail_LocalHitShortCircuits(t *testing.T) {
 	}
 }
 
+// TestCheckBuyerReviewStatusBypassesLocalShortCircuit 验证评价状态核对即使本地规格齐全也必须访问平台。
+func TestCheckBuyerReviewStatusBypassesLocalShortCircuit(t *testing.T) {
+	// store、cleanup 是适配器测试库。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 控制本测试取消边界。
+	ctx := context.Background()
+	// insertErr 保存写入规格齐全本地订单的错误，用于验证核对不会因本地短路跳过平台。
+	if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO orders (order_id, cookie_id, spec_name, spec_value, quantity, amount) VALUES ('o-rated','cid','套餐','30天','1','9.9')`); insertErr != nil {
+		t.Fatalf("写入本地订单: %v", insertErr)
+	}
+	// a 是待测适配器。
+	a := New(store, nil, nil)
+	// client 返回平台确认买家已评；若被本地短路则不会被调用。
+	client := &fakeOrderDetailClient{detail: &mtop.OrderDetailResult{
+		Quantity: "1", SpecName: "套餐", SpecValue: "30天", Amount: "9.9",
+		BuyerRatedKnown: true, BuyerRated: true,
+	}}
+	a.SetOrderDetailClient(client)
+	// status、err 保存平台核对结果。
+	status, err := a.CheckBuyerReviewStatus(ctx, "cid", "o-rated")
+	if err != nil {
+		t.Fatalf("平台核对失败: %v", err)
+	}
+	if !status.Known || !status.Rated {
+		t.Fatalf("应返回买家已评: %+v", status)
+	}
+	if client.calls != 1 {
+		t.Fatalf("本地齐全时评价核对仍必须请求平台, calls=%d", client.calls)
+	}
+}
+
 // TestFetchOrderDetail_MTopNilReturnsError 本地缺字段且 MTOP 客户端未配置时返回明确错误。
 func TestFetchOrderDetail_MTopNilReturnsError(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup

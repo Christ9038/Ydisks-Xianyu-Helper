@@ -434,6 +434,16 @@ func (a *orderHTTPAdapter) AdjustPrice(ctx context.Context, request orderapp.Adj
 	return a.services.AdjustPrice(ctx, request)
 }
 
+// ManualReviewGift 转发评价赠品补发用例；请求和结果已是应用层模型，无需兼容转换。
+func (a *orderHTTPAdapter) ManualReviewGift(ctx context.Context, request orderapp.ManualReviewGiftRequest) (orderapp.ManualReviewGiftResult, error) {
+	return a.services.ManualReviewGift(ctx, request)
+}
+
+// Reassign 转发人工改挂订单归属用例；请求和结果已是应用层模型，无需兼容转换。
+func (a *orderHTTPAdapter) Reassign(ctx context.Context, request orderapp.ReassignRequest) (orderapp.ReassignResult, error) {
+	return a.services.Reassign(ctx, request)
+}
+
 // manualShipResultFromApplication 将应用层手动发货结果转换为旧 HTTP 响应兼容模型。
 func manualShipResultFromApplication(result orderapp.ManualShipResult) manualShipResult {
 	// results 保存兼容客户端使用的逐条具名结果。

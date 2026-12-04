@@ -38,7 +38,7 @@ const createHook = () => {
   // loadOrders 记录列表刷新次数。
   const loadOrders = vi.fn().mockResolvedValue(undefined);
   // hook 是被测订单动作 Hook。
-  const hook = renderHook(/* 创建订单动作 Hook。 */ () => useOrderActions({ orders: [orderFixture], page: 1, accountFilter: '', filter: 'all', setPage: vi.fn(), loadOrders }));
+  const hook = renderHook(/* 创建订单动作 Hook。 */ () => useOrderActions({ orders: [orderFixture], accounts: [], page: 1, accountFilter: '', filter: 'all', setPage: vi.fn(), loadOrders }));
   return { hook, loadOrders };
 };
 

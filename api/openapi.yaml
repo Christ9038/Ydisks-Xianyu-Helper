@@ -6915,6 +6915,130 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/manual-review-gift":
+    post:
+      operationId: postApiV1OrdersByorder_idManualReviewGift
+      summary: 手动补发评价赠品
+      description: 在平台未推送买家评价事件、或本地未触发评价赠品时，由卖家确认后按“评价后发送赠品”规则补发；每次调用最多对应一次本地发卡/模板发送，不自动重试。成功后会补记 buyer_reviewed_at。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualReviewGiftResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/reassign":
+    post:
+      operationId: postApiV1OrdersByorder_idReassign
+      summary: 人工改挂订单到本账号
+      description: |
+        用于同管理员互拍导致订单写到买家侧账号的人工修正。将订单归属改挂到目标卖家账号（须同属当前用户，且该商品属于目标账号），迁移既有自动化运行与售出台账，清空买家侧 chat_id。
+        不发起任何平台请求。若改挂前已有发卡痕迹，会写入守卫并禁止再次完整发货。请求必须 confirm=true。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReassignOrderRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReassignOrderResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/orders/import":
     post:
       operationId: postApiV1OrdersImport
@@ -11433,6 +11557,31 @@ components:
         order_id: {type: string}
         amount: {type: string, description: 改价后的订单金额，单位为元，固定两位小数}
         status: {type: string, enum: [succeeded, local_sync_pending]}
+        message: {type: string}
+    ManualReviewGiftResponse:
+      type: object
+      required: [success, order_id, sent_count, status, message]
+      properties:
+        success: {type: boolean}
+        order_id: {type: string}
+        sent_count: {type: integer, description: 本次实际发送给买家的消息数量}
+        status: {type: string, enum: [succeeded]}
+        message: {type: string}
+    ReassignOrderRequest:
+      type: object
+      required: [target_cookie_id, confirm]
+      properties:
+        target_cookie_id: {type: string, description: 目标卖家账号标识，须同属当前用户且拥有该订单商品}
+        confirm: {type: boolean, description: 必须为 true，表示用户已二次确认改挂}
+    ReassignOrderResponse:
+      type: object
+      required: [success, order_id, old_cookie_id, new_cookie_id, cards_already_delivered, message]
+      properties:
+        success: {type: boolean}
+        order_id: {type: string}
+        old_cookie_id: {type: string}
+        new_cookie_id: {type: string}
+        cards_already_delivered: {type: boolean, description: 改挂前是否已有发卡或发货痕迹}
         message: {type: string}
     ManualShipRequest:
       type: object
