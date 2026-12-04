@@ -47,8 +47,6 @@ export type ChatFeatureState = {
   search: string;
   /** 是否只显示未读会话。 */
   unreadOnly: boolean;
-  /** 是否隐藏买家侧会话，只保留卖家侧与未知角色。 */
-  sellerOnly: boolean;
   /** 消息输入草稿。 */
   draft: string;
   /** 初始数据加载状态。 */

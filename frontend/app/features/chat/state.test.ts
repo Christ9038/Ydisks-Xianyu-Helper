@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
-import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,readSellerOnlyPreference,unreadBadgeClassName,unreadBadgeLabel } from './state';
+import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
-// sessionFixture 是覆盖搜索、未读筛选、卖家侧视图和联系人隔离的最小会话数据。
+// sessionFixture 是覆盖搜索、未读筛选和买卖角色展示的最小会话数据。
 const sessionFixture: ChatSession[] = [
   { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2, account_role: 'seller' },
   { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0, account_role: 'buyer' },
@@ -28,42 +28,16 @@ test('Chat 已读回执排除系统消息和平台内部消息',
     ]);
   });
 
-test('Chat 会话筛选和历史消息合并保持账号内顺序',
-  // 会话状态测试验证搜索、未读筛选和历史消息去重语义。
+test('Chat 会话筛选保留本店卖家与买家会话',
+  // 店铺内同时保留卖家侧与买家侧；只按搜索与未读过滤，不按角色剔除。
   () => {
     expect(filterChatSessions(sessionFixture, '张三', false)).toHaveLength(1);
     expect(filterChatSessions(sessionFixture, '', true)).toEqual([sessionFixture[0]]);
+    expect(filterChatSessions(sessionFixture, '', false).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c2', 'c3']);
+    expect(filterChatSessions(sessionFixture, '李四', false)).toEqual([sessionFixture[1]]);
     expect(mergeOlderMessages([messageFixture], [{ ...messageFixture, id: 0, message_key: 'm0', content: '更早' }])).toHaveLength(2);
   });
 
-test('Chat 仅卖家会话只保留已确认卖家侧',
-  // 卖家侧视图测试验证 buyer 与 unknown 均被隐藏（互拍买家侧多为 unknown），且可与未读筛选组合。
-  () => {
-    expect(filterChatSessions(sessionFixture, '', false, true).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1']);
-    expect(filterChatSessions(sessionFixture, '', true, true)).toEqual([sessionFixture[0]]);
-    expect(filterChatSessions(sessionFixture, '李四', false, true)).toEqual([]);
-    expect(filterChatSessions(sessionFixture, '王五', false, true)).toEqual([]);
-  });
-
-test('Chat 仅卖家偏好未设置时默认开启',
-  // 默认偏好测试验证互拍场景下首次进入隐藏买家侧，显式关闭后保持关闭。
-  () => {
-    // memory 是 vitest/jsdom 下可读写的本机偏好替身。
-    const memory = new Map<string, string>();
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: {
-        getItem: (key: string) => memory.get(key) ?? null,
-        setItem: (key: string, value: string) => { memory.set(key, value); },
-        removeItem: (key: string) => { memory.delete(key); },
-      },
-    });
-    expect(readSellerOnlyPreference()).toBe(true);
-    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', '0');
-    expect(readSellerOnlyPreference()).toBe(false);
-    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', '1');
-    expect(readSellerOnlyPreference()).toBe(true);
-  });
 test('Chat 实时消息替换同键记录并拒绝过期请求',
   // 请求边界测试验证实时回执不会产生重复消息，切换会话后的旧请求不能写入。
   () => {
@@ -117,8 +91,9 @@ test('Chat 未读徽标为单数字保留正圆尺寸，多数字才横向扩展
     expect(unreadBadgeLabel(1)).toBe('1');
     expect(unreadBadgeLabel(99)).toBe('99');
     expect(unreadBadgeLabel(100)).toBe('99+');
-    expect(unreadBadgeClassName(1)).toContain('w-5');
-    expect(unreadBadgeClassName(1)).not.toContain('min-w-5');
-    expect(unreadBadgeClassName(10)).toContain('min-w-5');
-    expect(unreadBadgeClassName(99)).toContain('min-w-5');
+    expect(unreadBadgeClassName(1)).toContain('rounded-full');
+    expect(unreadBadgeClassName(1)).toContain(' w-5 ');
+    expect(unreadBadgeClassName(12)).toContain('rounded-full');
+    expect(unreadBadgeClassName(12)).toContain('min-w-5');
+    expect(unreadBadgeClassName(12)).not.toContain(' w-5 ');
   });

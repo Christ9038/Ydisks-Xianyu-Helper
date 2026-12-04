@@ -29,6 +29,8 @@ export const ConversationListItem: React.FC<ConversationListItemProps> = ({ sess
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-extrabold text-slate-900">{session.peer_name || `用户 ${session.peer_user_id}`}</span>
+          {session.account_role === 'seller' && <span className="shrink-0 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">卖家</span>}
+          {session.account_role === 'buyer' && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">买家</span>}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span className="truncate text-xs text-slate-500">{session.last_message || '暂无消息'}</span>

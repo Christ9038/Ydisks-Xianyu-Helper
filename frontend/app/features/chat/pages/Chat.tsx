@@ -28,9 +28,9 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
   // chatState 是 Chat feature Hook 提供的状态、引用和交互动作。
   const {
     accounts, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions,
-    messages, search, unreadOnly, sellerOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading,
+    messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading,
     hasMoreContacts, emojiOpen, sending, error, sendNotice, liveState, pendingImage, scrollRef, imageInputRef, setActiveAccountID,
-    setActiveChatID, setSearch, setUnreadOnly, setSellerOnly, setDraft, setEmojiOpen, reloadSessions, loadMoreContacts,
+    setActiveChatID, setSearch, setUnreadOnly, setDraft, setEmojiOpen, reloadSessions, loadMoreContacts,
     loadOlderMessages, handleMessageScroll, showJumpToBottom, scrollToBottom, handleSend, handleQuickReply, handleQuickReplyImage, handleLibraryImage, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, retrySend, retryAvailable,
     deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount, emojiURL, xianyuEmojis, renderXianyuText, formatClock, messageTime,
   } = useChat(initialChatLink);
@@ -102,7 +102,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 sm:mb-3 sm:gap-4">
           <div className="min-w-0">
             <h2 className="text-base font-black tracking-tight text-slate-950 sm:text-xl">在线聊天</h2>
-            <p className="mt-0.5 hidden text-xs font-medium text-slate-500 sm:block">复用账号实时连接，消息按账号完全隔离</p>
+            <p className="mt-0.5 hidden text-xs font-medium text-slate-500 sm:block">每个店铺账号的会话互相隔离；本店卖家会话与本店去别处购买的买家会话都会显示</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <BrowserNotificationToggle />
@@ -150,17 +150,10 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                   className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-sm outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" onClick={/* 当前回调切换未读筛选。 */ () => setUnreadOnly(/* value 是切换前的未读筛选状态。 */ value => !value)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${unreadOnly ? 'bg-sky-100 text-sky-700' : 'text-slate-500 hover:bg-slate-100'}`}>
-                    {unreadOnly ? '只看未读' : '全部会话'}
-                  </button>
-                  <button type="button" onClick={/* 当前回调切换仅卖家会话视图。 */ () => setSellerOnly(!sellerOnly)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${sellerOnly ? 'bg-sky-100 text-sky-700' : 'bg-amber-50 text-amber-700 hover:bg-amber-100'}`}
-                    title={sellerOnly ? '当前已隐藏本账号作为买家的会话；点击可显示互拍等买家侧会话' : '当前含买家侧会话（互拍时会看到对方店铺发来的卡密）；点击只看卖家会话'}>
-                    {sellerOnly ? '仅卖家会话' : '含买家会话'}
-                  </button>
-                </div>
+                <button type="button" onClick={/* 当前回调切换未读筛选。 */ () => setUnreadOnly(/* value 是切换前的未读筛选状态。 */ value => !value)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${unreadOnly ? 'bg-sky-100 text-sky-700' : 'text-slate-500 hover:bg-slate-100'}`}>
+                  {unreadOnly ? '只看未读' : '全部会话'}
+                </button>
                 <button type="button" title="刷新会话" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void reloadSessions(activeAccountID)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
                   <RefreshCw className="h-4 w-4" />
                 </button>

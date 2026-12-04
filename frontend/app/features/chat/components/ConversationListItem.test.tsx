@@ -39,4 +39,17 @@ describe('ConversationListItem', /* 当前测试组验证会话选择与悬停�
 		fireEvent.click(deleteButton);
 		expect(onDelete).not.toHaveBeenCalled();
 	});
+
+	test('已确认角色显示卖家或买家标注', /* 当前测试验证本店买卖双方会话都能识别且不互相遮挡。 */ () => {
+		// sellerSession 是本店卖家侧会话。
+		const sellerSession: ChatSession = { account_id: 'account-1', chat_id: 'chat-seller', peer_user_id: 'buyer-1', peer_name: '买家甲', last_message: '你好', last_message_at: 1, unread_count: 0, account_role: 'seller' };
+		// rerender 用于在同一挂载树上切换买卖角色夹具。
+		const { rerender } = render(<ConversationListItem session={sellerSession} active={false} formatClock={/* 当前回调提供稳定时间文本。 */ () => '15:04'} onSelect={/* 当前回调保持选择为空。 */ () => {}} onDelete={/* 当前回调保持删除为空。 */ () => {}} />);
+		expect(screen.getByText('卖家')).toBeTruthy();
+		// buyerSession 是本店去别处购买的买家侧会话。
+		const buyerSession: ChatSession = { ...sellerSession, chat_id: 'chat-buyer', peer_name: '店家乙', account_role: 'buyer' };
+		rerender(<ConversationListItem session={buyerSession} active={false} formatClock={/* 当前回调提供稳定时间文本。 */ () => '15:04'} onSelect={/* 当前回调保持选择为空。 */ () => {}} onDelete={/* 当前回调保持删除为空。 */ () => {}} />);
+		expect(screen.getByText('买家')).toBeTruthy();
+		expect(screen.queryByText('卖家')).toBeNull();
+	});
 });

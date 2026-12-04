@@ -19,7 +19,7 @@ Chat supports:
 - **Send item**: pick an item card (switch between the buyer's items and your account's items, with search) and send it straight into the chat.
 - **Message status**: your messages show sending, failed (with retry), sent-unread and read by the other side.
 - **Delete conversation**: clears the chat messages with that buyer from this machine and hides the conversation. Orders, automation and AI memory are untouched, and the conversation reappears when the buyer writes again.
-- The search box ("搜索用户、商品或消息") finds users, items or message text; toggles switch between all conversations and unread only, and an “仅卖家会话” (seller-only) filter is on by default: it keeps only conversations confirmed as seller (`account_role=seller`). Mutual-buy buyer chats are often stored as `unknown`, so filtering only `buyer` would miss them; sessions whose items are not synced yet are also hidden until you sync items or switch to “含买家会话”. Preference is stored in this browser. Paste or choose images to send (up to 10 MB).
+- Shop account tabs keep conversations fully isolated per account. Each shop shows both seller and buyer conversations for that account (selling as this shop, and buying elsewhere with the same account); confirmed roles are labeled “卖家” / “买家”. Search finds users, items or message text; a toggle switches between all conversations and unread only. Paste or choose images to send (up to 10 MB).
 
 ### Official-message recognition
 

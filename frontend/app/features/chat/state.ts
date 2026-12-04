@@ -31,39 +31,17 @@ export const collectChatReadReceipts = (messages: ChatMessage[], chatID: string)
     conversationType: 1,
   }));
 
-/** 按搜索、未读和卖家侧视图筛选会话列表；sellerOnly 时只保留已确认的卖家侧会话。
- * 互拍买家侧在库里常为 unknown（生产路径几乎不写 buyer），因此不能只藏 buyer，否则开关无效。 */
-export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean, sellerOnly = false): ChatSession[] => {
+/** 按搜索与未读筛选当前店铺账号下的会话；不按买卖角色过滤——本店卖家会话与本店去别人店买东西的买家会话都保留。
+ * 店铺之间的隔离靠账号页签（sessions 已按 cookie_id 分桶），不靠角色开关。 */
+export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
-    if (sellerOnly && session.account_role !== 'seller') return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]
       .some(/* 当前回调处理集合中的单个元素。 */ value => (value || '').toLowerCase().includes(keyword));
   });
-};
-
-/** 读取本机「仅卖家会话」偏好；未写过或读失败时默认开启，避免互拍买家侧会话混进卖家列表。 */
-export const readSellerOnlyPreference = (): boolean => {
-  try {
-    // stored 是本机已保存的偏好；null 表示从未设置，按默认仅卖家处理。
-    const stored = window.localStorage.getItem('ydisks.chat.sellerOnly.v1');
-    if (stored === null) return true;
-    return stored === '1';
-  } catch {
-    return true;
-  }
-};
-
-/** 写入本机「仅卖家会话」偏好；写失败时静默忽略，界面仍可按内存开关工作。 */
-export const writeSellerOnlyPreference = (sellerOnly: boolean): void => {
-  try {
-    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', sellerOnly ? '1' : '0');
-  } catch {
-    // 隐私模式等场景下 localStorage 不可用，不影响当前会话内的筛选。
-  }
 };
 
 /** 合并历史消息并按消息键去重。 */
