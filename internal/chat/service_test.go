@@ -331,6 +331,59 @@ func TestRecordConversationPageImportsHistoricalContacts(t *testing.T) {
 	}
 }
 
+// TestRecordConversationPageSkipsForeignAccountPair 验证本账号不在 pair 内的联系人不会写入本店，避免双号串会话。
+func TestRecordConversationPageSkipsForeignAccountPair(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// service 是聊天领域服务。
+	service := New(store)
+	// body 模拟企业店刷新时混入「个人店与外部客户」会话：pair 双方都不是本店 account-1。
+	body := map[string]any{"userConvs": []any{
+		map[string]any{"singleChatUserConversation": map[string]any{
+			"visible": float64(1),
+			"lastMessage": map[string]any{"message": map[string]any{
+				"createAt": float64(100),
+				"content":  map[string]any{"custom": map[string]any{"summary": "串号消息"}},
+			}},
+			"singleChatConversation": map[string]any{
+				"cid": "leak-chat@goofish", "pairFirst": "2481365711@goofish", "pairSecond": "customer-9@goofish",
+				"extension": map[string]any{"itemId": "item-personal", "itemTitle": "农场脚本"},
+			},
+		}},
+		map[string]any{"singleChatUserConversation": map[string]any{
+			"visible": float64(1),
+			"lastMessage": map[string]any{"message": map[string]any{
+				"createAt": float64(200),
+				"content":  map[string]any{"custom": map[string]any{"summary": "本店会话"}},
+			}},
+			"singleChatConversation": map[string]any{
+				"cid": "own-chat@goofish", "pairFirst": "account-1@goofish", "pairSecond": "buyer@goofish",
+				"extension": map[string]any{"itemId": "item-enterprise", "itemTitle": "企业店商品"},
+			},
+		}},
+	}}
+	if _, err := service.RecordConversationPage(context.Background(), "account-1", "account-1", body); err != nil {
+		t.Fatal(err)
+	}
+	// count 是本店 cookie 下落库会话数。
+	var count int
+	if queryErr := store.DB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM chat_sessions WHERE cookie_id=?`, "account-1").Scan(&count); queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	if count != 1 {
+		t.Fatalf("expected only own-chat under account-1, got count=%d", count)
+	}
+	// chatID 是唯一落库的会话标识。
+	var chatID string
+	if queryErr := store.DB.QueryRowContext(context.Background(), `SELECT chat_id FROM chat_sessions WHERE cookie_id=?`, "account-1").Scan(&chatID); queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	if chatID != "own-chat" {
+		t.Fatalf("chat_id=%s", chatID)
+	}
+}
+
 // TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions 封装TestRecordConversation页码HandlesXianxiaomiAndRemovesInvisibleSessions业务协调。
 func TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup

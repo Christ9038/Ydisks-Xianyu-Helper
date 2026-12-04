@@ -77,9 +77,15 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 			}
 			continue
 		}
+		// selfID 是去掉 @goofish 后的本账号平台用户标识，用于确认本店是否在会话 pair 内。
+		selfID := strings.Split(strings.TrimSpace(myID), "@")[0]
+		// 本账号不在 pair 中：平台偶发把另一托管号的客户会话塞进本店联系人页，绝不能写入本店 cookie。
+		if selfID == "" || (first != selfID && second != selfID && second != "0") {
+			continue
+		}
 		// peerID 用于本次流程后续判断的peerID
 		peerID := first
-		if first == myID {
+		if first == selfID {
 			peerID = second
 		}
 		if peerID == "0" {
