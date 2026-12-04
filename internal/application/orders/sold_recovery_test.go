@@ -254,3 +254,26 @@ func TestSoldRecoveryOptionsUnknownStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestCanRecoverSoldOwnershipBuyerCopy 用 t 验证买家账号副本即使把卖家记成买家、缺少商品号也可收回，矛盾身份仍拒绝。
+func TestCanRecoverSoldOwnershipBuyerCopy(t *testing.T) {
+	// remote 是卖家已售列表返回的订单事实。
+	remote := RefreshSoldOrder{OrderID: "o", ItemID: "item", BuyerID: "buyer"}
+	// base 是买家账号收到售后卡片后留下的副本。
+	base := RefreshOwnership{OrderID: "o", CookieID: "buyer", BuyerID: "seller", Owned: true}
+	if !canRecoverSoldOwnership("seller", "seller", base, remote) {
+		t.Fatal("买家副本应允许收回")
+	}
+	// otherItem、otherUser、otherAccount 分别构造商品矛盾、跨用户和非买家账号归属。
+	otherItem, otherUser, otherAccount := base, base, base
+	otherItem.ItemID, otherUser.Owned, otherAccount.CookieID = "other", false, "third"
+	// old 是当前应拒绝的旧归属快照。
+	for _, old := range []RefreshOwnership{otherItem, otherUser, otherAccount} {
+		if canRecoverSoldOwnership("seller", "seller", old, remote) {
+			t.Fatalf("矛盾归属不应收回: %+v", old)
+		}
+	}
+	if canRecoverSoldOwnership("seller", "buyer", base, remote) {
+		t.Fatal("会话身份是买家时不应收回")
+	}
+}

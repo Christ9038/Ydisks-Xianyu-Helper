@@ -41,6 +41,10 @@ func TestCenter_ReviewRolesKeepRuleExecution(t *testing.T) {
 					t.Fatal(ruleErr)
 				}
 			}
+			// itemErr 保存卖家商品夹具写入错误；无角色评价需要本账号商品证明卖家身份。
+			if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "1063217820795", ItemTitle: "评价商品"}); itemErr != nil {
+				t.Fatal(itemErr)
+			}
 			// sender 是本地假发送器，不访问平台或发送真实消息。
 			sender := &testSender{}
 			// center 使用真实事实记录、规则匹配和运行幂等流程。

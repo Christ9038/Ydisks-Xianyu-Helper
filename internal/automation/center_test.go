@@ -421,6 +421,10 @@ func TestBuyerReviewedGiftPersistsConsumedCardOnUncertainEcho(t *testing.T) {
 	// store、cleanup 保存评价赠品回归测试使用的数据库及清理函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
+	// itemSeedErr 保存卖家商品夹具写入错误；无角色售后事件需要本账号商品证明卖家身份。
+	if itemSeedErr := store.Items.Upsert(context.Background(), &db.ItemInfoRow{CookieID: "cid", ItemID: "review-item", ItemTitle: "售后商品"}); itemSeedErr != nil {
+		t.Fatal(itemSeedErr)
+	}
 	// ctx 保存本测试数据库和自动化执行共用的上下文。
 	ctx := context.Background()
 	// admin 保存卡密组和评价规则所属管理员。
@@ -559,6 +563,10 @@ func TestReviewAutomationsDoNotRequireOrderDetail(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
+	// itemSeedErr 保存卖家商品夹具写入错误；无角色售后事件需要本账号商品证明卖家身份。
+	if itemSeedErr := store.Items.Upsert(context.Background(), &db.ItemInfoRow{CookieID: "cid", ItemID: "item-no-detail", ItemTitle: "售后商品"}); itemSeedErr != nil {
+		t.Fatal(itemSeedErr)
+	}
 	// ctx 用于本次流程后续判断的ctx
 	ctx := context.Background()
 	// admin 用于本次流程后续判断的admin
@@ -584,7 +592,7 @@ func TestReviewAutomationsDoNotRequireOrderDetail(t *testing.T) {
 	// i、trigger 表示当前遍历过程中的i、trigger
 	for i, trigger := range []string{TriggerBuyerReviewed, TriggerReviewMissingTimeout} {
 		// task 用于本次流程后续判断的任务
-		task := Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: fmt.Sprintf("review-no-detail-%d", i), ChatID: "chat", BuyerID: "buyer", Raw: map[string]any{"attempt": 1}}
+		task := Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: fmt.Sprintf("review-no-detail-%d", i), ItemID: "item-no-detail", ChatID: "chat", BuyerID: "buyer", Raw: map[string]any{"attempt": 1}}
 		if // err 用于本次流程后续判断的err
 		err := center.HandleTask(ctx, task); err != nil {
 			t.Fatalf("%s should not fetch order detail: %v", trigger, err)
@@ -1189,6 +1197,10 @@ func TestCenterBuyerReviewedFirstEventRecordsReviewTime(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
+	// itemSeedErr 保存卖家商品夹具写入错误；无角色售后事件需要本账号商品证明卖家身份。
+	if itemSeedErr := store.Items.Upsert(context.Background(), &db.ItemInfoRow{CookieID: "cid", ItemID: "item-review", ItemTitle: "售后商品"}); itemSeedErr != nil {
+		t.Fatal(itemSeedErr)
+	}
 	// ctx 用于本次流程后续判断的ctx
 	ctx := context.Background()
 	// admin 用于本次流程后续判断的admin
@@ -2444,6 +2456,10 @@ func TestCenterSkipsWebSocketOrderEventWithoutIdempotencyKey(t *testing.T) {
 	// store、cleanup 保存测试自动化仓储及其关闭函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
+	// itemSeedErr 保存卖家商品夹具写入错误；无角色售后事件需要本账号商品证明卖家身份。
+	if itemSeedErr := store.Items.Upsert(context.Background(), &db.ItemInfoRow{CookieID: "cid", ItemID: "item-key", ItemTitle: "售后商品"}); itemSeedErr != nil {
+		t.Fatal(itemSeedErr)
+	}
 	// ctx 是创建规则和处理空订单事件共用的上下文。
 	ctx := context.Background()
 	// admin 是创建测试规则的账号所属用户。
@@ -2472,7 +2488,7 @@ func TestCenterSkipsWebSocketOrderEventWithoutIdempotencyKey(t *testing.T) {
 		t.Fatalf("空防重键 WebSocket 事件不得触发发送动作: %v", sender.texts)
 	}
 	// updateKeyErr 是只有平台业务键、尚未解析出订单 ID 的合法付款事件处理错误。
-	updateKeyErr := center.HandleTask(ctx, Task{Source: "ws", AccountID: "cid", TriggerType: TriggerBuyerReviewed, ChatID: "chat", BuyerID: "buyer", UpdateKey: "chat:platform-order:10:BUYER_RATE_SELLER:26"})
+	updateKeyErr := center.HandleTask(ctx, Task{Source: "ws", AccountID: "cid", TriggerType: TriggerBuyerReviewed, ItemID: "item-key", ChatID: "chat", BuyerID: "buyer", UpdateKey: "chat:platform-order:10:BUYER_RATE_SELLER:26"})
 	if updateKeyErr != nil {
 		t.Fatalf("带 updateKey 的付款事件不应被空订单门禁拦截，err=%v", updateKeyErr)
 	}

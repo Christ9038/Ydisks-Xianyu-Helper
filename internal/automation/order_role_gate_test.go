@@ -361,3 +361,73 @@ func TestUnknownWebSocketOrderCreatedForNonLocalItemIsSkipped(t *testing.T) {
 		t.Fatalf("拍下事件产生副作用: runs=%d pending=%d", runCount, pendingCount)
 	}
 }
+
+// TestAfterSaleEventsRequireSellerEvidence 用 t 验证无角色的确认收货与评价事件只在本账号能证明卖家身份时写订单事实，
+// 买家账号收到的同款卡片静默跳过：不写订单、不延期。
+func TestAfterSaleEventsRequireSellerEvidence(t *testing.T) {
+	// trigger 遍历买卖双方都可能收到的两类售后事件。
+	for _, trigger := range []string{TriggerOrderCompleted, TriggerBuyerReviewed} {
+		// t 隔离当前事件类型的数据库夹具。
+		t.Run(trigger, func(t *testing.T) {
+			// store、cleanup 提供隔离数据库。
+			store, cleanup := newAutomationTestStore(t)
+			defer cleanup()
+			// ctx 限制本用例数据库操作。
+			ctx := context.Background()
+			// admin、adminErr 提供买家账号归属用户。
+			admin, adminErr := store.Users.GetByUsername(ctx, "admin")
+			if adminErr != nil {
+				t.Fatal(adminErr)
+			}
+			// saveErr 保存买家账号创建错误。
+			if saveErr := store.Cookies.Save(ctx, "buyer-account", "", admin.ID); saveErr != nil {
+				t.Fatal(saveErr)
+			}
+			// itemErr 保存卖家商品夹具错误。
+			if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "sale-item", ItemTitle: "在售商品"}); itemErr != nil {
+				t.Fatal(itemErr)
+			}
+			// center 使用真实事实记录流程。
+			center := New(store, testSenderProvider{sender: &testSender{}}, nil)
+			// itemID 分别模拟带商品号与缺商品号的买家卡片。
+			for _, itemID := range []string{"sale-item", ""} {
+				// buyerTask 是买家账号收到的无角色售后事件。
+				buyerTask := Task{Source: "ws", AccountID: "buyer-account", TriggerType: trigger, OrderID: "after-sale-order", ItemID: itemID, ChatID: "chat", BuyerID: "cid"}
+				// handleErr 买家副本必须安全忽略。
+				if handleErr := center.HandleTask(ctx, buyerTask); handleErr != nil {
+					t.Fatal(handleErr)
+				}
+			}
+			// orderErr 验证买家副本没有落库。
+			if _, orderErr := store.Orders.Get(ctx, "after-sale-order"); !errors.Is(orderErr, db.ErrNotFound) {
+				t.Fatalf("买家副本不应写入订单: %v", orderErr)
+			}
+			// pending 统计延期任务，买家副本不得重试。
+			var pending int
+			// queryErr 保存计数查询错误。
+			if queryErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_pending_tasks`).Scan(&pending); queryErr != nil || pending != 0 {
+				t.Fatalf("买家副本不应延期: %d %v", pending, queryErr)
+			}
+			// sellerTask 是卖家账号凭本账号商品通过核验的事件。
+			sellerTask := Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: "after-sale-order", ItemID: "sale-item", ChatID: "chat", BuyerID: "buyer-account"}
+			// handleErr 保存卖家事件处理错误。
+			if handleErr := center.HandleTask(ctx, sellerTask); handleErr != nil {
+				t.Fatal(handleErr)
+			}
+			// order、orderErr 验证卖家事实正常写入。
+			order, orderErr := store.Orders.Get(ctx, "after-sale-order")
+			if orderErr != nil || order.CookieID != "cid" {
+				t.Fatalf("卖家事件应写入订单: %v", orderErr)
+			}
+			// allowed、reason、err 依次核对本账号已有订单放行与其他账号订单拒绝。
+			_, allowed, reason, err := center.authorizeWebSocketSellerTask(ctx, Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: "after-sale-order"})
+			if err != nil || !allowed {
+				t.Fatalf("本账号订单应放行: %s %v", reason, err)
+			}
+			_, allowed, reason, err = center.authorizeWebSocketSellerTask(ctx, Task{Source: "ws", AccountID: "buyer-account", TriggerType: trigger, OrderID: "after-sale-order"})
+			if err != nil || allowed || reason != "order_account_mismatch" {
+				t.Fatalf("其他账号订单应拒绝: %v %s %v", allowed, reason, err)
+			}
+		})
+	}
+}

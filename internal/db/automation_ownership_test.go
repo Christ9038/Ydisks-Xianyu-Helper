@@ -68,16 +68,27 @@ func TestMultiDB_AutomationOwnershipFence(t *testing.T) {
 							if writeErr := writeTrace(); writeErr != nil {
 								t.Fatal(writeErr)
 							}
-							// repairErr 必须因既有执行痕迹而拒绝迁移，且订单及审计全部回滚。
-							if repairErr := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, snapshot, options); !errors.Is(repairErr, ErrOrderRecoveryUnsafe) {
-								t.Fatalf("运行或延期任务先提交时必须拒绝迁移: %v", repairErr)
+							// repairErr 买家账号先写入的痕迹不阻止卖家收回订单。
+							if repairErr := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, snapshot, options); repairErr != nil {
+								t.Fatalf("买家痕迹先提交时应允许迁移: %v", repairErr)
 							}
-							assertOwnershipRepairRolledBack(t, store, userID, snapshot)
+							assertNoRunningOrderRun(t, store, snapshot.CookieID, snapshot.OrderID)
 						}
 					})
 				}
 			}
 		})
+	}
+}
+
+// assertNoRunningOrderRun 用 t 检查 store 中 cookieID 对 orderID 已没有仍可续跑或重试的运行。
+func assertNoRunningOrderRun(t *testing.T, store *Store, cookieID, orderID string) {
+	t.Helper()
+	// count 统计迁移后残留的可执行运行数量。
+	var count int
+	// readErr 保存计数查询错误。
+	if readErr := store.DB.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM automation_runs WHERE cookie_id=? AND order_id=? AND status IN ('running','failed')`, cookieID, orderID).Scan(&count); readErr != nil || count != 0 {
+		t.Fatalf("买家运行未停用: count=%d err=%v", count, readErr)
 	}
 }
 
@@ -124,10 +135,16 @@ func TestMultiDB_AutomationOwnershipUncommittedTrace(t *testing.T) {
 			commitErr := transaction.Commit()
 			// repairErr 等待修复协程退出，任何成功迁移都说明执行痕迹保护被绕过。
 			repairErr := <-finished
-			if commitErr != nil || repairErr == nil {
-				t.Fatalf("未提交运行互斥失败: 提交=%v 修复=%v", commitErr, repairErr)
+			if commitErr != nil {
+				t.Fatalf("未提交运行提交失败: %v", commitErr)
 			}
-			assertOwnershipRepairRolledBack(t, store, userID, expected)
+			if repairErr != nil {
+				// 串行化竞争允许修复安全失败，此时订单及审计必须完整保留。
+				assertOwnershipRepairRolledBack(t, store, userID, expected)
+				return
+			}
+			// 修复成功说明它排在运行提交之后，必须已经停用该买家运行。
+			assertNoRunningOrderRun(t, store, expected.CookieID, expected.OrderID)
 		})
 	}
 }
