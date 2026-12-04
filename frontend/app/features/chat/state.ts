@@ -31,12 +31,56 @@ export const collectChatReadReceipts = (messages: ChatMessage[], chatID: string)
     conversationType: 1,
   }));
 
-/** 按搜索与未读筛选当前店铺账号下的会话；不按买卖角色过滤——本店卖家会话与本店去别人店买东西的买家会话都保留。
- * 店铺之间的隔离靠账号页签（sessions 已按 cookie_id 分桶），不靠角色开关。 */
-export const filterChatSessions = (sessions: ChatSession[], search: string, unreadOnly: boolean): ChatSession[] => {
+/** 收集同管理员下其他店铺的昵称与备注，用于识别互拍对端展示名。 */
+export const collectSiblingPeerNames = (
+  // accounts 是当前管理员已加载的店铺账号摘要列表。
+  accounts: Array<{
+    // id 是店铺账号稳定标识。
+    id: string;
+    // nickname 是平台昵称，可与会话 peer_name 比对。
+    nickname?: string;
+    // remark 是用户备注，亦可作为对端展示名候选。
+    remark?: string;
+  }>,
+  // excludeAccountID 是当前页签店铺，收集时排除自身。
+  excludeAccountID: string,
+): Set<string> => {
+  // names 保存其他店铺可用于比对 peer_name 的展示名。
+  const names = new Set<string>();
+  for (const account of accounts) {
+    // account 是参与比对的托管账号摘要。
+    if (account.id === excludeAccountID) continue;
+    // nickname 是去空白后的平台昵称。
+    const nickname = (account.nickname || '').trim();
+    // remarkName 是去空白后的用户备注，避免与上方循环变量语义混淆。
+    const remarkName = (account.remark || '').trim();
+    if (nickname) names.add(nickname);
+    if (remarkName) names.add(remarkName);
+  }
+  return names;
+};
+
+/** 判断是否为「买自家另一托管店」的互拍买家侧会话；这类会话会在对店卖家页签出现，本店再显示等于重复错乱。 */
+export const isSiblingShopBuyerSession = (session: ChatSession, siblingPeerNames: ReadonlySet<string> = new Set()): boolean => {
+  if (session.account_role !== 'buyer') return false;
+  if (session.role_source === 'sibling_account_item') return true;
+  // peerName 是对端展示名；与同管理员其他店铺昵称/备注撞名时，视为互拍买家侧（兼容尚未写入 role_source 的旧行）。
+  const peerName = (session.peer_name || '').trim();
+  return peerName !== '' && siblingPeerNames.has(peerName);
+};
+
+/** 按搜索与未读筛选当前店铺账号下的会话。
+ * 保留本店卖家会话，以及本店去外部店铺购买的买家会话；隐藏买自家另一托管店的互拍买家侧，避免企业店页签看起来像在看个人店会话。 */
+export const filterChatSessions = (
+  sessions: ChatSession[],
+  search: string,
+  unreadOnly: boolean,
+  siblingPeerNames: ReadonlySet<string> = new Set(),
+): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
+    if (isSiblingShopBuyerSession(session, siblingPeerNames)) return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]

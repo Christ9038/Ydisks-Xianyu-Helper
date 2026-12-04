@@ -16,7 +16,8 @@
 
 ## 当前状态
 
-2026-12-05（聊天按店铺隔离、保留本店买卖双方会话）：去掉「仅卖家/含买家」开关；每个店铺页签展示该账号下全部会话（卖家侧 + 本店去别处购买的买家侧），隔离靠账号分桶。列表对已确认角色标注「卖家」/「买家」。兄弟号商品归属仍写入 `buyer` 供备注与自动化使用。不改 OpenAPI、迁移、发货顺序或冻结 CAPTCHA。
+2026-12-05（聊天隐藏互拍买家侧重复会话）：企业店页签出现「农场自动化 + 买家 + 卡密」实为互拍买家侧而非串号；现隐藏 `role_source=sibling_account_item` 或对端昵称匹配其他托管店的买家会话，保留对外购买与本店卖家会话。不改 OpenAPI、迁移、发货顺序或冻结 CAPTCHA。
+2026-12-05（聊天按店铺隔离、保留本店买卖双方会话）：去掉「仅卖家/含买家」开关；每个店铺页签展示该账号下卖家会话与对外购买买家会话，隔离靠账号分桶。列表对已确认角色标注「卖家」/「买家」。兄弟号商品归属仍写入 `buyer`。不改 OpenAPI、迁移、发货顺序或冻结 CAPTCHA。
 2026-12-05（出站回显语义相等误判待人工）：真实账号日志显示 `sendByReceiverScope` 常返回 `content_bytes_differ` 且 `semantic_equal=true`（字段顺序/转义差异），原逐字节核验拒收导致评价赠品等模板动作已实际送达仍收口 `needs_review`。现于已核验 `messageId` 与发送者后接受 JSON 语义相等回显；正文真正不同仍拒绝。不改 OpenAPI、数据库、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（互拍错绑人工改挂 + 聊天店铺隔离）：新增 `POST /api/v1/orders/{order_id}/reassign`（确认后把同管理员错绑订单改挂到真正卖家账号；校验目标账号拥有该商品；迁移 `automation_runs`/`card_sale_records`；已发卡时写入 `order_automation_guards`；完整发货按 order_id 全局痕迹拒绝再次领卡；零平台请求）。订单页「改挂」入口；聊天按店铺账号隔离并保留本店买卖双方会话。中英文 Wiki（订单管理、在线聊天）与 OpenAPI 已同步。不改数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（评价赠品平台核对兜底 P2）：在本地证据兜底之上，无本地 `BUYER_RATE_SELLER`/聊天痕迹时，调度器可对 `mtop.idle.web.trade.order.detail` 有界核对买家是否已评卖家（`BuyerRatedKnown`/`BuyerRated`；独立 `BuyerReviewStatusChecker`，禁止走 `OrderDetailFetcher` 本地短路；`WithBackgroundPacing`；单轮最多 3 次平台核对、最多 20 笔触发、同单冷却 10 分钟；风控立即终止本轮后续平台核对）。`mtopsim` 订单详情返回 `rateInfo.buyerRate`。中英文 Wiki（自动化发货与回复、订单管理）已同步。不改 OpenAPI、数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。

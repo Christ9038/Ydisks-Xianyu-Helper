@@ -102,7 +102,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 sm:mb-3 sm:gap-4">
           <div className="min-w-0">
             <h2 className="text-base font-black tracking-tight text-slate-950 sm:text-xl">在线聊天</h2>
-            <p className="mt-0.5 hidden text-xs font-medium text-slate-500 sm:block">每个店铺账号的会话互相隔离；本店卖家会话与本店去别处购买的买家会话都会显示</p>
+            <p className="mt-0.5 hidden text-xs font-medium text-slate-500 sm:block">每个店铺账号的会话互相隔离；显示本店卖家会话与本店对外购买，不显示买自家另一托管店的互拍会话</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <BrowserNotificationToggle />

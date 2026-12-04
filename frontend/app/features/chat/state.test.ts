@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
-import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
+import { collectChatReadReceipts,collectSiblingPeerNames,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,isSiblingShopBuyerSession,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
 // sessionFixture 是覆盖搜索、未读筛选和买卖角色展示的最小会话数据。
 const sessionFixture: ChatSession[] = [
   { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2, account_role: 'seller' },
   { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0, account_role: 'buyer' },
   { account_id: 'a1', chat_id: 'c3', peer_user_id: 'b3', peer_name: '王五', item_title: '未知角色', last_message: '在吗', last_message_at: 3, unread_count: 0, account_role: 'unknown' },
+  { account_id: 'a1', chat_id: 'c4', peer_user_id: 'b4', peer_name: '农场自动化', item_title: '互拍商品', last_message: '卡密', last_message_at: 4, unread_count: 1, account_role: 'buyer', role_source: 'sibling_account_item' },
 ];
 
 // messageFixture 是覆盖消息去重和实时替换的最小消息数据。
@@ -28,13 +29,17 @@ test('Chat 已读回执排除系统消息和平台内部消息',
     ]);
   });
 
-test('Chat 会话筛选保留本店卖家与买家会话',
-  // 店铺内同时保留卖家侧与买家侧；只按搜索与未读过滤，不按角色剔除。
+test('Chat 会话筛选保留本店卖家与对外购买，隐藏互拍买家侧',
+  // 店铺内保留卖家与外部买家；同管理员另一店的互拍买家侧必须隐藏。
   () => {
-    expect(filterChatSessions(sessionFixture, '张三', false)).toHaveLength(1);
-    expect(filterChatSessions(sessionFixture, '', true)).toEqual([sessionFixture[0]]);
-    expect(filterChatSessions(sessionFixture, '', false).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c2', 'c3']);
-    expect(filterChatSessions(sessionFixture, '李四', false)).toEqual([sessionFixture[1]]);
+    // siblingNames 模拟其他托管店昵称。
+    const siblingNames = new Set(['农场自动化']);
+    expect(filterChatSessions(sessionFixture, '张三', false, siblingNames)).toHaveLength(1);
+    expect(filterChatSessions(sessionFixture, '', true, siblingNames)).toEqual([sessionFixture[0]]);
+    expect(filterChatSessions(sessionFixture, '', false, siblingNames).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c2', 'c3']);
+    expect(filterChatSessions(sessionFixture, '李四', false, siblingNames)).toEqual([sessionFixture[1]]);
+    expect(isSiblingShopBuyerSession(sessionFixture[3], siblingNames)).toBe(true);
+    expect(collectSiblingPeerNames([{ id: 'a1', nickname: '企业店' }, { id: 'a2', nickname: '农场自动化', remark: '个人店铺' }], 'a1')).toEqual(new Set(['农场自动化', '个人店铺']));
     expect(mergeOlderMessages([messageFixture], [{ ...messageFixture, id: 0, message_key: 'm0', content: '更早' }])).toHaveLength(2);
   });
 
