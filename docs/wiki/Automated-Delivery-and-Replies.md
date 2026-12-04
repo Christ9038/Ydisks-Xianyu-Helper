@@ -52,7 +52,7 @@ To configure review reminders:
 
 ## Exceptions and manual delivery
 
-The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using the matching action ("已执行，继续下一步" continue, "未执行，安全重试" safe retry, "终止" cancel; delayed tasks: "重新入队" requeue, "忽略" dismiss). If delivery status is uncertain, do not retry immediately; duplicate cards may be sent.
+The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using the matching action ("已执行，继续下一步" continue, "未执行，安全重试" safe retry, "终止" cancel; delayed tasks: "重新入队" requeue, "忽略" dismiss). If delivery status is uncertain, do not retry immediately; duplicate cards may be sent. When the reason is “outgoing echo unconfirmed” but the chat already shows the template or card content, use “已执行” to close it; the server treats a platform echo as confirmed when its JSON is semantically equal to the sent payload, so field-order or escaping differences no longer create false manual-review rows.
 
 Runs whose rule was removed together with its product stay in this list, marked “规则已随商品删除”, and can only be cancelled ("终止"); ship the order manually if it still needs delivery. Once every such run of the rule is handled, the rule is purged and its card groups can be deleted.
 

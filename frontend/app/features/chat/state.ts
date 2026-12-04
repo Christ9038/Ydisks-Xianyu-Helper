@@ -44,12 +44,15 @@ export const filterChatSessions = (sessions: ChatSession[], search: string, unre
   });
 };
 
-/** 读取本机「仅卖家会话」偏好；读失败或非法值时返回 false。 */
+/** 读取本机「仅卖家会话」偏好；未写过或读失败时默认开启，避免互拍买家侧会话混进卖家列表。 */
 export const readSellerOnlyPreference = (): boolean => {
   try {
-    return window.localStorage.getItem('ydisks.chat.sellerOnly.v1') === '1';
+    // stored 是本机已保存的偏好；null 表示从未设置，按默认仅卖家处理。
+    const stored = window.localStorage.getItem('ydisks.chat.sellerOnly.v1');
+    if (stored === null) return true;
+    return stored === '1';
   } catch {
-    return false;
+    return true;
   }
 };
 

@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
-import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
+import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,readSellerOnlyPreference,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
 // sessionFixture 是覆盖搜索、未读筛选、卖家侧视图和联系人隔离的最小会话数据。
 const sessionFixture: ChatSession[] = [
@@ -41,6 +42,26 @@ test('Chat 仅卖家会话隐藏买家侧并保留未知角色',
     expect(filterChatSessions(sessionFixture, '', false, true).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c3']);
     expect(filterChatSessions(sessionFixture, '', true, true)).toEqual([sessionFixture[0]]);
     expect(filterChatSessions(sessionFixture, '李四', false, true)).toEqual([]);
+  });
+
+test('Chat 仅卖家偏好未设置时默认开启',
+  // 默认偏好测试验证互拍场景下首次进入隐藏买家侧，显式关闭后保持关闭。
+  () => {
+    // memory 是 vitest/jsdom 下可读写的本机偏好替身。
+    const memory = new Map<string, string>();
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => { memory.set(key, value); },
+        removeItem: (key: string) => { memory.delete(key); },
+      },
+    });
+    expect(readSellerOnlyPreference()).toBe(true);
+    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', '0');
+    expect(readSellerOnlyPreference()).toBe(false);
+    window.localStorage.setItem('ydisks.chat.sellerOnly.v1', '1');
+    expect(readSellerOnlyPreference()).toBe(true);
   });
 test('Chat 实时消息替换同键记录并拒绝过期请求',
   // 请求边界测试验证实时回执不会产生重复消息，切换会话后的旧请求不能写入。

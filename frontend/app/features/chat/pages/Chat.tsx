@@ -156,8 +156,8 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     {unreadOnly ? '只看未读' : '全部会话'}
                   </button>
                   <button type="button" onClick={/* 当前回调切换仅卖家会话视图。 */ () => setSellerOnly(!sellerOnly)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${sellerOnly ? 'bg-sky-100 text-sky-700' : 'text-slate-500 hover:bg-slate-100'}`}
-                    title="隐藏本账号作为买家的会话">
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${sellerOnly ? 'bg-sky-100 text-sky-700' : 'bg-amber-50 text-amber-700 hover:bg-amber-100'}`}
+                    title={sellerOnly ? '当前已隐藏本账号作为买家的会话；点击可显示互拍等买家侧会话' : '当前含买家侧会话（互拍时会看到对方店铺发来的卡密）；点击只看卖家会话'}>
                     {sellerOnly ? '仅卖家会话' : '含买家会话'}
                   </button>
                 </div>

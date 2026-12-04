@@ -410,8 +410,8 @@ func (c *Conn) sendChatContent(ctx context.Context, myID, cid, toID string, cont
 		return &SendError{Kind: SendUncertain, Code: code}
 	}
 	if code == http.StatusOK {
-		// 仅在响应中的平台正文与本次发送内容逐字节一致时观察自身回显，不能把裸 200 ACK 误当作投递确认。
-		c.observeOutgoingResponse(response, mid, myID, cid, toID, raw)
+	// 仅在响应携带可核验正文（逐字节一致，或 messageId/发送者已核验且 JSON 语义相同）时观察自身回显，不能把裸 200 ACK 误当作投递确认。
+	c.observeOutgoingResponse(response, mid, myID, cid, toID, raw)
 		return nil
 	}
 	// reason 保存平台拒绝或异常应答里已脱敏的原因，仅用于诊断，不参与结果分类。
@@ -424,7 +424,7 @@ func (c *Conn) sendChatContent(ctx context.Context, myID, cid, toID string, cont
 
 // observeOutgoingResponse 将带有可核验正文的成功发送响应转换为账号运行时可消费的出站观察事件。
 // response 属于当前请求的同一 mid；myID、cid、toID 和 sentContent 是刚刚写入该请求的身份与正文快照。
-// 校验失败时不唤醒任何等待器，只输出一条不含正文的诊断日志，绝不把未知响应当作自动化成功。
+// 校验失败时不唤醒任何等待器，只输出一条不含正文的诊断日志；字节不同但 JSON 语义相同且身份齐全时仍唤醒观察器。
 func (c *Conn) observeOutgoingResponse(response map[string]any, requestID, myID, cid, toID string, sentContent []byte) {
 	if c == nil {
 		return
@@ -451,7 +451,7 @@ type outgoingEchoDiagnostic struct {
 	bodyKeys []string
 	// echoedBytes 是平台回显正文解码后的字节数；未取到正文时为 -1。
 	echoedBytes int
-	// semanticEqual 表示回显正文虽与发送字节不同，但按 JSON 解析后语义相同（例如字段顺序或转义差异）。
+	// semanticEqual 表示回显正文虽与发送字节不同，但按 JSON 解析后语义相同（例如字段顺序或转义差异）；此时仍可通过确认。
 	semanticEqual bool
 }
 
@@ -466,15 +466,15 @@ func (c *Conn) logOutgoingEchoDiagnostic(requestID, cid string, sentBytes int, d
 }
 
 // outgoingEchoFromResponse 严格验证 sendByReceiverScope 响应中的消息正文、发送者和 PNM ID。
-// 只有消息正文与本次请求的已编码载荷完全相同时才返回观察结果，防止并发响应或平台异常回包误唤醒等待器。
+// 正文须与本次请求载荷逐字节一致，或在已核验 messageId/发送者后 JSON 语义相同；防止并发响应或平台异常回包误唤醒等待器。
 func outgoingEchoFromResponse(response map[string]any, requestID, myID, cid, toID string, sentContent []byte) (OutgoingEcho, bool) {
 	// echo 和 diagnostic 是严格核验结果及失败原因；原因为空才表示可用于确认。
 	echo, diagnostic := parseOutgoingEchoResponse(response, requestID, myID, cid, toID, sentContent)
 	return echo, diagnostic.reason == ""
 }
 
-// parseOutgoingEchoResponse 执行与 outgoingEchoFromResponse 相同的严格核验，并在失败时返回第一个不满足条件的原因码。
-// 核验规则本身不放宽：诊断字段只用于日志，不参与任何成功判定。
+// parseOutgoingEchoResponse 执行与 outgoingEchoFromResponse 相同的核验，并在失败时返回第一个不满足条件的原因码。
+// semanticEqual 在字节不同但 JSON 语义相同时为 true，此时仍视为通过（其余失败原因码只用于诊断日志）。
 func parseOutgoingEchoResponse(response map[string]any, requestID, myID, cid, toID string, sentContent []byte) (OutgoingEcho, outgoingEchoDiagnostic) {
 	// diagnostic 保存逐步核验时累积的非敏感结构摘要，echoedBytes 默认 -1 表示尚未取到回显正文。
 	diagnostic := outgoingEchoDiagnostic{echoedBytes: -1}
@@ -529,11 +529,15 @@ func parseOutgoingEchoResponse(response map[string]any, requestID, myID, cid, to
 	}
 	diagnostic.echoedBytes = len(echoedContent)
 	if !bytes.Equal(echoedContent, sentContent) {
-		diagnostic.reason = "content_bytes_differ"
-		diagnostic.semanticEqual = jsonSemanticallyEqual(echoedContent, sentContent)
-		return OutgoingEcho{}, diagnostic
+		// 平台常对同一消息改写字段顺序或转义；在已核验 messageId 与发送者后，JSON 语义相同即可确认，避免自动化误判待人工。
+		if !jsonSemanticallyEqual(echoedContent, sentContent) {
+			diagnostic.reason = "content_bytes_differ"
+			return OutgoingEcho{}, diagnostic
+		}
+		diagnostic.semanticEqual = true
 	}
 	// messageType、text、content 和 parsed 表示仅支持自动化确认所需的文本或图片正文；其它类型继续等待正常同步推送。
+	// 语义相等时仍用本地发送快照提取等待器比较字段，保证与登记时的正文键一致。
 	messageType, text, content, parsed := outgoingEchoContent(sentContent)
 	if !parsed {
 		diagnostic.reason = "unsupported_content_type"
@@ -554,7 +558,8 @@ func sortedMapKeys(m map[string]any) []string {
 	return keys
 }
 
-// jsonSemanticallyEqual 判断两段字节解析为 JSON 后是否等价；任一段不是合法 JSON 时返回 false。仅用于诊断，不参与确认。
+// jsonSemanticallyEqual 判断两段字节解析为 JSON 后是否等价；任一段不是合法 JSON 时返回 false。
+// 在 messageId 与发送者已核验的前提下，语义相等可作为出站回显确认条件。
 func jsonSemanticallyEqual(left, right []byte) bool {
 	// leftValue、rightValue 保存两段正文的通用 JSON 解析结果。
 	var leftValue, rightValue any

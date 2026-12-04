@@ -16,6 +16,8 @@
 
 ## 当前状态
 
+2026-12-05（聊天仅卖家默认开启）：「仅卖家会话」在本机无偏好时默认开启，按钮在含买家侧时用醒目样式提示；避免互拍时默认看到对方店铺发来的卡密。与出站回显语义相等修复一并验证。
+2026-12-05（出站回显语义相等误判待人工）：真实账号日志显示 `sendByReceiverScope` 常返回 `content_bytes_differ` 且 `semantic_equal=true`（字段顺序/转义差异），原逐字节核验拒收导致评价赠品等模板动作已实际送达仍收口 `needs_review`。现于已核验 `messageId` 与发送者后接受 JSON 语义相等回显；正文真正不同仍拒绝。不改 OpenAPI、数据库、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（互拍错绑人工改挂 + 聊天仅卖家会话）：新增 `POST /api/v1/orders/{order_id}/reassign`（确认后把同管理员错绑订单改挂到真正卖家账号；校验目标账号拥有该商品；迁移 `automation_runs`/`card_sale_records`；已发卡时写入 `order_automation_guards`；完整发货按 order_id 全局痕迹拒绝再次领卡；零平台请求）。订单页「改挂」入口与聊天「仅卖家会话」开关（前端过滤 `account_role=buyer`，偏好存本机）。中英文 Wiki（订单管理、在线聊天）与 OpenAPI 已同步。不改数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（评价赠品平台核对兜底 P2）：在本地证据兜底之上，无本地 `BUYER_RATE_SELLER`/聊天痕迹时，调度器可对 `mtop.idle.web.trade.order.detail` 有界核对买家是否已评卖家（`BuyerRatedKnown`/`BuyerRated`；独立 `BuyerReviewStatusChecker`，禁止走 `OrderDetailFetcher` 本地短路；`WithBackgroundPacing`；单轮最多 3 次平台核对、最多 20 笔触发、同单冷却 10 分钟；风控立即终止本轮后续平台核对）。`mtopsim` 订单详情返回 `rateInfo.buyerRate`。中英文 Wiki（自动化发货与回复、订单管理）已同步。不改 OpenAPI、数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。
 2026-12-05（评价赠品自动兜底 + P1 日志降噪/互拍归属）：P0 手动「补赠品」之外，调度器新增评价赠品本地证据兜底：仅当 `ws_messages`/`chat_messages` 留有 `BUYER_RATE_SELLER` 或固定评价文案时，才对已完成/系统发货且未记 `buyer_reviewed_at`、已配置评价赠品规则的订单补触发（完成后再等约 2 分钟、单轮最多 20、同单冷却 10 分钟，零 MTOP）。`isBuyerReviewedEvent` 在业务键缺失时可用「有新交易评价 + 我/对方完成了评价」兼容识别。P1a：`explicit_buyer_role`/`order_created_not_local_item`/`missing_order_id`/`sibling_account_item`/`order_account_mismatch` 降为 Debug 且不写规则审计。P1b：同管理员下商品属另一托管号时，即使 WS 标明卖家角色也拒绝写订单/执行卖家自动化；确认收货与买家评价事件增加轻量归属门禁。中英文 Wiki（自动化发货与回复、订单管理）已同步。不改 OpenAPI、数据库迁移、发货/免拼顺序、冻结 CAPTCHA 或六阶段状态。

@@ -44,7 +44,8 @@ func TestParseOutgoingEchoResponseReasons(t *testing.T) {
 		{name: "missing-custom", response: map[string]any{"body": map[string]any{"messageId": "p", "extension": map[string]any{"senderUserId": "me"}, "content": map[string]any{}}}, reason: "missing_custom"},
 		{name: "missing-custom-data", response: map[string]any{"body": map[string]any{"messageId": "p", "extension": map[string]any{"senderUserId": "me"}, "content": map[string]any{"custom": map[string]any{}}}}, reason: "missing_custom_data"},
 		{name: "bad-base64", response: map[string]any{"body": map[string]any{"messageId": "p", "extension": map[string]any{"senderUserId": "me"}, "content": map[string]any{"custom": map[string]any{"data": "***"}}}}, reason: "custom_data_not_base64"},
-		{name: "reordered", response: echoDiagnosticResponse(reordered), reason: "content_bytes_differ", semanticEqual: true},
+		// 字段顺序不同但 JSON 语义相同：在 messageId/发送者已核验后视为确认成功。
+		{name: "reordered", response: echoDiagnosticResponse(reordered), reason: "", semanticEqual: true},
 		{name: "different", response: echoDiagnosticResponse([]byte(`{"contentType":1,"text":{"text":"别的"}}`)), reason: "content_bytes_differ"},
 	}
 	// tc 是当前用例。
@@ -56,6 +57,9 @@ func TestParseOutgoingEchoResponseReasons(t *testing.T) {
 		}
 		if tc.reason == "" && echo.MessageKey != "pnm-1" {
 			t.Fatalf("%s: 核验通过时应返回回显 echo=%+v", tc.name, echo)
+		}
+		if tc.name == "reordered" && (echo.MessageType != "text" || echo.Text != "你好") {
+			t.Fatalf("语义相等回显应提取发送快照正文 echo=%+v", echo)
 		}
 	}
 	// unsupported 是可逐字节匹配但不属于自动化确认支持类型的正文。
@@ -73,7 +77,7 @@ func TestParseOutgoingEchoResponseReasons(t *testing.T) {
 	}
 }
 
-// TestObserveOutgoingResponseLogsDiagnosticWithoutContent 验证核验失败时输出诊断日志、不唤醒观察器且日志不含消息正文；核验通过时不输出诊断。
+// TestObserveOutgoingResponseLogsDiagnosticWithoutContent 验证语义相等回显可确认；真正正文不同时输出诊断且不唤醒；字节一致时确认且无诊断。
 func TestObserveOutgoingResponseLogsDiagnosticWithoutContent(t *testing.T) {
 	// buffer 收集诊断日志输出。
 	var buffer bytes.Buffer
@@ -81,20 +85,25 @@ func TestObserveOutgoingResponseLogsDiagnosticWithoutContent(t *testing.T) {
 	observed := 0
 	// conn 是只配置观察器与日志器的最小连接。
 	conn := &Conn{cfg: Config{ObserveOutgoing: func(OutgoingEcho) { observed++ }}, logger: slog.New(slog.NewTextHandler(&buffer, nil))}
-	// reordered 是字节不同但语义相同的回显正文。
+	// reordered 是字节不同但语义相同的回显正文，必须唤醒观察器且不写失败诊断。
 	reordered := []byte(`{"text":{"text":"你好"},"contentType":1}`)
 	conn.observeOutgoingResponse(echoDiagnosticResponse(reordered), "mid-1", "me", "c@goofish", "peer@goofish", echoDiagnosticSentContent)
-	// output 是第一次调用后的日志文本。
-	output := buffer.String()
-	if observed != 0 || !strings.Contains(output, "reason=content_bytes_differ") || !strings.Contains(output, "request_mid=mid-1") || !strings.Contains(output, "semantic_equal=true") {
-		t.Fatalf("observed=%d output=%s", observed, output)
+	if observed != 1 || buffer.Len() != 0 {
+		t.Fatalf("语义相等应确认且无诊断 observed=%d output=%s", observed, buffer.String())
 	}
-	if strings.Contains(output, "你好") {
+	buffer.Reset()
+	conn.observeOutgoingResponse(echoDiagnosticResponse([]byte(`{"contentType":1,"text":{"text":"别的"}}`)), "mid-diff", "me", "c@goofish", "peer@goofish", echoDiagnosticSentContent)
+	// output 是正文不同后的日志文本。
+	output := buffer.String()
+	if observed != 1 || !strings.Contains(output, "reason=content_bytes_differ") || !strings.Contains(output, "request_mid=mid-diff") {
+		t.Fatalf("正文不同应诊断且不二次唤醒 observed=%d output=%s", observed, output)
+	}
+	if strings.Contains(output, "别的") || strings.Contains(output, "你好") {
 		t.Fatal("诊断日志不得包含消息正文")
 	}
 	buffer.Reset()
 	conn.observeOutgoingResponse(echoDiagnosticResponse(echoDiagnosticSentContent), "mid-2", "me", "c@goofish", "peer@goofish", echoDiagnosticSentContent)
-	if observed != 1 || buffer.Len() != 0 {
+	if observed != 2 || buffer.Len() != 0 {
 		t.Fatalf("核验通过应唤醒观察器且不输出诊断 observed=%d output=%s", observed, buffer.String())
 	}
 	// noLogger 是未配置日志器的连接，诊断输出必须安全跳过。
