@@ -47,16 +47,15 @@ export const collectSiblingPeerNames = (
 ): Set<string> => {
   // names 保存其他店铺可用于比对 peer_name 的展示名。
   const names = new Set<string>();
-  // account 是参与比对的托管账号摘要。
-  for (const account of accounts) {
-    if (account.id === excludeAccountID) continue;
+  accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
+    if (account.id === excludeAccountID) return;
     // nickname 是去空白后的平台昵称。
     const nickname = (account.nickname || '').trim();
     // remarkName 是去空白后的用户备注，避免与上方循环变量语义混淆。
     const remarkName = (account.remark || '').trim();
     if (nickname) names.add(nickname);
     if (remarkName) names.add(remarkName);
-  }
+  });
   return names;
 };
 
