@@ -20,7 +20,8 @@ Chat supports:
 - **Message status**: your messages show sending, failed (with retry), sent-unread and read by the other side.
 - **Delete conversation**: clears the chat messages with that buyer from this machine and hides the conversation. Orders, automation and AI memory are untouched, and the conversation reappears when the buyer writes again.
 - The search box ("搜索用户、商品或消息") finds users, items or message text, and a toggle switches between all conversations and unread only; paste or choose images to send (up to 10 MB).
-- During contact refresh, conversations whose pair does not include this account’s platform user ID are not written to this shop (so another managed shop’s customer threads are not imported into the current tab).
+- During contact refresh, conversations whose pair does not include this account’s platform user ID are not written to this shop, and any existing same-`chat_id` dirty row under this shop is soft-hidden (so another managed shop’s customer threads are not imported into the current tab).
+- Live messages and history pulls use the same rule: if the same `chat_id` is already owned by a sibling shop talking to a third party, this shop does not persist it. Mutual buy/sell between two managed shops (peer is the sibling) still shows normally.
 
 ### Official-message recognition
 

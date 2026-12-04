@@ -78,9 +78,15 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 			continue
 		}
 		// selfID 是去掉 @goofish 后的本账号平台用户标识，用于确认本店是否在会话 pair 内。
-		selfID := strings.Split(strings.TrimSpace(myID), "@")[0]
+		selfID := normalizePlatformUserID(myID)
 		// 本账号不在 pair 中：平台偶发把另一托管号的客户会话塞进本店联系人页，绝不能写入本店 cookie。
 		if selfID == "" || (first != selfID && second != selfID && second != "0") {
+			if cid != "" && cid != "<nil>" {
+				// visibilityErr 保存把历史串号会话软隐藏的结果；失败必须中止本页同步，避免脏会话继续展示。
+				if visibilityErr := s.repository.SetSessionVisible(ctx, accountID, cid, false); visibilityErr != nil {
+					return page, visibilityErr
+				}
+			}
 			continue
 		}
 		// peerID 用于本次流程后续判断的peerID
@@ -310,6 +316,50 @@ func cleanNilString(value any) string {
 	return text
 }
 
+// normalizePlatformUserID 去掉闲鱼协议后缀，只保留可比较的平台用户数字标识。
+func normalizePlatformUserID(value string) string {
+	return strings.Split(strings.TrimSpace(value), "@")[0]
+}
+
+// claimsForeignSiblingChat 判断当前账号是否在抢写同主另一店铺已与第三方建立的会话。
+// 互拍场景下兄弟会话的对端恰为本店 unb，允许继续写入；外部客户会话被另一店持有时必须拒绝。
+func (s *Service) claimsForeignSiblingChat(ctx context.Context, accountID, accountUserID, chatID string) bool {
+	// selfID 是本账号平台用户标识；缺失时无法安全判定，放行以免误伤单店部署。
+	selfID := normalizePlatformUserID(accountUserID)
+	if selfID == "" || strings.TrimSpace(chatID) == "" {
+		return false
+	}
+	// siblingRepo、ok 表示生产仓储是否提供同主兄弟会话查询。
+	siblingRepo, ok := s.repository.(siblingChatRepository)
+	if !ok {
+		return false
+	}
+	// siblings、err 保存同主其他账号上已存在的相同 chat_id；查询失败时保守放行，由联系人 pair 守卫兜底。
+	siblings, err := siblingRepo.ListSiblingSessionsByChatID(ctx, accountID, chatID)
+	if err != nil || len(siblings) == 0 {
+		return false
+	}
+	for _, sibling := range siblings {
+		// peerID 是兄弟账号视角下的会话对端；闲小蜜与空对端不参与串号判定。
+		peerID := normalizePlatformUserID(sibling.BuyerID)
+		if peerID == "" || peerID == "0" || peerID == "1400" {
+			continue
+		}
+		if peerID != selfID {
+			return true
+		}
+	}
+	return false
+}
+
+// hideForeignChatClaim 在确认串号认领后软隐藏本店该会话，避免列表继续展示另一店的客户消息。
+func (s *Service) hideForeignChatClaim(ctx context.Context, accountID, chatID string) {
+	if s == nil || s.repository == nil || strings.TrimSpace(accountID) == "" || strings.TrimSpace(chatID) == "" {
+		return
+	}
+	_ = s.repository.SetSessionVisible(ctx, accountID, chatID, false)
+}
+
 // Incoming 用于本次流程后续判断的Incoming
 type Incoming struct {
 	AccountID string
@@ -356,6 +406,11 @@ func NewWithRepository(repository Repository) *Service {
 func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMessage, bool, error) {
 	if s == nil || s.repository == nil {
 		return nil, false, fmt.Errorf("聊天服务未初始化")
+	}
+	// 同主另一店铺已与第三方占用该 chat_id 时，拒绝本店实时落库，并隐藏历史串号会话。
+	if s.claimsForeignSiblingChat(ctx, in.AccountID, in.AccountUserID, in.ChatID) {
+		s.hideForeignChatClaim(ctx, in.AccountID, in.ChatID)
+		return nil, false, nil
 	}
 	// observedAt 固定实时消息进入业务层的本地顺序；引擎提供的防抖前时间优先。
 	observedAt := in.ObservedAt
@@ -436,6 +491,11 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 func (s *Service) RecordHistoryPage(ctx context.Context, accountID, chatID, myID string, session db.ChatSession, body map[string]any) (HistoryPage, error) {
 	// page 用于本次流程后续判断的页码
 	page := HistoryPage{HasMore: boolValue(body["hasMore"]), NextCursor: int64Value(body["nextCursor"])}
+	// 打开串号会话时不得把另一店客户历史灌进本店；同时软隐藏该脏会话。
+	if s.claimsForeignSiblingChat(ctx, accountID, myID, chatID) {
+		s.hideForeignChatClaim(ctx, accountID, chatID)
+		return page, nil
+	}
 	// models 用于本次流程后续判断的模型列表
 	models, _ := body["userMessageModels"].([]any)
 	for                                 // i 用于本次流程后续判断的i
