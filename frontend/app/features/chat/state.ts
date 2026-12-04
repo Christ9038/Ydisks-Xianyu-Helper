@@ -47,8 +47,8 @@ export const collectSiblingPeerNames = (
 ): Set<string> => {
   // names 保存其他店铺可用于比对 peer_name 的展示名。
   const names = new Set<string>();
+  // account 是参与比对的托管账号摘要。
   for (const account of accounts) {
-    // account 是参与比对的托管账号摘要。
     if (account.id === excludeAccountID) continue;
     // nickname 是去空白后的平台昵称。
     const nickname = (account.nickname || '').trim();
