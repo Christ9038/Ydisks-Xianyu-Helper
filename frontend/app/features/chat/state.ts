@@ -80,8 +80,8 @@ export const collectSiblingPeerIDs = (
   return ids;
 };
 
-/** 收集其他托管店已确认为卖家的 chat_id，用于识别串到本店的买家/unknown 副本。 */
-export const collectSiblingSellerChatIDs = (
+/** 收集其他托管店已出现的 chat_id；同会话串到本店且本店不是卖家时视为重复副本。 */
+export const collectSiblingChatIDs = (
   // sessionsByAccount 是各店铺已加载的会话列表。
   sessionsByAccount: Record<string, ChatSession[]>,
   // accounts 是当前管理员已加载的店铺账号摘要列表。
@@ -92,12 +92,11 @@ export const collectSiblingSellerChatIDs = (
   // excludeAccountID 是当前页签店铺，收集时排除自身。
   excludeAccountID: string,
 ): Set<string> => {
-  // chatIDs 保存其他托管店卖家侧会话标识。
+  // chatIDs 保存其他托管店已有的会话标识。
   const chatIDs = new Set<string>();
   accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
     if (account.id === excludeAccountID) return;
     (sessionsByAccount[account.id] || []).forEach(/* session 是兄弟店候选会话。 */ session => {
-      if (session.account_role !== 'seller') return;
       // chatID 是去空白后的会话标识。
       const chatID = (session.chat_id || '').trim();
       if (chatID) chatIDs.add(chatID);
@@ -106,45 +105,45 @@ export const collectSiblingSellerChatIDs = (
   return chatIDs;
 };
 
-/** 判断是否为「买自家另一托管店」的互拍买家侧（或串号副本）；对店卖家侧保留。 */
+/** collectSiblingSellerChatIDs 保留旧导出名，语义与 collectSiblingChatIDs 相同。 */
+export const collectSiblingSellerChatIDs = collectSiblingChatIDs;
+
+/** 判断是否应在本店页签隐藏：互拍买家侧，或另一托管店已有的同 chat_id 非卖家副本。 */
 export const isSiblingShopBuyerSession = (
   session: ChatSession,
   siblingPeerNames: ReadonlySet<string> = new Set(),
   siblingPeerIDs: ReadonlySet<string> = new Set(),
-  siblingSellerChatIDs: ReadonlySet<string> = new Set(),
+  siblingChatIDs: ReadonlySet<string> = new Set(),
 ): boolean => {
+  // 本店已确认卖家的会话一律展示（含卖给另一托管店）。
+  if (session.account_role === 'seller') return false;
   // peerUserID 是会话对端平台用户标识。
   const peerUserID = (session.peer_user_id || '').trim();
-  // 对端就是另一托管店时：卖家侧保留（本店卖给另一托管店）；买家侧与 unknown 旧脏数据一律隐藏。
-  if (peerUserID !== '' && siblingPeerIDs.has(peerUserID)) {
-    return session.account_role !== 'seller';
-  }
-  // chatID 是当前会话标识；若另一托管店已是该会话卖家，本店买家/unknown 行是串号副本。
+  if (peerUserID !== '' && siblingPeerIDs.has(peerUserID)) return true;
+  // chatID 是当前会话标识；另一托管店已有同一会话时，本店买家/unknown 行是串号或互拍买家侧。
   const chatID = (session.chat_id || '').trim();
-  if (chatID !== '' && siblingSellerChatIDs.has(chatID) && session.account_role !== 'seller') {
-    return true;
-  }
-  if (session.account_role !== 'buyer') return false;
+  if (chatID !== '' && siblingChatIDs.has(chatID)) return true;
   if (session.role_source === 'sibling_account_item') return true;
-  // peerName 是对端展示名；与同管理员其他店铺昵称/备注撞名时，视为互拍买家侧（兼容尚未写入 role_source 的旧行）。
+  if (session.account_role !== 'buyer') return false;
+  // peerName 是对端展示名；与同管理员其他店铺昵称/备注撞名时，视为互拍买家侧。
   const peerName = (session.peer_name || '').trim();
   return peerName !== '' && siblingPeerNames.has(peerName);
 };
 
 /** 按搜索与未读筛选当前店铺账号下的会话。
- * 保留本店卖家会话，以及本店去外部店铺购买的买家会话；隐藏买自家另一托管店的互拍买家侧与串号副本。 */
+ * 保留本店卖家会话，以及仅属于本店的对外购买；隐藏与另一托管店重复的非卖家会话。 */
 export const filterChatSessions = (
   sessions: ChatSession[],
   search: string,
   unreadOnly: boolean,
   siblingPeerNames: ReadonlySet<string> = new Set(),
   siblingPeerIDs: ReadonlySet<string> = new Set(),
-  siblingSellerChatIDs: ReadonlySet<string> = new Set(),
+  siblingChatIDs: ReadonlySet<string> = new Set(),
 ): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
-    if (isSiblingShopBuyerSession(session, siblingPeerNames, siblingPeerIDs, siblingSellerChatIDs)) return false;
+    if (isSiblingShopBuyerSession(session, siblingPeerNames, siblingPeerIDs, siblingChatIDs)) return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]
