@@ -5,7 +5,7 @@ import { emojiURL,renderXianyuText,xianyuEmojis } from '../../../chatEmojis';
 import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
-import { collectChatReadReceipts,collectSiblingChatIDs,collectSiblingPeerIDs,collectSiblingPeerNames,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,isSiblingShopBuyerSession,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime } from './state';
+import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime } from './state';
 import type { ChatFeatureState,ChatLiveState,SessionsByAccount } from './types';
 import type { ChatDeepLink } from '../../../shared/browser/chatDeepLink';
 import { libraryImageContentUrl,type LibraryImageChoice } from '../../../shared/ui/imageSource';
@@ -418,14 +418,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       setActiveChatIDState(deepLink.chatID);
       return;
     }
-    // siblingPeerNames 是其他托管店铺的昵称/备注，用于隐藏互拍买家侧重复会话。
-    const siblingPeerNames = collectSiblingPeerNames(accounts, activeAccountID);
-    // siblingPeerIDs 是其他托管店铺的平台用户 ID，用于识别对端就是兄弟店的脏数据或未解析角色。
-    const siblingPeerIDs = collectSiblingPeerIDs(accounts, activeAccountID);
-    // siblingChatIDs 是其他托管店已有的会话 ID，用于隐藏串号或互拍买家侧副本。
-    const siblingChatIDs = collectSiblingChatIDs(sessionsByAccount, accounts, activeAccountID);
-    // visibleSessions 是当前店铺账号下可展示的会话；自动选中不得落到互拍买家侧或另一账号。
-    const visibleSessions = filterChatSessions(sessions, '', false, siblingPeerNames, siblingPeerIDs, siblingChatIDs);
+    // visibleSessions 是当前店铺 cookie 下可展示的会话，买卖双方均按同步结果展示。
+    const visibleSessions = filterChatSessions(sessions, '', false);
     if (accountChanged) {
       previousActiveAccountIDRef.current = activeAccountID;
       // 切换账号时禁止复用旧账号的 chat_id：买卖双方或跨店会话可能共享相同标识，复用会把另一账号的消息面板带到当前页签。
@@ -446,16 +440,10 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     // loadedAccountCount 保存已成功写入会话列表状态的账号数量；初始请求尚未完成或失败时不得错误发布无未读。
     const loadedAccountCount = Object.keys(sessionsByAccount).length;
     if (loading || (accounts.length > 0 && loadedAccountCount === 0)) return;
-    // hasUnreadChatMessage 保存当前所有已加载、且对本店可见的会话是否至少存在一条未读消息。
-    const hasUnreadChatMessage = accounts.some(/* account 是参与未读聚合的店铺。 */ account => {
-      // peerNames 是该店铺视角下其他托管店展示名。
-      const peerNames = collectSiblingPeerNames(accounts, account.id);
-      // peerIDs 是该店铺视角下其他托管店平台用户 ID。
-      const peerIDs = collectSiblingPeerIDs(accounts, account.id);
-      // siblingChats 是其他托管店已有会话 ID。
-      const siblingChats = collectSiblingChatIDs(sessionsByAccount, accounts, account.id);
-      return (sessionsByAccount[account.id] || []).some(/* session 是候选会话。 */ session => session.unread_count > 0 && !isSiblingShopBuyerSession(session, peerNames, peerIDs, siblingChats));
-    });
+    // hasUnreadChatMessage 保存当前所有已加载店铺会话是否至少存在一条未读消息。
+    const hasUnreadChatMessage = accounts.some(/* account 是参与未读聚合的店铺。 */ account => (
+      (sessionsByAccount[account.id] || []).some(/* session 是候选会话。 */ session => session.unread_count > 0)
+    ));
     publishChatUnreadStatus(hasUnreadChatMessage);
   }, [accounts, loading, sessionsByAccount]);
 
@@ -685,28 +673,14 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   const activeAccount = accounts.find(/* 当前回调处理集合中的单个元素。 */ account => account.id === activeAccountID);
   // activeSessions 当前状态会话列表，负责当前功能中的对应处理。
   const activeSessions = sessionsByAccount[activeAccountID] || [];
-  // siblingPeerNames 是其他托管店铺展示名，用于隐藏互拍买家侧。
-  const siblingPeerNames = useMemo(/* 当前回调按账号列表推导互拍对端名集合。 */ () => collectSiblingPeerNames(accounts, activeAccountID), [accounts, activeAccountID]);
-  // siblingPeerIDs 是其他托管店铺平台用户 ID，用于按对端 ID 隐藏互拍买家侧与 unknown 脏行。
-  const siblingPeerIDs = useMemo(/* 当前回调按账号列表推导互拍对端 ID 集合。 */ () => collectSiblingPeerIDs(accounts, activeAccountID), [accounts, activeAccountID]);
-  // siblingChatIDs 是其他托管店已有会话 ID，用于隐藏串号与互拍买家侧。
-  const siblingChatIDs = useMemo(/* 当前回调按已加载会话推导兄弟店 chat_id。 */ () => collectSiblingChatIDs(sessionsByAccount, accounts, activeAccountID), [accounts, activeAccountID, sessionsByAccount]);
-  // selectedSession 只从可见会话取值，避免互拍买家侧被滤掉后右侧仍展示错乱内容。
-  const selectedSession = filterChatSessions(activeSessions, '', false, siblingPeerNames, siblingPeerIDs, siblingChatIDs).find(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === activeChatID);
+  // selectedSession 从当前店铺会话列表取值。
+  const selectedSession = filterChatSessions(activeSessions, '', false).find(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === activeChatID);
   // filteredSessions 过滤后的会话列表，负责当前功能中的对应处理。
-  const filteredSessions = useMemo(/* 当前回调计算并缓存派生数据。 */ () => filterChatSessions(activeSessions, search, unreadOnly, siblingPeerNames, siblingPeerIDs, siblingChatIDs), [activeSessions, search, unreadOnly, siblingPeerNames, siblingPeerIDs, siblingChatIDs]);
-  // unreadForAccount 只统计对本店可见的会话未读，互拍买家侧不计入页签红点。
-  const unreadForAccount = useCallback(/* accountID 是要求未读合计的店铺账号。 */ (accountID: string) => {
-    // peerNames 是该账号视角下其他托管店的展示名。
-    const peerNames = collectSiblingPeerNames(accounts, accountID);
-    // peerIDs 是该账号视角下其他托管店平台用户 ID。
-    const peerIDs = collectSiblingPeerIDs(accounts, accountID);
-    // siblingChats 是其他托管店已有会话 ID。
-    const siblingChats = collectSiblingChatIDs(sessionsByAccount, accounts, accountID);
-    return (sessionsByAccount[accountID] || []).reduce(/* sum 累计未读；session 是候选会话。 */ (sum, session) => (
-      isSiblingShopBuyerSession(session, peerNames, peerIDs, siblingChats) ? sum : sum + session.unread_count
-    ), 0);
-  }, [accounts, sessionsByAccount]);
+  const filteredSessions = useMemo(/* 当前回调计算并缓存派生数据。 */ () => filterChatSessions(activeSessions, search, unreadOnly), [activeSessions, search, unreadOnly]);
+  // unreadForAccount 统计指定店铺账号下会话未读合计。
+  const unreadForAccount = useCallback(/* accountID 是要求未读合计的店铺账号。 */ (accountID: string) => (
+    (sessionsByAccount[accountID] || []).reduce(/* sum 累计未读；session 是候选会话。 */ (sum, session) => sum + session.unread_count, 0)
+  ), [sessionsByAccount]);
 
   /** 加载当前账号下一页联系人。 */
   const loadMoreContacts = useCallback(/* 当前回调封装可复用的交互处理逻辑。 */ async (): Promise<void> => {

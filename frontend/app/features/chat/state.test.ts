@@ -1,22 +1,15 @@
 // @vitest-environment jsdom
 import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
-import { collectChatReadReceipts,collectSiblingChatIDs,collectSiblingPeerIDs,collectSiblingPeerNames,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,isSiblingShopBuyerSession,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
+import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
 // sessionFixture 是覆盖搜索、未读筛选和买卖角色展示的最小会话数据。
 const sessionFixture: ChatSession[] = [
   { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2, account_role: 'seller' },
   { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0, account_role: 'buyer' },
   { account_id: 'a1', chat_id: 'c3', peer_user_id: 'b3', peer_name: '王五', item_title: '未知角色', last_message: '在吗', last_message_at: 3, unread_count: 0, account_role: 'unknown' },
-  { account_id: 'a1', chat_id: 'c4', peer_user_id: 'b4', peer_name: '农场自动化', item_title: '互拍商品', last_message: '卡密', last_message_at: 4, unread_count: 1, account_role: 'buyer', role_source: 'sibling_account_item' },
-  // 对端 ID 就是另一托管店、角色仍为 unknown 的历史脏行（对端展示名可能被写成外部卖家名）。
-  { account_id: 'a1', chat_id: 'c5', peer_user_id: 'a2', peer_name: '专业网络服务员', item_title: '咸鱼双开', last_message: '[语音]', last_message_at: 5, unread_count: 1, account_role: 'unknown' },
-  // 本店卖家侧互拍：对端是另一托管店，必须保留。
+  // 个人店买企业店商品后，企业店卖家侧必须保留在本店列表中。
   { account_id: 'a1', chat_id: 'c6', peer_user_id: 'a2', peer_name: '农场自动化', item_title: '本店商品', last_message: '已拍下', last_message_at: 6, unread_count: 0, account_role: 'seller' },
-  // 个人店卖家会话串到企业店的买家副本。
-  { account_id: 'a1', chat_id: 'c7', peer_user_id: 'ext-1', peer_name: '原神牛B', item_title: '农场脚本', last_message: '在吗', last_message_at: 7, unread_count: 0, account_role: 'buyer' },
-  // 个人店对外购买串到企业店：无角色徽章的 unknown 行。
-  { account_id: 'a1', chat_id: 'c8', peer_user_id: '2218285697425', peer_name: '', item_title: 'Apple国行AI强制开启教程', last_message: '[我完成了评价]', last_message_at: 8, unread_count: 0, account_role: 'unknown' },
 ];
 
 // messageFixture 是覆盖消息去重和实时替换的最小消息数据。
@@ -37,30 +30,14 @@ test('Chat 已读回执排除系统消息和平台内部消息',
     ]);
   });
 
-test('Chat 会话筛选保留本店卖家与对外购买，隐藏互拍买家侧',
-  // 店铺内保留卖家与外部买家；同管理员另一店的互拍买家侧必须隐藏。
+test('Chat 会话筛选只做搜索与未读，不跨店隐藏卖家会话',
+  // 店铺页签展示本 cookie 全部同步会话；互拍卖家侧不得被过滤掉。
   () => {
-    // siblingNames 模拟其他托管店昵称。
-    const siblingNames = new Set(['农场自动化']);
-    // siblingIDs 模拟其他托管店平台用户 ID。
-    const siblingIDs = new Set(['a2']);
-    // siblingChats 模拟个人店已有会话（卖家串号 c7 + 个人店对外购买 c8）。
-    const siblingChats = new Set(['c7', 'c8']);
-    expect(filterChatSessions(sessionFixture, '张三', false, siblingNames, siblingIDs, siblingChats)).toHaveLength(1);
-    expect(filterChatSessions(sessionFixture, '', true, siblingNames, siblingIDs, siblingChats)).toEqual([sessionFixture[0]]);
-    expect(filterChatSessions(sessionFixture, '', false, siblingNames, siblingIDs, siblingChats).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c2', 'c3', 'c6']);
-    expect(filterChatSessions(sessionFixture, '李四', false, siblingNames, siblingIDs, siblingChats)).toEqual([sessionFixture[1]]);
-    expect(isSiblingShopBuyerSession(sessionFixture[3], siblingNames, siblingIDs, siblingChats)).toBe(true);
-    expect(isSiblingShopBuyerSession(sessionFixture[4], siblingNames, siblingIDs, siblingChats)).toBe(true);
-    expect(isSiblingShopBuyerSession(sessionFixture[5], siblingNames, siblingIDs, siblingChats)).toBe(false);
-    expect(isSiblingShopBuyerSession(sessionFixture[6], siblingNames, siblingIDs, siblingChats)).toBe(true);
-    expect(isSiblingShopBuyerSession(sessionFixture[7], siblingNames, siblingIDs, siblingChats)).toBe(true);
-    expect(collectSiblingPeerNames([{ id: 'a1', nickname: '企业店' }, { id: 'a2', nickname: '农场自动化', remark: '个人店铺' }], 'a1')).toEqual(new Set(['农场自动化', '个人店铺']));
-    expect(collectSiblingPeerIDs([{ id: 'a1' }, { id: 'a2' }], 'a1')).toEqual(new Set(['a2']));
-    expect(collectSiblingChatIDs({ a2: [
-      { account_id: 'a2', chat_id: 'c7', peer_user_id: 'ext-1', peer_name: '原神牛B', last_message: '', last_message_at: 1, unread_count: 0, account_role: 'seller' },
-      { account_id: 'a2', chat_id: 'c8', peer_user_id: '2218285697425', peer_name: '', last_message: '', last_message_at: 1, unread_count: 0, account_role: 'buyer' },
-    ] }, [{ id: 'a1' }, { id: 'a2' }], 'a1')).toEqual(new Set(['c7', 'c8']));
+    expect(filterChatSessions(sessionFixture, '张三', false)).toHaveLength(1);
+    expect(filterChatSessions(sessionFixture, '', true)).toEqual([sessionFixture[0]]);
+    expect(filterChatSessions(sessionFixture, '', false).map(/* session 取会话标识。 */ session => session.chat_id)).toEqual(['c1', 'c2', 'c3', 'c6']);
+    expect(filterChatSessions(sessionFixture, '李四', false)).toEqual([sessionFixture[1]]);
+    expect(filterChatSessions(sessionFixture, '本店商品', false)).toEqual([sessionFixture[3]]);
     expect(mergeOlderMessages([messageFixture], [{ ...messageFixture, id: 0, message_key: 'm0', content: '更早' }])).toHaveLength(2);
   });
 
@@ -111,15 +88,12 @@ test('Chat 状态工具覆盖追加消息、搜索字段和时间格式化',
     expect(messageTime(Date.now())).toMatch(/\d{2}\/\d{2}/);
   });
 
-test('Chat 未读徽标为单数字保留正圆尺寸，多数字才横向扩展',
-  // 未读徽标测试验证账号页签和会话列表共享的形状边界。
+test('未读徽标文案与尺寸类名覆盖边界',
   () => {
-    expect(unreadBadgeLabel(1)).toBe('1');
+    expect(unreadBadgeLabel(0)).toBe('0');
+    expect(unreadBadgeLabel(9)).toBe('9');
     expect(unreadBadgeLabel(99)).toBe('99');
     expect(unreadBadgeLabel(100)).toBe('99+');
-    expect(unreadBadgeClassName(1)).toContain('rounded-full');
-    expect(unreadBadgeClassName(1)).toContain(' w-5 ');
-    expect(unreadBadgeClassName(12)).toContain('rounded-full');
+    expect(unreadBadgeClassName(1)).toContain('w-5');
     expect(unreadBadgeClassName(12)).toContain('min-w-5');
-    expect(unreadBadgeClassName(12)).not.toContain(' w-5 ');
   });

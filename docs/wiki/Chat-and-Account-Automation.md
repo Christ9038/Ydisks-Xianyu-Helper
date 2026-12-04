@@ -19,7 +19,7 @@ Chat supports:
 - **Send item**: pick an item card (switch between the buyer's items and your account's items, with search) and send it straight into the chat.
 - **Message status**: your messages show sending, failed (with retry), sent-unread and read by the other side.
 - **Delete conversation**: clears the chat messages with that buyer from this machine and hides the conversation. Orders, automation and AI memory are untouched, and the conversation reappears when the buyer writes again.
-- Shop account tabs keep conversations fully isolated per account. Each shop shows seller conversations and buyer conversations that belong only to that shop. If the same `chat_id` already exists on another managed shop, non-seller copies on this shop are hidden (so the enterprise tab does not show the personal shop’s buyer or seller threads). Confirmed seller chats on this shop—including sales to another managed shop—stay visible. Confirmed roles are labeled “卖家” / “买家”. Search finds users, items or message text; a toggle switches between all conversations and unread only. Paste or choose images to send (up to 10 MB).
+- Shop account tabs keep conversations isolated by `cookie_id`: each tab shows only sessions synced for that shop’s Cookie, with buyer/seller roles shown as synced—no cross-shop hiding. So when the personal shop messages an enterprise-shop item as buyer, the enterprise tab should show the matching seller-side conversation. Confirmed roles are labeled “卖家” / “买家”. Search finds users, items or message text; a toggle switches between all conversations and unread only. Paste or choose images to send (up to 10 MB).
 
 ### Official-message recognition
 

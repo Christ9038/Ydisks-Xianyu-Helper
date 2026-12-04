@@ -31,119 +31,17 @@ export const collectChatReadReceipts = (messages: ChatMessage[], chatID: string)
     conversationType: 1,
   }));
 
-/** 收集同管理员下其他店铺的昵称与备注，用于识别互拍对端展示名。 */
-export const collectSiblingPeerNames = (
-  // accounts 是当前管理员已加载的店铺账号摘要列表。
-  accounts: Array<{
-    // id 是店铺账号稳定标识。
-    id: string;
-    // nickname 是平台昵称，可与会话 peer_name 比对。
-    nickname?: string;
-    // remark 是用户备注，亦可作为对端展示名候选。
-    remark?: string;
-  }>,
-  // excludeAccountID 是当前页签店铺，收集时排除自身。
-  excludeAccountID: string,
-): Set<string> => {
-  // names 保存其他店铺可用于比对 peer_name 的展示名。
-  const names = new Set<string>();
-  accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
-    if (account.id === excludeAccountID) return;
-    // nickname 是去空白后的平台昵称。
-    const nickname = (account.nickname || '').trim();
-    // remarkName 是去空白后的用户备注，避免与上方循环变量语义混淆。
-    const remarkName = (account.remark || '').trim();
-    if (nickname) names.add(nickname);
-    if (remarkName) names.add(remarkName);
-  });
-  return names;
-};
-
-/** 收集同管理员下其他店铺的平台用户 ID，用于按对端 ID 识别互拍会话。 */
-export const collectSiblingPeerIDs = (
-  // accounts 是当前管理员已加载的店铺账号摘要列表。
-  accounts: Array<{
-    // id 是店铺账号稳定标识，与会话 peer_user_id 同源。
-    id: string;
-  }>,
-  // excludeAccountID 是当前页签店铺，收集时排除自身。
-  excludeAccountID: string,
-): Set<string> => {
-  // ids 保存其他托管店的平台用户标识。
-  const ids = new Set<string>();
-  accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
-    if (account.id === excludeAccountID) return;
-    // peerID 是去空白后的对端候选 ID。
-    const peerID = (account.id || '').trim();
-    if (peerID) ids.add(peerID);
-  });
-  return ids;
-};
-
-/** 收集其他托管店已出现的 chat_id；同会话串到本店且本店不是卖家时视为重复副本。 */
-export const collectSiblingChatIDs = (
-  // sessionsByAccount 是各店铺已加载的会话列表。
-  sessionsByAccount: Record<string, ChatSession[]>,
-  // accounts 是当前管理员已加载的店铺账号摘要列表。
-  accounts: Array<{
-    // id 是店铺账号稳定标识。
-    id: string;
-  }>,
-  // excludeAccountID 是当前页签店铺，收集时排除自身。
-  excludeAccountID: string,
-): Set<string> => {
-  // chatIDs 保存其他托管店已有的会话标识。
-  const chatIDs = new Set<string>();
-  accounts.forEach(/* account 是参与比对的托管账号摘要。 */ account => {
-    if (account.id === excludeAccountID) return;
-    (sessionsByAccount[account.id] || []).forEach(/* session 是兄弟店候选会话。 */ session => {
-      // chatID 是去空白后的会话标识。
-      const chatID = (session.chat_id || '').trim();
-      if (chatID) chatIDs.add(chatID);
-    });
-  });
-  return chatIDs;
-};
-
-/** collectSiblingSellerChatIDs 保留旧导出名，语义与 collectSiblingChatIDs 相同。 */
-export const collectSiblingSellerChatIDs = collectSiblingChatIDs;
-
-/** 判断是否应在本店页签隐藏：互拍买家侧，或另一托管店已有的同 chat_id 非卖家副本。 */
-export const isSiblingShopBuyerSession = (
-  session: ChatSession,
-  siblingPeerNames: ReadonlySet<string> = new Set(),
-  siblingPeerIDs: ReadonlySet<string> = new Set(),
-  siblingChatIDs: ReadonlySet<string> = new Set(),
-): boolean => {
-  // 本店已确认卖家的会话一律展示（含卖给另一托管店）。
-  if (session.account_role === 'seller') return false;
-  // peerUserID 是会话对端平台用户标识。
-  const peerUserID = (session.peer_user_id || '').trim();
-  if (peerUserID !== '' && siblingPeerIDs.has(peerUserID)) return true;
-  // chatID 是当前会话标识；另一托管店已有同一会话时，本店买家/unknown 行是串号或互拍买家侧。
-  const chatID = (session.chat_id || '').trim();
-  if (chatID !== '' && siblingChatIDs.has(chatID)) return true;
-  if (session.role_source === 'sibling_account_item') return true;
-  if (session.account_role !== 'buyer') return false;
-  // peerName 是对端展示名；与同管理员其他店铺昵称/备注撞名时，视为互拍买家侧。
-  const peerName = (session.peer_name || '').trim();
-  return peerName !== '' && siblingPeerNames.has(peerName);
-};
-
 /** 按搜索与未读筛选当前店铺账号下的会话。
- * 保留本店卖家会话，以及仅属于本店的对外购买；隐藏与另一托管店重复的非卖家会话。 */
+ * 只展示本 cookie 同步到的会话；买家/卖家角色原样展示，不因另一托管店有同 chat_id 而隐藏。
+ * 个人店买企业店商品时，企业店页签应能看到卖家侧会话。 */
 export const filterChatSessions = (
   sessions: ChatSession[],
   search: string,
   unreadOnly: boolean,
-  siblingPeerNames: ReadonlySet<string> = new Set(),
-  siblingPeerIDs: ReadonlySet<string> = new Set(),
-  siblingChatIDs: ReadonlySet<string> = new Set(),
 ): ChatSession[] => {
   // keyword 搜索关键词。
   const keyword = search.trim().toLowerCase();
   return sessions.filter(/* 当前回调处理集合中的单个元素。 */ session => {
-    if (isSiblingShopBuyerSession(session, siblingPeerNames, siblingPeerIDs, siblingChatIDs)) return false;
     if (unreadOnly && session.unread_count <= 0) return false;
     if (!keyword) return true;
     return [session.peer_name, session.peer_user_id, session.item_title, session.last_message]
