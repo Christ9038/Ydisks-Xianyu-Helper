@@ -32,17 +32,23 @@ type ConversationPage struct {
 // xianxiaomiAvatar 用于本次流程后续判断的xianxiaomiAvatar
 const xianxiaomiAvatar = "https://img.alicdn.com/imgextra/i2/O1CN01rxBFRr1II3BU0as29_!!6000000000869-2-tps-144-144.png_110x10000.jpg_.webp"
 
-// applyLocalSessionRole 按本地商品归属写入会话买卖角色：本账号拥有商品为 seller；同管理员另一号拥有则为 buyer（互拍）。
+// normalizeChatUserID 去掉闲鱼用户标识中的 @goofish 后缀，便于 pair 比对。
+func normalizeChatUserID(userID string) string {
+	return strings.Split(strings.TrimSpace(userID), "@")[0]
+}
+
+// applyLocalSessionRole 按本地商品归属写入会话买卖角色：本账号拥有商品为 seller；同管理员另一号拥有且对端就是该号则为 buyer（互拍）。
+// keep 为 false 表示商品属于另一托管店但对端是外部用户——那是对店客户会话，不得写入本店。
 // roleRepository 提供归属查询；accountID/itemID/myID/peerID 分别是当前账号、会话商品、本账号平台用户与对端。
-// 返回 error 表示归属查询失败；未命中任何本地证据时保持会话角色不变。
-func applyLocalSessionRole(ctx context.Context, roleRepository sessionRoleRepository, session *db.ChatSession, accountID, itemID, myID, peerID string) error {
+// 返回 error 表示归属查询失败；未命中任何本地证据时 keep=true 且保持会话角色不变。
+func applyLocalSessionRole(ctx context.Context, roleRepository sessionRoleRepository, session *db.ChatSession, accountID, itemID, myID, peerID string) (bool, error) {
 	if session == nil || roleRepository == nil || strings.TrimSpace(itemID) == "" || strings.TrimSpace(myID) == "" {
-		return nil
+		return true, nil
 	}
 	// owned、ownedErr 表示当前账号是否拥有该商品。
 	owned, ownedErr := roleRepository.ItemExists(ctx, accountID, itemID)
 	if ownedErr != nil {
-		return ownedErr
+		return false, ownedErr
 	}
 	if owned {
 		session.AccountRole = "seller"
@@ -50,22 +56,26 @@ func applyLocalSessionRole(ctx context.Context, roleRepository sessionRoleReposi
 		session.SellerUserID = myID
 		session.RoleItemID = itemID
 		session.RoleSource = "local_item"
-		return nil
+		return true, nil
 	}
 	// siblingCookieID、siblingErr 表示同管理员下另一托管号是否拥有该商品。
 	siblingCookieID, siblingErr := roleRepository.SiblingCookieOwningItem(ctx, accountID, itemID)
 	if siblingErr != nil {
-		return siblingErr
+		return false, siblingErr
 	}
 	if siblingCookieID == "" {
-		return nil
+		return true, nil
+	}
+	// 对端不是拥有该商品的兄弟店：联系人列表串入了对店与外部客户的会话，跳过落库。
+	if normalizeChatUserID(peerID) != normalizeChatUserID(siblingCookieID) {
+		return false, nil
 	}
 	session.AccountRole = "buyer"
 	session.BuyerUserID = myID
 	session.SellerUserID = peerID
 	session.RoleItemID = itemID
 	session.RoleSource = "sibling_account_item"
-	return nil
+	return true, nil
 }
 
 // RecordConversationPage 封装RecordConversation页码业务协调。
@@ -113,9 +123,15 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 			}
 			continue
 		}
+		// selfID 是去掉后缀后的本账号平台用户标识，用于确认本店是否在会话 pair 内。
+		selfID := normalizeChatUserID(myID)
+		// 本账号不在 pair 中：平台偶发把另一托管号的客户会话塞进本店联系人页，绝不能写入本店 cookie。
+		if selfID == "" || (first != selfID && second != selfID && second != "0") {
+			continue
+		}
 		// peerID 用于本次流程后续判断的peerID
 		peerID := first
-		if first == myID {
+		if first == selfID {
 			peerID = second
 		}
 		if peerID == "0" {
@@ -198,9 +214,13 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 		// roleRepository、roleSupported 表示生产仓储是否支持纯本地商品归属判断和角色持久化。
 		roleRepository, roleSupported := s.repository.(sessionRoleRepository)
 		if roleSupported {
-			// roleErr 保存本地商品/互拍归属写入会话角色的错误。
-			if roleErr := applyLocalSessionRole(ctx, roleRepository, &session, accountID, session.ItemID, myID, peerID); roleErr != nil {
+			// keepSession、roleErr 表示是否应落库本会话及归属写入错误。
+			keepSession, roleErr := applyLocalSessionRole(ctx, roleRepository, &session, accountID, session.ItemID, myID, peerID)
+			if roleErr != nil {
 				return page, roleErr
+			}
+			if !keepSession {
+				continue
 			}
 		}
 		if // err 用于本次流程后续判断的err
@@ -408,9 +428,18 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	// roleRepository 是可选的本地角色仓储；生产实现具备该能力，轻量测试替身可保持 unknown。
 	roleRepository, roleSupported := s.repository.(sessionRoleRepository)
 	if roleSupported && strings.TrimSpace(in.AccountUserID) != "" && strings.TrimSpace(in.BuyerID) != "" {
-		// roleApplyErr 保存入站消息路径上的本地/互拍角色推断错误；查询失败时向上返回，避免带着错误角色落库。
-		if roleApplyErr := applyLocalSessionRole(ctx, roleRepository, &session, in.AccountID, in.ItemID, in.AccountUserID, in.BuyerID); roleApplyErr != nil {
+		// keepSession、roleApplyErr 保存是否采纳互拍买家结论及归属查询错误。
+		keepSession, roleApplyErr := applyLocalSessionRole(ctx, roleRepository, &session, in.AccountID, in.ItemID, in.AccountUserID, in.BuyerID)
+		if roleApplyErr != nil {
 			return nil, false, roleApplyErr
+		}
+		// 实时消息已到达本账号连接仍落库；若商品属另一托管店但对端不是该店，不写入互拍买家角色，避免把对店客户会话标到本店。
+		if !keepSession {
+			session.AccountRole = "unknown"
+			session.BuyerUserID = ""
+			session.SellerUserID = ""
+			session.RoleItemID = ""
+			session.RoleSource = ""
 		}
 	}
 	// messageType、content 用于本次流程后续判断的消息Type、content
