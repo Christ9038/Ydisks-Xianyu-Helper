@@ -475,6 +475,42 @@ func TestRecordIncomingAllowsMutualSiblingChat(t *testing.T) {
 	}
 }
 
+// TestRecordIncomingKeepsOwnerShopWhenSiblingHasDirtyMirror 验证企业店脏镜像存在时，个人店与客户的实时消息仍可落库。
+func TestRecordIncomingKeepsOwnerShopWhenSiblingHasDirtyMirror(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// ctx 是防误伤测试上下文。
+	ctx := context.Background()
+	// owner 是双号共同属主。
+	owner, _ := store.Users.GetByUsername(ctx, "owner")
+	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// service 是聊天领域服务。
+	service := New(store)
+	// personalSession 是个人店与外部买家的真实会话。
+	personalSession := db.ChatSession{CookieID: "personal-shop", ChatID: "owner-chat", BuyerID: "3004309791", BuyerName: "用户_65789215"}
+	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
+		MessageKey: "owner-1", Direction: "incoming", SenderID: "3004309791", SenderName: "用户_65789215",
+		MessageType: "text", Content: "1", Status: "received", SentAt: 1000, ObservedAt: 1000,
+	}, true); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// dirtyEnterprise 是企业店把对端错写成个人店的同 chat_id 脏会话。
+	if upsertErr := store.Chats.UpsertSession(ctx, db.ChatSession{CookieID: "account-1", ChatID: "owner-chat", BuyerID: "2481365711", BuyerName: "农场自动化"}); upsertErr != nil {
+		t.Fatal(upsertErr)
+	}
+	// stored、inserted、err 是个人店继续接收客户消息的结果。
+	stored, inserted, err := service.RecordIncoming(ctx, Incoming{
+		AccountID: "personal-shop", AccountUserID: "2481365711", ChatID: "owner-chat",
+		BuyerID: "3004309791", BuyerName: "用户_65789215", Text: "需要添加", MessageID: "owner-2", ObservedAt: 2000,
+	})
+	if err != nil || stored == nil || !inserted {
+		t.Fatalf("owner shop must keep receiving: stored=%v inserted=%v err=%v", stored, inserted, err)
+	}
+}
+
 // TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions 封装TestRecordConversation页码HandlesXianxiaomiAndRemovesInvisibleSessions业务协调。
 func TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
