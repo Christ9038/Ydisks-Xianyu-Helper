@@ -73,6 +73,9 @@ func TestOpenAIPlainText(t *testing.T) {
 	if len(messages) != 4 || messages[3].(map[string]any)["content"] != "hi" || got.Body["user"] != "u1" || got.Body["max_tokens"] != float64(5) {
 		t.Fatalf("body=%v", got.Body)
 	}
+	if _, hasTemperature := got.Body["temperature"]; hasTemperature {
+		t.Fatal("OpenAI 兼容请求不得发送 temperature，避免 auto 等模型 400")
+	}
 }
 
 // TestOpenAIImagePart 验证带图片时最后一条用户消息使用 image_url 片段。
