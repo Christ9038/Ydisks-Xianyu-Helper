@@ -49,7 +49,7 @@ Check the following every day or before a major promotion:
 
 1. **Account offline:** check whether it is paused, whether its Cookie expired, and whether QR login or security verification is required. Confirm the recovery notification afterward.
 2. **Delivery did not run:** check account ownership, product/specification match, enabled rules, card inventory, and automation exceptions. First confirm whether content was already sent.
-3. **AI did not reply:** verify the system API URL, key, and model; then verify AI is enabled for the account (and not forced off for the product) and that the message suits the mode: in Bargaining Only mode it must be a bargaining message.
+3. **AI did not reply:** verify the system API URL, key, and model; then verify AI is enabled for the account (and not forced off for the product) and that the message suits the mode: in Bargaining Only mode it must be a bargaining message. OpenAI-compatible requests omit `temperature` so endpoints such as model `auto` do not reject the call with HTTP 400. Auto-reply also requires the item to be present in **this account’s** local item list; an item that exists only on another managed account is skipped.
 4. **Notification did not arrive:** click Test on the channel, then check the matching automation event filter and account binding. Paid delivery requires the Paid Delivery event; email also requires valid SMTP. If it still fails, inspect logs for notification trigger, queue insertion, and send result.
 5. **Database cannot connect:** check `DATABASE_URL`, network/TLS, database permissions, and service logs. Do not delete the database as a repair step.
 

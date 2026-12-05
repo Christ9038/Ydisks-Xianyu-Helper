@@ -227,6 +227,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   /** setActiveAccountID 处理用户主动切换账号，并丢弃尚未消费的深链目标；调用语义与 React setState 一致。 */
   const setActiveAccountID = useCallback<React.Dispatch<React.SetStateAction<string>>>(/* action 是新的账号标识或基于旧标识的更新函数。 */ action => {
     pendingDeepLinkChatRef.current = undefined;
+    // 切换账号时清空当前会话，避免同 chat_id 脏副本在另一店 Tab 下被错误保留。
+    setActiveChatIDState('');
     setActiveAccountIDState(action);
   }, []);
 

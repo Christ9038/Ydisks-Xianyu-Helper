@@ -331,6 +331,186 @@ func TestRecordConversationPageImportsHistoricalContacts(t *testing.T) {
 	}
 }
 
+// TestRecordConversationPageSkipsForeignAccountPair 验证本账号不在 pair 内的联系人不会写入本店，避免双号串会话。
+func TestRecordConversationPageSkipsForeignAccountPair(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// service 是聊天领域服务。
+	service := New(store)
+	// ctx 是本次联系人同步测试上下文。
+	ctx := context.Background()
+	// dirty 是企业店上已存在的串号会话（对端被错写成个人店 unb）。
+	dirty := db.ChatSession{CookieID: "account-1", ChatID: "leak-chat", BuyerID: "2481365711", BuyerName: "农场自动化", LastMessage: "旧串号", LastMessageAt: 50}
+	if upsertErr := store.Chats.UpsertSession(ctx, dirty); upsertErr != nil {
+		t.Fatal(upsertErr)
+	}
+	// body 模拟企业店刷新时混入「个人店与外部客户」会话：pair 双方都不是本店 account-1。
+	body := map[string]any{"userConvs": []any{
+		map[string]any{"singleChatUserConversation": map[string]any{
+			"visible": float64(1),
+			"lastMessage": map[string]any{"message": map[string]any{
+				"createAt": float64(100),
+				"content":  map[string]any{"custom": map[string]any{"summary": "串号消息"}},
+			}},
+			"singleChatConversation": map[string]any{
+				"cid": "leak-chat@goofish", "pairFirst": "2481365711@goofish", "pairSecond": "customer-9@goofish",
+				"extension": map[string]any{"itemId": "item-personal", "itemTitle": "农场脚本"},
+			},
+		}},
+		map[string]any{"singleChatUserConversation": map[string]any{
+			"visible": float64(1),
+			"lastMessage": map[string]any{"message": map[string]any{
+				"createAt": float64(200),
+				"content":  map[string]any{"custom": map[string]any{"summary": "本店会话"}},
+			}},
+			"singleChatConversation": map[string]any{
+				"cid": "own-chat@goofish", "pairFirst": "account-1@goofish", "pairSecond": "buyer@goofish",
+				"extension": map[string]any{"itemId": "item-enterprise", "itemTitle": "企业店商品"},
+			},
+		}},
+	}}
+	if _, err := service.RecordConversationPage(ctx, "account-1", "account-1", body); err != nil {
+		t.Fatal(err)
+	}
+	// owner 是测试库默认属主，用于按归属列会话。
+	owner, _ := store.Users.GetByUsername(ctx, "owner")
+	// visible 是企业店仍可见的会话列表。
+	visible, listErr := store.Chats.ListSessions(ctx, owner.ID, "account-1", 50)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	if len(visible) != 1 || visible[0].ChatID != "own-chat" {
+		t.Fatalf("expected only own-chat visible, got %+v", visible)
+	}
+	// hidden 标记串号会话是否已被软隐藏。
+	var hidden bool
+	if queryErr := store.DB.QueryRowContext(ctx, `SELECT is_visible FROM chat_sessions WHERE cookie_id=? AND chat_id=?`, "account-1", "leak-chat").Scan(&hidden); queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	if hidden {
+		t.Fatal("foreign leak-chat should be soft-hidden")
+	}
+}
+
+// TestRecordIncomingSkipsChatOwnedBySiblingShop 验证个人店已与外部买家占用 chat_id 后，企业店实时消息不得落库且脏会话被隐藏。
+func TestRecordIncomingSkipsChatOwnedBySiblingShop(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// ctx 是实时串号拦截测试上下文。
+	ctx := context.Background()
+	// owner 是双号共同属主。
+	owner, _ := store.Users.GetByUsername(ctx, "owner")
+	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// service 是聊天领域服务。
+	service := New(store)
+	// personalSession 是个人店与外部买家的真实会话。
+	personalSession := db.ChatSession{CookieID: "personal-shop", ChatID: "shared-chat", BuyerID: "3004309791", BuyerName: "用户_65789215"}
+	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
+		MessageKey: "buyer-1", Direction: "incoming", SenderID: "3004309791", SenderName: "用户_65789215",
+		MessageType: "text", Content: "试用", Status: "received", SentAt: 1000, ObservedAt: 1000,
+	}, true); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// dirtyEnterprise 模拟企业店上错误认领同一 chat_id、对端写成个人店的脏会话。
+	dirtyEnterprise := db.ChatSession{CookieID: "account-1", ChatID: "shared-chat", BuyerID: "2481365711", BuyerName: "农场自动化", LastMessage: "旧内容", LastMessageAt: 900}
+	if upsertErr := store.Chats.UpsertSession(ctx, dirtyEnterprise); upsertErr != nil {
+		t.Fatal(upsertErr)
+	}
+	// stored、inserted、err 是企业店侧错误实时写入的拦截结果。
+	stored, inserted, err := service.RecordIncoming(ctx, Incoming{
+		AccountID: "account-1", AccountUserID: "2223427630275", ChatID: "shared-chat",
+		BuyerID: "2481365711", BuyerName: "农场自动化", Text: "注册卡密", MessageID: "leak-live", ObservedAt: 2000,
+	})
+	if err != nil || stored != nil || inserted {
+		t.Fatalf("enterprise must skip sibling-owned chat: stored=%v inserted=%v err=%v", stored, inserted, err)
+	}
+	// visible 是企业店拦截后仍可见的会话。
+	visible, listErr := store.Chats.ListSessions(ctx, owner.ID, "account-1", 50)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	if len(visible) != 0 {
+		t.Fatalf("dirty enterprise session should be hidden, got %+v", visible)
+	}
+	// personalCount 确认个人店真实消息仍在。
+	var personalCount int
+	if queryErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE cookie_id=? AND chat_id=?`, "personal-shop", "shared-chat").Scan(&personalCount); queryErr != nil || personalCount != 1 {
+		t.Fatalf("personal messages=%d err=%v", personalCount, queryErr)
+	}
+}
+
+// TestRecordIncomingAllowsMutualSiblingChat 验证互拍时对端为另一托管号，同 chat_id 双侧均可落库。
+func TestRecordIncomingAllowsMutualSiblingChat(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// ctx 是互拍会话测试上下文。
+	ctx := context.Background()
+	// owner 是双号共同属主。
+	owner, _ := store.Users.GetByUsername(ctx, "owner")
+	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// service 是聊天领域服务。
+	service := New(store)
+	// personalSide 是个人店视角：对端为企业店。
+	personalSide := db.ChatSession{CookieID: "personal-shop", ChatID: "mutual-chat", BuyerID: "2223427630275", BuyerName: "链上云铺"}
+	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSide, db.ChatMessage{
+		MessageKey: "mutual-1", Direction: "incoming", SenderID: "2223427630275", SenderName: "链上云铺",
+		MessageType: "text", Content: "互拍问候", Status: "received", SentAt: 1000, ObservedAt: 1000,
+	}, true); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// stored、inserted、err 是企业店收到个人店消息的落库结果。
+	stored, inserted, err := service.RecordIncoming(ctx, Incoming{
+		AccountID: "account-1", AccountUserID: "2223427630275", ChatID: "mutual-chat",
+		BuyerID: "2481365711", BuyerName: "农场自动化", Text: "互拍回复", MessageID: "mutual-2", ObservedAt: 2000,
+	})
+	if err != nil || stored == nil || !inserted {
+		t.Fatalf("mutual sibling chat must persist: stored=%v inserted=%v err=%v", stored, inserted, err)
+	}
+}
+
+// TestRecordIncomingKeepsOwnerShopWhenSiblingHasDirtyMirror 验证企业店脏镜像存在时，个人店与客户的实时消息仍可落库。
+func TestRecordIncomingKeepsOwnerShopWhenSiblingHasDirtyMirror(t *testing.T) {
+	// store、cleanup 是隔离测试库与收尾函数。
+	store, cleanup := chatTestStore(t)
+	defer cleanup()
+	// ctx 是防误伤测试上下文。
+	ctx := context.Background()
+	// owner 是双号共同属主。
+	owner, _ := store.Users.GetByUsername(ctx, "owner")
+	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// service 是聊天领域服务。
+	service := New(store)
+	// personalSession 是个人店与外部买家的真实会话。
+	personalSession := db.ChatSession{CookieID: "personal-shop", ChatID: "owner-chat", BuyerID: "3004309791", BuyerName: "用户_65789215"}
+	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
+		MessageKey: "owner-1", Direction: "incoming", SenderID: "3004309791", SenderName: "用户_65789215",
+		MessageType: "text", Content: "1", Status: "received", SentAt: 1000, ObservedAt: 1000,
+	}, true); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	// dirtyEnterprise 是企业店把对端错写成个人店的同 chat_id 脏会话。
+	if upsertErr := store.Chats.UpsertSession(ctx, db.ChatSession{CookieID: "account-1", ChatID: "owner-chat", BuyerID: "2481365711", BuyerName: "农场自动化"}); upsertErr != nil {
+		t.Fatal(upsertErr)
+	}
+	// stored、inserted、err 是个人店继续接收客户消息的结果。
+	stored, inserted, err := service.RecordIncoming(ctx, Incoming{
+		AccountID: "personal-shop", AccountUserID: "2481365711", ChatID: "owner-chat",
+		BuyerID: "3004309791", BuyerName: "用户_65789215", Text: "需要添加", MessageID: "owner-2", ObservedAt: 2000,
+	})
+	if err != nil || stored == nil || !inserted {
+		t.Fatalf("owner shop must keep receiving: stored=%v inserted=%v err=%v", stored, inserted, err)
+	}
+}
+
 // TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions 封装TestRecordConversation页码HandlesXianxiaomiAndRemovesInvisibleSessions业务协调。
 func TestRecordConversationPageHandlesXianxiaomiAndRemovesInvisibleSessions(t *testing.T) {
 	// store、cleanup 用于本次流程后续判断的store、cleanup
