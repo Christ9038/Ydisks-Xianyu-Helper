@@ -199,6 +199,67 @@ func TestOrderOwnershipRecoveryAllRunStates(t *testing.T) {
 	}
 }
 
+// TestMultiDB_OrderOwnershipRecoveryBuyerCopy 验证 t 中买家账号收到售后卡片产生的副本可被卖家收回：
+// 旧行 BuyerID 记成卖家且缺少商品号、买家账号留有运行与任务；买家侧未完成补偿仍阻止迁移。
+func TestMultiDB_OrderOwnershipRecoveryBuyerCopy(t *testing.T) {
+	// target 是独立数据库目标。
+	for _, target := range allTestTargets(t) {
+		// t 接收当前方言的断言。
+		t.Run(target.name, func(t *testing.T) {
+			defer target.cleanup()
+			// store、ctx 提供当前方言的仓储和操作生命周期。
+			store, ctx := target.store, context.Background()
+			// userID、expected、options 是基础恢复夹具。
+			userID, expected, options := seedOwnershipRepair(t, store)
+			// err 保存把旧行改造成买家副本的写入错误。
+			if _, err := store.DB.ExecContext(ctx, `UPDATE orders SET item_id=NULL,buyer_id='repair-seller' WHERE order_id='repair-order'`); err != nil {
+				t.Fatal(err)
+			}
+			expected.ItemID, expected.BuyerID = "", "repair-seller"
+			// ruleID、ruleErr 提供买家账号运行需要的规则外键。
+			ruleID, ruleErr := store.Automation.Create(ctx, AutomationRuleInput{UserID: userID, CookieID: expected.CookieID, Name: "买家评价规则", TriggerType: "buyer_reviewed", Enabled: true})
+			if ruleErr != nil {
+				t.Fatal(ruleErr)
+			}
+			// runID、started、startErr 是买家账号对该订单仍在运行的记录。
+			runID, started, startErr := store.Automation.TryStartRun(ctx, AutomationRun{RuleID: ruleID, CookieID: expected.CookieID, OrderID: expected.OrderID, TriggerType: "buyer_reviewed", TriggerKey: "buyer-copy"})
+			if startErr != nil || !started {
+				t.Fatalf("创建买家运行失败: %v", startErr)
+			}
+			// err 保存买家账号缺少订单号的历史任务写入错误。
+			if _, err := store.DB.ExecContext(ctx, `INSERT INTO automation_pending_tasks(task_key,cookie_id,trigger_type,task_json,error_message) VALUES('buyer-task',?,'order_paid','{}','')`, expected.CookieID); err != nil {
+				t.Fatal(err)
+			}
+			// err 保存买家账号未完成补偿夹具写入错误。
+			if _, err := store.DB.ExecContext(ctx, `INSERT INTO order_reconciliations(id,order_id,cookie_id,kind,status,error_message) VALUES('buyer-r','repair-order','repair-seller','ship','pending','')`); err != nil {
+				t.Fatal(err)
+			}
+			// blockedErr 未完成补偿必须继续阻止迁移。
+			if blockedErr := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, expected, options); !errors.Is(blockedErr, ErrOrderRecoveryUnsafe) {
+				t.Fatalf("未完成补偿应阻止迁移: %v", blockedErr)
+			}
+			// err 保存补偿收口错误。
+			if _, err := store.DB.ExecContext(ctx, `UPDATE order_reconciliations SET status='resolved' WHERE id='buyer-r'`); err != nil {
+				t.Fatal(err)
+			}
+			// err 是买家副本的正式收回结果。
+			if err := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, expected, options); err != nil {
+				t.Fatal(err)
+			}
+			// order、err 是收回后的订单事实。
+			order, err := store.Orders.Get(ctx, expected.OrderID)
+			if err != nil || order.CookieID != options.CookieID || order.BuyerID != options.BuyerID || order.ItemID != options.ItemID {
+				t.Fatalf("买家副本未按卖家事实修正: %v", err)
+			}
+			// run、runErr 是迁移后保留作历史但已停用的买家运行。
+			run, runErr := store.Automation.GetRun(ctx, runID)
+			if runErr != nil || run.Status != "canceled" {
+				t.Fatalf("买家运行应被停用: %v", runErr)
+			}
+		})
+	}
+}
+
 // TestOrderOwnershipRecoveryRollback 验证 t 中持久化失败、取消及证据变化均不会留下部分归属或审计。
 func TestOrderOwnershipRecoveryRollback(t *testing.T) {
 	// scenario 是待注入的失败位置；所有场景共用完整旧状态回滚断言。

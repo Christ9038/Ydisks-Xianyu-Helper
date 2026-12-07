@@ -14,6 +14,8 @@
 
 Click Sync All Orders to fetch Xianyu orders. It reads the Xianyu sold-order list for the account chosen in the account drop-down (all of the current user’s accounts when none is chosen); the status tabs do not narrow it. Bulk sync does not read each order’s details; information the list does not provide, such as the specification, is filled in by Sync Order or on demand when automatic delivery is prepared. After a complete successful sync, local orders that no longer exist on Xianyu are marked deleted. Review the message (for example “订单列表同步完成，发现 N 个新订单”, with “恢复 X 单，修正 Y 单” appended when orders were restored or corrected) and any partial failures — the message lists the failed accounts or orders with reasons; handle them by checking account login state, network, and order data. The page waits about 90 seconds; after that it reports that the sync is still running in the background, already-synced orders are shown, and you should refresh later.
 
+When two accounts in the same system trade with each other, the order belongs to the seller account only. Receipt-confirmation and review reminders received by the buyer account do not create an order record, and an order previously recorded under the buyer account is reclaimed when the seller account syncs. It is not moved automatically when it has an unresolved reconciliation record, is already marked as shipped by the system or as review-requested, or the seller account already has execution records for it; those stay in the failure list.
+
 Use Sync Order on one order to fetch it again through the order-detail interface (quantity, specification, amount, status, and so on). Sync does not replace paid-delivery rules; rules still match by account, product, and specification.
 
 ## Manual delivery

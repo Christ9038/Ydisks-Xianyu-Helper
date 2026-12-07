@@ -218,27 +218,17 @@ func TestOrderRecoveryIntegrationPreservesKnownStatus(t *testing.T) {
 	}
 }
 
-// TestOrderRecoveryIntegrationUnsafeKeepsMissing 用 t 验证有自动化运行历史的订单隔离失败，新单仍保存且其他本地单不会被缺失清理。
+// TestOrderRecoveryIntegrationUnsafeKeepsMissing 用 t 验证有未完成补偿的订单隔离失败，新单仍保存且其他本地单不会被缺失清理。
 func TestOrderRecoveryIntegrationUnsafeKeepsMissing(t *testing.T) {
 	// fixture 包含安全新单与不安全旧单共用的完整应用链路。
 	fixture := newOrderRecoveryFixture(t)
-	// unsafe、fresh、retained 分别是被自动化痕迹阻止的错绑单、新单和远端列表中缺失但必须保留的本地单。
+	// unsafe、fresh、retained 分别是被未完成补偿阻止的错绑单、新单和远端列表中缺失但必须保留的本地单。
 	unsafe, fresh, retained := recoverySoldOrder("unsafe-old", "recovery-buyer-1"), recoverySoldOrder("safe-new", "ordinary-buyer"), recoverySoldOrder("keep-local", "ordinary-buyer")
 	fixture.seed(t, "recovery-buyer-1", unsafe, true)
 	fixture.seed(t, "cid", retained, false)
-	// rule、err 创建仅供自动化历史引用的停用规则，不启动自动化执行。
-	rule, err := fixture.store.DB.Exec(`INSERT INTO automation_rules(user_id,cookie_id,name,trigger_type,enabled) VALUES(?,'recovery-buyer-1','历史规则','order_paid',0)`, fixture.userID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// ruleID、idErr 保存运行历史的合法外键，避免使用真实规则。
-	ruleID, idErr := rule.LastInsertId()
-	if idErr != nil {
-		t.Fatal(idErr)
-	}
-	// runErr 保存已完成自动化运行的种子错误；即使运行已终结也应阻止迁移。
-	if _, runErr := fixture.store.DB.Exec(`INSERT INTO automation_runs(rule_id,cookie_id,order_id,trigger_type,trigger_key,status) VALUES(?,'recovery-buyer-1',?,'order_paid','fixture-run','completed')`, ruleID, unsafe.OrderID); runErr != nil {
-		t.Fatal(runErr)
+	// seedErr 保存未完成补偿夹具错误；外部动作结果未收口时必须阻止迁移。
+	if _, seedErr := fixture.store.DB.Exec(`INSERT INTO order_reconciliations(id,order_id,cookie_id,kind,status) VALUES('fixture-r',?,'recovery-buyer-1','ship','pending')`, unsafe.OrderID); seedErr != nil {
+		t.Fatal(seedErr)
 	}
 	fixture.platform.soldPages[1] = &mtop.SoldOrdersPage{Items: []mtop.SoldOrder{unsafe}, NextPage: true}
 	fixture.platform.soldPages[2] = &mtop.SoldOrdersPage{Items: []mtop.SoldOrder{fresh}}
@@ -359,4 +349,40 @@ func TestOrderRecoveryIntegrationRestoreAfterWriteFailure(t *testing.T) {
 		}
 		assertRecoveryVisible(t, fixture, "cid", []string{remote.OrderID, retained.OrderID})
 	}
+}
+
+// TestOrderRecoveryIntegrationBuyerCardCopy 用 t 验证两账号互相交易场景：买家账号留下的售后副本
+// （BuyerID 记成卖家、缺少商品号、带买家运行记录）经卖家同步后收回，不再报告失败项。
+func TestOrderRecoveryIntegrationBuyerCardCopy(t *testing.T) {
+	// fixture 拥有隔离数据库与完整应用链路，不访问真实平台。
+	fixture := newOrderRecoveryFixture(t)
+	// sold 是卖家已售列表中买家为同一管理端账号的订单。
+	sold := recoverySoldOrder("buyer-copy", "recovery-buyer-1")
+	fixture.seed(t, "recovery-buyer-1", sold, false)
+	// updateErr 保存把种子订单改造成买家卡片副本的错误。
+	if _, updateErr := fixture.store.DB.Exec(`UPDATE orders SET buyer_id='cid',item_id='' WHERE order_id=?`, sold.OrderID); updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	// rule、ruleErr 创建仅供买家运行历史引用的停用规则。
+	rule, ruleErr := fixture.store.DB.Exec(`INSERT INTO automation_rules(user_id,cookie_id,name,trigger_type,enabled) VALUES(?,'recovery-buyer-1','买家评价规则','buyer_reviewed',0)`, fixture.userID)
+	if ruleErr != nil {
+		t.Fatal(ruleErr)
+	}
+	// ruleID、idErr 保存运行外键。
+	ruleID, idErr := rule.LastInsertId()
+	if idErr != nil {
+		t.Fatal(idErr)
+	}
+	// runErr 保存买家账号历史运行写入错误。
+	if _, runErr := fixture.store.DB.Exec(`INSERT INTO automation_runs(rule_id,cookie_id,order_id,trigger_type,trigger_key,status) VALUES(?,'recovery-buyer-1',?,'buyer_reviewed','copy-run','success')`, ruleID, sold.OrderID); runErr != nil {
+		t.Fatal(runErr)
+	}
+	fixture.platform.soldPages[1] = &mtop.SoldOrdersPage{Items: []mtop.SoldOrder{sold}}
+	// result、refreshErr 保存卖家同步结果。
+	result, refreshErr := fixture.service.Refresh(context.Background(), fixture.userID, "cid", "all")
+	if refreshErr != nil || result.PartialFailure || result.Summary.Failed != 0 || result.Summary.Reassigned != 1 {
+		t.Fatalf("买家副本应被收回: %+v，调用失败=%t", result.Summary, refreshErr != nil)
+	}
+	assertRecoveryVisible(t, fixture, "cid", []string{sold.OrderID})
+	assertRecoveryVisible(t, fixture, "recovery-buyer-1", nil)
 }

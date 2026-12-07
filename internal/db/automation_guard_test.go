@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TestMultiDB_AutomationGuardSurvivesRuleDelete 用 t 验证完成运行及规则被物理删除后，独立痕迹仍阻断归属恢复。
+// TestMultiDB_AutomationGuardSurvivesRuleDelete 用 t 验证完成运行及规则被物理删除后独立痕迹仍保留：卖家侧痕迹阻断归属恢复，仅买家侧痕迹时允许收回。
 func TestMultiDB_AutomationGuardSurvivesRuleDelete(t *testing.T) {
 	// target 是可用方言的隔离数据库，子测试负责释放连接及数据。
 	for _, target := range allTestTargets(t) {
@@ -43,11 +43,24 @@ func TestMultiDB_AutomationGuardSurvivesRuleDelete(t *testing.T) {
 				}
 			}
 			assertAutomationGuardCount(t, store, run, 1)
-			// repairErr 必须仅凭独立痕迹拒绝迁移，不能依赖已删除的运行或规则。
+			// seedErr 保存卖家账号历史痕迹夹具写入错误。
+			if _, seedErr := store.DB.ExecContext(ctx, `INSERT INTO order_automation_guards(order_id,cookie_id) VALUES('repair-order','repair-seller')`); seedErr != nil {
+				t.Fatal(seedErr)
+			}
+			// repairErr 必须仅凭卖家独立痕迹拒绝迁移，不能依赖已删除的运行或规则。
 			if repairErr := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, expected, options); !errors.Is(repairErr, ErrOrderRecoveryUnsafe) {
 				t.Fatalf("物理删除后仍应拒绝迁移: %v", repairErr)
 			}
 			assertOwnershipRepairRolledBack(t, store, userID, expected)
+			// cleanupErr 保存移除卖家痕迹夹具的错误。
+			if _, cleanupErr := store.DB.ExecContext(ctx, `DELETE FROM order_automation_guards WHERE order_id='repair-order' AND cookie_id='repair-seller'`); cleanupErr != nil {
+				t.Fatal(cleanupErr)
+			}
+			// buyerErr 只剩买家账号痕迹时必须允许卖家收回订单。
+			if buyerErr := store.Orders.RecoverSoldOwnership(ctx, userID, options.CookieID, expected, options); buyerErr != nil {
+				t.Fatalf("仅买家痕迹应允许迁移: %v", buyerErr)
+			}
+			assertAutomationGuardCount(t, store, run, 1)
 		})
 	}
 }

@@ -35,6 +35,10 @@ func TestCenter_OwnershipRepairBetweenFactsAndRun(t *testing.T) {
 	}); ruleErr != nil {
 		t.Fatal(ruleErr)
 	}
+	// itemErr 保存让旧账号事件通过早期卖家核验的商品夹具错误。
+	if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "race-item", ItemTitle: "竞争商品"}); itemErr != nil {
+		t.Fatal(itemErr)
+	}
 	// sender 保存本地消息副作用，迁移后旧任务不能再调用它。
 	sender := &testSender{}
 	// center 使用真实事件事实、规则及运行仓储，仅在准备返回处插入竞争者。
