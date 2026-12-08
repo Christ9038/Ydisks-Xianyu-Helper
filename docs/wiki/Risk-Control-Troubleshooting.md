@@ -40,6 +40,14 @@ When an account needs verification its card shows a **"Paste verified Cookie" bu
 
 Wait a moment; when the account turns online it is recovered.
 
+## Why the account does not reconnect by itself
+
+After the account hits risk verification the program deliberately stops asking Xianyu for a new message token, so repeated attempts do not make the flag worse:
+
+- For 30 minutes after the first hit, credential renewals and service or container restarts do not reconnect the account. The card says the account is in a risk-control cooldown.
+- After 30 minutes one automatic retry is allowed. If that is also blocked (2 hits in a row), automatic reconnects stop for good and you receive a critical notification. The card says automatic reconnects have stopped.
+- Any of these lifts the block immediately: saving a new Cookie (Step 4 above), logging in by QR code, or disabling and then re-enabling the account. The account's enabled switch is never changed automatically.
+
 ## Pasted it and still fails? Check these
 
 - **Did the web version really ask for verification?** If it never did, you may have copied the Cookie too early. Reload the Messages page a few times until verification shows up, pass it, then copy again. Some people only succeeded on the second copy, after a slider appeared on the web page.

@@ -183,6 +183,8 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		a.tokenFetchFailures = 0
 		a.lastTokenStatus = tokenRefreshSuccess
 		a.mu.Unlock()
+		// 成功获取 Token 说明风控已解除，删除持久化阻断，下一次风控重新从第 1 次计数。
+		a.clearTokenRiskBlock(ctx)
 		a.runtimeMu.Lock()
 		a.lastMsgReceived = time.Time{}
 		a.runtimeMu.Unlock()

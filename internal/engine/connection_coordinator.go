@@ -241,6 +241,12 @@ func (c *connectionCoordinator) prepareRun(ctx context.Context, cancel context.C
 		a.logger.Info("账号在启动续期前已禁用")
 		return false, nil
 	}
+	// 风控阻断必须在启动续期和 Token 请求之前检查：续期后重启、进程重启都不得再次请求平台。
+	if blockMessage := a.tokenRiskBlockMessage(ctx, time.Now()); blockMessage != "" {
+		a.logger.Warn("消息 Token 风控阻断未解除，本次启动不请求平台", "reason", blockMessage)
+		a.setRuntimeState(RuntimeVerificationRequired, blockMessage)
+		return false, nil
+	}
 	a.startWSRecorder(ctx)
 	if a.renewer != nil {
 		if a.tryAPIRenew(ctx) {
@@ -301,7 +307,21 @@ func (c *connectionCoordinator) handleTokenAcquisitionFailure(ctx context.Contex
 	a.setRuntimeError(ctx, tokenErr)
 	if mtop.IsRiskVerificationErr(tokenErr) {
 		a.logger.Warn("闲鱼要求安全验证，停止本次消息登录", "err", tokenErr)
-		a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "闲鱼要求安全验证", "账号触发闲鱼风控验证（滑块/人脸等），重新扫码无效；请在网页版闲鱼通过风控后，复制 token 请求里的 Cookie 粘贴到账号设置。")
+		// risk、recorded 是持久化后的阻断记录；未装配或写入失败时沿用原有提示，不影响本次退出。
+		risk, recorded := a.recordTokenRiskFailure(ctx, time.Now())
+		if recorded && risk.HardBlocked {
+			// message 同时用于运行状态与严重告警，说明阻断原因和解除方式。
+			message := fmt.Sprintf("闲鱼连续 %d 次要求安全验证，已停止自动重连。请在网页版闲鱼通过验证后更新 Cookie，或扫码登录，或停用后重新启用账号", risk.Fails)
+			a.setRuntimeState(RuntimeVerificationRequired, message)
+			a.alertEvent(ctx, EventSecurityVerification, AlertLevelCritical, "风控连续失败，已停止自动重连", message+"。在此之前续期和服务重启都不会再请求闲鱼。")
+			return false, tokenErr
+		}
+		// body 是首次风控的提醒正文；持久化成功时补充冷却期内不会自动重试的说明。
+		body := "账号触发闲鱼风控验证（滑块/人脸等），重新扫码无效；请在网页版闲鱼通过风控后，复制 token 请求里的 Cookie 粘贴到账号设置。"
+		if recorded {
+			body += fmt.Sprintf("%d 分钟内续期和服务重启都不会自动重连；再次触发风控将停止自动重连，直到你手动处理。", int(tokenRiskCooldown/time.Minute))
+		}
+		a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "闲鱼要求安全验证", body)
 		return false, tokenErr
 	}
 	if mtop.IsSessionExpiredErr(tokenErr) {
