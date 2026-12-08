@@ -31,8 +31,6 @@ type Manager struct {
 	logger  *slog.Logger
 	// replyDeliveryProvider 在每个账号运行实例构造时提供统一聊天应用发送端口。
 	replyDeliveryProvider func() engine.ReplyDelivery
-	// notifierProvider 在每个账号运行实例构造时提供告警与人工介入通知端口；为空时引擎跳过通知。
-	notifierProvider func() engine.ManualInterventionNotifier
 
 	mu       sync.Mutex
 	accounts map[string]*managedAccount
@@ -62,12 +60,6 @@ func NewManager(store *db.Store, handler engine.Handler, logger *slog.Logger) *M
 // NewManagerWithReplyDelivery 构造支持聊天应用完整回复发送端口的账号管理器。
 // provider 只在账号实例创建时读取，组合根应在启动管理器前完成其闭包所引用的服务装配。
 func NewManagerWithReplyDelivery(store *db.Store, handler engine.Handler, logger *slog.Logger, provider func() engine.ReplyDelivery) *Manager {
-	return NewManagerWithReplyDeliveryAndNotifier(store, handler, logger, provider, nil)
-}
-
-// NewManagerWithReplyDeliveryAndNotifier 构造支持聊天发送端口与可选告警通知端口的账号管理器。
-// provider 与 notifierProvider 只在账号实例创建时读取，避免构造期循环依赖。
-func NewManagerWithReplyDeliveryAndNotifier(store *db.Store, handler engine.Handler, logger *slog.Logger, provider func() engine.ReplyDelivery, notifierProvider func() engine.ManualInterventionNotifier) *Manager {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -76,15 +68,9 @@ func NewManagerWithReplyDeliveryAndNotifier(store *db.Store, handler engine.Hand
 		handler:               handler,
 		logger:                logger,
 		replyDeliveryProvider: provider,
-		notifierProvider:      notifierProvider,
 		accounts:              make(map[string]*managedAccount),
 		stopping:              make(map[string]struct{}),
 	}
-}
-
-// HasNotifierProvider 返回管理器是否已装配通知端口提供函数，供运行时装配验证使用。
-func (m *Manager) HasNotifierProvider() bool {
-	return m != nil && m.notifierProvider != nil
 }
 
 // StartAll 从 DB 加载所有启用的账号并启动。
@@ -157,11 +143,6 @@ func (m *Manager) Start(ctx context.Context, cookieID, cookieValue string) error
 	if m.replyDeliveryProvider != nil {
 		replyDelivery = m.replyDeliveryProvider()
 	}
-	// notifier 保存构造该账号时固定的告警通知端口；未装配时保持 nil。
-	var notifier engine.ManualInterventionNotifier
-	if m.notifierProvider != nil {
-		notifier = m.notifierProvider()
-	}
 	// acc 用于本次流程后续判断的acc
 	acc := engine.New(engine.Config{
 		CookieID:      cookieID,
@@ -170,7 +151,6 @@ func (m *Manager) Start(ctx context.Context, cookieID, cookieValue string) error
 		Handler:       m.handler,
 		Logger:        m.logger,
 		ReplyDelivery: replyDelivery,
-		Notifier:      notifier,
 	})
 	// accCtx、cancel 用于本次流程后续判断的accCtx、cancel
 	accCtx, cancel := context.WithCancel(ctx)

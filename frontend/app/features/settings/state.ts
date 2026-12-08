@@ -54,6 +54,13 @@ export const isCurrentAIConnectionTest = (settings: SystemSettings | null, snaps
 /** aiProtocolOf 把设置中的协议值归一为受支持协议，未知值按 openai 处理。 */
 export const aiProtocolOf = (settings: SystemSettings | null | undefined): 'openai' | 'anthropic' => settings?.ai_api_protocol === 'anthropic' ? 'anthropic' : 'openai';
 
+/** aiBackupProtocolOf 把备用协议设置归一为下拉框取值；空字符串表示沿用主模型协议，未知值同样按沿用处理。 */
+export const aiBackupProtocolOf = (settings: SystemSettings | null | undefined): '' | 'openai' | 'anthropic' => {
+  // raw 是去除空白并转为小写的备用协议原值。
+  const raw = String(settings?.ai_backup_protocol ?? '').trim().toLowerCase();
+  return raw === 'openai' || raw === 'anthropic' ? raw : '';
+};
+
 /** aiVisionEnabledOf 把设置中的图片识别开关（布尔或字符串）归一为布尔值。 */
 export const aiVisionEnabledOf = (settings: SystemSettings | null | undefined): boolean => {
   // raw 是服务端保存的开关原值，可能是布尔或 true/1/yes/on 字符串。

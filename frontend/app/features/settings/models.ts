@@ -15,6 +15,16 @@ export interface SystemSettings {
   ai_vision_enabled?: boolean | string;
   /** 全局 AI 基础地址。 */
   ai_base_url?: string;
+  /** 备用模型 API 地址；与备用模型名、备用密钥都配置后才启用故障切换。 */
+  ai_backup_url?: string;
+  /** 备用模型名称。 */
+  ai_backup_model?: string;
+  /** 备用模型接口协议；空字符串表示沿用主模型协议。 */
+  ai_backup_protocol?: '' | 'openai' | 'anthropic' | string;
+  /** 备用模型 API 密钥，只在用户输入新值时存在于草稿中。 */
+  ai_backup_api_key?: string;
+  /** 备用模型 API 密钥是否已在服务端配置。 */
+  ai_backup_api_key_configured?: boolean;
   /** 系统默认回复文案。 */
   default_reply?: string;
   /** 是否允许注册新用户。 */

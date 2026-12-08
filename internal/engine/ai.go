@@ -83,19 +83,22 @@ type AIReplierImpl struct {
 	logger   *slog.Logger
 	// orders 是买家订单阶段只读端口，仅在账号开启“向 AI 提供订单阶段”时使用；为 nil 表示订单阶段不可用。
 	orders buyerOrderFactsFinder
-	// notifier 是可选的备用引擎切换告警端口；为 nil 时跳过告警但不影响故障切换状态机。
-	notifier ManualInterventionNotifier
+	// alert 是可选的备用模型切换告警回调，参数依次为上下文、告警级别、标题与正文；为 nil 时跳过告警但不影响故障切换状态机。
+	alert aiFailoverAlertFunc
 	// failover 保存主模型连续失败计数与备用模型切换状态。
 	failover aiFailoverState
 }
 
 // NewAIReplier 构造。
 func NewAIReplier(cookieID string, store *db.Store, logger *slog.Logger) *AIReplierImpl {
-	return newAIReplierWithNotifier(cookieID, store, logger, nil)
+	return newAIReplierWithAlert(cookieID, store, logger, nil)
 }
 
-// newAIReplierWithNotifier 在账号构造期注入可选的告警通知端口。
-func newAIReplierWithNotifier(cookieID string, store *db.Store, logger *slog.Logger, notifier ManualInterventionNotifier) *AIReplierImpl {
+// aiFailoverAlertFunc 是备用模型切换与回切的告警回调；level 取 AlertLevel* 常量，title、body 为不含密钥的展示文本。
+type aiFailoverAlertFunc func(ctx context.Context, level, title, body string)
+
+// newAIReplierWithAlert 在账号构造期注入可选的切换告警回调；alert 为 nil 时只切换不告警。
+func newAIReplierWithAlert(cookieID string, store *db.Store, logger *slog.Logger, alert aiFailoverAlertFunc) *AIReplierImpl {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -104,7 +107,7 @@ func newAIReplierWithNotifier(cookieID string, store *db.Store, logger *slog.Log
 		store:    store,
 		logger:   logger.With("account", cookieID, "subsys", "ai"),
 		orders:   orderFactsFinderFromStore(store),
-		notifier: notifier,
+		alert:    alert,
 	}
 }
 
@@ -648,7 +651,11 @@ func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage,
 			a.logger.WarnContext(ctx, "备用 AI API 地址无效，已禁用备用切换", "err", backupClientErr)
 			backup = llmclient.Endpoint{}
 		} else {
-			backup.Protocol, backup.HTTPClient = primary.Protocol, backupClient
+			backup.HTTPClient = backupClient
+			if backup.Protocol == "" {
+				// 未单独配置备用协议时沿用主模型协议，兼容只填写地址、模型与密钥的配置。
+				backup.Protocol = primary.Protocol
+			}
 		}
 	}
 	// endpoint、probePrimary 是故障切换状态机选出的本次端点及备用模式下的主模型回切探测。
@@ -669,23 +676,21 @@ func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage,
 	return completion, err
 }
 
-// recordPrimaryOutcome 在主模型调用结束后记账：可计失败达到阈值切换备用并在装配通知器时告警一次，
-// 回切探测成功恢复主端点并在装配通知器时告警一次。仅 againstPrimary 为真时参与计数，不因未装配通知器而阻断切换。
+// recordPrimaryOutcome 在主模型调用结束后记账：可计失败达到阈值切换备用并在装配告警回调时发 warn 告警一次，
+// 回切探测成功恢复主端点并发 info 告警一次。仅 againstPrimary 为真时参与计数，不因未装配告警回调而阻断切换。
 func (a *AIReplierImpl) recordPrimaryOutcome(ctx context.Context, err error, againstPrimary, probePrimary bool, primary, backup llmclient.Endpoint) {
 	if !againstPrimary {
 		return
 	}
 	if err != nil {
-		if failoverCountableError(err) && a.failover.recordPrimaryFailure(backup, time.Now()) && a.notifier != nil {
-			a.notifier.NotifyManualIntervention(ctx, "ai_failover", a.cookieID, "", "", "", "AI 主模型故障切换",
-				fmt.Sprintf("主模型连续 %d 次请求失败，已自动切换到备用模型 %s（%s）", aiFailoverThreshold, backup.Model, backup.BaseURL),
-				"", "ai_failover:"+time.Now().Format("2006-01-02"))
+		if failoverCountableError(err) && a.failover.recordPrimaryFailure(backup, time.Now()) && a.alert != nil {
+			a.alert(ctx, AlertLevelWarn, "AI 已切换到备用模型",
+				fmt.Sprintf("主模型 %s 连续 %d 次请求失败（超时、网络错误或 5xx），已自动切换到备用模型 %s；之后每 %d 分钟探测一次主模型，恢复后自动切回。",
+					primary.Model, aiFailoverThreshold, backup.Model, int(aiFailoverRetryPrimaryInterval/time.Minute)))
 		}
 		return
 	}
-	if a.failover.recordPrimarySuccess(probePrimary) && a.notifier != nil {
-		a.notifier.NotifyManualIntervention(ctx, "ai_failover", a.cookieID, "", "", "", "AI 主模型已回切",
-			fmt.Sprintf("主模型 %s 回切探测成功，已恢复主模型", primary.Model),
-			"", "ai_failover_recovered:"+time.Now().Format("2006-01-02"))
+	if a.failover.recordPrimarySuccess(probePrimary) && a.alert != nil {
+		a.alert(ctx, AlertLevelInfo, "AI 已切回主模型", fmt.Sprintf("主模型 %s 探测成功，已恢复使用主模型。", primary.Model))
 	}
 }

@@ -15,48 +15,64 @@ import (
 	"github.com/sashabaranov/go-openai"
 )
 
-// fakeAIFailoverNotifierCall 记录单次故障切换通知的参数快照。
-type fakeAIFailoverNotifierCall struct {
-	triggerType    string
-	accountID      string
-	action         string
-	reason         string
-	idempotencyKey string
+// fakeAIFailoverAlert 记录单次切换告警回调的参数快照。
+type fakeAIFailoverAlert struct {
+	// level 是告警级别（warn 表示切到备用，info 表示切回主模型）。
+	level string
+	// title 是告警标题，用于区分切换与回切。
+	title string
+	// body 是告警正文。
+	body string
 }
 
-// fakeAIFailoverNotifier 是故障切换告警单测使用的内存通知桩。
-type fakeAIFailoverNotifier struct {
-	mu    sync.Mutex
-	calls []fakeAIFailoverNotifierCall
+// fakeAIFailoverAlerts 是故障切换告警单测使用的内存回调桩。
+type fakeAIFailoverAlerts struct {
+	// mu 保护 calls，AI 回复可能并发触发告警。
+	mu sync.Mutex
+	// calls 按顺序保存已触发的告警。
+	calls []fakeAIFailoverAlert
 }
 
-// NotifyManualIntervention 记录一次切换或回切告警调用。
-func (f *fakeAIFailoverNotifier) NotifyManualIntervention(_ context.Context, triggerType, accountID, _, _, _, action, reason, _, idempotencyKey string) {
+// record 满足 aiFailoverAlertFunc，记录一次切换或回切告警。
+func (f *fakeAIFailoverAlerts) record(_ context.Context, level, title, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, fakeAIFailoverNotifierCall{
-		triggerType:    triggerType,
-		accountID:      accountID,
-		action:         action,
-		reason:         reason,
-		idempotencyKey: idempotencyKey,
-	})
+	f.calls = append(f.calls, fakeAIFailoverAlert{level: level, title: title, body: body})
 }
 
-// count 统计指定 triggerType 的告警触发次数。
-func (f *fakeAIFailoverNotifier) count(triggerType string) int {
+// count 统计指定标题的告警次数；title 为空时统计全部告警。
+func (f *fakeAIFailoverAlerts) count(title string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// n 累计命中指定事件类别的告警条数。
+	// n 累计命中指定标题的告警条数。
 	n := 0
-	// call 是已记录的通知调用样本。
+	// call 是已记录的告警样本。
 	for _, call := range f.calls {
-		if call.triggerType == triggerType {
+		if title == "" || call.title == title {
 			n++
 		}
 	}
 	return n
 }
+
+// first 返回指定标题的第一条告警；不存在时 ok 为 false。
+func (f *fakeAIFailoverAlerts) first(title string) (fakeAIFailoverAlert, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// call 是已记录的告警样本。
+	for _, call := range f.calls {
+		if call.title == title {
+			return call, true
+		}
+	}
+	return fakeAIFailoverAlert{}, false
+}
+
+// aiSwitchedTitle、aiRecoveredTitle 是切到备用与切回主模型两类告警的标题。
+const (
+	aiSwitchedTitle  = "AI 已切换到备用模型"
+	aiRecoveredTitle = "AI 已切回主模型"
+)
 
 // TestAIFailoverStateMachine 覆盖计数切换、探测间隔与回切的纯状态机行为。
 func TestAIFailoverStateMachine(t *testing.T) {
@@ -223,10 +239,10 @@ func TestAIFailoverFullFlow(t *testing.T) {
 	s.Settings.Set(ctx, "ai_backup_model", "backup-model")
 	s.Settings.Set(ctx, "ai_backup_api_key", "sk-backup")
 
-	// notifier 用于本次流程后续判断的通知记录器
-	notifier := &fakeAIFailoverNotifier{}
-	// a 用于本次流程后续判断的a
-	a := newAIReplierWithNotifier("cid", s, nil, notifier)
+	// alerts 记录切换与回切告警。
+	alerts := &fakeAIFailoverAlerts{}
+	// a 是装配了告警回调的 AI 回复实例。
+	a := newAIReplierWithAlert("cid", s, nil, alerts.record)
 
 	// 前三条消息主模型连续 500：每次立即降级到备用模型兜底返回（买家无感知），且第 3 次触发一次切换告警。
 	for i := 0; i < 3; i++ {
@@ -236,13 +252,13 @@ func TestAIFailoverFullFlow(t *testing.T) {
 			t.Fatalf("第 %d 次主模型失败应实时降级到备用模型: res=%+v err=%v", i+1, res, err)
 		}
 	}
-	if notifier.count("ai_failover") != 1 {
-		t.Fatalf("三次失败应发送一次切换告警，got %d", notifier.count("ai_failover"))
+	if alerts.count(aiSwitchedTitle) != 1 {
+		t.Fatalf("三次失败应发送一次切换告警，got %d", alerts.count(aiSwitchedTitle))
 	}
-	// switchKey 保存切换告警的幂等键快照。
-	switchKey := notifier.calls[0].idempotencyKey
-	if !strings.HasPrefix(switchKey, "ai_failover:20") {
-		t.Fatalf("切换告警幂等键应为当天日期桶: %q", switchKey)
+	// switched 是切换告警快照，必须为 warn 级别并说明主备模型，且不包含密钥。
+	switched, _ := alerts.first(aiSwitchedTitle)
+	if switched.level != AlertLevelWarn || !strings.Contains(switched.body, "primary-model") || !strings.Contains(switched.body, "backup-model") || strings.Contains(switched.body, "sk-") {
+		t.Fatalf("切换告警内容不符合预期: %+v", switched)
 	}
 	if backupHits() != 3 {
 		t.Fatalf("前三次实时降级应各命中备用模型一次，got %d", backupHits())
@@ -273,27 +289,13 @@ func TestAIFailoverFullFlow(t *testing.T) {
 	if err != nil || res == nil || res.Text != "主模型回复" {
 		t.Fatalf("探测成功应回切主模型: res=%+v err=%v", res, err)
 	}
-	// switchCount 保存幂等键以 ai_failover: 开头的切换告警条数（回切告警使用不同前缀）。
-	switchCount := 0
-	// call 是已发出的通知记录样本。
-	for _, call := range notifier.calls {
-		if strings.HasPrefix(call.idempotencyKey, "ai_failover:") {
-			switchCount++
-		}
+	if alerts.count(aiSwitchedTitle) != 1 {
+		t.Fatalf("回切不重复发送切换告警，got %d", alerts.count(aiSwitchedTitle))
 	}
-	if switchCount != 1 {
-		t.Fatalf("回切不重复发送切换告警，got %d", switchCount)
-	}
-	// recovered 保存回切告警次数（triggerType 同为 ai_failover，通过幂等键前缀区分）。
-	recovered := 0
-	// call 是已发出的通知记录样本。
-	for _, call := range notifier.calls {
-		if strings.HasPrefix(call.idempotencyKey, "ai_failover_recovered:") {
-			recovered++
-		}
-	}
-	if recovered != 1 {
-		t.Fatalf("回切应发送一次已回切告警，got %d", recovered)
+	// recovered 是回切告警快照，必须为 info 级别且只发送一次。
+	recovered, ok := alerts.first(aiRecoveredTitle)
+	if !ok || alerts.count(aiRecoveredTitle) != 1 || recovered.level != AlertLevelInfo {
+		t.Fatalf("回切应发送一次 info 告警，got %+v count=%d", recovered, alerts.count(aiRecoveredTitle))
 	}
 
 	// 回切后恢复主模型常态。
@@ -305,8 +307,8 @@ func TestAIFailoverFullFlow(t *testing.T) {
 	}
 }
 
-// TestAIFailoverWorksWithoutNotifier 验证即使未装配通知器，主模型失败仍正常实时降级并切换备用稳态。
-func TestAIFailoverWorksWithoutNotifier(t *testing.T) {
+// TestAIFailoverWorksWithoutAlert 验证即使未装配告警回调，主模型失败仍正常实时降级并切换备用稳态。
+func TestAIFailoverWorksWithoutAlert(t *testing.T) {
 	// s、cleanup 用于隔离测试的存储与清理函数。
 	s, cleanup := newAIStore(t)
 	defer cleanup()
@@ -326,14 +328,14 @@ func TestAIFailoverWorksWithoutNotifier(t *testing.T) {
 	s.Settings.Set(ctx, "ai_backup_model", "backup-model")
 	s.Settings.Set(ctx, "ai_backup_api_key", "sk-backup")
 
-	// a 是未装配 notifier 的 AI 回复实例。
+	// a 是未装配告警回调的 AI 回复实例。
 	a := NewAIReplier("cid", s, nil)
 	for // i 控制连续主模型故障的请求轮次。
 	i := 0; i < 4; i++ {
 		// res、err 是单轮 AI 回复结果与错误。
 		res, err := a.Reply(ctx, chatMsg("还能优惠吗", "item1", "chat1"))
 		if err != nil || res == nil || res.Text != "备用兜底回复" {
-			t.Fatalf("第 %d 次应在无通知器时降级到备用模型: res=%+v err=%v", i+1, res, err)
+			t.Fatalf("第 %d 次应在无告警回调时降级到备用模型: res=%+v err=%v", i+1, res, err)
 		}
 	}
 	if primaryHits() != 3 || backupHits() != 4 {
@@ -362,10 +364,10 @@ func TestAIFailoverProbeFailureFallsBackImmediately(t *testing.T) {
 	s.Settings.Set(ctx, "ai_backup_model", "backup-model")
 	s.Settings.Set(ctx, "ai_backup_api_key", "sk-backup")
 
-	// notifier 用于捕获切换通知，验证探测失败不重复触发切换告警。
-	notifier := &fakeAIFailoverNotifier{}
+	// alerts 用于捕获切换告警，验证探测失败不重复触发切换告警。
+	alerts := &fakeAIFailoverAlerts{}
 	// a 是被测 AI 回复实例。
-	a := newAIReplierWithNotifier("cid", s, nil, notifier)
+	a := newAIReplierWithAlert("cid", s, nil, alerts.record)
 	for // i 触发前 3 次主模型 502 以进入备用稳态。
 	i := 0; i < 3; i++ {
 		if // err 保存本轮实时降级失败原因。
@@ -391,8 +393,8 @@ func TestAIFailoverProbeFailureFallsBackImmediately(t *testing.T) {
 	if _, err := a.Reply(ctx, chatMsg("还能优惠吗", "item1", "chat1")); err != nil {
 		t.Fatalf("探测失败后下一次应走备用: %v", err)
 	}
-	if primaryHits() != 4 || backupHits() != 5 || notifier.count("ai_failover") != 1 {
-		t.Fatalf("探测失败后应保持备用稳态: primary=%d backup=%d alerts=%d", primaryHits(), backupHits(), notifier.count("ai_failover"))
+	if primaryHits() != 4 || backupHits() != 5 || alerts.count(aiSwitchedTitle) != 1 {
+		t.Fatalf("探测失败后应保持备用稳态: primary=%d backup=%d alerts=%d", primaryHits(), backupHits(), alerts.count(aiSwitchedTitle))
 	}
 }
 
@@ -410,10 +412,10 @@ func TestAIFailoverWithoutBackupConfig(t *testing.T) {
 	s.Settings.Set(ctx, "ai_api_key", "sk-primary")
 	s.Settings.Set(ctx, "ai_api_url", primarySrv.URL)
 
-	// notifier 用于本次流程后续判断的通知记录器
-	notifier := &fakeAIFailoverNotifier{}
-	// a 用于本次流程后续判断的a
-	a := newAIReplierWithNotifier("cid", s, nil, notifier)
+	// alerts 记录切换与回切告警。
+	alerts := &fakeAIFailoverAlerts{}
+	// a 是装配了告警回调的 AI 回复实例。
+	a := newAIReplierWithAlert("cid", s, nil, alerts.record)
 	for // i 连续发送主模型失败请求，验证无备用时不切换。
 	i := 0; i < 4; i++ {
 		if // err 保存无备用配置时预期返回的主模型错误。
@@ -424,8 +426,8 @@ func TestAIFailoverWithoutBackupConfig(t *testing.T) {
 	if primaryHits() != 4 {
 		t.Fatalf("未配置备用应每次都打主模型，got %d", primaryHits())
 	}
-	if notifier.count("ai_failover") != 0 {
-		t.Fatalf("未配置备用不应发送切换告警，got %d", notifier.count("ai_failover"))
+	if alerts.count("") != 0 {
+		t.Fatalf("未配置备用不应发送任何告警，got %d", alerts.count(""))
 	}
 }
 
@@ -455,7 +457,55 @@ func TestBackupEndpointReadsSettings(t *testing.T) {
 	s.Settings.Set(ctx, "ai_backup_api_key", "sk-backup")
 	// ep 是三元组齐全时读回并规范化后的备用端点。
 	ep := a.backupEndpoint(ctx)
-	if !aiEndpointAvailable(ep) || ep.BaseURL != "http://backup.example/v1" || ep.Model != "backup-model" || ep.APIKey != "sk-backup" {
-		t.Fatalf("备用三元组应完整读回: %+v", ep)
+	if !aiEndpointAvailable(ep) || ep.BaseURL != "http://backup.example/v1" || ep.Model != "backup-model" || ep.APIKey != "sk-backup" || ep.Protocol != "" {
+		t.Fatalf("备用三元组应完整读回，未配置协议时留空沿用主协议: %+v", ep)
+	}
+	// 配置备用协议后按规范化值读回。
+	s.Settings.Set(ctx, "ai_backup_protocol", " Anthropic ")
+	if ep = a.backupEndpoint(ctx); ep.Protocol != "anthropic" {
+		t.Fatalf("应读回规范化的备用协议: %+v", ep)
+	}
+	// 无法识别的协议按未配置处理。
+	s.Settings.Set(ctx, "ai_backup_protocol", "unknown-protocol")
+	if ep = a.backupEndpoint(ctx); ep.Protocol != "" || !aiEndpointAvailable(ep) {
+		t.Fatalf("无效备用协议应留空沿用主协议: %+v", ep)
+	}
+}
+
+// aiAlertEventHandler 记录账号事件类型，用于验证备用模型告警走账号系统告警类别。
+type aiAlertEventHandler struct {
+	recordingHandler
+	// mu 保护 eventTypes。
+	mu sync.Mutex
+	// eventTypes 按顺序保存收到的账号事件类型与级别，形如 "system_error|warn"。
+	eventTypes []string
+}
+
+// OnAccountEvent 记录一次账号事件。
+func (h *aiAlertEventHandler) OnAccountEvent(_ context.Context, _, eventType, level, _, _ string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.eventTypes = append(h.eventTypes, eventType+"|"+level)
+}
+
+// TestNewWiresAIFailoverAlertToSystemErrorEvent 验证账号构造时把备用模型切换告警接到账号系统告警，而不是人工处理通知。
+func TestNewWiresAIFailoverAlertToSystemErrorEvent(t *testing.T) {
+	// s、cleanup 是隔离测试数据库及清理函数。
+	s, cleanup := newAIStore(t)
+	defer cleanup()
+	// handler 记录账号事件。
+	handler := &aiAlertEventHandler{}
+	// acc 是装配了自动回复投递端口的账号，只有这时才会构造 AI 回复器。
+	acc := New(Config{CookieID: "cid", CookieStr: "unb=1", Store: s, Handler: handler, ReplyDelivery: &fixedDelivery{}})
+	// replier 是账号内部构造的 AI 回复实现。
+	replier, ok := acc.reply.ai.(*AIReplierImpl)
+	if !ok || replier.alert == nil {
+		t.Fatalf("账号应装配带告警回调的 AI 回复器: %T", acc.reply.ai)
+	}
+	replier.alert(context.Background(), AlertLevelWarn, aiSwitchedTitle, "正文")
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	if len(handler.eventTypes) != 1 || handler.eventTypes[0] != EventSystemError+"|"+AlertLevelWarn {
+		t.Fatalf("切换告警应作为 system_error 账号事件投递: %v", handler.eventTypes)
 	}
 }

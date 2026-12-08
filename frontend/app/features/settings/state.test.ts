@@ -1,6 +1,6 @@
 import { expect,test } from 'vitest';
 import type { SystemSettings } from './api';
-import { aiProtocolOf,aiVisionEnabledOf,isCurrentAIConnectionTest,buildPersistableSettings,createCredentials,createCredentialsMessage,isCurrentSettingsRequest,validateCredentials } from './state';
+import { aiBackupProtocolOf,aiProtocolOf,aiVisionEnabledOf,isCurrentAIConnectionTest,buildPersistableSettings,createCredentials,createCredentialsMessage,isCurrentSettingsRequest,validateCredentials } from './state';
 
 // settingsFixture 是覆盖敏感字段过滤和系统配置保留字段的最小草稿。
 const settingsFixture: SystemSettings = {
@@ -14,6 +14,12 @@ test('Settings 保存草稿只提交允许的系统配置字段',
   // 配置裁剪测试验证 SMTP 等兼容字段不会被系统设置批量接口覆盖。
   () => {
     expect(buildPersistableSettings(settingsFixture)).toEqual({ log_level: 'info', ai_api_key: 'api-key', renewal_log_retention_days: 15 });
+  });
+
+test('Settings 保存草稿不回写备用密钥的已配置标记',
+  // 已配置标记只用于展示，回写会被服务端当成普通设置保存。
+  () => {
+    expect(buildPersistableSettings({ ai_backup_url: 'https://b', ai_backup_api_key_configured: true })).toEqual({ ai_backup_url: 'https://b' });
   });
 
 test('登录凭据校验覆盖用户名、密码和确认密码边界',
@@ -44,6 +50,11 @@ test('AI 协议与图片识别开关归一，连接测试快照包含协议',
     expect(aiProtocolOf(null)).toBe('openai');
     expect(aiProtocolOf({ ai_api_protocol: 'gemini' })).toBe('openai');
     expect(aiProtocolOf({ ai_api_protocol: 'anthropic' })).toBe('anthropic');
+    expect(aiBackupProtocolOf(null)).toBe('');
+    expect(aiBackupProtocolOf({ ai_backup_protocol: '' })).toBe('');
+    expect(aiBackupProtocolOf({ ai_backup_protocol: ' Anthropic ' })).toBe('anthropic');
+    expect(aiBackupProtocolOf({ ai_backup_protocol: 'openai' })).toBe('openai');
+    expect(aiBackupProtocolOf({ ai_backup_protocol: 'gemini' })).toBe('');
     expect(aiVisionEnabledOf(undefined)).toBe(false);
     expect(aiVisionEnabledOf({ ai_vision_enabled: true })).toBe(true);
     expect(aiVisionEnabledOf({ ai_vision_enabled: ' TRUE ' })).toBe(true);

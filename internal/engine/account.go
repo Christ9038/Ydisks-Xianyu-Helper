@@ -336,8 +336,6 @@ type Config struct {
 	WSDialer WSDialer
 	// ReplyDelivery 可选：生产自动回复使用的聊天应用完整发送端口；为空时不装配自动回复发送副作用。
 	ReplyDelivery ReplyDelivery
-	// Notifier 可选：备用 AI 引擎切换告警等人工介入通知端口；为空时安全跳过。
-	Notifier ManualInterventionNotifier
 }
 
 // New 构造单账号运行时（未启动）。
@@ -397,7 +395,10 @@ func New(cfg Config) *Account {
 	manualTakeover := newManualTakeoverTracker()
 	if cfg.Store != nil {
 		// aiReplier 保存当前账号的 AI 回复生成能力。
-		aiReplier := newAIReplierWithNotifier(cfg.CookieID, cfg.Store, logger, cfg.Notifier)
+		// 备用模型切换与回切告警走账号系统告警（system_error），由账号 facade 统一投递给 Handler。
+		aiReplier := newAIReplierWithAlert(cfg.CookieID, cfg.Store, logger, func(ctx context.Context, level, title, body string) {
+			a.alertEvent(ctx, EventSystemError, level, title, body)
+		})
 		if cfg.ReplyDelivery != nil {
 			// agentReplier 保存当前账号的外部 Agent 回复连接器，与回复服务共用同一消息投递端口。
 			agentReplier := NewAgentReplier(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, logger)

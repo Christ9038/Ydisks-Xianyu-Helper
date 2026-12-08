@@ -211,22 +211,15 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	chatService := chat.New(store)
 	// replyDelivery 保存消息页面完整发送端口；它在账号启动前由下方聊天应用服务完成赋值。
 	var replyDelivery engine.ReplyDelivery
-	// notifier 是自动化与账号告警共用的通知出口，构造完成后不可替换；提前声明供管理器闭包捕获。
-	var notifier *notify.Notifier
-	// manager 是自动化中心的在线发送器来源，同时在启动期把 Adapter 与通知端口固定到账号实例。
-	manager := accountmanager.NewManagerWithReplyDeliveryAndNotifier(store, runtimeAdapter, logger, func() engine.ReplyDelivery {
+	// manager 是自动化中心的在线发送器来源，同时在启动期把 Adapter 固定为账号事件处理器。
+	manager := accountmanager.NewManagerWithReplyDelivery(store, runtimeAdapter, logger, func() engine.ReplyDelivery {
 		return replyDelivery
-	}, func() engine.ManualInterventionNotifier {
-		if notifier == nil {
-			return nil
-		}
-		return notifier
 	})
 	// chatApplication 是人工消息页面和自动回复共用的聊天应用服务。
 	chatApplication := NewChatSendingApplication(chatService, store, manager, func() mtop.Client { return mtop.NewClient() })
 	replyDelivery = NewChatReplyDelivery(chatApplication)
-	// 对外地址用于消息通知查看链接；此处完成 notifier 赋值使管理器闭包返回完整实例。
-	notifier = notify.NewWithOptions("", store, logger, notify.Options{PublicBaseURL: bundleOptions.PublicBaseURL})
+	// notifier 是自动化与账号告警共用的通知出口，构造完成后不可替换；对外地址用于消息通知查看链接。
+	notifier := notify.NewWithOptions("", store, logger, notify.Options{PublicBaseURL: bundleOptions.PublicBaseURL})
 	// automationSenders 为自动化图片卡密注入“临时下载、平台上传、WebSocket 发送”链路，不在本地保存图片。
 	automationSenders := NewAutomationImageSenderProvider(store, manager, func() mtop.Client { return mtop.NewClient() })
 	// autoCenter 依赖已构造但尚未启动的 manager 与 adapter，避免运行期形成部分可用状态。

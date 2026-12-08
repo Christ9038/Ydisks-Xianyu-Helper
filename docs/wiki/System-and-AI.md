@@ -29,6 +29,16 @@ AI handles bargaining by default; an account can switch to Full Service mode to 
 
 Read Models uses the URL and key currently entered on the page (they need not be saved) and requests the model list over the selected protocol (`<API URL>/models` for OpenAI-compatible); with the key left empty the saved key is used, and an empty list or an error from the service is shown on the page. Models are read once automatically when the page opens, and if the model field is empty the first model read is filled in. Saving clears the model list; click Read Models again if you need it.
 
+## Backup model (optional)
+
+Below the main model fields you can enter a backup model: protocol (defaults to the same as the main model), API URL, API key and model name. It is used only when all three of URL, key and model are filled in; leave the URL empty to turn it off. The backup key is stored encrypted like the main key and is never shown again after saving.
+
+- If a request to the main model times out, hits a network error or returns HTTP 5xx, the same buyer message is answered by the backup model right away, so the buyer still gets a reply. HTTP 429, other 4xx errors and requests cancelled because the buyer sent a newer message do not count.
+- After 3 such failures in a row the helper switches to the backup model. From then on it tries the main model once every 30 minutes and switches back as soon as one request succeeds.
+- Switching to the backup sends a warning and switching back sends an info notification, both in the **System error** (`system_error`) category of the account's notification channels. The switch state lives in memory per account and resets when the service restarts.
+
+Read Models and Test connection only check the main model.
+
 ## AI connection test
 
 **Test connection** sends one real minimal chat request ("你好", at most 64 tokens in the reply) over the selected protocol (`<API URL>/chat/completions` for OpenAI-compatible, the Messages API for Anthropic) with the API URL, key and model currently entered on the page, so you can verify the whole chain before enabling AI for an account. On success it shows the model name, latency and the AI's reply; on failure it shows the error returned upstream. An empty URL, key or model falls back to the saved value, and if there is still no model it asks you to enter a model name or click Read Models. For OpenAI-compatible providers the base URL usually ends with `/v1`.

@@ -127,9 +127,26 @@ func (a *AIReplierImpl) backupEndpoint(ctx context.Context) aiEndpoint {
 		a.logger.Warn("读取备用 AI 密钥失败，备用模型按未配置处理", "err", err)
 		return aiEndpoint{}
 	}
+	// rawProtocol 是可选的备用协议设置；留空或读取失败时返回空协议，由调用方沿用主模型协议。
+	rawProtocol, protocolErr := a.store.Settings.Get(ctx, "ai_backup_protocol")
+	if protocolErr != nil {
+		a.logger.Warn("读取备用 AI 协议失败，沿用主模型协议", "err", protocolErr)
+		rawProtocol = ""
+	}
+	// protocol 是规范化后的备用协议；无法识别的值按未配置处理。
+	protocol := ""
+	if strings.TrimSpace(rawProtocol) != "" {
+		if // normalized、normalizeErr 是规范化后的协议名与无法识别时的错误。
+		normalized, normalizeErr := llmclient.NormalizeProtocol(rawProtocol); normalizeErr == nil {
+			protocol = normalized
+		} else {
+			a.logger.Warn("备用 AI 协议无效，沿用主模型协议", "protocol", rawProtocol)
+		}
+	}
 	return aiEndpoint{
-		APIKey:  strings.TrimSpace(apiKey),
-		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		Model:   strings.TrimSpace(model),
+		APIKey:   strings.TrimSpace(apiKey),
+		BaseURL:  strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		Model:    strings.TrimSpace(model),
+		Protocol: protocol,
 	}
 }
