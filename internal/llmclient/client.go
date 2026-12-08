@@ -34,6 +34,8 @@ const (
 	DefaultAnthropicModel = "claude-opus-5-5"
 	// anthropicDefaultMaxTokens 是 Anthropic 协议未指定输出上限时的 max_tokens；该协议要求必须提供。
 	anthropicDefaultMaxTokens = 16000
+	// openAITemperature 是 OpenAI 协议下沿用的采样温度；Anthropic 新模型不接受采样参数，因此该协议不发送。
+	openAITemperature = 0.7
 	// RequestTimeout 是一次大模型请求从发出到读完响应的整体超时。请求为非流式，响应头与响应体几乎同时返回，
 	// 因此不再单独设置更短的响应头超时，整段等待都受这一个时长约束。
 	RequestTimeout = 60 * time.Second
@@ -190,7 +192,6 @@ func upstreamStatus(err error) int {
 }
 
 // completeOpenAI 通过 OpenAI 兼容协议发送请求；有图片时最后一条 user 消息使用多模态内容。
-// 不发送 temperature：模型名 auto 以及部分新模型会以 400 拒绝该采样参数。
 func completeOpenAI(ctx context.Context, endpoint Endpoint, request Request) (Result, error) {
 	// cfg 是 OpenAI 兼容客户端配置，地址与 HTTP 客户端均来自用户配置。
 	cfg := openai.DefaultConfig(endpoint.APIKey)
@@ -223,7 +224,7 @@ func completeOpenAI(ctx context.Context, endpoint Endpoint, request Request) (Re
 	messages = append(messages, current)
 	// response、err 保存模型响应及调用错误。
 	response, err := openai.NewClientWithConfig(cfg).CreateChatCompletion(ctx, openai.ChatCompletionRequest{
-		Model: endpoint.Model, Messages: messages,
+		Model: endpoint.Model, Messages: messages, Temperature: openAITemperature,
 		MaxTokens: request.MaxTokens, User: request.User,
 	})
 	if err != nil {
