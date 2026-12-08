@@ -300,7 +300,19 @@ func (m *Manager) RuntimeStatuses() map[string]engine.RuntimeStatus {
 
 // Restart 在同一个调用方 Context 内停止旧实例、读取最新 Cookie 并启动新实例。
 // 取消发生在停止前时不改变现有实例；停止后的取消会返回 ErrRestartIncomplete，调用方不得将其视为重启成功。
+// 本入口保留消息 Token 风控阻断，供续期调度器等自动重启使用；用户主动操作必须改用 RestartForUser。
 func (m *Manager) Restart(ctx context.Context, cookieID string) error {
+	return m.restart(ctx, cookieID, false)
+}
+
+// RestartForUser 在用户主动启用账号、更新 Cookie 或登录成功后重启账号，并先解除消息 Token 风控阻断。
+// 解除发生在旧实例停止之后、新实例启动之前，避免旧实例在解除后又写入一次失败记录。
+func (m *Manager) RestartForUser(ctx context.Context, cookieID string) error {
+	return m.restart(ctx, cookieID, true)
+}
+
+// restart 是 Restart 与 RestartForUser 的共同实现；releaseRiskBlock 为 true 时在启动前删除风控阻断记录。
+func (m *Manager) restart(ctx context.Context, cookieID string, releaseRiskBlock bool) error {
 	if ctx == nil {
 		return fmt.Errorf("%w: 重启账号需要生命周期 Context", ErrRestartIncomplete)
 	}
@@ -311,6 +323,12 @@ func (m *Manager) Restart(ctx context.Context, cookieID string) error {
 	// stopErr 是旧运行实例在调用方关闭预算内未能完整收束的原因。
 	if stopErr := m.StopContext(ctx, cookieID); stopErr != nil {
 		return fmt.Errorf("%w: 停止旧账号实例失败: %w", ErrRestartIncomplete, stopErr)
+	}
+	if releaseRiskBlock && m.store != nil && m.store.TokenRisks != nil {
+		// releaseErr 是删除风控阻断记录失败的原因；不解除就启动只会立即被阻断，因此直接返回给用户。
+		if releaseErr := m.store.TokenRisks.Clear(ctx, cookieID); releaseErr != nil {
+			return fmt.Errorf("%w: 解除风控阻断失败: %w", ErrRestartIncomplete, releaseErr)
+		}
 	}
 	// contextErr 是旧实例已停止后、读取敏感 Cookie 前检测到的取消或超时原因。
 	if contextErr := ctx.Err(); contextErr != nil {

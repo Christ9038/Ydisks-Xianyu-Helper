@@ -141,8 +141,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 				// 它会清缓存后重新走一次标准 token 请求。
 				continue
 			}
-			// 传入 ctx，让递增退避状态与本次请求共享同一个取消边界。
-			c.markTokenCaptchaFailureWithContext(ctx)
+			a.markTokenCaptchaFailure()
 			a.setLastTokenStatus(tokenRefreshFailedCaptcha)
 			a.clearCurrentToken()
 			a.clearTokenCache(ctx)
@@ -184,8 +183,8 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		a.tokenFetchFailures = 0
 		a.lastTokenStatus = tokenRefreshSuccess
 		a.mu.Unlock()
-		// 成功拿到 token 说明风控已解除，清零持久化退避状态。
-		a.clearRiskBackoff(ctx)
+		// 成功获取 Token 说明风控已解除，删除持久化阻断，下一次风控重新从第 1 次计数。
+		a.clearTokenRiskBlock(ctx)
 		a.runtimeMu.Lock()
 		a.lastMsgReceived = time.Time{}
 		a.runtimeMu.Unlock()
@@ -313,29 +312,16 @@ func (c *credentialCoordinator) tryTokenCaptchaRecovery(ctx context.Context, coo
 	return result, true
 }
 
-// markTokenCaptchaFailureWithContext 记录风控失败并持久化冷却状态。
-// 第 1 次失败静默 30 分钟后自动重试；第 2 次失败直接停机（停用账号 + 推送提醒），
-// 交人工处理，不再自动撞验证。
-func (c *credentialCoordinator) markTokenCaptchaFailureWithContext(ctx context.Context) {
+// markTokenCaptchaFailure 封装mark令牌CaptchaFailure业务协调。
+func (c *credentialCoordinator) markTokenCaptchaFailure() {
 	// a 是本凭证协调器绑定的账号 facade，持有风控冷却状态。
 	a := c.account
 	a.mu.Lock()
 	a.lastCaptchaFailure = time.Now()
 	a.mu.Unlock()
-	// fails、wait 是累计失败次数和本次冷却时长。
-	fails, wait := a.noteRiskFailure(ctx)
-	if fails >= riskFailureCap {
-		a.stopForRisk(ctx, fails)
-		return
-	}
-	a.logger.Warn("token 风控退避已生效",
-		"account", a.CookieID, "fails", fails, "wait", wait.String())
-	a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn,
-		"闲鱼要求安全验证，已进入静默冷却",
-		"token 刷新触发闲鱼风控验证（滑块/人脸等）。系统已改为长冷却重试，30 分钟后才再试一次；再失败一次会直接停用账号并通知您。")
 }
 
-// tokenCaptchaCooldownRemaining 返回距离下次允许请求 token 的剩余时长。
+// tokenCaptchaCooldownRemaining 封装令牌CaptchaCooldownRemaining业务协调。
 func (c *credentialCoordinator) tokenCaptchaCooldownRemaining() time.Duration {
 	// a 是本凭证协调器绑定的账号 facade，持有风控冷却状态。
 	a := c.account
@@ -343,21 +329,13 @@ func (c *credentialCoordinator) tokenCaptchaCooldownRemaining() time.Duration {
 	// lastFailure 用于本次流程后续判断的lastFailure
 	lastFailure := a.lastCaptchaFailure
 	a.mu.Unlock()
-	// remaining 用于本次流程后续判断的remaining
-	var remaining time.Duration
-	if !lastFailure.IsZero() {
-		remaining = TokenCaptchaFailureCooldown - time.Since(lastFailure)
-		if remaining < 0 {
-			remaining = 0
-		}
+	if lastFailure.IsZero() {
+		return 0
 	}
-	// 持久化退避跨进程有效，取两者较大值，账号重启后冷却不会归零。
-	// 该查询入口没有调用方 Context，只允许使用显式有限读取预算。
-	readCtx, cancel := context.WithTimeout(context.Background(), riskStateReadTimeout)
-	defer cancel()
-	if // persisted 保存从数据库读取到的跨进程风控冷却剩余时长。
-	persisted := a.riskCooldownRemaining(readCtx); persisted > remaining {
-		remaining = persisted
+	// remaining 用于本次流程后续判断的remaining
+	remaining := TokenCaptchaFailureCooldown - time.Since(lastFailure)
+	if remaining < 0 {
+		return 0
 	}
 	return remaining
 }

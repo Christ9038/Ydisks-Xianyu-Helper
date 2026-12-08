@@ -184,21 +184,10 @@ func TestEngineCoversTokenFailureAndTransportNotification(t *testing.T) {
 	defer cleanup()
 	// riskErr 是闲鱼明确要求安全验证的 token 错误。
 	riskErr := &mtop.RiskVerificationError{Ret: []string{"FAIL_SYS_USER_VALIDATE"}}
-	// parkWait 记录本次风控冷却时长；测试把真实休眠替换为立即返回。
-	var parkWait time.Duration
-	account.runtimeMu.Lock()
-	account.riskParkFn = func(_ context.Context, wait time.Duration) error {
-		parkWait = wait
-		return nil
-	}
-	account.runtimeMu.Unlock()
-	// riskRetry、riskResult 保存风控错误改为长冷却后重试的处理结果。
+	// riskRetry、riskResult 保存风控错误不得重试的处理结果。
 	riskRetry, riskResult := (&connectionCoordinator{account: account}).handleTokenAcquisitionFailure(ctx, &fakeWSConn{}, riskErr)
-	if !riskRetry || riskResult != nil {
-		t.Fatalf("风控 token 结果 retry=%v err=%v，应改为冷却后重试", riskRetry, riskResult)
-	}
-	if parkWait != riskCooldownBase {
-		t.Fatalf("风控冷却时长=%s，首档应为 %s", parkWait, riskCooldownBase)
+	if riskRetry || !errors.Is(riskResult, riskErr) {
+		t.Fatalf("风控 token 结果 retry=%v err=%v", riskRetry, riskResult)
 	}
 	// refreshHandler 记录 Session 失效后应触发的密码登录续期。
 	refreshHandler := &recordingHandler{}
