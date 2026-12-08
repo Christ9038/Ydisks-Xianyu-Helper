@@ -95,7 +95,8 @@ func TestOrdersByCookiePageScansBeyondLegacyLimit(t *testing.T) {
 	}
 }
 
-// TestOrdersSoftDeleteMissingForCookie 封装Test订单列表SoftDeleteMissingFor登录凭证业务协调。
+// TestOrdersSoftDeleteMissingForCookie 覆盖缺失清理的三重防护：覆盖率不足不清算、空快照不清算、
+// 平台返回数覆盖本地存活数时才清理真正消失的订单。
 func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 	// s、cleanup 用于本次流程后续判断的s、cleanup
 	s, cleanup := newTestDB(t)
@@ -104,22 +105,36 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 	ctx := context.Background()
 	// cid 用于本次流程后续判断的cid
 	_, cid := seedAccount(t, s)
-	// orderID 表示当前遍历过程中的订单ID
-	for _, orderID := range []string{"seller-order", "buyer-order"} {
+	// 本地 3 笔存活订单：seller-order 平台可见，另两笔模拟部分列表未返回的历史订单。
+	for _, orderID := range []string{"seller-order", "buyer-order", "history-order"} {
 		if // err 用于本次流程后续判断的err
 		err := s.Orders.Upsert(ctx, orderID, OrderUpsertOpts{CookieID: cid, OrderStatus: "pending_ship"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// deleted、err 用于本次流程后续判断的deleted、err
-	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}})
-	if err != nil || deleted != 1 {
-		t.Fatalf("deleted=%d err=%v", deleted, err)
+	// 场景一：平台只返回 1 笔而本地有 3 笔，判定快照残缺，跳过清理。
+	if deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}}, 3); err != nil || deleted != 0 {
+		t.Fatalf("快照残缺时不应清理: deleted=%d err=%v", deleted, err)
 	}
 	if // err 用于本次流程后续判断的err
-	_, err := s.Orders.Get(ctx, "buyer-order"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("missing order should be hidden, err=%v", err)
+	_, err := s.Orders.Get(ctx, "buyer-order"); err != nil {
+		t.Fatalf("残缺快照下订单必须保留, err=%v", err)
 	}
+	// 场景二：空快照按异常或残缺列表处理，不得清算。
+	if deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, 3); err != nil || deleted != 0 {
+		t.Fatalf("空快照不应清理: deleted=%d err=%v", deleted, err)
+	}
+	// 场景三：平台返回数 >= 本地存活数时，快照完整，真正消失的订单被逻辑删除。
+	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid,
+		map[string]struct{}{"seller-order": {}, "phantom-a": {}, "phantom-b": {}}, 2)
+	if err != nil || deleted != 2 {
+		t.Fatalf("完整快照应清理 2 笔: deleted=%d err=%v", deleted, err)
+	}
+	if // err 用于本次流程后续判断的err
+	_, err := s.Orders.Get(ctx, "seller-order"); err != nil {
+		t.Fatalf("平台仍在的订单必须保留, err=%v", err)
+	}
+	// 订单重新出现在平台上时应恢复可见（软删可逆）。
 	if // err 用于本次流程后续判断的err
 	err := s.Orders.Upsert(ctx, "buyer-order", OrderUpsertOpts{CookieID: cid, OrderStatus: "pending_ship"}); err != nil {
 		t.Fatal(err)
@@ -127,15 +142,6 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 	if // err 用于本次流程后续判断的err
 	_, err := s.Orders.Get(ctx, "buyer-order"); err != nil {
 		t.Fatalf("reappeared order should be restored, err=%v", err)
-	}
-	if // err 用于本次流程后续判断的err
-	err := s.Orders.Upsert(ctx, "empty-active-order", OrderUpsertOpts{CookieID: cid, OrderStatus: "pending_ship"}); err != nil {
-		t.Fatal(err)
-	}
-	// deleted、err 保存线上空订单列表触发的批量删除结果及错误。
-	deleted, err = s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{})
-	if err != nil || deleted != 3 {
-		t.Fatalf("empty active IDs deleted=%d err=%v", deleted, err)
 	}
 }
 

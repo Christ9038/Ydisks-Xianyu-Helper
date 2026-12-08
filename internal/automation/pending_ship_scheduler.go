@@ -133,6 +133,10 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 	afterOrderID := ""
 	// sweepStartedAt 是本轮完整扫描的起点；只有扫完全部候选页才会据此清除本轮没再出现的订单观测记录。
 	sweepStartedAt := time.Now().UTC()
+	// 补关联扫描在主扫描前执行一次：为缺 chat 的待发货订单补会话，纯本地操作无平台请求。
+	if chatAttached := s.attachPendingShipChats(ctx, ""); chatAttached > 0 {
+		s.center.logger.Info("待发货订单已补关联聊天会话", "attached", chatAttached)
+	}
 	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号，其余订单留待下一轮，不再请求平台。
 	blockedAccounts := map[string]struct{}{}
 	for {
@@ -151,6 +155,7 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 			return
 		}
 		// order 表示当前待发货候选订单。
+		// order 是当前待补关联聊天会话的待发货订单。
 		for _, order := range orders {
 			if ctx.Err() != nil || leftTasks <= 0 {
 				if ctx.Err() != nil {
@@ -397,4 +402,108 @@ func (s *Scheduler) quarantineMissingProofResume(ctx context.Context, candidate 
 	if quarantined && !transactional {
 		s.center.notifyRunNeedsReview(ctx, run, reason)
 	}
+}
+
+// attachPendingShipChats 为「待发货、无 chat_id、无付款运行」的订单补关联聊天会话。
+// 当静默买家付款同步时会话尚未创建，本扫描在买家开口后按商品与时间窗自动补关联；匹配唯一才写入，多候选不动。
+// 返回本轮实际补关联的订单数。
+func (s *Scheduler) attachPendingShipChats(ctx context.Context, afterOrderID string) int {
+	if s == nil || s.center == nil || s.center.store == nil || s.center.store.Automation == nil || s.center.store.Chats == nil {
+		return 0
+	}
+	if strings.TrimSpace(os.Getenv(pendingShipCatchupEnv)) == "0" {
+		return 0
+	}
+	// attached 统计本轮补关联成功数。
+	attached := 0
+	// cursor 保存分页游标；补关联是纯本地数据库操作，页数少，游标最多推进三页防失控。
+	cursor := strings.TrimSpace(afterOrderID)
+	// page 是缺会话订单补关联的最大页数索引。
+	for page := 0; page < 3; page++ {
+		if ctx.Err() != nil {
+			return attached
+		}
+		// orders、err 保存缺 chat 的待发货候选页及查询错误。
+		orders, err := s.center.store.Automation.PendingShipOrdersMissingChatAfter(ctx, cursor, pendingShipScanPageSize)
+		if err != nil {
+			s.center.logger.Warn("扫描缺会话待发货订单失败", "err", err)
+			return attached
+		}
+		if len(orders) == 0 {
+			return attached
+		}
+		// order 是当前待补关联聊天会话的待发货订单。
+		for _, order := range orders {
+			cursor = order.OrderID
+			if ctx.Err() != nil {
+				return attached
+			}
+			// chatID、matchErr 尝试为该订单匹配唯一会话；失败与多候选都静默跳过等下轮。
+			chatID, matchErr := s.matchChatForPendingShipOrder(ctx, order)
+			if matchErr != nil || chatID == "" {
+				continue
+			}
+			// written 表示条件写入是否命中；只在 chat_id 仍为空时生效。
+			written, writeErr := s.center.store.Automation.AttachChatToOrder(ctx, order.OrderID, order.CookieID, chatID)
+			if writeErr != nil {
+				s.center.logger.Warn("待发货订单补关联会话写入失败", "account", order.CookieID, "order_id", order.OrderID, "err", writeErr)
+				continue
+			}
+			if written {
+				attached++
+				s.center.logger.Info("待发货订单补关联聊天会话成功", "account", order.CookieID, "order_id", order.OrderID, "chat_id", chatID)
+			}
+		}
+		if len(orders) < pendingShipScanPageSize {
+			return attached
+		}
+	}
+	return attached
+}
+
+// matchChatForPendingShipOrder 为缺 chat 的待发货订单寻找唯一候选会话。
+// 匹配顺序：①买家数字 UID + 商品（buyer_id 非数字时跳过）；
+// ②商品维度的近期卖家会话兜底，要求会话在最近活跃窗口内且唯一。
+func (s *Scheduler) matchChatForPendingShipOrder(ctx context.Context, order db.Order) (string, error) {
+	if s == nil || s.center == nil || s.center.store == nil || s.center.store.Chats == nil {
+		return "", nil
+	}
+	// buyerID 兼容协议后缀后必须是纯数字才参与 UID 匹配；昵称型 buyer_id 直接走商品兜底。
+	buyerID := strings.TrimSuffix(strings.TrimSpace(order.BuyerID), "@goofish")
+	if buyerID != "" && isNumericID(buyerID) && strings.TrimSpace(order.ItemID) != "" {
+		// chatIDs、err 保存按买家与商品的候选会话。
+		chatIDs, err := s.center.store.Chats.FindChatIDsByBuyerAndItem(ctx, order.CookieID, buyerID, order.ItemID)
+		if err != nil {
+			return "", err
+		}
+		if len(chatIDs) == 1 {
+			return chatIDs[0], nil
+		}
+		if len(chatIDs) > 1 {
+			return "", nil
+		}
+	}
+	// 商品维度兜底：只接受唯一卖家会话且其最近消息落在窗口内，避免串发。
+	chatID, err := s.center.store.Chats.RecentSellerChatByItem(ctx, order.CookieID, order.ItemID, pendingShipChatMatchWindow)
+	if err != nil || chatID != "" {
+		return chatID, err
+	}
+	return "", nil
+}
+
+// pendingShipChatMatchWindow 是商品维度会话兜底的匹配窗口：会话最近一条消息距今不超过该值才参与。
+const pendingShipChatMatchWindow = 6 * time.Hour
+
+// isNumericID 判断字符串是否为纯数字账号标识（非昵称）。
+func isNumericID(s string) bool {
+	if s == "" {
+		return false
+	}
+	// r 是当前待校验的字符，要求全部落在数字范围内。
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

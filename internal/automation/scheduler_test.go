@@ -742,3 +742,77 @@ func TestReviewRequestRuleDueLookbackWindow(t *testing.T) {
 		t.Errorf("非正值应忽略: %+v", ignored)
 	}
 }
+
+// TestAttachPendingShipChats 验证静默买家待发货订单在买家开口出现唯一卖家会话后自动补关联 chat_id，
+// 存在多个候选会话时保持为空以免串发。
+func TestAttachPendingShipChats(t *testing.T) {
+	// store、cleanup 提供隔离数据库及清理责任。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx 控制测试初始化与扫描。
+	ctx := context.Background()
+	// admin 提供自动化规则归属。
+	admin, _ := store.Users.GetByUsername(ctx, "admin")
+	if // err 保存自动化测试规则写入错误。
+	_, err := store.Automation.Create(ctx, db.AutomationRuleInput{
+		UserID: admin.ID, CookieID: "cid", Name: "paid-delivery", TriggerType: TriggerOrderPaid, Enabled: true,
+		Actions: []db.AutomationActionInput{{ActionType: ActionSendText, MessageTemplate: "ok", Enabled: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if // err 保存唯一候选测试订单写入错误。
+	err := store.Orders.Upsert(ctx, "o-unique", db.OrderUpsertOpts{
+		CookieID: "cid", ItemID: "item-unique", BuyerID: "买家昵称", OrderStatus: "pending_ship",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if // err 保存多候选测试订单写入错误。
+	err := store.Orders.Upsert(ctx, "o-ambiguous", db.OrderUpsertOpts{
+		CookieID: "cid", ItemID: "item-multi", BuyerID: "买家昵称", OrderStatus: "pending_ship",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// nowMs 是模拟会话最近活跃毫秒时间戳。
+	nowMs := time.Now().UnixMilli()
+	if // err 保存唯一候选会话插入错误。
+	err := store.Chats.UpsertSession(ctx, db.ChatSession{
+		CookieID: "cid", ChatID: "chat-u1", ItemID: "item-unique", LastMessageAt: nowMs,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if // err 保存唯一候选会话角色更新错误。
+	err := store.Chats.UpdateSessionRole(ctx, "cid", "chat-u1", "item-unique", "seller", "buyer1", "seller1", "local_item"); err != nil {
+		t.Fatal(err)
+	}
+	// cidChat 是同一商品下的多候选聊天会话标识。
+	for _, cidChat := range []string{"chat-m1", "chat-m2"} {
+		if // err 保存多候选会话插入错误。
+		err := store.Chats.UpsertSession(ctx, db.ChatSession{
+			CookieID: "cid", ChatID: cidChat, ItemID: "item-multi", LastMessageAt: nowMs,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if // err 保存多候选会话角色更新错误。
+		err := store.Chats.UpdateSessionRole(ctx, "cid", cidChat, "item-multi", "seller", "buyer2", "seller1", "local_item"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// scheduler 是被测调度器实例。
+	scheduler := NewScheduler(New(store, testSenderProvider{sender: &testSender{}}, nil))
+	// attached 是本轮实际补关联的待发货订单数。
+	attached := scheduler.attachPendingShipChats(ctx, "")
+	if attached != 1 {
+		t.Fatalf("应仅补关联唯一候选订单: attached=%d", attached)
+	}
+	// uniqueOrder、err 保存唯一候选订单补关联后的读取结果与错误。
+	uniqueOrder, err := store.Orders.Get(ctx, "o-unique")
+	if err != nil || uniqueOrder.ChatID != "chat-u1" {
+		t.Fatalf("唯一候选订单应补齐 chat_id: order=%+v err=%v", uniqueOrder, err)
+	}
+	// ambiguousOrder、err 保存多候选订单的读取结果与错误，验证未误关联。
+	ambiguousOrder, err := store.Orders.Get(ctx, "o-ambiguous")
+	if err != nil || ambiguousOrder.ChatID != "" {
+		t.Fatalf("多候选订单应保持 chat_id 为空: order=%+v err=%v", ambiguousOrder, err)
+	}
+}

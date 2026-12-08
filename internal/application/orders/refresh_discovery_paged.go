@@ -45,6 +45,9 @@ type soldDiscoveryState struct {
 	result refreshDiscoveryResult
 	// activeIDs 是已提交页的远端订单标识并集，仅在完整分页成功后用于缺失订单清理。
 	activeIDs map[string]struct{}
+	// localActiveBefore 是本次同步开始前的本地存活订单数，作为快照完整性的对照基线。
+	// 必须在任何页写入前取值，防止本轮新增订单抬高本地计数。
+	localActiveBefore int
 	// blockedErr 记录已隔离的归属冲突；存在时其他页继续同步，但禁止缺失清理。
 	blockedErr error
 }

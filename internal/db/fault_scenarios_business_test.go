@@ -225,7 +225,7 @@ func TestFaultInjectionItemsOrdersMessaging(t *testing.T) {
 				// ownership 是订单归属快照。
 				ownership, _ := store.Orders.FindOwnership(ctx, userID, "o2")
 				_ = store.Orders.RecoverSoldOwnership(ctx, userID, cookieID, ownership, OrderUpsertOpts{CookieID: cookieID, ItemID: "i", BuyerID: "b", OrderStatus: "pending_ship"})
-				_, _ = store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, map[string]struct{}{"o1": {}})
+				_, _ = store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, map[string]struct{}{"o1": {}}, 0)
 				_, _ = store.Orders.SoftDelete(ctx, "o1")
 				_, _ = store.Reconciliations.CreatePending(ctx, "o2", cookieID, "kind", "msg")
 				// pending 是待对账记录。
