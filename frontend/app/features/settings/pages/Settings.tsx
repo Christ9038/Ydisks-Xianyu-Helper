@@ -17,6 +17,7 @@ import { aiProtocolOf,aiVisionEnabledOf } from '../state';
 import { useNotificationSoundPreference } from '../../../../shared/browser/notificationSound';
 import { useSettings } from '../hooks';
 import { NetworkAccessSection } from '../components/NetworkAccessSection';
+import { AIBackupSection } from '../components/AIBackupSection';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 // Settings 展示系统配置、AI 模型和登录凭据编辑页面。
 const Settings: React.FC = () => {
@@ -295,6 +296,8 @@ const Settings: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              <AIBackupSection settings={settings} onChange={setSettings} />
 
               <div className="p-3 bg-blue-50 rounded-xl text-xs text-blue-700">
                 <strong>常见 AI 服务:</strong>
