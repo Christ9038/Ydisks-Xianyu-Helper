@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/llmclient"
@@ -81,10 +83,19 @@ type AIReplierImpl struct {
 	logger   *slog.Logger
 	// orders 是买家订单阶段只读端口，仅在账号开启“向 AI 提供订单阶段”时使用；为 nil 表示订单阶段不可用。
 	orders buyerOrderFactsFinder
+	// notifier 是可选的备用引擎切换告警端口；为 nil 时跳过告警但不影响故障切换状态机。
+	notifier ManualInterventionNotifier
+	// failover 保存主模型连续失败计数与备用模型切换状态。
+	failover aiFailoverState
 }
 
 // NewAIReplier 构造。
 func NewAIReplier(cookieID string, store *db.Store, logger *slog.Logger) *AIReplierImpl {
+	return newAIReplierWithNotifier(cookieID, store, logger, nil)
+}
+
+// newAIReplierWithNotifier 在账号构造期注入可选的告警通知端口。
+func newAIReplierWithNotifier(cookieID string, store *db.Store, logger *slog.Logger, notifier ManualInterventionNotifier) *AIReplierImpl {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -93,6 +104,7 @@ func NewAIReplier(cookieID string, store *db.Store, logger *slog.Logger) *AIRepl
 		store:    store,
 		logger:   logger.With("account", cookieID, "subsys", "ai"),
 		orders:   orderFactsFinderFromStore(store),
+		notifier: notifier,
 	}
 }
 
@@ -195,10 +207,10 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 	// aiCtx、cancel 是模型调用的上下文及其取消函数：随买家新消息到达而取消，另受 llmclient.RequestTimeout（60 秒）总时长约束。
 	aiCtx, cancel := context.WithTimeout(m.Turn.Context(ctx), llmclient.RequestTimeout)
 	defer cancel()
-	// completion、err 保存模型结果与调用错误；端点拒绝图片时 llmclient 已自动降级为纯文字重试一次。
-	completion, err := llmclient.Complete(aiCtx, llmclient.Endpoint{
-		Protocol: aiCfg.Protocol, BaseURL: aiCfg.BaseURL, APIKey: aiCfg.APIKey, Model: aiCfg.Model, HTTPClient: httpClient,
-	}, llmclient.Request{System: systemPrompt, History: turns, UserText: userText, ImageURLs: images})
+	// completion、err 保存模型结果与调用错误（含主模型失败时的当次实时备用降级）。
+	completion, err := a.completeWithFailover(ctx, m, aiCtx, aiCfg, httpClient, llmclient.Request{
+		System: systemPrompt, History: turns, UserText: userText, ImageURLs: images,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("AI 调用失败: %w", err)
 	}
@@ -618,4 +630,62 @@ func parsePrice(s string) float64 {
 	// f 用于本次流程后续判断的f
 	f, _ := strconv.ParseFloat(cleaned, 64)
 	return f
+}
+
+// completeWithFailover 装配主备模型端点并执行调用：记录主模型成败驱动 3 次切换/30 分钟回切状态机，
+// 主模型发生可计失败且未被买家新消息顶替时，当次立即降级到备用模型兜底返回。
+func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage, aiCtx context.Context, aiCfg *globalAIConfig, httpClient *http.Client, req llmclient.Request) (llmclient.Result, error) {
+	// primary 是主模型端点；backup 是可选备用端点。
+	primary := llmclient.Endpoint{
+		Protocol: aiCfg.Protocol, BaseURL: aiCfg.BaseURL, APIKey: aiCfg.APIKey, Model: aiCfg.Model, HTTPClient: httpClient,
+	}
+	// backup 保存从系统设置读取的备用模型端点三元组。
+	backup := a.backupEndpoint(ctx)
+	if aiEndpointAvailable(backup) {
+		// backupClient、backupClientErr 为备用端点独立构造受限 HTTP 客户端，避免内网主地址与公网备地址共用校验。
+		backupClient, backupClientErr := newAIHTTPClient(backup.BaseURL)
+		if backupClientErr != nil {
+			a.logger.WarnContext(ctx, "备用 AI API 地址无效，已禁用备用切换", "err", backupClientErr)
+			backup = llmclient.Endpoint{}
+		} else {
+			backup.Protocol, backup.HTTPClient = primary.Protocol, backupClient
+		}
+	}
+	// endpoint、probePrimary 是故障切换状态机选出的本次端点及备用模式下的主模型回切探测。
+	endpoint, probePrimary := a.failover.selectEndpoint(primary, backup, time.Now())
+	// completion、err 保存模型结果与调用错误；端点拒绝图片时 llmclient 已自动降级为纯文字重试一次。
+	completion, err := llmclient.Complete(aiCtx, endpoint, req)
+	// againstPrimary 表示本次调用直接请求了主模型（常态或回切探测）。
+	againstPrimary := probePrimary || endpoint == primary
+	a.recordPrimaryOutcome(ctx, err, againstPrimary, probePrimary, primary, backup)
+	if err != nil && againstPrimary && failoverCountableError(err) && aiEndpointAvailable(backup) && !m.Turn.Superseded() {
+		a.logger.WarnContext(ctx, "AI 主模型调用失败，本次立即降级到备用模型",
+			"primary_model", primary.Model, "backup_model", backup.Model, "probe", probePrimary, "err", err)
+		// backupCtx 为当次实时降级提供独立超时预算，避免主模型超时后连带耗尽备用调用时间。
+		backupCtx, backupCancel := context.WithTimeout(m.Turn.Context(ctx), llmclient.RequestTimeout)
+		completion, err = llmclient.Complete(backupCtx, backup, req)
+		backupCancel()
+	}
+	return completion, err
+}
+
+// recordPrimaryOutcome 在主模型调用结束后记账：可计失败达到阈值切换备用并在装配通知器时告警一次，
+// 回切探测成功恢复主端点并在装配通知器时告警一次。仅 againstPrimary 为真时参与计数，不因未装配通知器而阻断切换。
+func (a *AIReplierImpl) recordPrimaryOutcome(ctx context.Context, err error, againstPrimary, probePrimary bool, primary, backup llmclient.Endpoint) {
+	if !againstPrimary {
+		return
+	}
+	if err != nil {
+		if failoverCountableError(err) && a.failover.recordPrimaryFailure(backup, time.Now()) && a.notifier != nil {
+			a.notifier.NotifyManualIntervention(ctx, "ai_failover", a.cookieID, "", "", "", "AI 主模型故障切换",
+				fmt.Sprintf("主模型连续 %d 次请求失败，已自动切换到备用模型 %s（%s）", aiFailoverThreshold, backup.Model, backup.BaseURL),
+				"", "ai_failover:"+time.Now().Format("2006-01-02"))
+		}
+		return
+	}
+	if a.failover.recordPrimarySuccess(probePrimary) && a.notifier != nil {
+		a.notifier.NotifyManualIntervention(ctx, "ai_failover", a.cookieID, "", "", "", "AI 主模型已回切",
+			fmt.Sprintf("主模型 %s 回切探测成功，已恢复主模型", primary.Model),
+			"", "ai_failover_recovered:"+time.Now().Format("2006-01-02"))
+	}
 }

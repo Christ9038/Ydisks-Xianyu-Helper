@@ -21,6 +21,9 @@ func TestNewRuntimeBundle(t *testing.T) {
 	if bundle.Adapter.chat != bundle.Chat || bundle.Adapter.automation != bundle.Automation || bundle.Adapter.notifier != bundle.Notifier {
 		t.Fatal("Adapter 未持有构造期固定的运行时协作依赖")
 	}
+	if !bundle.Manager.HasNotifierProvider() {
+		t.Fatal("Manager 未注入告警通知端口")
+	}
 }
 
 // TestNewRuntimeBundleRejectsNilStore 验证缺少必需数据库依赖时在构造期失败，而非启动后延迟失效。
