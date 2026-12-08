@@ -16,6 +16,8 @@
 
 ## 当前状态
 
+2026-12-08（#165 双号会话串号，分支 fix/chat-skip-foreign-pair）：紧急缺陷修复，独立于六阶段计划，六阶段状态未变。无迁移、无新 API、无新增平台请求。联系人刷新时会话 pair 不含本账号平台用户则不写入本店并软隐藏同 chat_id 会话；读不到本账号平台标识时整页报错而不是隐藏全部会话。实时消息与历史拉取在“兄弟账号已与第三方持有同 chat_id、本店对端却既非自己也非该第三方”时拒绝落库并软隐藏，隐藏失败向上返回；互拍会话放行。前端切换账号时清空当前会话。`internal/chat/service.go` 超过 800 行门禁，按职责拆出 `foreign_pair_guard.go` 与 `conversation_unread.go`（纯移动）。贡献者 PR 中“OpenAI 请求不再发送 temperature”的提交已回退，留待 temperature 可配置后处理。
+
 2026-12-08（#170 AI 备用模型故障切换，分支 feat/ai-backup-failover）：独立于六阶段计划的功能，六阶段状态未变。无数据库迁移、无新 API。系统设置新增 `ai_backup_url`、`ai_backup_model`、`ai_backup_protocol`（留空沿用主协议）与敏感键 `ai_backup_api_key`（信封加密并纳入访问审计）；系统设置页新增“备用模型”区域。主模型超时、网络错误或 5xx 且未被买家新消息顶替时，当条消息立即改用备用模型；连续 3 次切到备用，之后每 30 分钟探测主模型，成功即切回；429、其他 4xx 与取消不计入。状态按账号存于内存。切换与回切告警由 `engine.New` 注入的回调经账号 `alertEvent` 以 `system_error` 类别发出（切换 warn、回切 info）；贡献者原方案中借用“自动化需要人工处理”通知的通知端口和 Manager/Adapter 装配改动未采用。
 
 2026-12-08（#172 消息 Token 风控阻断持久化，分支 fix/token-risk-two-strike-backoff）：紧急可靠性修复，独立于六阶段计划，六阶段状态未变。新增迁移 00073（三方言对齐）建表 `account_token_risk`，外键级联到 `cookies`，删除账号时显式清理，不保存任何凭证。获取消息 Token 遇风控验证时，账号照旧结束运行，并写入连续次数与 30 分钟冷却截止时间；`prepareRun` 在续期与任何平台请求之前读取该记录，冷却期内的续期后重启、进程重启直接结束且零平台请求；冷却后允许自动重试一次，自上次成功获取 Token 以来连续第 2 次风控即硬阻断，只发一条 critical 告警。成功获取 Token 删除记录。解除只来自用户操作：`account.Manager.RestartForUser`（启用账号、更新 Cookie 的设置转发器，以及登录成功使用的运行时端口）在停止旧实例后、启动新实例前删除记录；续期调度器与 `StartAll` 仍用 `Restart`，不解除。不修改账号启用开关，不新增 MTOP 请求或重试，不触及冻结滑块实现。贡献者原方案中的 system_settings 存储、循环内 30 分钟等待后自动重试与自动停用账号均未采用。

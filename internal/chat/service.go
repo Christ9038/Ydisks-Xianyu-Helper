@@ -36,6 +36,12 @@ const xianxiaomiAvatar = "https://img.alicdn.com/imgextra/i2/O1CN01rxBFRr1II3BU0
 func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID string, body map[string]any) (ConversationPage, error) {
 	// page 用于本次流程后续判断的页码
 	page := ConversationPage{HasMore: boolValue(body["hasMore"]), NextCursor: int64Value(body["nextCursor"])}
+	// selfID 是去掉 @goofish 后的本账号平台用户标识，用于确认本店是否在会话 pair 内。
+	selfID := normalizePlatformUserID(myID)
+	if selfID == "" {
+		// 无法确认本账号身份时不能判断哪些会话属于本店；直接报错，避免把整页会话当作串号全部隐藏。
+		return page, fmt.Errorf("无法识别当前账号的平台用户标识，跳过本页联系人同步")
+	}
 	// items 用于本次流程后续判断的商品列表
 	items, _ := body["userConvs"].([]any)
 	// item 表示当前遍历过程中的商品
@@ -77,9 +83,19 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 			}
 			continue
 		}
+		// 本账号不在 pair 中：平台偶发把另一托管号的客户会话塞进本店联系人页，绝不能写入本店 cookie。
+		if first != selfID && second != selfID && second != "0" {
+			if cid != "" && cid != "<nil>" {
+				// visibilityErr 保存把历史串号会话软隐藏的结果；失败必须中止本页同步，避免脏会话继续展示。
+				if visibilityErr := s.repository.SetSessionVisible(ctx, accountID, cid, false); visibilityErr != nil {
+					return page, visibilityErr
+				}
+			}
+			continue
+		}
 		// peerID 用于本次流程后续判断的peerID
 		peerID := first
-		if first == myID {
+		if first == selfID {
 			peerID = second
 		}
 		if peerID == "0" {
@@ -193,78 +209,6 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 	return page, nil
 }
 
-// conversationUnreadCount 以平台红点为上限，并用本地真实用户消息已读状态排除系统卡片。
-func (s *Service) conversationUnreadCount(ctx context.Context, accountID, chatID, peerID string, conv, last map[string]any, summary string) int {
-	// official 保存平台会话红点；负数响应按零处理。
-	official := int(int64Value(conv["redPoint"]))
-	if official < 0 {
-		official = 0
-	}
-	if official == 0 {
-		return 0
-	}
-
-	// local、err 保存本地真实用户未读数及查询错误；查询失败时回退平台红点。
-	if local, err := s.repository.CountUnreadUserMessages(ctx, accountID, chatID); err == nil && local > 0 {
-		// A stale local event must not make the badge exceed the official
-		// conversation signal. In normal operation these values are equal.
-		if local > official {
-			return official
-		}
-		return local
-	}
-
-	if !historyMessageIsSystem(last, summary) {
-		// No message-level row exists yet (for example immediately after a
-		// fresh login), so retain the official count as a safe fallback.
-		return official
-	}
-
-	// 闲小蜜会话只包含平台消息，永远不能制造用户红点。
-	if strings.TrimSuffix(strings.TrimSpace(peerID), "@goofish") == "1400" {
-		return 0
-	}
-
-	// The official last-message envelope exposes unreadCount/readStatus for
-	// that item. Subtract that system portion from redPoint; when older server
-	// responses omit the fields, conservatively remove one system item.
-	// systemUnread 保存最后一条系统消息在官方会话红点中的未读份额。
-	systemUnread := int(int64Value(last["unreadCount"]))
-	// readStatus 保存最后一条系统消息的协议已读状态，缺少未读数时用于保守扣除。
-	readStatus := int64Value(last["readStatus"])
-	if systemUnread <= 0 && readStatus != 2 {
-		systemUnread = 1
-	}
-	if systemUnread > official {
-		systemUnread = official
-	}
-	return official - systemUnread
-}
-
-// historyMessageIsSystem 判断平台会话摘要是否代表系统消息，避免系统卡片制造用户未读。
-func historyMessageIsSystem(last map[string]any, summary string) bool {
-	// extension 保存会话末条消息的扩展字段，包含协议发送者身份。
-	extension := mapValue(last["extension"])
-	// senderID 保存协议发送者标识，供系统账号和系统卡片分类使用。
-	senderID := cleanNilString(extension["senderUserId"])
-	// content 保存解码后的系统卡片内容；解码失败时保留空对象供后续摘要规则判断。
-	content := map[string]any{}
-	// contentMap、ok 保存消息内容对象及其类型断言结果，非对象响应无需继续读取卡片字段。
-	if contentMap, ok := last["content"].(map[string]any); ok {
-		// custom、ok 保存自定义消息容器及其类型断言结果，卡片编码仅存在于该容器。
-		if custom, ok := contentMap["custom"].(map[string]any); ok {
-			// encoded 保存 Base64 卡片载荷，空载荷代表没有可解码的系统协议内容。
-			if encoded := cleanNilString(custom["data"]); encoded != "" {
-				// raw、err 保存解码后的卡片 JSON 与解码错误；错误时退回摘要分类，且不传播载荷。
-				if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil {
-					_ = json.Unmarshal(raw, &content)
-				}
-			}
-		}
-	}
-	return isOfficialSystemMessage(content, senderID, summary)
-}
-
 // invalidNicknames 保存不能作为买家真实昵称持久化的系统展示文本。
 var invalidNicknames = map[string]struct{}{
 	"交易消息": {}, "系统消息": {}, "卡片消息": {}, "我完成了评价": {}, "对方完成了评价": {},
@@ -351,6 +295,10 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	if s == nil || s.repository == nil {
 		return nil, false, fmt.Errorf("聊天服务未初始化")
 	}
+	// 把兄弟店与客户的会话串写成「对端=兄弟店」时拒绝落库，并隐藏本店脏会话。
+	if s.claimsForeignSiblingChat(ctx, in.AccountID, in.AccountUserID, in.ChatID, in.BuyerID) {
+		return nil, false, s.hideForeignChatClaim(ctx, in.AccountID, in.ChatID)
+	}
 	// observedAt 固定实时消息进入业务层的本地顺序；引擎提供的防抖前时间优先。
 	observedAt := in.ObservedAt
 	if observedAt <= 0 {
@@ -430,6 +378,10 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 func (s *Service) RecordHistoryPage(ctx context.Context, accountID, chatID, myID string, session db.ChatSession, body map[string]any) (HistoryPage, error) {
 	// page 用于本次流程后续判断的页码
 	page := HistoryPage{HasMore: boolValue(body["hasMore"]), NextCursor: int64Value(body["nextCursor"])}
+	// 打开「对端被错写成兄弟店」的脏会话时不灌历史，并软隐藏；本店与客户的正常历史必须放行。
+	if s.claimsForeignSiblingChat(ctx, accountID, myID, chatID, session.BuyerID) {
+		return page, s.hideForeignChatClaim(ctx, accountID, chatID)
+	}
 	// models 用于本次流程后续判断的模型列表
 	models, _ := body["userMessageModels"].([]any)
 	for                                 // i 用于本次流程后续判断的i

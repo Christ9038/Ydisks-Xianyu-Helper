@@ -132,6 +132,43 @@ func (s *ChatStore) UpsertSession(ctx context.Context, session ChatSession) erro
 	return err
 }
 
+// ListSiblingSessionsByChatID 列出同一管理用户下、其他账号已持有的相同 chat_id 会话。
+// 用于识别双号串写：个人店已与外部买家建立会话后，企业店不得再认领同一 chat_id。
+// 隐藏会话仍返回，因为串号判定依赖对端身份而不依赖列表可见性。
+func (s *ChatStore) ListSiblingSessionsByChatID(ctx context.Context, cookieID, chatID string) ([]ChatSession, error) {
+	// accountID 是当前待写入账号；chatKey 是平台会话标识。
+	accountID, chatKey := strings.TrimSpace(cookieID), strings.TrimSpace(chatID)
+	if accountID == "" || chatKey == "" {
+		return nil, nil
+	}
+	// rows、err 保存同主其他账号下同 chat_id 的会话查询结果。
+	rows, err := s.DB.QueryContext(ctx, `SELECT cs.cookie_id,cs.chat_id,cs.buyer_id,cs.buyer_name,cs.buyer_avatar_url,
+		cs.item_id,cs.item_title,cs.item_image_url,cs.last_message,cs.last_message_at,cs.unread_count,
+		cs.account_role,cs.buyer_user_id,cs.seller_user_id,cs.role_item_id,cs.role_source
+		FROM chat_sessions cs
+		JOIN cookies sibling ON sibling.id=cs.cookie_id
+		JOIN cookies me ON me.id=?
+		WHERE me.user_id=sibling.user_id AND cs.chat_id=? AND cs.cookie_id<>?`, accountID, chatKey, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// result 收集兄弟账号上的非敏感会话摘要。
+	var result []ChatSession
+	for rows.Next() {
+		// row 是当前兄弟账号会话行。
+		var row ChatSession
+		if // scanErr 保存兄弟会话行的扫描错误。
+		scanErr := rows.Scan(&row.CookieID, &row.ChatID, &row.BuyerID, &row.BuyerName, &row.BuyerAvatar,
+			&row.ItemID, &row.ItemTitle, &row.ItemImageURL, &row.LastMessage, &row.LastMessageAt, &row.UnreadCount,
+			&row.AccountRole, &row.BuyerUserID, &row.SellerUserID, &row.RoleItemID, &row.RoleSource); scanErr != nil {
+			return nil, scanErr
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
 // FindChatIDsByBuyerAndItem 查询账号下与买家、商品同时匹配的会话标识。
 // ctx 控制查询生命周期；cookieID、buyerID、itemID 共同限制匹配范围；隐藏会话仍返回，因为它仍可作为发货目标；结果按不同 chat_id 去重，交由应用层判断唯一性。
 func (s *ChatStore) FindChatIDsByBuyerAndItem(ctx context.Context, cookieID, buyerID, itemID string) ([]string, error) {
