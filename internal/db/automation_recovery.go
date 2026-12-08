@@ -611,10 +611,10 @@ func (a *AutomationRules) ReopenRunForRecovery(ctx context.Context, runID int64,
 	if strings.TrimSpace(orderID) != "" {
 		// activeCount 保存同订单其它付款运行的活动数量；存在活动运行时不能再重开历史运行。
 		var activeCount int
-		// countErr 保存查询同订单活动运行数量时的数据库错误。
+		// countErr 保存查询同账号订单活动运行数量时的数据库错误。
 		if countErr := transaction.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM automation_runs
- WHERE order_id=? AND trigger_type='order_paid' AND status='running' AND id<>?`, orderID, runID).Scan(&activeCount); countErr != nil {
+ WHERE order_id=? AND cookie_id=? AND trigger_type='order_paid' AND status='running' AND id<>?`, orderID, cookieID, runID).Scan(&activeCount); countErr != nil {
 			return false, countErr
 		}
 		if activeCount > 0 {

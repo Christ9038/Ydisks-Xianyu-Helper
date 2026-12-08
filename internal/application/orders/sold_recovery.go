@@ -59,13 +59,14 @@ func soldRecoveryOptions(cookieID string, remote RefreshSoldOrder) UpsertOptions
 	return options
 }
 
-// canRecoverSoldOwnership 对同用户历史买家错绑执行保守交叉核验；sellerID 必须来自实际已售请求会话。
-// cookieID 是目标本地账号键，old 是授权读取的旧归属，remote 是该会话返回的订单；未知或矛盾身份一律不迁移。
+// canRecoverSoldOwnership 对同用户买家账号错绑执行保守交叉核验；sellerID 必须来自实际已售请求会话。
+// cookieID 是目标本地账号键，old 是授权读取的旧归属，remote 是该会话返回的订单；旧账号必须正是平台给出的买家。
+// 买家账号收到的卡片会把对方记成 BuyerID、也可能缺少商品号，因此不比较旧 BuyerID，旧商品号仅在已记录时要求一致。
 func canRecoverSoldOwnership(cookieID, sellerID string, old RefreshOwnership, remote RefreshSoldOrder) bool {
 	return old.Owned && old.CookieID != "" && old.CookieID != cookieID &&
 		sellerID != "" && sellerID != remote.BuyerID &&
-		remote.BuyerID != "" && old.BuyerID == remote.BuyerID && old.CookieID == remote.BuyerID &&
-		remote.ItemID != "" && old.ItemID == remote.ItemID && old.OrderID == remote.OrderID
+		remote.BuyerID != "" && old.CookieID == remote.BuyerID &&
+		remote.ItemID != "" && (old.ItemID == "" || old.ItemID == remote.ItemID) && old.OrderID == remote.OrderID
 }
 
 // persistSoldSnapshot 使用 userID 的权限对完整 remoteOrders 逐单核对归属，cookieID 为目标账号，sellerID 为请求身份。

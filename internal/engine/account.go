@@ -395,7 +395,10 @@ func New(cfg Config) *Account {
 	manualTakeover := newManualTakeoverTracker()
 	if cfg.Store != nil {
 		// aiReplier 保存当前账号的 AI 回复生成能力。
-		aiReplier := NewAIReplier(cfg.CookieID, cfg.Store, logger)
+		// 备用模型切换与回切告警走账号系统告警（system_error），由账号 facade 统一投递给 Handler。
+		aiReplier := newAIReplierWithAlert(cfg.CookieID, cfg.Store, logger, func(ctx context.Context, level, title, body string) {
+			a.alertEvent(ctx, EventSystemError, level, title, body)
+		})
 		if cfg.ReplyDelivery != nil {
 			// agentReplier 保存当前账号的外部 Agent 回复连接器，与回复服务共用同一消息投递端口。
 			agentReplier := NewAgentReplier(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, logger)

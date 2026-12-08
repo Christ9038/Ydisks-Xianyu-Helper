@@ -67,6 +67,10 @@ func TestMessageDispatch_ReviewOwnershipWithoutRules(t *testing.T) {
 			if statusErr := store.Cookies.SetStatus(ctx, "buyer-account", true); statusErr != nil {
 				t.Fatal(statusErr)
 			}
+			// itemErr 保存卖家商品夹具错误；无角色评价需要本账号商品证明卖家身份。
+			if itemErr := store.Items.Upsert(ctx, &db.ItemInfoRow{CookieID: "cid", ItemID: "1063217820795", ItemTitle: "评价商品"}); itemErr != nil {
+				t.Fatal(itemErr)
+			}
 			// handler 将消息分发和真实 Center 串联；无规则时不得发生外部动作。
 			handler := &ownershipEventHandler{recordingHandler: &recordingHandler{}, center: automation.New(store, nil, nil)}
 			// sellerSeen 记录是否已有合法卖家副本；sellerCalls 是应进入中心的次数，重放也必须保持归属。

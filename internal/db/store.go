@@ -49,9 +49,11 @@ type Store struct {
 	WSMessages     *WSMessageStore
 	PublishBatches *ItemPublishBatches
 	Tokens         *AccountTokens
-	Renewal        *RenewalStore
-	LoginLogs      *AccountLoginLogs
-	RiskLogs       *RiskControlLogs
+	// TokenRisks 保存消息 Token 风控阻断状态，跨进程重启保持有效，不含凭证内容。
+	TokenRisks *AccountTokenRisks
+	Renewal    *RenewalStore
+	LoginLogs  *AccountLoginLogs
+	RiskLogs   *RiskControlLogs
 	// SecurityAudit 保存敏感配置访问审计记录。
 	SecurityAudit *SecurityAuditLogs
 	Chats         *ChatStore
@@ -119,6 +121,7 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		WSMessages:          &WSMessageStore{DB: db},
 		PublishBatches:      &ItemPublishBatches{DB: db},
 		Tokens:              &AccountTokens{DB: db, Dialect: dialect, codec: codec},
+		TokenRisks:          &AccountTokenRisks{DB: db, Dialect: dialect},
 		Renewal:             &RenewalStore{DB: db, Dialect: dialect},
 		LoginLogs:           &AccountLoginLogs{DB: db},
 		RiskLogs:            &RiskControlLogs{DB: db, Dialect: dialect},

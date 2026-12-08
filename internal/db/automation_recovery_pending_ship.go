@@ -112,6 +112,7 @@ func (a *AutomationRules) CancelObsoletePaidRecoveryRun(ctx context.Context, run
 //     且无任何发送副作用的运行（ObsoleteRunReasonMarker），退款撤回后该订单重新进入候选并由同一幂等键重领；
 //   - 砍价订单只有在“待刀成”阶段已成功免拼后才允许进入候选集合；调度器不得调用免拼接口，
 //     也不得根据订单的砍价标记推断平台阶段；
+//   - 运行记录只看订单当前归属账号：归属收回后保留的买家账号历史运行不能抑制卖家的丢消息兜底；
 //   - 要求账号下存在启用的 order_paid 规则且商品匹配，否则没有可执行的动作；
 //   - 必须有 chat_id，否则无法向买家发起会话发送。
 func (a *AutomationRules) PendingShipOrdersWithoutPaidRunAfter(ctx context.Context, afterOrderID string, limit int) ([]Order, error) {
@@ -141,7 +142,7 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
 	   AND (o.is_bargain=0 OR EXISTS (SELECT 1 FROM bargain_free_shipping_stages bfs
 	                                  WHERE bfs.order_id=o.order_id AND bfs.cookie_id=o.cookie_id AND bfs.status IN ('ready','succeeded')))
    AND NOT EXISTS (SELECT 1 FROM automation_runs r
-                    WHERE r.order_id=o.order_id AND r.trigger_type='order_paid'
+                    WHERE r.order_id=o.order_id AND r.cookie_id=o.cookie_id AND r.trigger_type='order_paid'
                       AND NOT (r.status='canceled' AND r.error_message LIKE '`+ObsoleteRunReasonMarker+`%'
                                AND r.action_started=0 AND r.sent_count=0 AND r.action_cursor=0 AND r.delivery_proof=''))
    AND EXISTS (SELECT 1 FROM automation_rules r2
@@ -269,12 +270,12 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
    AND r.attempt_count<?
    AND r.id=(SELECT latest.id
                FROM automation_runs latest
-              WHERE latest.order_id=o.order_id
+              WHERE latest.order_id=o.order_id AND latest.cookie_id=o.cookie_id
                 AND latest.trigger_type='order_paid'
               ORDER BY latest.updated_at DESC,latest.id DESC
               LIMIT 1)
    AND NOT EXISTS (SELECT 1 FROM automation_runs active
-                    WHERE active.order_id=o.order_id
+                    WHERE active.order_id=o.order_id AND active.cookie_id=o.cookie_id
                       AND active.trigger_type='order_paid'
                       AND active.status='running')
    AND EXISTS (SELECT 1 FROM automation_rules owner
