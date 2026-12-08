@@ -43,12 +43,6 @@ type sessionRoleRepository interface {
 	UpdateSessionRole(ctx context.Context, accountID, chatID, itemID, accountRole, buyerUserID, sellerUserID, roleSource string) error
 }
 
-// siblingChatRepository 提供同主多账号下按 chat_id 查兄弟会话的能力；轻量测试替身可不实现。
-type siblingChatRepository interface {
-	// ListSiblingSessionsByChatID 返回同一管理用户其他账号上已存在的相同 chat_id 会话。
-	ListSiblingSessionsByChatID(ctx context.Context, accountID, chatID string) ([]db.ChatSession, error)
-}
-
 // storeRepository 将聚合 Store 的聊天相关 repository 适配为窄接口。
 type storeRepository struct {
 	// store 保存数据库聚合入口，仅用于构造适配器，不进入聊天服务状态。

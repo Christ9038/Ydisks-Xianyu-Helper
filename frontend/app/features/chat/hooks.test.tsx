@@ -916,6 +916,28 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
 		hook.unmount();
 	});
 
+	test('切换账号时清空当前会话，不沿用上一账号同 chat_id 的会话', /* 当前回调验证切换后按新账号列表重新选择默认会话。 */ async () => {
+		// secondAccount 是切换后的目标账号。
+		const secondAccount: AccountDetail = { ...accountFixture, id: 'account-2', nickname: '第二账号' };
+		// ownSession 是第二账号排在首位的本店会话；dirtyCopy 是与第一账号同 chat_id 的串号副本。
+		const ownSession: ChatSession = { ...sessionFixture, account_id: 'account-2', chat_id: 'chat-2', peer_user_id: 'buyer-2', peer_name: '第二位买家' };
+		// dirtyCopy 与第一账号当前会话同 chat_id，切换后不应被继续选中。
+		const dirtyCopy: ChatSession = { ...sessionFixture, account_id: 'account-2' };
+		getDetailsMock.mockResolvedValue([accountFixture, secondAccount]);
+		getRuntimeMock.mockResolvedValue({
+			'account-1': { state: 'online', connected: true, failures: 0, updated_at: '2026-08-15T00:00:00Z' },
+			'account-2': { state: 'online', connected: true, failures: 0, updated_at: '2026-08-15T00:00:00Z' },
+		});
+		getSessionPageMock.mockImplementation(/* accountID 决定返回哪个账号的会话。 */ async accountID => ({ sessions: accountID === 'account-2' ? [ownSession, dirtyCopy] : [sessionFixture], has_more: false }));
+		// hook 是同时加载两个账号的聊天 Hook。
+		const hook = renderHook(/* 当前回调构造聊天 Hook。 */ () => useChat());
+		await waitFor(/* 当前回调等待第一账号的会话被选中。 */ () => expect(hook.result.current.activeChatID).toBe('chat-1'));
+		await act(/* 当前回调切换到第二账号。 */ () => hook.result.current.setActiveAccountID('account-2'));
+		await waitFor(/* 当前回调等待第二账号会话加载完成。 */ () => expect(hook.result.current.activeSessions.length).toBe(2));
+		await waitFor(/* 当前回调等待按新账号列表选中首个会话。 */ () => expect(hook.result.current.activeChatID).toBe('chat-2'));
+		hook.unmount();
+	});
+
   test('删除后本地首页还有数据时可以继续分页', /* 当前回调覆盖全部加载后删除导致分页重新开始的完整路径。 */ async () => {
     getSessionPageMock.mockResolvedValue({ sessions: [sessionFixture], has_more: false, platform_has_more: false, stored_has_more: false });
     // hook 保存测试页面，初始联系人分页已经耗尽。

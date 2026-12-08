@@ -158,7 +158,8 @@ func (s *ChatStore) ListSiblingSessionsByChatID(ctx context.Context, cookieID, c
 	for rows.Next() {
 		// row 是当前兄弟账号会话行。
 		var row ChatSession
-		if scanErr := rows.Scan(&row.CookieID, &row.ChatID, &row.BuyerID, &row.BuyerName, &row.BuyerAvatar,
+		if // scanErr 保存兄弟会话行的扫描错误。
+		scanErr := rows.Scan(&row.CookieID, &row.ChatID, &row.BuyerID, &row.BuyerName, &row.BuyerAvatar,
 			&row.ItemID, &row.ItemTitle, &row.ItemImageURL, &row.LastMessage, &row.LastMessageAt, &row.UnreadCount,
 			&row.AccountRole, &row.BuyerUserID, &row.SellerUserID, &row.RoleItemID, &row.RoleSource); scanErr != nil {
 			return nil, scanErr

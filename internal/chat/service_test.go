@@ -342,7 +342,8 @@ func TestRecordConversationPageSkipsForeignAccountPair(t *testing.T) {
 	ctx := context.Background()
 	// dirty 是企业店上已存在的串号会话（对端被错写成个人店 unb）。
 	dirty := db.ChatSession{CookieID: "account-1", ChatID: "leak-chat", BuyerID: "2481365711", BuyerName: "农场自动化", LastMessage: "旧串号", LastMessageAt: 50}
-	if upsertErr := store.Chats.UpsertSession(ctx, dirty); upsertErr != nil {
+	if // upsertErr 保存预置会话写入数据库的错误。
+	upsertErr := store.Chats.UpsertSession(ctx, dirty); upsertErr != nil {
 		t.Fatal(upsertErr)
 	}
 	// body 模拟企业店刷新时混入「个人店与外部客户」会话：pair 双方都不是本店 account-1。
@@ -370,7 +371,8 @@ func TestRecordConversationPageSkipsForeignAccountPair(t *testing.T) {
 			},
 		}},
 	}}
-	if _, err := service.RecordConversationPage(ctx, "account-1", "account-1", body); err != nil {
+	if // err 保存本步骤调用返回的错误，用于断言预期的成功或失败路径。
+	_, err := service.RecordConversationPage(ctx, "account-1", "account-1", body); err != nil {
 		t.Fatal(err)
 	}
 	// owner 是测试库默认属主，用于按归属列会话。
@@ -385,7 +387,8 @@ func TestRecordConversationPageSkipsForeignAccountPair(t *testing.T) {
 	}
 	// hidden 标记串号会话是否已被软隐藏。
 	var hidden bool
-	if queryErr := store.DB.QueryRowContext(ctx, `SELECT is_visible FROM chat_sessions WHERE cookie_id=? AND chat_id=?`, "account-1", "leak-chat").Scan(&hidden); queryErr != nil {
+	if // queryErr 保存核对数据库状态的查询错误。
+	queryErr := store.DB.QueryRowContext(ctx, `SELECT is_visible FROM chat_sessions WHERE cookie_id=? AND chat_id=?`, "account-1", "leak-chat").Scan(&hidden); queryErr != nil {
 		t.Fatal(queryErr)
 	}
 	if hidden {
@@ -402,14 +405,16 @@ func TestRecordIncomingSkipsChatOwnedBySiblingShop(t *testing.T) {
 	ctx := context.Background()
 	// owner 是双号共同属主。
 	owner, _ := store.Users.GetByUsername(ctx, "owner")
-	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+	if // saveErr 保存预置账号或消息写入的错误。
+	saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	// service 是聊天领域服务。
 	service := New(store)
 	// personalSession 是个人店与外部买家的真实会话。
 	personalSession := db.ChatSession{CookieID: "personal-shop", ChatID: "shared-chat", BuyerID: "3004309791", BuyerName: "用户_65789215"}
-	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
+	if // saveErr 保存预置账号或消息写入的错误。
+	_, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
 		MessageKey: "buyer-1", Direction: "incoming", SenderID: "3004309791", SenderName: "用户_65789215",
 		MessageType: "text", Content: "试用", Status: "received", SentAt: 1000, ObservedAt: 1000,
 	}, true); saveErr != nil {
@@ -417,7 +422,8 @@ func TestRecordIncomingSkipsChatOwnedBySiblingShop(t *testing.T) {
 	}
 	// dirtyEnterprise 模拟企业店上错误认领同一 chat_id、对端写成个人店的脏会话。
 	dirtyEnterprise := db.ChatSession{CookieID: "account-1", ChatID: "shared-chat", BuyerID: "2481365711", BuyerName: "农场自动化", LastMessage: "旧内容", LastMessageAt: 900}
-	if upsertErr := store.Chats.UpsertSession(ctx, dirtyEnterprise); upsertErr != nil {
+	if // upsertErr 保存预置会话写入数据库的错误。
+	upsertErr := store.Chats.UpsertSession(ctx, dirtyEnterprise); upsertErr != nil {
 		t.Fatal(upsertErr)
 	}
 	// stored、inserted、err 是企业店侧错误实时写入的拦截结果。
@@ -438,7 +444,8 @@ func TestRecordIncomingSkipsChatOwnedBySiblingShop(t *testing.T) {
 	}
 	// personalCount 确认个人店真实消息仍在。
 	var personalCount int
-	if queryErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE cookie_id=? AND chat_id=?`, "personal-shop", "shared-chat").Scan(&personalCount); queryErr != nil || personalCount != 1 {
+	if // queryErr 保存核对数据库状态的查询错误。
+	queryErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_messages WHERE cookie_id=? AND chat_id=?`, "personal-shop", "shared-chat").Scan(&personalCount); queryErr != nil || personalCount != 1 {
 		t.Fatalf("personal messages=%d err=%v", personalCount, queryErr)
 	}
 }
@@ -452,14 +459,16 @@ func TestRecordIncomingAllowsMutualSiblingChat(t *testing.T) {
 	ctx := context.Background()
 	// owner 是双号共同属主。
 	owner, _ := store.Users.GetByUsername(ctx, "owner")
-	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+	if // saveErr 保存预置账号或消息写入的错误。
+	saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	// service 是聊天领域服务。
 	service := New(store)
 	// personalSide 是个人店视角：对端为企业店。
 	personalSide := db.ChatSession{CookieID: "personal-shop", ChatID: "mutual-chat", BuyerID: "2223427630275", BuyerName: "链上云铺"}
-	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSide, db.ChatMessage{
+	if // saveErr 保存预置账号或消息写入的错误。
+	_, _, saveErr := store.Chats.SaveMessage(ctx, personalSide, db.ChatMessage{
 		MessageKey: "mutual-1", Direction: "incoming", SenderID: "2223427630275", SenderName: "链上云铺",
 		MessageType: "text", Content: "互拍问候", Status: "received", SentAt: 1000, ObservedAt: 1000,
 	}, true); saveErr != nil {
@@ -484,14 +493,16 @@ func TestRecordIncomingKeepsOwnerShopWhenSiblingHasDirtyMirror(t *testing.T) {
 	ctx := context.Background()
 	// owner 是双号共同属主。
 	owner, _ := store.Users.GetByUsername(ctx, "owner")
-	if saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
+	if // saveErr 保存预置账号或消息写入的错误。
+	saveErr := store.Cookies.Save(ctx, "personal-shop", "unb=2481365711", owner.ID); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	// service 是聊天领域服务。
 	service := New(store)
 	// personalSession 是个人店与外部买家的真实会话。
 	personalSession := db.ChatSession{CookieID: "personal-shop", ChatID: "owner-chat", BuyerID: "3004309791", BuyerName: "用户_65789215"}
-	if _, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
+	if // saveErr 保存预置账号或消息写入的错误。
+	_, _, saveErr := store.Chats.SaveMessage(ctx, personalSession, db.ChatMessage{
 		MessageKey: "owner-1", Direction: "incoming", SenderID: "3004309791", SenderName: "用户_65789215",
 		MessageType: "text", Content: "1", Status: "received", SentAt: 1000, ObservedAt: 1000,
 	}, true); saveErr != nil {
