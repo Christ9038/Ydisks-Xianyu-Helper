@@ -219,6 +219,7 @@ type settingsRuntimeTransport struct {
 }
 
 // Restart 使用进程生命周期 Context 重新创建账号实例，避免请求断开后留下半完成转换。
+// 设置用例的重启都来自用户启用账号或更新 Cookie，因此同时解除消息 Token 风控阻断。
 func (transport settingsRuntimeTransport) Restart(_ context.Context, accountID string) error {
 	// lifecycleCtx 是当前进程拥有的运行实例 Context；nil 表示组合根未正确启动。
 	lifecycleCtx := context.Context(nil)
@@ -228,7 +229,7 @@ func (transport settingsRuntimeTransport) Restart(_ context.Context, accountID s
 	if lifecycleCtx == nil {
 		return errors.New("账号运行时生命周期 Context 未初始化")
 	}
-	return transport.manager.Restart(lifecycleCtx, accountID)
+	return transport.manager.RestartForUser(lifecycleCtx, accountID)
 }
 
 // BeginStopping 建立账号停止 fencing，阻止其他运行时入口在停用转换中重新启动实例。
