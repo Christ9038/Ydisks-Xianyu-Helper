@@ -86,11 +86,6 @@ func (a *Account) tryTokenCaptchaRecovery(ctx context.Context, cookieStr, device
 	return a.credentials.tryTokenCaptchaRecovery(ctx, cookieStr, deviceID, refreshErr)
 }
 
-// markTokenCaptchaFailure 保留风控冷却记录入口，并委托给凭证协调器。
-func (a *Account) markTokenCaptchaFailure() {
-	a.credentials.markTokenCaptchaFailure()
-}
-
 // tokenCaptchaCooldownRemaining 保留风控冷却查询入口，并委托给凭证协调器。
 func (a *Account) tokenCaptchaCooldownRemaining() time.Duration {
 	return a.credentials.tokenCaptchaCooldownRemaining()

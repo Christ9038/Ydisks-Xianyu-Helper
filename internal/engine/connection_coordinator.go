@@ -241,6 +241,21 @@ func (c *connectionCoordinator) prepareRun(ctx context.Context, cancel context.C
 		a.logger.Info("账号在启动续期前已禁用")
 		return false, nil
 	}
+	// 能走到这里说明账号是启用状态：清掉上次的停机标记，按全新一轮重新计数。
+	a.resetRiskStop()
+	// 风控冷却期内即使账号被重新拉起也不发起任何平台请求，避免重启把冷却状态清零后硬撞。
+	// 冷却状态落在 system_settings，跨进程重启依然有效。
+	if remaining := a.riskCooldownRemaining(ctx); remaining > 0 {
+		a.logger.Warn("检测到 token 风控冷却未结束，启动阶段保持静默",
+			"account", a.CookieID, "wait", remaining.Round(time.Second).String())
+		if // parkErr 保存启动期风控冷却等待被取消或账号停用的原因。
+		parkErr := a.parkRiskCooldown(ctx, remaining, "token 风控冷却中"); parkErr != nil {
+			if errors.Is(parkErr, errRiskWaitAborted) {
+				return false, nil
+			}
+			return false, parkErr
+		}
+	}
 	a.startWSRecorder(ctx)
 	if a.renewer != nil {
 		if a.tryAPIRenew(ctx) {
@@ -299,10 +314,54 @@ func (c *connectionCoordinator) handleTokenAcquisitionFailure(ctx context.Contex
 	}
 	a.mu.Unlock()
 	a.setRuntimeError(ctx, tokenErr)
+	// 冷却期内的短路失败：refreshToken 没有发起平台请求，直接长等待到冷却结束。
+	if errors.Is(tokenErr, errTokenCaptchaCooldown) {
+		// 已因风控停机时不再等待，直接结束主循环，等待人工重新启用。
+		if a.riskStopActive() {
+			a.logger.Error("风控已停机，账号保持停用，等待人工处理", "account", a.CookieID)
+			return false, nil
+		}
+		// wait 保存当前剩余的持久化冷却时长。
+		wait := a.tokenCaptchaCooldownRemaining()
+		if wait <= 0 {
+			return true, nil
+		}
+		if // waitErr 保存风控冷却等待中断或上下文取消的原因。
+		waitErr := a.parkRiskCooldown(ctx, wait, "token 风控冷却中"); waitErr != nil {
+			if errors.Is(waitErr, errRiskWaitAborted) {
+				return false, nil
+			}
+			return false, waitErr
+		}
+		return true, nil
+	}
 	if mtop.IsRiskVerificationErr(tokenErr) {
-		a.logger.Warn("闲鱼要求安全验证，停止本次消息登录", "err", tokenErr)
-		a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "闲鱼要求安全验证", "账号触发闲鱼风控验证（滑块/人脸等），重新扫码无效；请在网页版闲鱼通过风控后，复制 token 请求里的 Cookie 粘贴到账号设置。")
-		return false, tokenErr
+		// 连续 2 次风控失败即停机：stopForRisk 已停用账号并发出提醒，这里干净退出不再自动重试。
+		if a.riskStopActive() {
+			a.setRuntimeState(RuntimeVerificationRequired,
+				fmt.Sprintf("风控连续 %d 次，账号已自动停用，等待人工处理", riskFailureCap))
+			a.logger.Error("风控连续失败已达上限，账号已自动停用，等待人工处理", "account", a.CookieID)
+			a.alertEvent(ctx, EventSecurityVerification, AlertLevelWarn, "风控停机等待人工处理",
+				"账号触发闲鱼风控验证（滑块/人脸等），已自动停用；重新扫码无效，请在网页版闲鱼通过风控后，复制 token 请求里的 Cookie 粘贴到账号设置。")
+			return false, nil
+		}
+		// 首次风控失败在循环内静默等待冷却结束，避免快速重连循环反复触发验证。
+		wait := a.riskCooldownRemaining(ctx)
+		if wait <= 0 {
+			wait = riskCooldownBase
+		}
+		a.logger.Warn("闲鱼要求安全验证，进入静默冷却",
+			"account", a.CookieID, "err", tokenErr, "wait", wait.Round(time.Second).String())
+		if // waitErr 保存首次风控冷却等待中断的原因。
+		waitErr := a.parkRiskCooldown(ctx, wait, "闲鱼要求安全验证"); waitErr != nil {
+			if errors.Is(waitErr, errRiskWaitAborted) {
+				a.logger.Info("风控冷却期间账号被停用，结束主循环", "account", a.CookieID)
+				return false, nil
+			}
+			return false, waitErr
+		}
+		a.logger.Info("token 风控冷却结束，重新尝试获取消息凭证", "account", a.CookieID)
+		return true, nil
 	}
 	if mtop.IsSessionExpiredErr(tokenErr) {
 		// reason 是登录态恢复期间写入运行状态与通知的用户可见原因。

@@ -29,6 +29,8 @@ type credentialState struct {
 	lastTokenRefresh time.Time
 	// lastCaptchaFailure 是最近一次 Token 风控验证失败时间。
 	lastCaptchaFailure time.Time
+	// riskStopped 表示账号因风控连续失败已被自动停用，需人工重新启用。
+	riskStopped bool
 	// lastTokenStatus 是最近一次 Token 刷新状态。
 	lastTokenStatus string
 	// tokenFetchFailures 是当前连接周期内 Token 获取失败次数。
