@@ -10030,7 +10030,7 @@ components:
       items: {$ref: '#/components/schemas/ItemReplyResponse'}
     AIReplySettingsResponse:
       type: object
-      required: [ai_enabled, auto_adjust_price_enabled, max_discount_percent, max_discount_amount, max_bargain_rounds, custom_prompts, ai_mode, order_context_enabled]
+      required: [ai_enabled, auto_adjust_price_enabled, max_discount_percent, max_discount_amount, max_bargain_rounds, custom_prompts, ai_mode, order_context_enabled, handoff_enabled]
       properties:
         cookie_id: {type: string}
         ai_enabled: {type: boolean}
@@ -10041,6 +10041,7 @@ components:
         custom_prompts: {type: string}
         ai_mode: {type: string, enum: [bargain_only, full_service]}
         order_context_enabled: {type: boolean}
+        handoff_enabled: {type: boolean}
     AIReplySettingsUpdateRequest:
       type: object
       required: [ai_enabled, auto_adjust_price_enabled, max_discount_percent, max_discount_amount, max_bargain_rounds, custom_prompts]
@@ -10055,6 +10056,9 @@ components:
         order_context_enabled:
           type: boolean
           description: 是否向 AI 提供买家在当前商品下的本地订单阶段；省略时保留已保存的值。
+        handoff_enabled:
+          type: boolean
+          description: AI 判断需要人工时是否发送“买家请求人工客服”通知并让会话进入人工介入暂停；省略时保留已保存的值。
     AIReplySettingsMapResponse:
       type: object
       additionalProperties:

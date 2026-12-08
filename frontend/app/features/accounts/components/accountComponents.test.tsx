@@ -32,6 +32,7 @@ const aiSettingsFixture: AIReplySettings = {
   custom_prompts: '',
   ai_mode: 'bargain_only',
   order_context_enabled: false,
+  handoff_enabled: false,
 };
 
 // noopAccountAction 是账号卡片测试使用的动作占位函数。
@@ -158,6 +159,9 @@ describe('账号 feature 展示组件', /* 当前回调覆盖账号页面子模�
     const view = render(<AccountAISettingsModal account={accountFixture} settings={aiSettingsFixture} saving={false} onChange={onChange} onClose={noopAccountAction} onSave={noopAccountAction} />);
     fireEvent.click(screen.getByLabelText('切换向 AI 提供买家订单阶段'));
     expect(onChange).not.toHaveBeenCalled();
+    // AI 回复关闭时，转人工通知开关同样不可操作。
+    fireEvent.click(screen.getByLabelText('切换 AI 判断需要人工时通知'));
+    expect(onChange).not.toHaveBeenCalled();
     // enabledSettings 是已启用 AI 回复、订单阶段开关仍关闭的受控草稿。
     const enabledSettings = { ...aiSettingsFixture, ai_enabled: true };
     view.rerender(<AccountAISettingsModal account={accountFixture} settings={enabledSettings} saving={false} onChange={onChange} onClose={noopAccountAction} onSave={noopAccountAction} />);
@@ -168,6 +172,9 @@ describe('账号 feature 展示组件', /* 当前回调覆盖账号页面子模�
     view.rerender(<AccountAISettingsModal account={accountFixture} settings={openedSettings} saving={false} onChange={onChange} onClose={noopAccountAction} onSave={noopAccountAction} />);
     fireEvent.click(screen.getByLabelText('切换向 AI 提供买家订单阶段'));
     expect(onChange).toHaveBeenLastCalledWith({ ...openedSettings, order_context_enabled: false });
+    // 转人工通知开关：AI 关闭时不可操作，AI 开启后可切换。
+    fireEvent.click(screen.getByLabelText('切换 AI 判断需要人工时通知'));
+    expect(onChange).toHaveBeenLastCalledWith({ ...openedSettings, handoff_enabled: true });
   });
 
   test('删除确认框展示错误并转发确认动作', /* 当前回调验证删除确认框的错误和提交分支。 */ () => {
