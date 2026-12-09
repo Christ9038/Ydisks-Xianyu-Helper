@@ -687,12 +687,13 @@ func parseReviewRuleConfig(raw string) reviewRuleConfig {
 	if basis, _ := m["basis"].(string); strings.TrimSpace(basis) == reviewBasisCompleted {
 		cfg.Basis = reviewBasisCompleted
 	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["after_shipped_hours"]); v > 0 {
+	// 首次等待小时允许显式为 0（计时起点后立即发送，可用作发货后提醒收货）；字段缺失、负数或非数字保持默认 72。
+	if // v、ok 分别是显式配置的首次等待小时数及其是否为合法非负整数。
+	v, ok := nonNegativeIntField(m, "after_shipped_hours"); ok {
 		cfg.AfterShippedHours = v
 	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["first_delay_hours"]); v > 0 {
+	if // v、ok 分别是兼容旧字段 first_delay_hours 的首次等待小时数及其是否为合法非负整数。
+	v, ok := nonNegativeIntField(m, "first_delay_hours"); ok {
 		cfg.AfterShippedHours = v
 	}
 	if // v 用于本次流程后续判断的v
@@ -708,6 +709,38 @@ func parseReviewRuleConfig(raw string) reviewRuleConfig {
 		cfg.MaxLookbackHours = v
 	}
 	return cfg
+}
+
+// nonNegativeIntField 读取规则配置 m 中 key 对应的小时数；仅当字段存在且为可解析的非负整数（JSON 数字或数字字符串）时
+// 返回该值和 true，用于区分“显式填 0”与“未配置”。字段缺失、负数、空串或无法解析时返回 0 和 false，调用方保留默认值。
+func nonNegativeIntField(m map[string]any, key string) (int, bool) {
+	// raw、present 分别是配置中该字段的原始 JSON 值以及字段是否出现。
+	raw, present := m[key]
+	if !present {
+		return 0, false
+	}
+	switch // x 是字段原始值的具体类型分支。
+	x := raw.(type) {
+	case float64:
+		if x < 0 {
+			return 0, false
+		}
+		return int(x), true
+	case int:
+		if x < 0 {
+			return 0, false
+		}
+		return x, true
+	case string:
+		// n、err 分别是数字字符串解析出的小时数和解析错误。
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		return n, true
+	default:
+		return 0, false
+	}
 }
 
 // intFromAny 封装intFromAny业务协调。

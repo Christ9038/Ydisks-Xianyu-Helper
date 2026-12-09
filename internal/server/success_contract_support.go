@@ -410,6 +410,8 @@ type accountTaskSettingsResponse struct {
 	AutoPolishEnabled bool `json:"auto_polish_enabled"`
 	// PolishTime 是自动擦亮本地时间。
 	PolishTime string `json:"polish_time"`
+	// AutoFlowerEnabled 表示买家确认收货后是否自动向买家索要小红花。
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
 	// LastRateScanAt 是最近一次评价扫描时间。
 	LastRateScanAt int64 `json:"last_rate_scan_at"`
 	// LastPolishDate 是最近一次擦亮日期。

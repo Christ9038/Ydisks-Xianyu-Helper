@@ -8,6 +8,7 @@ export const buildAccountTaskDefaults = (account: AccountDetail): AccountTaskSet
   rate_content: account.rate_content || '不错的买家，交易愉快',
   auto_polish_enabled: account.auto_polish_enabled === true,
   polish_time: account.polish_time || '03:00',
+  auto_flower_enabled: account.auto_flower_enabled === true,
   last_rate_scan_at: account.last_rate_scan_at,
   last_polish_date: account.last_polish_date,
   last_polish_at: account.last_polish_at,

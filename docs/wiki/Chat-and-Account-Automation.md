@@ -49,6 +49,15 @@ Go to Account Management → Automatic Reviews and Daily Refresh. This is an acc
 
 The dialog shows the latest scan time. This is not a daily task. Use Review Now for a one-time scan or rely on the continuous scanner. It does not run when the account is disabled or paused.
 
+## Automatic red-flower requests
+
+The same dialog has an "自动求小红花" (request red flowers) switch, off by default. When it is on, after the buyer confirms receipt the system sends the platform's "request a red flower" card to the buyer once per order:
+
+- Only orders whose receipt confirmation was recorded from the real-time message in the last 72 hours are processed, so turning the switch on does not message buyers of old orders.
+- Each order is requested at most once. If the platform refuses (for example the order cannot request a flower, or one was already requested), the order is not retried.
+- Each scan handles at most 20 orders, one platform request per order with background pacing; the rest wait for the next scan. A platform security check, expired session or exhausted token stops the batch immediately, and scheduled scans for that account stay paused until its credentials change or you run the task manually.
+- "立即求花" (request now) runs one pass immediately. It does not run when the account is disabled or paused.
+
 ## Daily listing refresh
 
 Daily Refresh is also account-level but differs from automatic reviews:
@@ -64,7 +73,7 @@ Partial failures record their reasons and become retryable. Do not infer that ev
 
 ## Boundary with transaction automation
 
-Automatic Reviews/Daily Refresh handles account-level tasks. Automation handles order and chat triggers:
+Automatic Reviews/Red-flower Requests/Daily Refresh handles account-level tasks. Automation handles order and chat triggers:
 
 - paid delivery;
 - price change for unpaid orders;
@@ -89,6 +98,8 @@ The "review request" rule is scanned once a minute. When an unreviewed order is 
 Each message can be enabled separately and at least one must be on. Enabling only the lead-in behaves exactly like earlier versions, so existing rules need no change. Consecutive messages wait a random "min–max seconds" (default 5–10, at most 600); the first message is sent as soon as the order is due.
 
 **Timing basis** is either "after shipment" (default) or "after the buyer confirms receipt", which uses the recorded confirmation time; orders not yet confirmed are not requested. The first-wait hours, repeat interval, maximum attempts and lookback window apply to both bases.
+
+The first-wait hours can be **0**, which sends on the next scan (about one minute) after the timing start. With "after shipment" and a lead-in such as "Your order has been delivered, please confirm receipt when convenient", this works as an automatic "please confirm receipt" reminder right after automatic delivery. It is an ordinary chat message, not the platform's own receipt-reminder button, and it still stops once the buyer reviews or the maximum number of reminders is reached.
 
 The review copy is decided before the first message of each run is sent. If the AI is unavailable or the pool is empty, nothing is sent: the run goes through the existing failure retry, and once retries are exhausted it moves to "manual intervention required" and sends that notification, so a buyer never receives half a set. The "review request" setting in bulk listing and resource-library templates is still a single text message.
 

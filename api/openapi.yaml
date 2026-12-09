@@ -9992,13 +9992,14 @@ components:
         reply_once: {type: boolean}
     AccountTaskSettingsResponse:
       type: object
-      required: [account_id, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
+      required: [account_id, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, auto_flower_enabled, last_rate_scan_at, last_polish_date, last_polish_at]
       properties:
         account_id: {type: string}
         auto_rate_enabled: {type: boolean}
         rate_content: {type: string}
         auto_polish_enabled: {type: boolean}
         polish_time: {type: string}
+        auto_flower_enabled: {type: boolean, description: 买家确认收货后自动向买家索要小红花（每单一次）}
         last_rate_scan_at: {type: integer}
         last_polish_date: {type: string}
         last_polish_at: {type: integer}
@@ -10011,6 +10012,7 @@ components:
         rate_content: {type: string}
         auto_polish_enabled: {type: boolean}
         polish_time: {type: string}
+        auto_flower_enabled: {type: boolean, description: 买家确认收货后自动向买家索要小红花；省略时保留当前值}
         last_rate_scan_at: {type: integer}
         last_polish_date: {type: string}
         last_polish_at: {type: integer}
@@ -10020,7 +10022,7 @@ components:
       properties:
         task_type:
           type: string
-          enum: [auto_rate, auto_polish]
+          enum: [auto_rate, auto_polish, auto_flower]
     AccountTaskRunResponse:
       type: object
       required: [id, run_key, account_id, task_type, target_id, run_date, status, success_count, failed_count, error_message, next_retry_at, started_at, finished_at]
@@ -10051,7 +10053,7 @@ components:
       properties:
         task_type:
           type: string
-          enum: [auto_rate, auto_polish]
+          enum: [auto_rate, auto_polish, auto_flower]
         found: {type: integer}
         success: {type: integer}
         failed: {type: integer}
@@ -10934,7 +10936,7 @@ components:
           type: string
     AccountDetailResponse:
       type: object
-      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, auto_relist, consign_proof_mode, consign_proof_text, manual_takeover_minutes, manual_takeover_scope, reply_merge_seconds, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, last_rate_scan_at, last_polish_date, last_polish_at]
+      required: [id, has_cookie, enabled, auto_confirm, auto_consign, auto_bargain, auto_relist, consign_proof_mode, consign_proof_text, manual_takeover_minutes, manual_takeover_scope, reply_merge_seconds, remark, pause_duration, paused_until, paused, show_browser, username, nickname, avatar_url, login_method, last_login_at, profile_error, auto_rate_enabled, rate_content, auto_polish_enabled, polish_time, auto_flower_enabled, last_rate_scan_at, last_polish_date, last_polish_at]
       properties:
         id:
           type: string
@@ -11002,6 +11004,8 @@ components:
           type: boolean
         polish_time:
           type: string
+        auto_flower_enabled:
+          type: boolean
         last_rate_scan_at:
           type: integer
         last_polish_date:

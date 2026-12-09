@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // TestAccountTaskStoreSQLiteLifecycle 验证账号任务设置、运行声明、重试和历史读取的 SQLite 闭环。
@@ -45,10 +46,33 @@ func TestAccountTaskStoreSQLiteLifecycle(t *testing.T) {
 	if storedErr != nil || !stored.AutoRateEnabled || !stored.AutoPolishEnabled || stored.RateContent == "" || stored.PolishTime != "03:00" {
 		t.Fatalf("任务设置写入异常: settings=%+v err=%v", stored, storedErr)
 	}
+	if stored.AutoFlowerEnabled {
+		t.Fatalf("未开启求小红花时开关应默认关闭: settings=%+v", stored)
+	}
 	// enabled、enabledErr 保存启用任务列表。
 	enabled, enabledErr := store.AccountTasks.Enabled(ctx)
 	if enabledErr != nil || len(enabled) != 1 || enabled[0].CookieID != "task-cookie" {
 		t.Fatalf("启用任务列表异常: settings=%+v err=%v", enabled, enabledErr)
+	}
+	// flowerOnly 是只开启自动求小红花的设置；它也必须让账号进入启用任务列表。
+	flowerOnly := AccountTaskSettings{CookieID: "task-cookie", AutoFlowerEnabled: true}
+	// flowerErr 保存只开启求小红花设置的写入错误。
+	if flowerErr := store.AccountTasks.Upsert(ctx, flowerOnly); flowerErr != nil {
+		t.Fatal(flowerErr)
+	}
+	// flowerStored、flowerStoredErr 保存只开启求小红花后的设置和读取错误。
+	flowerStored, flowerStoredErr := store.AccountTasks.Get(ctx, "task-cookie")
+	if flowerStoredErr != nil || !flowerStored.AutoFlowerEnabled || flowerStored.AutoRateEnabled || flowerStored.AutoPolishEnabled {
+		t.Fatalf("求小红花开关写入异常: settings=%+v err=%v", flowerStored, flowerStoredErr)
+	}
+	// flowerEnabled、flowerEnabledErr 保存只开启求小红花时的启用任务列表。
+	flowerEnabled, flowerEnabledErr := store.AccountTasks.Enabled(ctx)
+	if flowerEnabledErr != nil || len(flowerEnabled) != 1 || !flowerEnabled[0].AutoFlowerEnabled {
+		t.Fatalf("只开启求小红花的账号应进入启用列表: settings=%+v err=%v", flowerEnabled, flowerEnabledErr)
+	}
+	// restoreErr 保存恢复评价与擦亮设置的写入错误，供后续生命周期断言使用。
+	if restoreErr := store.AccountTasks.Upsert(ctx, settings); restoreErr != nil {
+		t.Fatal(restoreErr)
 	}
 	// markErr 保存任务执行时间标记更新错误。
 	if markErr := store.AccountTasks.MarkRateScan(ctx, "task-cookie", 100); markErr != nil {
@@ -248,6 +272,76 @@ func TestDueAutoRateOrderIDsSkipsOrdersThatCannotBeClaimedAgain(t *testing.T) {
 	want := []string{"fresh-1", "fresh-2", "retryable"}
 	if !reflect.DeepEqual(candidates, want) {
 		t.Fatalf("候选应排除不可再领取的订单: got=%v want=%v", candidates, want)
+	}
+}
+
+// TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders 验证自动求小红花候选：只取本地确认收货且在 72 小时窗口内的订单，
+// 新订单在前；窗口外、时间无法解析、已求花成功或永久失败的订单都不返回；评价运行记录不影响求花候选。
+func TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders(t *testing.T) {
+	// store、cleanup 保存本地迁移数据库及其释放函数。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是本测试共用的数据库上下文。
+	ctx := context.Background()
+	if created, err := store.Users.Create(ctx, "flower-user", "flower@example.com", "pw"); err != nil || !created { // created、err 保存测试用户初始化结果。
+		t.Fatalf("创建测试用户失败: created=%v err=%v", created, err)
+	}
+	// user、userErr 保存账号归属用户。
+	user, userErr := store.Users.GetByUsername(ctx, "flower-user")
+	if userErr != nil || user == nil {
+		t.Fatalf("读取测试用户失败: %v", userErr)
+	}
+	if cookieErr := store.Cookies.Save(ctx, "flower-account", "sid=flower", user.ID); cookieErr != nil { // cookieErr 保存账号写入错误。
+		t.Fatal(cookieErr)
+	}
+	// now 是窗口计算使用的固定当前时间。
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	// seed 写入一个已确认收货的订单，completedAt 是确认收货时间文本。
+	seed := func(orderID, completedAt string) {
+		t.Helper()
+		if err := store.Orders.Upsert(ctx, orderID, OrderUpsertOpts{CookieID: "flower-account", OrderStatus: "completed"}); err != nil { // err 保存订单写入错误。
+			t.Fatal(err)
+		}
+		if _, err := store.DB.ExecContext(ctx, `UPDATE orders SET completed_at=? WHERE order_id=?`, completedAt, orderID); err != nil { // err 保存确认收货时间写入错误。
+			t.Fatal(err)
+		}
+	}
+	// finish 为订单写入指定任务类型和终态的运行记录。
+	finish := func(taskType, orderID, status, message string) {
+		t.Helper()
+		// insertErr 保存运行记录写入错误。
+		if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO account_task_runs
+			(run_key,cookie_id,task_type,target_id,run_date,status,error_message,attempt_count,next_retry_at,started_at,finished_at)
+			VALUES (?,?,?,?,'',?,?,1,0,1,1)`, taskType+":flower-account:"+orderID, "flower-account", taskType, orderID, status, message); insertErr != nil {
+			t.Fatal(insertErr)
+		}
+	}
+	seed("old", now.Add(-73*time.Hour).Format(time.RFC3339Nano))
+	seed("recent-1", now.Add(-2*time.Hour).Format(time.RFC3339Nano))
+	seed("recent-2", now.Add(-1*time.Hour).Format(time.RFC3339Nano))
+	seed("legacy-format", now.Add(-3*time.Hour).Format("2006-01-02 15:04:05"))
+	seed("garbled", "not-a-time")
+	seed("flowered", now.Add(-30*time.Minute).Format(time.RFC3339Nano))
+	finish("auto_flower", "flowered", "success", "")
+	seed("rejected", now.Add(-40*time.Minute).Format(time.RFC3339Nano))
+	finish("auto_flower", "rejected", "failed", NoRetryErrorPrefix+": 平台拒绝")
+	seed("rated", now.Add(-50*time.Minute).Format(time.RFC3339Nano))
+	finish("auto_rate", "rated", "success", "")
+
+	// candidates、candidatesErr 保存求花候选及查询错误。
+	candidates, candidatesErr := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-account", 200, now)
+	if candidatesErr != nil {
+		t.Fatal(candidatesErr)
+	}
+	// want 是期望的候选集合，按确认收货时间倒序。
+	want := []string{"rated", "recent-2", "recent-1", "legacy-format"}
+	if !reflect.DeepEqual(candidates, want) {
+		t.Fatalf("求花候选错误: got=%v want=%v", candidates, want)
+	}
+	// limited、limitedErr 验证非法 limit 回退到上限而不是报错或返回空集合。
+	limited, limitedErr := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-account", 0, now)
+	if limitedErr != nil || !reflect.DeepEqual(limited, want) {
+		t.Fatalf("非法 limit 应回退默认上限: got=%v err=%v", limited, limitedErr)
 	}
 }
 

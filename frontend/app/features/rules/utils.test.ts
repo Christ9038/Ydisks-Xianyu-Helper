@@ -11,6 +11,7 @@ buildReviewConfig,
 cardActionsForTrigger,
 defaultRuleName,
 reviewLookbackHours,
+reviewWaitHours,
 emptyVariant,
 hasCompleteTemplateBindings,
 isValidAdjustPrice,needsAllItemsConfirmation,
@@ -56,6 +57,22 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
     // 显式窗口随其他字段编辑被保留，未配置时不写入。
     expect(buildReviewConfig('{"max_lookback_hours":120}', { max_attempts: 2 })).toBe('{"after_shipped_hours":72,"repeat_interval_hours":24,"max_attempts":2,"max_lookback_hours":120}');
     expect(buildReviewConfig(undefined, { max_lookback_hours: 30 })).toBe('{"after_shipped_hours":72,"repeat_interval_hours":24,"max_attempts":1,"max_lookback_hours":30}');
+  });
+
+  test('求评价首次等待小时允许显式 0（立即发送），缺失或非法回退 72', /* 当前回调验证首次等待小时与后端解析口径一致。 */ () => {
+    expect(reviewWaitHours(0)).toBe(0);
+    expect(reviewWaitHours('0')).toBe(0);
+    expect(reviewWaitHours(5)).toBe(5);
+    expect(reviewWaitHours(undefined)).toBe(72);
+    expect(reviewWaitHours(null)).toBe(72);
+    expect(reviewWaitHours('')).toBe(72);
+    expect(reviewWaitHours(-1)).toBe(72);
+    expect(reviewWaitHours('abc')).toBe(72);
+    // 0 小时在规范化后被保留，不再被 `|| 72` 吞掉。
+    expect(buildReviewConfig('{"after_shipped_hours":0}')).toBe('{"after_shipped_hours":0,"repeat_interval_hours":24,"max_attempts":1}');
+    expect(JSON.parse(buildReviewConfig(undefined, { after_shipped_hours: 0 })).after_shipped_hours).toBe(0);
+    // 0 小时、1 次的默认回溯窗口为 0 + 24。
+    expect(reviewLookbackHours('{"after_shipped_hours":0}')).toBe(24);
   });
 
   test('生成规则名称并识别可替换的系统名称', /* 当前回调处理规则配置和展示状态。 */ () => {

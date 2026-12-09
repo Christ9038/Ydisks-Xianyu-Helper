@@ -122,7 +122,7 @@ var commands = []command{
 	{name: "automation tasks get", method: http.MethodGet, path: "/api/v1/account-tasks/{cid}", scope: "automation:read", help: "账号任务设置"},
 	{name: "automation tasks set", method: http.MethodPut, path: "/api/v1/account-tasks/{cid}", body: bodyFile, scope: "automation:manage", help: "保存账号任务设置"},
 	{name: "automation tasks runs", method: http.MethodGet, path: "/api/v1/account-tasks/{cid}/runs", scope: "automation:read", help: "账号任务运行记录"},
-	{name: "automation tasks run", method: http.MethodPost, path: "/api/v1/account-tasks/{cid}/run", body: bodyFields, dangerous: true, scope: "automation:manage", help: "立即执行评价或擦亮（会请求闲鱼；--task_type auto_rate|auto_polish）", fields: []bodyField{
+	{name: "automation tasks run", method: http.MethodPost, path: "/api/v1/account-tasks/{cid}/run", body: bodyFields, dangerous: true, scope: "automation:manage", help: "立即执行评价、擦亮或求小红花（会请求闲鱼；--task_type auto_rate|auto_polish|auto_flower）", fields: []bodyField{
 		{flag: "task_type", name: "task_type", required: true},
 	}},
 }

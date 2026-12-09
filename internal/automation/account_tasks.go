@@ -16,10 +16,14 @@ import (
 
 // TaskAutoRate 用于本次流程后续判断的任务AutoRate
 const (
-	TaskAutoRate       = "auto_rate"
-	TaskAutoPolish     = "auto_polish"
-	polishItemPageSize = 20
-	polishItemMaxPages = 20
+	TaskAutoRate   = "auto_rate"
+	TaskAutoPolish = "auto_polish"
+	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
+	TaskAutoFlower = "auto_flower"
+	// autoFlowerBatchLimit 是单轮求花最多处理的订单数；每单一次后台节流的 MTOP 请求，其余留待下一轮。
+	autoFlowerBatchLimit = 20
+	polishItemPageSize   = 20
+	polishItemMaxPages   = 20
 )
 
 // accountTaskRiskMinHold 是账号任务遇到平台风控后必须保持阻断的最短时长。
@@ -43,6 +47,8 @@ type AccountTaskClient interface {
 	RateBuyer(ctx context.Context, cookiesStr, tradeID, feedback string) (*mtop.AccountTaskResult, error)
 	FetchAllItems(ctx context.Context, cookiesStr string, pageSize, maxPages int) (*mtop.ItemListResult, error)
 	PolishItem(ctx context.Context, cookiesStr, itemID string) (*mtop.AccountTaskResult, error)
+	// RequireFlower 为已确认收货订单 tradeID 向买家索要小红花；平台会给买家推送求花卡片。
+	RequireFlower(ctx context.Context, cookiesStr, tradeID string) (*mtop.AccountTaskResult, error)
 }
 
 // accountTaskCookieWriter 表示能够保留 Cookie 快照 metadata 的账号任务写回能力。
@@ -202,6 +208,8 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 		summary, err = c.runAutoRate(ctx, settings)
 	case TaskAutoPolish:
 		summary, err = c.runAutoPolish(ctx, settings, beijingNow(), true)
+	case TaskAutoFlower:
+		summary, err = c.runAutoFlower(ctx, settings)
 	default:
 		return AccountTaskSummary{TaskType: taskType}, fmt.Errorf("不支持的账号任务: %s", taskType)
 	}
@@ -266,6 +274,28 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			} else {
 				c.logger.Debug("自动评价扫描完成", "account", setting.CookieID,
 					"found", summary.Found, "success", summary.Success, "failed", summary.Failed, "skipped", summary.Skipped)
+			}
+		}
+		if setting.AutoFlowerEnabled {
+			if // blocked 表示本轮自动评价刚把 Session 判定失效；同一轮不得再为该账号发起求花请求。
+			blocked, _ := c.accountTaskSessionBlocked(ctx, setting.CookieID); blocked {
+				continue
+			}
+			if // riskBlocked 表示本轮自动评价刚刚命中风控；同一轮扫描不得再为该账号发起求花请求。
+			riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
+				continue
+			}
+			// flowerSummary、flowerErr 保存本轮自动求花结果及其错误；风控与 Session 失效由 runConfiguredAccountTask 统一登记。
+			flowerSummary, flowerErr := c.runConfiguredAccountTask(ctx, setting, TaskAutoFlower)
+			if flowerErr != nil {
+				if errors.Is(flowerErr, errAccountTaskCredentialRenewed) {
+					c.logger.Info("自动求小红花因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", flowerErr)
+				} else {
+					c.logger.Warn("自动求小红花失败", "account", setting.CookieID, "err", flowerErr)
+				}
+			} else if flowerSummary.Found > 0 {
+				c.logger.Info("自动求小红花完成", "account", setting.CookieID,
+					"found", flowerSummary.Found, "success", flowerSummary.Success, "failed", flowerSummary.Failed, "skipped", flowerSummary.Skipped)
 			}
 		}
 		if setting.AutoPolishEnabled && polishDue(setting, now) {

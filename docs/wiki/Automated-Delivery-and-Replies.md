@@ -45,7 +45,7 @@ Review gifts use the same configuration pattern as paid delivery, with Review Gi
 To configure review reminders:
 
 1. Click New automation, choose Review Reminder, and select account and product.
-2. In the "求评价计划" (review plan) section choose the "计时起点" timing start (after shipment, or after the buyer confirms receipt), then set the wait hours (default 72), hours between reminders (default 24), and the maximum number of reminders (default 1).
+2. In the "求评价计划" (review plan) section choose the "计时起点" timing start (after shipment, or after the buyer confirms receipt), then set the wait hours (default 72; 0 sends on the next scan, about one minute after the timing start, which can serve as a "please confirm receipt" reminder right after shipment), hours between reminders (default 24), and the maximum number of reminders (default 1).
 3. Set "仅处理最近 N 小时内发货（或确认收货）的订单" (only process orders shipped or received within the last N hours). Orders whose timing start is older than this window are never reminded, so re-enabling a rule after a pause does not message old orders. The default is the time needed to finish all reminders plus 24 hours, and it is never below the first wait time.
 4. Enable and fill in the messages to send: lead-in, review text for the buyer to copy, and copy hint (at least one; see [Chat and Account Automation](Chat-and-Account-Automation)), then save and enable the rule.
 5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.

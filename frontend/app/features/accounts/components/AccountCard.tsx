@@ -1,4 +1,4 @@
-import { AlertCircle,Bot,CalendarClock,Check,ClipboardPaste,Clock,ExternalLink,Edit2,Loader2,MessageCircle,Power,QrCode,RefreshCw,Sparkles,Trash2,User } from 'lucide-react';
+import { AlertCircle,Bot,CalendarClock,Check,ClipboardPaste,Clock,ExternalLink,Edit2,Flower2,Loader2,MessageCircle,Power,QrCode,RefreshCw,Sparkles,Trash2,User } from 'lucide-react';
 import React from 'react';
 import type { AccountDetail } from '../api';
 import { accountRuntimePresentation } from '../runtime';
@@ -90,6 +90,11 @@ export const AccountCard = React.memo(/* AccountCard 负责渲染单个账号卡
             {account.auto_polish_enabled && (
               <span className="flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-700">
                 <Sparkles className="h-3 w-3" /> 每日擦亮
+              </span>
+            )}
+            {account.auto_flower_enabled && (
+              <span className="flex items-center gap-1 rounded-lg bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700">
+                <Flower2 className="h-3 w-3" /> 求小红花
               </span>
             )}
             {account.auto_confirm && <span className="flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700"><Check className="h-3 w-3" /> 自动发货</span>}

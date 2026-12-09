@@ -28,6 +28,11 @@ type fakeAccountTaskClient struct {
 	fetchPageSize   int
 	fetchMaxPages   int
 	polishErr       error
+	// flowerCalls、flowerOrders 记录求小红花请求次数和请求订单，用于断言每单只请求一次且批次中止后不再请求。
+	flowerCalls  int
+	flowerOrders []string
+	// flowerErrs 按订单号预置求花错误；未预置的订单求花成功。
+	flowerErrs map[string]error
 }
 
 // cancelingAccountTaskClient 在评价动作已经返回成功前取消调用方上下文，用于验证补偿收口不会依赖已取消请求。
@@ -61,6 +66,17 @@ func (f *fakeAccountTaskClient) RateBuyer(context.Context, string, string, strin
 		return nil, f.rateErr
 	}
 	return &mtop.AccountTaskResult{Success: true, Message: "ok"}, nil
+}
+
+// RequireFlower 记录求花请求，并按订单返回预置错误或成功结果。
+func (f *fakeAccountTaskClient) RequireFlower(_ context.Context, _ string, tradeID string) (*mtop.AccountTaskResult, error) {
+	f.flowerCalls++
+	f.flowerOrders = append(f.flowerOrders, tradeID)
+	if // err 是该订单预置的求花错误。
+	err := f.flowerErrs[tradeID]; err != nil {
+		return nil, err
+	}
+	return &mtop.AccountTaskResult{Success: true, Message: "SUCCESS::调用成功"}, nil
 }
 
 // FetchAllItems 封装FetchAll商品列表业务协调。

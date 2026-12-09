@@ -138,6 +138,23 @@ func allOperations() []operation {
 				return err
 			} // err 是调用错误。
 		}},
+		{name: "求小红花", api: mtopsim.APIRequireFlower, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			// orderID 是夹具里已确认收货、可以求花的订单号。
+			_, orderID := paidOrder(gateway, mtopsim.OrderInput{})
+			gateway.ConfirmReceipt(orderID)
+			return func(ctx context.Context) error {
+				// err 是该操作调用的返回错误。
+				_, err := client.RequireFlower(ctx, cookie, orderID)
+				return err
+			}
+		}, noSideEffect: func(t *testing.T, gateway *mtopsim.Gateway) {
+			t.Helper()
+			for _, order := range allOrders(gateway) { // order 是平台上的订单。
+				if order.FlowerRequests != 0 {
+					t.Fatalf("不得产生求花副作用: %+v", order)
+				}
+			}
+		}},
 		{name: "擦亮商品", api: mtopsim.APIPolish, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			// itemID 是夹具里该操作使用的商品标识。
 			itemID := gateway.AddItem(sellerID, "视频会员月卡", "9.90", false)

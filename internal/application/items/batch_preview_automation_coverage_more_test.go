@@ -17,14 +17,14 @@ func TestBatchPreviewValidateAutomationCoversAllRuleBranches(t *testing.T) {
 	invalidConfig := BatchPreviewAutomation{
 		PaidDelivery:  BatchPreviewCardAutomation{Enabled: true, ParseError: "动作解析失败"},
 		ReviewGift:    BatchPreviewCardAutomation{Enabled: true, Actions: []BatchPreviewCardAction{{CardID: 8, DeliveryCount: 0, DelaySeconds: 3601}}},
-		ReviewRequest: BatchPreviewReviewRequest{Enabled: true, AfterShippedHours: 0, Message: " ", MaxAttempts: 0},
+		ReviewRequest: BatchPreviewReviewRequest{Enabled: true, AfterShippedHours: -1, Message: " ", MaxAttempts: 0},
 	}
 	// invalidErrors 保存无效自动化配置的提示集合。
 	invalidErrors := service.validateAutomation(context.Background(), 7, invalidConfig)
 	// invalidMessage 保存拼接后的校验提示。
 	invalidMessage := strings.Join(invalidErrors, "|")
 	// expected 表示当前必须出现的自动化校验提示。
-	for _, expected := range []string{"付款发货动作解析失败", "评价赠品第1项卡密组不存在", "评价赠品第1项每件份数必须大于0", "评价赠品第1项延迟秒必须在 0 到 3600 之间", "求评价等待小时必须大于 0", "求评价文案不能为空", "求评价最多次数必须大于 0"} {
+	for _, expected := range []string{"付款发货动作解析失败", "评价赠品第1项卡密组不存在", "评价赠品第1项每件份数必须大于0", "评价赠品第1项延迟秒必须在 0 到 3600 之间", "求评价等待小时不能小于 0", "求评价文案不能为空", "求评价最多次数必须大于 0"} {
 		if !strings.Contains(invalidMessage, expected) {
 			t.Errorf("自动化校验提示缺少 %q: %s", expected, invalidMessage)
 		}
@@ -45,6 +45,12 @@ func TestBatchPreviewValidateAutomationCoversAllRuleBranches(t *testing.T) {
 	// validErrors 保存合法自动化配置的校验结果。
 	if validErrors := service.validateAutomation(context.Background(), 7, validConfig); len(validErrors) != 0 {
 		t.Fatalf("合法自动化配置不应报错: %v", validErrors)
+	}
+	// 等待 0 小时表示发货后立即发送（#175 发货后提醒收货），必须视为合法配置。
+	validConfig.ReviewRequest.AfterShippedHours = 0
+	// zeroWaitErrors 保存等待 0 小时配置的校验结果。
+	if zeroWaitErrors := service.validateAutomation(context.Background(), 7, validConfig); len(zeroWaitErrors) != 0 {
+		t.Fatalf("等待 0 小时应为合法配置: %v", zeroWaitErrors)
 	}
 }
 

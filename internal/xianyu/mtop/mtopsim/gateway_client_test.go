@@ -406,6 +406,34 @@ func TestRateAndPolishAccountTasks(t *testing.T) {
 	}
 }
 
+// TestRequireFlowerStateMachine 验证求小红花：未完成订单被业务拒绝、确认收货后成功一次、重复求花被业务拒绝且不再累加。
+func TestRequireFlowerStateMachine(t *testing.T) {
+	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+	gateway, client, cookie := newSellerGateway(t)
+	// ctx 是全部请求共用的上下文。
+	ctx := context.Background()
+	// orderID 是已付款、尚未确认收货的订单。
+	_, orderID := paidOrder(gateway, mtopsim.OrderInput{})
+
+	// flowerErr 是对未完成订单求花的结果：平台明确业务拒绝。
+	_, flowerErr := client.RequireFlower(ctx, cookie, orderID)
+	if !mtop.IsRequireFlowerRejectedErr(flowerErr) || gateway.Order(orderID).FlowerRequests != 0 {
+		t.Fatalf("未完成订单求花应为业务拒绝: %v", flowerErr)
+	}
+	gateway.ConfirmReceipt(orderID)
+	// result 是确认收货后第一次求花的结果。
+	result, flowerErr := client.RequireFlower(ctx, cookie, orderID)
+	if flowerErr != nil || result == nil || !result.Success || gateway.Order(orderID).FlowerRequests != 1 {
+		t.Fatalf("确认收货后求花应成功一次: %+v err=%v", result, flowerErr)
+	}
+	if _, flowerErr = client.RequireFlower(ctx, cookie, orderID); !mtop.IsRequireFlowerRejectedErr(flowerErr) || gateway.Order(orderID).FlowerRequests != 1 {
+		t.Fatalf("重复求花应为业务拒绝且不再累加: %v", flowerErr)
+	}
+	if _, flowerErr = client.RequireFlower(ctx, cookie, "  "); flowerErr == nil || mtop.IsRequireFlowerRejectedErr(flowerErr) {
+		t.Fatalf("空订单号应在本地拒绝且不属于平台业务拒绝: %v", flowerErr)
+	}
+}
+
 // TestSoldOrdersPagination 验证已售订单分页：最新订单在前，nextPage 准确，各阶段状态正确归一。
 func TestSoldOrdersPagination(t *testing.T) {
 	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。

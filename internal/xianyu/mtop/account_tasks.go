@@ -20,6 +20,8 @@ const (
 	PendingRateListAPI  = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.merchant.rate.list/1.0/"
 	PolishItemAPI       = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.item.polish/2.0/"
 	PolishItemBackupAPI = "https://h5api.m.goofish.com/h5/mtop.idle.item.polish/1.0/"
+	// RequireFlowerAPI 是卖家向买家索要小红花（求花）的端点；平台会在买家会话中推送一张求花卡片。
+	RequireFlowerAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idlemessage.red.flower/1.0/"
 )
 
 // PendingRateOrder 用于本次流程后续判断的PendingRate订单
@@ -99,6 +101,34 @@ func (c *ClientImpl) RateBuyer(ctx context.Context, cookiesStr, tradeID, feedbac
 		return nil, err
 	}
 	return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
+}
+
+// RequireFlower 为买家已确认收货的订单 tradeID 向买家索要小红花；平台会给买家发送一张求花卡片，因此调用方必须保证同一订单只成功调用一次。
+// cookiesStr 是账号当前扁平 Cookie；ctx 携带账号级节流与 Cookie 会话。返回值的 UpdatedCookies 是响应轮换后的最新 Cookie。
+// 平台业务拒绝（例如订单不可求花或已求过）以统一 MTOP 错误返回，调用方可用 IsRequireFlowerRejectedErr 识别为永久失败。
+func (c *ClientImpl) RequireFlower(ctx context.Context, cookiesStr, tradeID string) (*AccountTaskResult, error) {
+	tradeID = strings.TrimSpace(tradeID)
+	if tradeID == "" {
+		return nil, fmt.Errorf("订单号不能为空")
+	}
+	// decoded、updated、err 分别保存平台求花响应、响应轮换后的 Cookie 和调用错误。
+	decoded, updated, err := c.accountTaskRequest(ctx, cookiesStr, firstNonEmptyURL(c.RequireFlowerURL, RequireFlowerAPI),
+		"mtop.taobao.idlemessage.red.flower", "1.0", map[string]any{"orderId": tradeID}, "https://www.goofish.com/")
+	if err != nil {
+		return nil, err
+	}
+	return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
+}
+
+// IsRequireFlowerRejectedErr 判断求花接口错误是否属于平台明确的业务拒绝（订单不可求花、已求过等）。
+// 业务拒绝重试也不会成功，且重复请求可能骚扰买家，调用方应按永久失败收口；会话、Token、风控和网络错误不属于此类。
+func IsRequireFlowerRejectedErr(err error) bool {
+	if err == nil || IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
+		return false
+	}
+	// kind、classified 保存统一 MTOP 错误分类及其是否已分类。
+	kind, classified := MTopErrorKindOf(err)
+	return classified && kind == MTopErrorBusiness
 }
 
 // rateBizRejected 判断评价接口错误是否同时包含平台业务错误码 FAIL_BIZ_BAD_REQUEST 与任一给定原因文案。
