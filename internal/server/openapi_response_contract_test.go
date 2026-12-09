@@ -73,6 +73,7 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "automation-audit-events", run: TestAutomationAuditEventsEndpoint},
 		{name: "credential-verification", run: TestCredentialVerificationHandlersContract},
 		{name: "order-adjust-price", run: TestAdjustOrderPriceEndToEnd},
+		{name: "order-ownership-approval", run: TestOrderOwnershipApprovalEndToEnd},
 		{name: "network-access", run: TestNetworkAccessHandlers},
 	}
 	// scenario 是当前执行的领域真实响应场景。

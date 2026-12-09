@@ -270,7 +270,12 @@ func (a *orderHTTPAdapter) GetView(ctx context.Context, userID int64, orderID st
 	if err != nil {
 		return orderDetailResult{}, err
 	}
-	return orderDetailResult{Order: orderDTOFromOrder(result.Order, result.Item)}, nil
+	// order 是补全商品信息后的详情 DTO，附带可选的待执行改挂确认。
+	order := orderDTOFromOrder(result.Order, result.Item)
+	if result.OwnershipApproval != nil {
+		order.OwnershipApproval = newOrderOwnershipApprovalDTO(*result.OwnershipApproval)
+	}
+	return orderDetailResult{Order: order}, nil
 }
 
 // Delete 逻辑删除订单，保留历史记录供审计使用。
@@ -407,6 +412,8 @@ type manualShipRequest struct {
 	OrderIDs []string
 	// ShipMode 是发货模式。
 	ShipMode string
+	// ConfirmPriorDelivery 表示用户已确认订单曾发过货仍要完整发货。
+	ConfirmPriorDelivery bool
 }
 
 // manualShipResult 描述批量手动发货结果。
@@ -422,11 +429,22 @@ type manualShipResult struct {
 // ManualShip 执行状态确认或完整自动化发货，并集中处理逐单失败而不中断批次的规则。
 func (a *orderHTTPAdapter) ManualShip(ctx context.Context, request manualShipRequest) (manualShipResult, error) {
 	// result 保存应用层手动发货结果。
-	result, err := a.services.ManualShip(ctx, orderapp.ManualShipRequest{UserID: request.UserID, OrderIDs: request.OrderIDs, ShipMode: request.ShipMode})
+	result, err := a.services.ManualShip(ctx, orderapp.ManualShipRequest{UserID: request.UserID, OrderIDs: request.OrderIDs, ShipMode: request.ShipMode,
+		ConfirmPriorDelivery: request.ConfirmPriorDelivery})
 	if err != nil {
 		return manualShipResult{}, err
 	}
 	return manualShipResultFromApplication(result), nil
+}
+
+// ApproveOwnership 转发错绑订单改挂确认用例。
+func (a *orderHTTPAdapter) ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error) {
+	return a.services.ApproveOwnership(ctx, userID, orderID, targetCookieID)
+}
+
+// RevokeOwnership 转发撤销改挂确认用例。
+func (a *orderHTTPAdapter) RevokeOwnership(ctx context.Context, userID int64, orderID string) error {
+	return a.services.RevokeOwnership(ctx, userID, orderID)
 }
 
 // AdjustPrice 转发未付款订单改价用例；请求和结果已是应用层模型，无需兼容转换。

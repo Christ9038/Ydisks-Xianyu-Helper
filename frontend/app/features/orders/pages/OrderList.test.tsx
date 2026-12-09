@@ -50,6 +50,10 @@ vi.mock('../api', /* ordersApiMockFactory 提供订单页面动作 API 替身。
   deleteOrder: orderListMocks.deleteOrder,
   getOrderDeliveredCards: orderListMocks.getOrderDeliveredCards,
   adjustOrderPrice: orderListMocks.adjustOrderPrice,
+  // 归属复核区块读取确认；页面测试只需“没有确认”。
+  getOrderOwnershipApproval: vi.fn().mockResolvedValue(null),
+  approveOrderOwnership: vi.fn(),
+  revokeOrderOwnership: vi.fn(),
 }));
 
 vi.mock('../components/OrderFilterBar', /* filterBarMockFactory 提供订单筛选栏替身。 */ () => {
@@ -72,6 +76,7 @@ vi.mock('../components/OrderImportModal', /* importModalMockFactory 提供订单
 }));
 
 import OrderList from './OrderList';
+import { OwnershipReviewSection } from '../components/OwnershipReviewSection';
 
 // orderFixture 表示订单页面测试中的待发货订单。
 const orderFixture: Order = {
@@ -114,7 +119,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   });
 
   test('筛选栏和同步保留，人工插入订单入口已移除', /* 当前回调验证订单页面顶部操作组合边界。 */ async () => {
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByText('待发货筛选'));
     expect(orderListMocks.setFilter).toHaveBeenCalledWith('pending_ship');
     expect(orderListMocks.setPage).toHaveBeenCalledWith(1);
@@ -134,7 +139,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   });
 
   test('订单详情和编辑保存保持字段映射', /* 当前回调验证订单详情展示和编辑提交边界。 */ async () => {
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByTitle('查看详情'));
     expect(screen.getByText('订单详情')).toBeTruthy();
     // 打开详情时按订单号读取自动发货的卡密，并在没有记录时给出升级前订单的说明。
@@ -153,7 +158,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   });
 
   test('发货、单笔同步和删除操作分别调用对应 API', /* 当前回调验证订单行动作和结果收束。 */ async () => {
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByText('立即发货'));
     expect(screen.getByText('请选择发货方式：')).toBeTruthy();
     fireEvent.click(screen.getByText('仅修改闲鱼发货状态'));
@@ -172,7 +177,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   });
 
   test('分页按钮使用函数式更新并遵守边界状态', /* 当前回调验证订单分页控件的可操作边界。 */ () => {
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByRole('button', { name: '上一页' }));
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     expect(orderListMocks.setPage).toHaveBeenCalledWith(expect.any(Function));
@@ -184,12 +189,12 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   });
   test('仅未付款订单显示改价入口，提交后展示结果并刷新列表', /* 验证改价入口门禁、弹窗预填、提交和成功态。 */ async () => {
     // 待发货订单不应出现改价入口。
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     expect(screen.queryByTitle('修改未付款订单价格')).toBeNull();
     cleanup();
 
     orderListMocks.orders = [{ ...orderFixture, status: 'processing' }];
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByTitle('修改未付款订单价格'));
     // input 是改价金额输入框，应预填订单当前金额。
     const input = screen.getByLabelText('改价后的订单总价（元）') as HTMLInputElement;
@@ -209,7 +214,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
   test('改价输入非法或接口失败时展示原因且可重新提交', /* 验证失败态不关闭弹窗。 */ async () => {
     orderListMocks.orders = [{ ...orderFixture, status: 'processing', amount: '' }];
     orderListMocks.adjustOrderPrice.mockRejectedValueOnce(new Error('订单改价失败: 订单已付款'));
-    render(<OrderList />);
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} />);
     fireEvent.click(screen.getByTitle('修改未付款订单价格'));
     expect(screen.getByText('当前金额: 待获取')).toBeTruthy();
 

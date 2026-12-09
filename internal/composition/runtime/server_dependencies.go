@@ -175,6 +175,16 @@ func (transport ordersTransport) AdjustPrice(ctx context.Context, request ordera
 	return transport.services.AdjustPrice.AdjustPrice(ctx, request)
 }
 
+// ApproveOwnership 转发错绑订单改挂确认用例。
+func (transport ordersTransport) ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error) {
+	return transport.services.OwnershipApproval.Approve(ctx, userID, orderID, targetCookieID)
+}
+
+// RevokeOwnership 转发撤销改挂确认用例。
+func (transport ordersTransport) RevokeOwnership(ctx context.Context, userID int64, orderID string) error {
+	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
+}
+
 // Recover 对确认会话失效的平台错误启动账号恢复。
 func (transport sessionRecoveryTransport) Recover(ctx context.Context, accountID string, err error) bool {
 	return transport.handler != nil && transport.handler(ctx, accountID, err)

@@ -192,20 +192,16 @@ func TestServiceSaleRecordsByOrder(t *testing.T) {
 	ctx := context.Background()
 
 	// err 保存被测调用返回的错误，用于断言成功或期望的失败；records 保存读取到的台账记录，用于断言数量、状态与内容。
-	records, err := service.SaleRecordsByOrder(ctx, 7, "c1", "o1")
-	if err != nil || len(records) != 1 || repository.saleUserID != 7 || repository.saleOrderCookie != "c1" || repository.saleOrderID != "o1" {
+	records, err := service.SaleRecordsByOrder(ctx, 7, "o1")
+	if err != nil || len(records) != 1 || repository.saleUserID != 7 || repository.saleOrderID != "o1" {
 		t.Fatalf("records=%+v err=%v repo=%+v", records, err, repository)
 	}
 	// err 保存被测调用返回的错误，用于断言成功或期望的失败。
-	if _, err := service.SaleRecordsByOrder(ctx, 7, " ", "o1"); !errors.As(err, new(*ValidationError)) {
-		t.Fatalf("空账号应为校验错误: %v", err)
-	}
-	// err 保存被测调用返回的错误，用于断言成功或期望的失败。
-	if _, err := service.SaleRecordsByOrder(ctx, 7, "c1", ""); !errors.As(err, new(*ValidationError)) {
+	if _, err := service.SaleRecordsByOrder(ctx, 7, " "); !errors.As(err, new(*ValidationError)) {
 		t.Fatalf("空订单号应为校验错误: %v", err)
 	}
 	// err 保存被测调用返回的错误，用于断言成功或期望的失败。
-	if _, err := service.SaleRecordsByOrder(ctx, 0, "c1", "o1"); !errors.Is(err, ErrInvalidUser) {
+	if _, err := service.SaleRecordsByOrder(ctx, 0, "o1"); !errors.Is(err, ErrInvalidUser) {
 		t.Fatalf("无效用户: %v", err)
 	}
 }

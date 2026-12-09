@@ -286,6 +286,8 @@ type orderDTO struct {
 	CreatedAt string `json:"created_at"`
 	// UpdatedAt 是订单更新时间。
 	UpdatedAt string `json:"updated_at"`
+	// OwnershipApproval 是仅详情接口返回的待执行改挂确认；列表与无确认时省略。
+	OwnershipApproval *orderOwnershipApprovalDTO `json:"ownership_approval,omitempty"`
 }
 
 // orderListResponse 是订单分页接口的具名响应 DTO。
@@ -614,6 +616,8 @@ type manualShipRequestDTO struct {
 	OrderIDs []string `json:"order_ids"`
 	// ShipMode 是发货模式。
 	ShipMode string `json:"ship_mode"`
+	// ConfirmPriorDelivery 表示用户已确认订单曾发过货仍要完整发货；省略为 false。
+	ConfirmPriorDelivery bool `json:"confirm_prior_delivery"`
 }
 
 // adjustOrderPriceRequestDTO 是未付款订单改价接口的具名请求 DTO。

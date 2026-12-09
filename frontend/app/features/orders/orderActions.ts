@@ -223,10 +223,20 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     setShipResult(null);
     try {
       // response 保存订单批量发货接口响应。
-      const response = await manualShipOrder([shipOrderId], mode);
+      let response = await manualShipOrder([shipOrderId], mode);
       if (generation !== shipGeneration.current) return;
       // result 保存当前订单的发货结果行。
-      const result = response.results?.[0];
+      let result = response.results?.[0];
+      if (result?.status === 'needs_confirmation') {
+        // 订单曾发过货（可能来自改挂前的账号），用户二次确认后才带确认标记重新提交，否则不执行任何动作。
+        if (!window.confirm(`${result.message}\n\n确定仍要完整发货吗？`)) {
+          setShipResult({ success: false, message: '已取消：订单曾发过货，未重复发货' });
+          return;
+        }
+        response = await manualShipOrder([shipOrderId], mode, true);
+        if (generation !== shipGeneration.current) return;
+        result = response.results?.[0];
+      }
       if (result?.success) {
         setShipResult({ success: true, message: result.message });
         void loadOrders();

@@ -170,7 +170,7 @@ func (s *Server) getOrderDeliveredCards(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// records、recordsErr 保存订单的已发卡密台账及读取错误。
-	records, recordsErr := s.cardsApplication().SaleRecordsByOrder(r.Context(), sess.UserID, order.CookieID, order.OrderID)
+	records, recordsErr := s.cardsApplication().SaleRecordsByOrder(r.Context(), sess.UserID, order.OrderID)
 	if recordsErr != nil {
 		writeCardSaleError(w, r, recordsErr, "读取已发卡密失败")
 		return

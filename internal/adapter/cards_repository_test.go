@@ -362,12 +362,12 @@ func TestCardsRepositorySaleRecordMapping(t *testing.T) {
 		t.Fatalf("all=%+v err=%v", all, allErr)
 	}
 	// byOrder 保存按订单读取到的台账记录；orderErr 保存按订单读取台账的错误。
-	byOrder, orderErr := repository.SaleRecordsByOrder(ctx, owner.ID, "acc1", "o1")
+	byOrder, orderErr := repository.SaleRecordsByOrder(ctx, owner.ID, "o1")
 	if orderErr != nil || len(byOrder) != 1 || byOrder[0] != record {
 		t.Fatalf("byOrder=%+v err=%v", byOrder, orderErr)
 	}
 	// 其他用户看不到该订单的台账，且结果为非 nil 空切片。
-	empty, emptyErr := repository.SaleRecordsByOrder(ctx, owner.ID+1, "acc1", "o1")
+	empty, emptyErr := repository.SaleRecordsByOrder(ctx, owner.ID+1, "o1")
 	if emptyErr != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty=%#v err=%v", empty, emptyErr)
 	}

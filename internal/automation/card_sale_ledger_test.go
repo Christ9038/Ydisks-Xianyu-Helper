@@ -53,7 +53,7 @@ func (f ledgerFixture) createCard(t *testing.T, card *db.CardFull) int64 {
 func (f ledgerFixture) records(t *testing.T) []db.CardSaleRecord {
 	t.Helper()
 	// records、listErr 保存按订单读取台账的结果。
-	records, listErr := f.store.Cards.ListSaleRecordsByOrder(context.Background(), f.userID, f.task.AccountID, f.task.OrderID)
+	records, listErr := f.store.Cards.ListSaleRecordsByOrder(context.Background(), f.userID, f.task.OrderID)
 	if listErr != nil {
 		t.Fatal(listErr)
 	}

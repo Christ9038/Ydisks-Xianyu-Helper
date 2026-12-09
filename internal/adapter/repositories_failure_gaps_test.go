@@ -192,7 +192,7 @@ func TestCardsRepositoryRejectsUnconfiguredAndFailsClosed(t *testing.T) {
 		_, errs["SaleCounts"] = repository.SaleCounts(ctx, 1)
 		_, errs["ListSaleRecords"] = repository.ListSaleRecords(ctx, 1, cardsapp.SaleListQuery{CardID: 1, Limit: 10})
 		_, errs["AllSaleRecords"] = repository.AllSaleRecords(ctx, 1, 1)
-		_, errs["SaleRecordsByOrder"] = repository.SaleRecordsByOrder(ctx, 1, "c", "o")
+		_, errs["SaleRecordsByOrder"] = repository.SaleRecordsByOrder(ctx, 1, "o")
 		return errs
 	}
 	requireAllFail(t, calls(NewCardsRepository(nil)))

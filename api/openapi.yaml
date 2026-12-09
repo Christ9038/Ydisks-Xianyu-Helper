@@ -6915,6 +6915,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/ownership-approval":
+    post:
+      operationId: postApiV1OrdersByorder_idOwnershipApproval
+      summary: 确认错绑订单改挂到真实卖家账号
+      description: 只记录确认，不请求平台；目标账号下次一键同步、平台已售列表确认这笔订单属于它时才执行迁移。迁移保留已发货标记，不会重复自动发货。重复确认覆盖旧确认。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderOwnershipApprovalRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderOwnershipApprovalResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      operationId: deleteApiV1OrdersByorder_idOwnershipApproval
+      summary: 撤销错绑订单的改挂确认
+      description: 没有确认时幂等成功。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/orders/import":
     post:
       operationId: postApiV1OrdersImport
@@ -11301,6 +11404,26 @@ components:
         receiver_city: {type: string}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        ownership_approval: {$ref: '#/components/schemas/OrderOwnershipApproval'}
+    OrderOwnershipApproval:
+      type: object
+      description: 待执行的错绑订单改挂确认；只在订单详情中返回。
+      required: [order_id, target_cookie_id, approved_at]
+      properties:
+        order_id: {type: string}
+        target_cookie_id: {type: string, description: 用户确认的真实卖家账号}
+        approved_at: {type: integer, description: 确认时间，Unix 秒}
+    OrderOwnershipApprovalRequest:
+      type: object
+      required: [target_cookie_id]
+      properties:
+        target_cookie_id: {type: string, minLength: 1}
+    OrderOwnershipApprovalResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data: {$ref: '#/components/schemas/OrderOwnershipApproval'}
     OrderListResponse:
       type: object
       required: [success, data, total, page, page_size, total_pages]
@@ -11444,6 +11567,7 @@ components:
       properties:
         order_ids: {type: array, items: {type: string}}
         ship_mode: {type: string, enum: [status_only, full_delivery]}
+        confirm_prior_delivery: {type: boolean, description: 完整发货时确认订单曾发过货（含改挂前其他账号发出的卡密）仍继续；未确认时这类订单返回 needs_confirmation 且不执行任何动作}
     OrderBatchResult:
       type: object
       required: [message]

@@ -178,6 +178,11 @@ type RefreshRepository interface {
 	FindOrderOwnership(ctx context.Context, userID int64, orderID string) (RefreshOwnership, error)
 	// RecoverSoldOwnership 以已验证旧归属和版本为条件，原子修正账号、合并 options 并记录恢复审计。
 	RecoverSoldOwnership(ctx context.Context, userID int64, cookieID string, expected RefreshOwnership, options UpsertOptions) error
+	// FindOwnershipApproval 读取 userID 名下 orderID 的人工改挂确认；不存在时 found 为假。
+	FindOwnershipApproval(ctx context.Context, userID int64, orderID string) (approval OwnershipApproval, found bool, err error)
+	// RecoverApprovedOwnership 按人工确认把 expected 订单改挂到 cookieID 并合并 options；保留旧账号发货痕迹，
+	// 确认失效返回 ErrOwnershipApprovalStale，仍不可迁移返回 ErrSoldRecoveryUnsafe。
+	RecoverApprovedOwnership(ctx context.Context, userID int64, cookieID string, expected RefreshOwnership, options UpsertOptions) error
 	// ExistsOwned 判断账号是否归属于用户。
 	ExistsOwned(ctx context.Context, userID int64, cookieID string) (bool, error)
 	// ListOwnedIDs 返回用户拥有的账号标识。

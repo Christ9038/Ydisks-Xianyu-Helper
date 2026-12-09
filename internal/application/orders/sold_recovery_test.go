@@ -22,6 +22,26 @@ func (f *refreshRepositoryFake) FindOrderOwnership(ctx context.Context, userID i
 	return RefreshOwnership{OrderID: orderID, CookieID: cookieID, ItemID: order.ItemID, BuyerID: order.BuyerID, Version: order.Version, Owned: true}, nil
 }
 
+// FindOwnershipApproval 为普通夹具返回 approvals 中预置的确认；未预置时不存在。
+func (f *refreshRepositoryFake) FindOwnershipApproval(_ context.Context, _ int64, orderID string) (OwnershipApproval, bool, error) {
+	if f.approvalErr != nil {
+		return OwnershipApproval{}, false, f.approvalErr
+	}
+	// approval、found 是预置确认与存在标记。
+	approval, found := f.approvals[orderID]
+	return approval, found, nil
+}
+
+// RecoverApprovedOwnership 为普通夹具记录人工确认迁移并按 approvedRecoveryErr 返回；成功时把订单改挂到 cookieID。
+func (f *refreshRepositoryFake) RecoverApprovedOwnership(ctx context.Context, _ int64, cookieID string, expected RefreshOwnership, options UpsertOptions) error {
+	f.approvedRecoveries++
+	if f.approvedRecoveryErr != nil {
+		return f.approvedRecoveryErr
+	}
+	delete(f.approvals, expected.OrderID)
+	return f.UpsertOrder(ctx, expected.OrderID, options)
+}
+
 // RecoverSoldOwnership 为普通夹具拒绝迁移；专门恢复夹具才可实现成功路径，参数只用于满足生产窄接口。
 func (f *refreshRepositoryFake) RecoverSoldOwnership(ctx context.Context, userID int64, cookieID string, expected RefreshOwnership, options UpsertOptions) error {
 	return ErrSoldRecoveryUnsafe

@@ -1,5 +1,5 @@
 import { ChevronLeft,ChevronRight,Edit,ExternalLink,Eye,PackageCheck,RefreshCw,Save,Tag,Trash2,Truck,User as UserIcon,X } from 'lucide-react';
-import React from 'react';
+import React,{ Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { formatLocalDateTime } from '../../../../dateTime';
 import type { OrderStatus } from '../api';
@@ -8,6 +8,7 @@ import { OrderFilterBar } from '../components/OrderFilterBar';
 import { useOrderQuery } from '../hooks';
 import { useOrderActions } from '../orderActions';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
+import type { OrderListProps } from '../types';
 
 // StatusBadge 渲染订单状态徽标。
 const StatusBadge: React.FC<{ /** status 表示状态。 */ status: OrderStatus }> = ({ status }) => {
@@ -41,7 +42,7 @@ const StatusBadge: React.FC<{ /** status 表示状态。 */ status: OrderStatus 
 };
 
 // OrderList 渲染订单列表组件。
-const OrderList: React.FC = () => {
+const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: OwnershipReviewSection }) => {
   // orderQuery 负责订单查询、筛选、分页和展示辅助数据。
   const orderQuery = useOrderQuery();
   // { 解构得到当前 Hook 返回的状态和操作函数。
@@ -380,7 +381,13 @@ const OrderList: React.FC = () => {
               </div>
 
               {/* 已发卡密：按订单号 key 挂载，切换订单会取消旧请求并清空明文 */}
-              <DeliveredCardsSection key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
+              <DeliveredCardsSection key={selectedOrder.order_id} orderId={selectedOrder.order_id} currentCookieId={selectedOrder.cookie_id} accountLabel={accountNickname} />
+
+              {/* 归属复核：按订单号 key 挂载，切换订单会取消旧请求并丢弃未完成提交的结果 */}
+              <Suspense fallback={null}>
+                <OwnershipReviewSection key={`ownership-${selectedOrder.order_id}`} orderId={selectedOrder.order_id}
+                  currentCookieId={selectedOrder.cookie_id} accounts={accounts} accountLabel={accountNickname} />
+              </Suspense>
             </div>
 
             <div className="modal-footer">

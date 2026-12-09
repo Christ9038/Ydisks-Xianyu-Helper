@@ -38,6 +38,14 @@ type refreshRepositoryFake struct {
 	chatIDs map[string][]string
 	// chatMatchErr 保存测试会话匹配错误。
 	chatMatchErr error
+	// approvals 保存按订单号预置的人工改挂确认。
+	approvals map[string]OwnershipApproval
+	// approvalErr 模拟读取改挂确认的数据库错误。
+	approvalErr error
+	// approvedRecoveryErr 为人工确认迁移注入拒绝或基础设施错误。
+	approvedRecoveryErr error
+	// approvedRecoveries 记录人工确认迁移调用次数。
+	approvedRecoveries int
 	// batchUpsertErr 保存测试批量写入错误。
 	batchUpsertErr error
 	// transactionErr 保存事务错误。

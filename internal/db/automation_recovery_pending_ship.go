@@ -114,7 +114,9 @@ func (a *AutomationRules) CancelObsoletePaidRecoveryRun(ctx context.Context, run
 //     也不得根据订单的砍价标记推断平台阶段；
 //   - 运行记录只看订单当前归属账号：归属收回后保留的买家账号历史运行不能抑制卖家的丢消息兜底；
 //   - 要求账号下存在启用的 order_paid 规则且商品匹配，否则没有可执行的动作；
-//   - 必须有 chat_id，否则无法向买家发起会话发送。
+//   - 必须有 chat_id，否则无法向买家发起会话发送；
+//   - 排除 system_shipped=1 的订单：系统已确认发货（含人工改挂前由原账号发出），兜底没有可恢复的动作，
+//     付款发货门禁也会拒绝它，选中只会空转并可能触发订单详情请求。
 func (a *AutomationRules) PendingShipOrdersWithoutPaidRunAfter(ctx context.Context, afterOrderID string, limit int) ([]Order, error) {
 	if limit <= 0 {
 		limit = 200
@@ -139,6 +141,7 @@ SELECT order_id,item_id,buyer_id,spec_name,spec_value,quantity,amount,order_stat
 WHERE o.order_status IN `+pendingShipStatusSQLList()+`
    AND o.deleted_at IS NULL
    AND COALESCE(o.chat_id,'')<>''
+   AND COALESCE(o.system_shipped,0)=0
 	   AND (o.is_bargain=0 OR EXISTS (SELECT 1 FROM bargain_free_shipping_stages bfs
 	                                  WHERE bfs.order_id=o.order_id AND bfs.cookie_id=o.cookie_id AND bfs.status IN ('ready','succeeded')))
    AND NOT EXISTS (SELECT 1 FROM automation_runs r

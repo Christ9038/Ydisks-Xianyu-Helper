@@ -171,8 +171,8 @@ type Repository interface {
 	ListSaleRecords(ctx context.Context, userID int64, query SaleListQuery) (SalePage, error)
 	// AllSaleRecords 按售出先后返回卡密组的全部售出记录，供导出使用。
 	AllSaleRecords(ctx context.Context, userID, cardID int64) ([]SaleRecord, error)
-	// SaleRecordsByOrder 返回某账号某订单已发出的全部卡密，按发出顺序排列。
-	SaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]SaleRecord, error)
+	// SaleRecordsByOrder 返回用户名下某订单已发出的全部卡密（不限发出账号），按发出顺序排列。
+	SaleRecordsByOrder(ctx context.Context, userID int64, orderID string) ([]SaleRecord, error)
 }
 
 // Service 编排卡券输入校验、用户归属和 CRUD 持久化。

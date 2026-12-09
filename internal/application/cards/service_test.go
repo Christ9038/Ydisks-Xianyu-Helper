@@ -44,8 +44,8 @@ type cardRepositoryStub struct {
 	// saleQuery 记录最近一次分页查询收到的规范化条件，userID 记录隔离条件。
 	saleQuery  SaleListQuery
 	saleUserID int64
-	// saleOrderCookie 与 saleOrderID 记录按订单查询收到的参数。
-	saleOrderCookie, saleOrderID string
+	// saleOrderID 记录按订单查询收到的订单号。
+	saleOrderID string
 }
 
 // SaleCounts 返回预设已售数量。
@@ -66,8 +66,8 @@ func (r *cardRepositoryStub) AllSaleRecords(context.Context, int64, int64) ([]Sa
 }
 
 // SaleRecordsByOrder 记录订单查询参数并返回预设记录。
-func (r *cardRepositoryStub) SaleRecordsByOrder(_ context.Context, userID int64, cookieID, orderID string) ([]SaleRecord, error) {
-	r.saleUserID, r.saleOrderCookie, r.saleOrderID = userID, cookieID, orderID
+func (r *cardRepositoryStub) SaleRecordsByOrder(_ context.Context, userID int64, orderID string) ([]SaleRecord, error) {
+	r.saleUserID, r.saleOrderID = userID, orderID
 	return r.saleRecords, r.saleErr
 }
 
