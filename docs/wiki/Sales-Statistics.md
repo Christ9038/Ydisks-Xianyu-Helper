@@ -6,7 +6,7 @@
 
 ## Time range
 
-Today, Yesterday, Last 3 days, Last 7 days, Last 30 days, or a custom date range (start and end dates, then *Apply*). Orders are attributed by their **creation time** in the browser's local time zone. "Last 30 days" is labelled "一个月内" in the UI, and Last 7 days is selected by default.
+Today, Yesterday, Last 3 days, Last 7 days, Last 30 days, All, or a custom date range (start and end dates, then *Apply*). Orders are attributed by their **creation time** in the browser's local time zone. "Last 30 days" is labelled "一个月内" in the UI, and Last 7 days is selected by default. **全部** (All) shows every order in the database with no date limit. When you open the custom range, the end date defaults to today; change it if needed.
 
 ## Metrics
 

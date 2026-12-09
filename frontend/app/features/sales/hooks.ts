@@ -1,11 +1,14 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { getDateRange } from '../../../dateRange';
+import { getDateRange,type TimeRange } from '../../../dateRange';
 import { getSalesStats, type SalesStatsModel } from './api';
+
+/** SalesTimeRange 是销售统计可选的时间范围；在共享预设之外增加 all（不限日期，统计数据库中的全部订单）。 */
+export type SalesTimeRange = TimeRange | 'all';
 
 /** useSalesStats 的输入参数，描述当前选中的时间范围。 */
 export type UseSalesStatsOptions = {
-  /** range 是预设时间范围或自定义。 */
-  range: 'today' | 'yesterday' | '3days' | '7days' | '30days' | 'custom';
+  /** range 是预设时间范围、全部或自定义。 */
+  range: SalesTimeRange;
   /** customStartDate 是已应用的自定义范围起始日期，仅 range 为 custom 时使用。 */
   customStartDate: string;
   /** customEndDate 是已应用的自定义范围结束日期，仅 range 为 custom 时使用。 */
@@ -60,7 +63,8 @@ export const useSalesStats = (options: UseSalesStatsOptions): UseSalesStatsResul
     // dateRange 是按用户本地时间解析后的日期范围。
     let dateRange;
     try {
-      dateRange = getDateRange(range, new Date(), customStartDate, customEndDate);
+      // all 不限日期：服务端把空的起止日期视为不设边界。
+      dateRange = range === 'all' ? { startDate: '', endDate: '' } : getDateRange(range, new Date(), customStartDate, customEndDate);
     } catch (/* error 保存日期范围解析失败原因。 */ error) {
       setError(errorMessage(error, '日期范围无效'));
       setData(null);
