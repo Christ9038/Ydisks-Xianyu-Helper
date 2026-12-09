@@ -213,10 +213,13 @@ func TestDetailServiceIncludesOwnershipApproval(t *testing.T) {
 func TestManualFullDeliveryRequiresConfirmationAfterPriorDelivery(t *testing.T) {
 	// newFixture 创建一笔待发货订单；shipped 控制系统发货标记，records 是卡密台账条数，recordsErr 是台账读取错误。
 	newFixture := func(shipped bool, records int, recordsErr error) (*manualShipRepositoryFake, *manualShipRuntimeFake) {
-		return &manualShipRepositoryFake{ownedIDs: []string{"cookie-1"}, saleRecords: records, saleRecordsErr: recordsErr, orders: map[string]*Order{
-			"order-1": {OrderID: "order-1", CookieID: "cookie-1", BuyerID: "b", ChatID: "c", OrderStatus: "2", SystemShipped: shipped},
-		}}, &manualShipRuntimeFake{automationReady: true, accountRunning: true, sentCount: 1, mtopAvailable: true,
-			consign: ConsignResult{Success: true}}
+		// order 是待发货订单夹具。
+		order := &Order{OrderID: "order-1", CookieID: "cookie-1", BuyerID: "b", ChatID: "c", OrderStatus: "2", SystemShipped: shipped}
+		// repository 是带预设台账条数的订单仓储替身。
+		repository := &manualShipRepositoryFake{ownedIDs: []string{"cookie-1"}, saleRecords: records, saleRecordsErr: recordsErr, orders: map[string]*Order{"order-1": order}}
+		// runtime 是可完整发货、可确认发货的运行时替身。
+		runtime := &manualShipRuntimeFake{automationReady: true, accountRunning: true, sentCount: 1, mtopAvailable: true, consign: ConsignResult{Success: true}}
+		return repository, runtime
 	}
 	// cases 覆盖系统发货标记、其他账号的卡密台账与台账读取失败三种需要确认的情况。
 	cases := []struct {
