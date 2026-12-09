@@ -41,15 +41,6 @@ export const defaultCategory: LibraryCategory = { catId: '50025386', catName: '�
 const emptyGroup = (): LibraryActionGroup => ({ enabled: false, actions: [] });
 
 /** emptyAutomation 创建全部关闭的自动化配置。 */
-// templateReviewWaitHours 把模板编辑器“发货后（小时）”输入 raw 转为等待小时数：非负整数原样采用（0 表示发货后立即发送），
-// 清空、负数、小数或非数字回退默认 72，避免误清空输入就变成立即发送。口径与后端求评价配置解析一致。
-export const templateReviewWaitHours = (raw: string): number => {
-  if (raw.trim() === '') return 72;
-  // value 是输入转换后的数字小时数。
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 0 ? value : 72;
-};
-
 export const emptyAutomation = (): LibraryAutomation => ({
   paidDelivery: emptyGroup(), reviewGift: emptyGroup(),
   reviewRequest: { enabled: false, afterShippedHours: 24, message: '', maxAttempts: 1, delaySeconds: 0 },

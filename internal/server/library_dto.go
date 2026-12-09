@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -92,6 +93,20 @@ type libraryTemplateReviewRequest struct {
 	MaxAttempts int `json:"max_attempts"`
 	// DelaySeconds 是提醒动作的延迟秒数。
 	DelaySeconds int `json:"delay_seconds"`
+}
+
+// UnmarshalJSON 解码求评价配置；请求省略 after_shipped_hours（或为 null）时按默认 72 小时处理，
+// 与显式 0（发货后立即发送）区分，避免旧客户端省略字段后规则变成立即发送。data 是原始 JSON。
+func (request *libraryTemplateReviewRequest) UnmarshalJSON(data []byte) error {
+	// plain 是不带自定义解码方法的同结构类型，避免递归调用。
+	type plain libraryTemplateReviewRequest
+	// decoded 预置默认等待小时，JSON 中出现该字段时会被覆盖。
+	decoded := plain{AfterShippedHours: 72}
+	if err := json.Unmarshal(data, &decoded); err != nil { // err 是 JSON 解码错误。
+		return err
+	}
+	*request = libraryTemplateReviewRequest(decoded)
+	return nil
 }
 
 // libraryTemplateAutomation 是模板发布后自动化配置 DTO。

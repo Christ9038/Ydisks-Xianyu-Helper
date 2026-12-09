@@ -688,13 +688,14 @@ func parseReviewRuleConfig(raw string) reviewRuleConfig {
 	if basis, _ := m["basis"].(string); strings.TrimSpace(basis) == reviewBasisCompleted {
 		cfg.Basis = reviewBasisCompleted
 	}
-	// 首次等待小时允许显式为 0（计时起点后立即发送，可用作发货后提醒收货）；字段缺失、负数或非数字保持默认 72。
+	// 首次等待小时允许显式为 0（计时起点后立即发送，可用作发货后提醒收货）；字段缺失、负数、小数或非数字保持默认 72。
 	if // v、ok 分别是显式配置的首次等待小时数及其是否为合法非负整数。
 	v, ok := nonNegativeIntField(m, "after_shipped_hours"); ok {
 		cfg.AfterShippedHours = v
 	}
-	if // v、ok 分别是兼容旧字段 first_delay_hours 的首次等待小时数及其是否为合法非负整数。
-	v, ok := nonNegativeIntField(m, "first_delay_hours"); ok {
+	// 兼容旧字段 first_delay_hours：保持其历史语义，只有大于 0 时才覆盖，显式 0 不得把既有规则改成立即发送。
+	if // v、ok 分别是旧字段的首次等待小时数及其是否为合法非负整数。
+	v, ok := nonNegativeIntField(m, "first_delay_hours"); ok && v > 0 {
 		cfg.AfterShippedHours = v
 	}
 	if // v 用于本次流程后续判断的v

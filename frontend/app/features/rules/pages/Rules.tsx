@@ -33,6 +33,7 @@ import ItemGreetingPanel from '../components/ItemGreetingPanel';
 import ReviewPlanEditor from '../components/ReviewPlanEditor';
 import { buildReviewActions,parseReviewPlan } from '../reviewPlan';
 import SearchableSelect from '../../../../shared/ui/SearchableSelect';
+import NonNegativeIntegerInput from '../../../../shared/ui/NonNegativeIntegerInput';
 import { useRulesData } from '../hooks';
 import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
@@ -1063,16 +1064,12 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                         </div>
                         <div>
                           <label className="block text-sm font-bold text-gray-700 mb-2">{reviewConfig.basis === 'completed' ? '确认收货后等待小时' : '发货后等待小时'}</label>
-                          <input
-                            type="number"
-                            min="0"
-                            aria-label="首次等待小时"
+                          <NonNegativeIntegerInput
+                            ariaLabel="首次等待小时"
                             value={reviewWaitHours(reviewConfig.after_shipped_hours)}
-                            onChange={/* 当前回调写入首次等待小时：允许 0（立即发送），清空或非法值回退默认 72。 */ event => setEditingAutomationRule({
+                            onCommit={/* 当前回调写入合法的首次等待小时（允许 0 表示立即发送）；编辑中的清空或中间态不会写入。 */ hours => setEditingAutomationRule({
                               ...editingAutomationRule,
-                              config_json: buildReviewConfig(editingAutomationRule.config_json, {
-                                after_shipped_hours: reviewWaitHours(event.target.value),
-                              }),
+                              config_json: buildReviewConfig(editingAutomationRule.config_json, { after_shipped_hours: hours }),
                             })}
                             className="w-full ios-input px-4 py-3 rounded-xl"
                           />

@@ -375,6 +375,76 @@ func TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders(t *testing.T) {
 	}
 }
 
+// TestDueAutoFlowerOrderIDsRejectionCapHistoryAndInjectedClock 验证求花候选的三条边界：
+// 业务拒绝首次失败冷却到期后仍是候选、第二次拒绝后不再返回；超过 200 条窗口外历史订单不挤占近期订单；
+// 重试冷却按调用方传入的 now 判断，而不是系统时钟。
+func TestDueAutoFlowerOrderIDsRejectionCapHistoryAndInjectedClock(t *testing.T) {
+	// store、cleanup 保存本地迁移数据库及其释放函数。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是本测试共用的数据库上下文。
+	ctx := context.Background()
+	if created, err := store.Users.Create(ctx, "flower-cap-user", "flower-cap@example.com", "pw"); err != nil || !created { // created、err 保存测试用户初始化结果。
+		t.Fatalf("创建测试用户失败: created=%v err=%v", created, err)
+	}
+	// user、userErr 保存账号归属用户。
+	user, userErr := store.Users.GetByUsername(ctx, "flower-cap-user")
+	if userErr != nil || user == nil {
+		t.Fatalf("读取测试用户失败: %v", userErr)
+	}
+	if cookieErr := store.Cookies.Save(ctx, "flower-cap", "sid=cap", user.ID); cookieErr != nil { // cookieErr 保存账号写入错误。
+		t.Fatal(cookieErr)
+	}
+	// now 是窗口与冷却判断使用的固定当前时间。
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	// seed 写入一个已确认收货订单及其确认收货时间文本。
+	seed := func(orderID, completedAt string) {
+		t.Helper()
+		if err := store.Orders.Upsert(ctx, orderID, OrderUpsertOpts{CookieID: "flower-cap", OrderStatus: "completed"}); err != nil { // err 保存订单写入错误。
+			t.Fatal(err)
+		}
+		if _, err := store.DB.ExecContext(ctx, `UPDATE orders SET completed_at=? WHERE order_id=?`, completedAt, orderID); err != nil { // err 保存时间写入错误。
+			t.Fatal(err)
+		}
+	}
+	// run 写入一条求花运行记录。
+	run := func(orderID, message string, attempts int, nextRetryAt int64) {
+		t.Helper()
+		// insertErr 保存运行记录写入错误。
+		if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO account_task_runs
+			(run_key,cookie_id,task_type,target_id,run_date,status,error_message,attempt_count,next_retry_at,started_at,finished_at)
+			VALUES (?,?,'auto_flower',?,'','failed',?,?,?,1,1)`, "flower:flower-cap:"+orderID, "flower-cap", orderID, message, attempts, nextRetryAt); insertErr != nil {
+			t.Fatal(insertErr)
+		}
+	}
+	// 250 条窗口外的历史已完成订单，确认收货时间文本按 RFC3339 排序会排在近期订单之前或交错。
+	for index := 0; index < 250; index++ {
+		seed(fmt.Sprintf("history-%03d", index), now.AddDate(0, 0, -30).Add(time.Duration(index)*time.Minute).Format("2006-01-02 15:04:05"))
+	}
+	seed("recent", now.Add(-time.Hour).Format(time.RFC3339Nano))
+	seed("rejected-once", now.Add(-2*time.Hour).Format(time.RFC3339Nano))
+	run("rejected-once", FlowerRejectedPrefix+": 订单状态未同步", 1, now.Add(-time.Minute).Unix())
+	seed("rejected-twice", now.Add(-3*time.Hour).Format(time.RFC3339Nano))
+	run("rejected-twice", FlowerRejectedPrefix+": 已求过", 2, now.Add(-time.Minute).Unix())
+	seed("cooling", now.Add(-4*time.Hour).Format(time.RFC3339Nano))
+	run("cooling", "网络错误", 1, now.Add(time.Hour).Unix())
+
+	// candidates、candidatesErr 是固定 now 下的求花候选。
+	candidates, candidatesErr := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-cap", 5, now)
+	// want 是期望候选：近期订单与首次拒绝已过冷却的订单；第二次拒绝与冷却中的订单、全部历史订单都被排除。
+	want := []string{"recent", "rejected-once"}
+	if candidatesErr != nil || !reflect.DeepEqual(candidates, want) {
+		t.Fatalf("求花候选错误: got=%v want=%v err=%v", candidates, want, candidatesErr)
+	}
+	// later、laterErr 是把 now 推到冷却结束之后的候选：冷却按传入时间判断，cooling 订单应重新出现。
+	later, laterErr := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-cap", 5, now.Add(2*time.Hour))
+	// wantLater 是推后 2 小时后的期望候选（各订单仍在 72 小时窗口内）。
+	wantLater := []string{"recent", "rejected-once", "cooling"}
+	if laterErr != nil || !reflect.DeepEqual(later, wantLater) {
+		t.Fatalf("冷却应按传入时间判断: got=%v want=%v err=%v", later, wantLater, laterErr)
+	}
+}
+
 // TestAccountTaskStoreNoRetryRunIsNotReclaimed 验证账号任务永久失败记录不会被自动或人工入口再次抢占。
 func TestAccountTaskStoreNoRetryRunIsNotReclaimed(t *testing.T) {
 	// store、cleanup 保存本地迁移数据库及其释放函数。

@@ -50,10 +50,18 @@ func TestParseReviewRuleConfig(t *testing.T) {
 	if cfg.AfterShippedHours != 0 || cfg.MaxAttempts != 1 {
 		t.Fatalf("显式 0 小时应采用、非正次数应忽略: %+v", cfg)
 	}
-	// 兼容旧字段 first_delay_hours 同样允许显式 0。
+	// 旧字段 first_delay_hours 保持历史语义：显式 0 不覆盖 after_shipped_hours，也不把缺省值改为立即发送；大于 0 时仍覆盖。
 	cfg = parseReviewRuleConfig(`{"first_delay_hours":"0"}`)
-	if cfg.AfterShippedHours != 0 {
-		t.Fatalf("first_delay_hours 显式 0 应采用: %+v", cfg)
+	if cfg.AfterShippedHours != 72 {
+		t.Fatalf("first_delay_hours 显式 0 不应生效: %+v", cfg)
+	}
+	cfg = parseReviewRuleConfig(`{"after_shipped_hours":72,"first_delay_hours":0}`)
+	if cfg.AfterShippedHours != 72 {
+		t.Fatalf("first_delay_hours 为 0 时不得覆盖 after_shipped_hours: %+v", cfg)
+	}
+	cfg = parseReviewRuleConfig(`{"after_shipped_hours":72,"first_delay_hours":5}`)
+	if cfg.AfterShippedHours != 5 {
+		t.Fatalf("first_delay_hours 大于 0 时仍应覆盖: %+v", cfg)
 	}
 	// 负数、空串、非数字或字段缺失保留默认 72。
 	// raw 表示当前遍历的非法或缺失首次等待配置。
