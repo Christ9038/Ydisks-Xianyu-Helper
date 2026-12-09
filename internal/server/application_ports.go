@@ -125,22 +125,6 @@ type ItemSyncPort interface {
 	SyncPage(context.Context, itemapp.SyncQuery) (itemapp.SyncPageResult, error)
 }
 
-// ItemCatalogPort 定义商品目录读取能力。
-type ItemCatalogPort interface {
-	ListForUser(context.Context, int64, string) ([]itemapp.CatalogItem, error)
-	ListByCookie(context.Context, string) ([]itemapp.CatalogItem, error)
-	Get(context.Context, string, string) (itemapp.CatalogItem, error)
-}
-
-// ItemCatalogMutationPort 定义商品目录写入能力。
-type ItemCatalogMutationPort interface {
-	Create(context.Context, string, itemapp.CatalogWriteInput) error
-	Update(context.Context, string, string, itemapp.CatalogPatchInput) error
-	Delete(context.Context, string, string) error
-	SetMultiSpec(context.Context, string, string, bool) error
-	SetMultiQuantity(context.Context, string, string, bool) error
-}
-
 // ItemAISettingsPort 定义商品级 AI 配置读取与保存能力。
 type ItemAISettingsPort interface {
 	Get(context.Context, int64, string, string) (itemapp.ItemAISettings, error)

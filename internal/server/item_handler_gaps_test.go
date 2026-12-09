@@ -12,6 +12,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 
 	accountapp "xianyu-go/internal/application/account"
 	itemapp "xianyu-go/internal/application/items"
@@ -46,6 +47,11 @@ func (c itemGapCatalog) ListForUser(context.Context, int64, string) ([]itemapp.C
 // ListByCookie 返回预设错误。
 func (c itemGapCatalog) ListByCookie(context.Context, string) ([]itemapp.CatalogItem, error) {
 	return nil, c.err
+}
+
+// ExportCSV 返回预设错误。
+func (c itemGapCatalog) ExportCSV(context.Context, int64, string, time.Time) (itemapp.CatalogExport, error) {
+	return itemapp.CatalogExport{}, c.err
 }
 
 // Get 返回预设错误。

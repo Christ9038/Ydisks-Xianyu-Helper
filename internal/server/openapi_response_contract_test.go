@@ -64,6 +64,7 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "runtime-logs", run: TestOpenAPIRuntimeLogResponses},
 		{name: "card-sale-records", run: TestCardSaleRecordsEndpoint},
 		{name: "card-export", run: TestCardExportEndpoint},
+		{name: "item-export", run: TestItemExportEndpoint},
 		{name: "order-delivered-cards", run: TestOrderDeliveredCardsEndpoint},
 		{name: "card-sold-count", run: TestCardListIncludesSoldCount},
 		{name: "item-greetings", run: TestItemGreetingHandlersContract},

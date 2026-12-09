@@ -41,6 +41,10 @@ A single listing offers four modes: **free shipping**, **by distance**, **fixed 
 - Delete (the trash icon shown on hover on a card, or in the actions column in list mode) removes only the local record; it does not delete the product on Xianyu. A confirmation prompt appears; confirm that orders and rules will not be affected. Deleting a product, or a product sync removing one that no longer exists on the platform, also deletes that product's automation rules and their run history, and they are not restored if the product reappears. Rules with running, review-pending or retryable runs are only disabled and hidden.
 - Use Link Delivery Rule/View Delivery Rules/N delivery rules to inspect the product rules. For specification products, verify every specification match.
 
+## Export the product list
+
+**导出商品** (Export products), next to the list filters, downloads the products matching the current account filter as CSV (all accounts when "全部账号" is selected). Columns: account, product ID, title, price, category, multi-spec, multi-quantity delivery, description. Deleted products and the raw product detail data are not exported. It reads local records only and makes no Xianyu request; run Sync products first for the latest data. Card inventory is exported per card group on the Cards page (see [Card Inventory](Card-Inventory)); for a full backup or migration, back up the database. Endpoint: `GET /api/v1/items/export?cookie_id=` (`cookie_id` optional).
+
 ## Bulk listing
 
 See [Bulk Listing](Bulk-Listing). A bulk task runs preflight validation first; each row is marked publishable or needing correction. After start only publishable rows are published, and rows needing correction are not published, so fix the table and run preflight again. Its automatic-delivery columns reference card-group IDs from Card Inventory.

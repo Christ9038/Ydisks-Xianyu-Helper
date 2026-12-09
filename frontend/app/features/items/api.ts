@@ -18,6 +18,7 @@ ShippingRule
 import { ApiError, type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, contractMultipartBody, runContractRequest } from '../../../shared/api-contract/client';
 import { collectionFrom } from '../../../shared/http/contract';
+import { filenameFromContentDisposition } from '../../../shared/browser/download';
 import type { PublishSkuRow, PublishSpec } from '../../../shared/ui/publish/publishSpecs';
 export type * from './models';
 import { getPublishLocations as queryPublishLocations,type PublishLocationRequestOptions } from './amapLocation';
@@ -296,4 +297,30 @@ export const getItemDetail = async (accountID: string, itemID: string): Promise<
   // response 保存已由 OpenAPI 路径类型约束的商品详情传输响应。
   const response = await runContractRequest(/* signal 控制商品详情请求的取消和超时。 */ signal => contractClient.GET('/api/v1/items/{cookie_id}/{item_id}', { params: { path: { cookie_id: accountID, item_id: itemID } }, signal }));
   return response;
+};
+
+/** ItemExportFile 是商品列表导出文件及服务端建议的文件名。 */
+export interface ItemExportFile {
+  /** blob 是 CSV 文件内容。 */
+  blob: Blob;
+  /** filename 取自 Content-Disposition，缺失时使用默认名。 */
+  filename: string;
+}
+
+// exportItems 下载商品列表 CSV；cookieId 为空时导出当前用户全部账号的商品。只读本地数据库，不请求平台。
+export const exportItems = async (cookieId: string, options?: RequestControlOptions): Promise<ItemExportFile> => {
+  // disposition 保存成功响应的 Content-Disposition，用于还原服务端生成的文件名。
+  let disposition = '';
+  // blob 是以二进制方式读取的 CSV 内容。
+  const blob = await runContractRequest<Blob>(/* 导出请求回调：signal 绑定本次导出请求的生命周期。 */ async signal => {
+    // result 是 parseAs=blob 的原始契约响应，二进制成功类型与生成类型的 string 不同，故在此处收窄。
+    const result = await contractClient.GET('/api/v1/items/export', {
+      params: { query: cookieId ? { cookie_id: cookieId } : {} },
+      parseAs: 'blob',
+      signal,
+    });
+    disposition = result.response.headers.get('Content-Disposition') ?? '';
+    return result as unknown as { /* data 是二进制正文。 */ data?: Blob; /* error 是契约错误体。 */ error?: unknown; /* response 是原始响应。 */ response: Response };
+  }, { timeoutMs: 120_000, ...options });
+  return { blob, filename: filenameFromContentDisposition(disposition, 'items.csv') };
 };

@@ -4059,6 +4059,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/items/export":
+    get:
+      operationId: getApiV1ItemsExport
+      summary: 导出商品列表
+      description: 导出当前用户本地商品列表为 CSV（UTF-8 BOM，中文表头：账号、商品ID、标题、价格、类目、多规格、多数量发货、描述）。cookie_id 可选，指定时只导出该账号且必须属于当前用户；已删除的商品不导出。只读本地数据库，不请求平台；响应禁止缓存。
+      parameters:
+        - name: cookie_id
+          in: query
+          required: false
+          schema: {type: string}
+      security: [{cookieAuth: []}]
+      x-contract-success-exception:
+        kind: binary
+      responses:
+        '200':
+          description: 导出文件
+          headers:
+            Content-Disposition:
+              description: attachment，包含按 RFC 2231 编码的文件名。
+              schema: {type: string}
+            Cache-Control:
+              description: 固定为 no-store。
+              schema: {type: string}
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/items/{cookie_id}":
     post:
       operationId: postApiV1ItemsBycookie_id

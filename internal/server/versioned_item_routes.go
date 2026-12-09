@@ -12,6 +12,7 @@ func (s *Server) mountVersionedItems(r chi.Router) {
 		r.Use(s.Auth.Middleware)
 		r.Use(auth.RequireAuth)
 		r.Get("/api/v1/items", s.listItems)
+		r.Get("/api/v1/items/export", s.exportItems)
 		r.Get("/api/v1/items/cookie/{cookie_id}", s.listItemsByCookie)
 		r.Get("/api/v1/items/{cookie_id}/{item_id}", s.getItem)
 		r.Post("/api/v1/items/{cookie_id}/{item_id}/unpublish", s.unpublishItem)

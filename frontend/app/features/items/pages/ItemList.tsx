@@ -58,7 +58,7 @@ const itemAIStatusClass: Record<ItemAIOverride, string> = {
 };
 
 // ItemList 渲染商品列表组件。
-const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker }) => {
+const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
   // libraryPickerOpen 表示单品发布的图片库选择器是否打开，属于瞬时 UI 状态。
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   // [items, 解构得到当前 Hook 返回的状态和操作函数。
@@ -394,6 +394,8 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
                 ))}
               </select>
             </div>
+            {/* 导出当前账号筛选下的商品列表（CSV），只读本地数据，不请求平台 */}
+            {ItemExportButton && <Suspense fallback={null}><ItemExportButton cookieId={accountFilter} /></Suspense>}
             <div className="flex flex-col gap-1.5">
               <span className="px-1 text-[11px] font-extrabold tracking-wide text-gray-500">展示方式</span>
               <div role="group" aria-label="商品展示方式" className="flex rounded-xl bg-gray-100 p-1">
