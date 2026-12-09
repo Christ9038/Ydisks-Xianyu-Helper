@@ -82,6 +82,14 @@ func (adapter OrderRuntimeAdapter) ManualFullDelivery(ctx context.Context, order
 	return adapter.runtime.ManualFullDelivery(ctx, order)
 }
 
+// ManualReviewGift 执行人工补发评价赠品。
+func (adapter OrderRuntimeAdapter) ManualReviewGift(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
+	if adapter.runtime == nil {
+		return orderapp.ReviewGiftOutcome{}, errors.New("订单运行时未初始化")
+	}
+	return adapter.runtime.ManualReviewGift(ctx, order)
+}
+
 // MTopAvailable 判断平台客户端是否已注入。
 func (adapter OrderRuntimeAdapter) MTopAvailable() bool {
 	return adapter.runtime != nil && adapter.runtime.MTopAvailable()

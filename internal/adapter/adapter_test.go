@@ -412,6 +412,13 @@ func TestHandleSystemEventIngressUsesDebugLog(t *testing.T) {
 	if strings.Contains(output, "level=INFO msg=系统自动化事件") {
 		t.Fatalf("入口事件不应继续记录旧 INFO 日志: %s", output)
 	}
+	// reviewErr 是买家评价事件进入自动化中心后不应产生的处理错误。
+	if reviewErr := adapter.HandleSystemEvent(context.Background(), automation.Task{AccountID: "cid", TriggerType: automation.TriggerBuyerReviewed, OrderID: "order-review-log"}); reviewErr != nil {
+		t.Fatal(reviewErr)
+	}
+	if !strings.Contains(logBuffer.String(), "level=INFO msg=收到买家评价系统事件") {
+		t.Fatalf("买家评价入口事件应记录为 INFO，便于排查漏收: %s", logBuffer.String())
+	}
 }
 
 // TestFetchOrderDetail_LocalHitShortCircuits 本地订单字段齐全时不启动浏览器。

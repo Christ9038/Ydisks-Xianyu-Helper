@@ -34,6 +34,13 @@ type orderAdapterPortFake struct {
 	approveFn func(context.Context, int64, string, string) (orderapp.OwnershipApproval, error)
 	// revokeFn 保存撤销改挂确认测试行为。
 	revokeFn func(context.Context, int64, string) error
+	// reviewGiftFn 保存补发评价赠品测试行为。
+	reviewGiftFn func(context.Context, int64, string) (orderapp.ReviewGiftOutcome, error)
+}
+
+// SendReviewGift 返回测试配置的补发评价赠品结果。
+func (f orderAdapterPortFake) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
+	return f.reviewGiftFn(ctx, userID, orderID)
 }
 
 // ApproveOwnership 返回测试配置的改挂确认结果。

@@ -466,3 +466,11 @@ export interface OrderOwnershipApproval {
   /** 确认时间，Unix 毫秒。 */
   approvedAtMs: number;
 }
+
+/** 人工补发评价赠品的 UI 结果。 */
+export interface OrderReviewGiftResult {
+  /** sent 表示已发送；queued 表示动作带延迟，已进入延迟队列稍后发送。 */
+  status: 'sent' | 'queued';
+  /** 本次开始执行的评价赠品规则数量。 */
+  startedRules: number;
+}

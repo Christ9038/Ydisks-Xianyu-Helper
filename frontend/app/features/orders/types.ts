@@ -1,5 +1,6 @@
 import type { ComponentType,Dispatch,SetStateAction } from 'react';
 import type { OwnershipReviewSectionProps } from './components/OwnershipReviewSection';
+import type { ReviewGiftSectionProps } from './components/ReviewGiftSection';
 import type { AccountDetail,Item,Order,OrderStatus } from './api';
 
 // OrderImportRowResult 描述订单导入接口返回的单行处理结果。
@@ -76,4 +77,6 @@ export interface OrderStatusOption {
 export interface OrderListProps {
   // ownershipReviewSection 是应用壳按需注入的归属复核区块；只在首次打开订单详情时下载，保持订单页分片在预算内。
   ownershipReviewSection: ComponentType<OwnershipReviewSectionProps>;
+  // reviewGiftSection 是应用壳按需注入的补发评价赠品区块；只在打开已完成订单的详情时下载。
+  reviewGiftSection: ComponentType<ReviewGiftSectionProps>;
 }

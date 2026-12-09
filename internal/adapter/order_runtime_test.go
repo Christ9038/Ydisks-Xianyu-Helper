@@ -3,9 +3,11 @@ package adapter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	orderapp "xianyu-go/internal/application/orders"
+	"xianyu-go/internal/automation"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/xianyu/mtop"
 )
@@ -14,12 +16,23 @@ import (
 type orderRuntimeAutomationFake struct {
 	// calls 记录自动化完整发货调用次数。
 	calls int
+	// reviewOrders 记录评价赠品补发收到的订单号。
+	reviewOrders []string
+	// reviewResult、reviewErr 是评价赠品补发的预设结果。
+	reviewResult automation.ManualReviewGiftResult
+	reviewErr    error
 }
 
 // ManualFullDelivery 返回固定发送数量，验证 adapter 的订单模型转换回调。
 func (f *orderRuntimeAutomationFake) ManualFullDelivery(context.Context, *db.Order) (int, error) {
 	f.calls++
 	return 2, nil
+}
+
+// ManualReviewGift 返回测试配置的评价赠品结果，验证 adapter 的订单转换与错误翻译。
+func (f *orderRuntimeAutomationFake) ManualReviewGift(_ context.Context, order *db.Order) (automation.ManualReviewGiftResult, error) {
+	f.reviewOrders = append(f.reviewOrders, order.OrderID)
+	return f.reviewResult, f.reviewErr
 }
 
 // orderRuntimeNotifierFake 是订单运行时测试使用的通知能力替身。
@@ -204,3 +217,58 @@ func TestOrderRuntimeConfirmShipmentHonorsCancellation(t *testing.T) {
 
 // 确保测试平台替身覆盖订单运行时依赖的基础客户端接口。
 var _ mtop.Client = (*orderRuntimeMTopFake)(nil)
+
+// TestOrderRuntimeManualReviewGiftTranslatesErrors 验证补发评价赠品的订单转换、空依赖处理以及自动化错误到应用层哨兵的翻译。
+func TestOrderRuntimeManualReviewGiftTranslatesErrors(t *testing.T) {
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// emptyHooks 是缺少自动化中心的回调集合。
+	emptyHooks := NewOrderRuntimeHooks(nil, nil, nil, nil, nil, nil)
+	// _, emptyErr 是空依赖时的补发结果。
+	if _, emptyErr := emptyHooks.ManualReviewGift(ctx, &orderapp.Order{}); emptyErr == nil {
+		t.Fatal("空自动化依赖应返回错误")
+	}
+	// _, nilRuntimeErr 是未构造运行时的补发结果。
+	if _, nilRuntimeErr := (*OrderRuntime)(nil).ManualReviewGift(ctx, &orderapp.Order{}); nilRuntimeErr == nil {
+		t.Fatal("空运行时应返回错误")
+	}
+	// _, nilAdapterErr 是未构造适配器运行时的补发结果。
+	if _, nilAdapterErr := (OrderRuntimeAdapter{}).ManualReviewGift(ctx, &orderapp.Order{}); nilAdapterErr == nil {
+		t.Fatal("空适配器应返回错误")
+	}
+	// fake 是可编程的自动化替身。
+	fake := &orderRuntimeAutomationFake{reviewResult: automation.ManualReviewGiftResult{Started: 2, Queued: true}}
+	// runtime 是装配了替身回调的订单运行时。
+	runtime := NewOrderRuntime(nil, NewOrderRuntimeHooks(nil, nil, fake, nil, nil, nil), nil, nil)
+	// outcome、err 是成功补发结果。
+	outcome, err := (OrderRuntimeAdapter{runtime: runtime}).ManualReviewGift(ctx, &orderapp.Order{OrderID: "o1"})
+	if err != nil || outcome.Started != 2 || !outcome.Queued || len(fake.reviewOrders) != 1 || fake.reviewOrders[0] != "o1" {
+		t.Fatalf("补发结果未正确转发: outcome=%+v err=%v orders=%v", outcome, err, fake.reviewOrders)
+	}
+	// cases 是自动化错误到应用层哨兵的映射。
+	cases := []struct {
+		// from 是自动化错误，to 是期望的应用层哨兵。
+		from, to error
+	}{
+		{automation.ErrReviewGiftAlreadyHandled, orderapp.ErrReviewGiftAlreadySent},
+		{automation.ErrReviewGiftRetryPending, orderapp.ErrReviewGiftRetryPending},
+		{automation.ErrReviewGiftNoRule, orderapp.ErrReviewGiftNoRule},
+		{fmt.Errorf("%w：账号已停用", automation.ErrReviewGiftNotEligible), orderapp.ErrReviewGiftNotEligible},
+	}
+	// tc 是当前映射。
+	for _, tc := range cases {
+		fake.reviewErr = tc.from
+		// _, mapped 是翻译后的错误。
+		_, mapped := runtime.ManualReviewGift(ctx, &orderapp.Order{OrderID: "o1"})
+		if !errors.Is(mapped, tc.to) || !errors.Is(mapped, tc.from) || mapped.Error() != tc.from.Error() {
+			t.Fatalf("错误翻译不正确: from=%v got=%v", tc.from, mapped)
+		}
+	}
+	// unknown 是无法识别的错误，应原样返回。
+	unknown := errors.New("db down")
+	fake.reviewErr = unknown
+	// _, passthrough 是未知错误的翻译结果。
+	if _, passthrough := runtime.ManualReviewGift(ctx, &orderapp.Order{OrderID: "o1"}); passthrough != unknown {
+		t.Fatalf("未知错误应原样返回，got %v", passthrough)
+	}
+}

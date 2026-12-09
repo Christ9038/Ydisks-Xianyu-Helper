@@ -31,7 +31,7 @@ import { getDashboardStats,getOrderAnalytics,getValidOrders } from './dashboard/
 import { cancelItemPublishBatch,createItem,deleteItem,deleteItemPublishBatch,getItemDetail,getItemPublishBatch,getItemPublishBatches,getItems,previewItemPublishBatch,publishItem,recommendPublishCategory,retryFailedItemPublishBatch,startItemPublishBatch,syncItemsFromAccount,updateItem } from './items/api';
 import { createNotificationChannel,deleteAccountNotifications,deleteMessageNotification,deleteNotificationChannel,getAccountBindings,getMessageNotifications,getNotificationChannel,getNotificationChannels,setAccountBindings,setMessageNotification,testNotificationChannel,updateNotificationChannel,updateSystemSettings as updateNotificationSystemSettings } from './notifications/api';
 import { OrderRefreshStillRunningError } from './orders/refreshErrors';
-import { adjustOrderPrice,approveOrderOwnership,cancelOrderRefreshJob,deleteOrder,getAdminStats,getOrderDeliveredCards,getOrderDetail,getOrderOwnershipApproval,getOrders,manualShipOrder,revokeOrderOwnership,syncOrders,syncSingleOrder,updateOrder } from './orders/api';
+import { adjustOrderPrice,approveOrderOwnership,cancelOrderRefreshJob,deleteOrder,getAdminStats,getOrderDeliveredCards,getOrderDetail,getOrderOwnershipApproval,getOrders,manualShipOrder,revokeOrderOwnership,sendOrderReviewGift,syncOrders,syncSingleOrder,updateOrder } from './orders/api';
 import { clearDefaultReplyRecords,clearItemGreetingRecords,deleteDefaultReply,deleteItemGreeting,getItemGreetings,saveItemGreeting,deleteReplyRule,deleteShippingRule,getAutomationIssues,getDefaultReplies,getDefaultReply,getReplyRules,getShippingRules,getShippingRulesPage,resolveAutomationRun,resolveDeferredAutomationTask,updateDefaultReply,updateReplyRule,updateShippingRule } from './rules/api';
 import { initializeAdmin,login,logout,verifySession } from './session/api';
 import { changePassword,fetchAIModels,getSystemSettings,updateLoginCredentials,updateSystemSettings } from './settings/api';
@@ -2057,4 +2057,17 @@ test('manualShipOrder 透传二次确认并保留待确认状态', /* 手动发�
   const result = await manualShipOrder(['o1'], 'full_delivery', true);
   expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ order_ids: ['o1'], ship_mode: 'full_delivery', confirm_prior_delivery: true });
   expect(result.results[0].status).toBe('needs_confirmation');
+});
+
+// 用例：补发评价赠品 adapter 使用版本化路径并归一 sent/queued 结果。
+test('sendOrderReviewGift 归一补发结果', /* 补发评价赠品 adapter 用例回调。 */ async () => {
+  // fetchMock 依次返回立即发送与延迟入队结果。
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ success: true, data: { status: 'sent', started_rules: 1 } }))
+    .mockResolvedValueOnce(jsonResponse({ success: true, data: { status: 'queued', started_rules: 2 } }));
+  stubContractFetch(fetchMock);
+  await expect(sendOrderReviewGift('o 1')).resolves.toEqual({ status: 'sent', startedRules: 1 });
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/orders/o%201/review-gift');
+  expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+  await expect(sendOrderReviewGift('o 1')).resolves.toEqual({ status: 'queued', startedRules: 2 });
 });

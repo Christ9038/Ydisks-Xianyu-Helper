@@ -11,6 +11,7 @@ OrderOwnershipApproval,
 OrderPriceAdjustResult,
 OrderRefreshJobCancelResponse,
 OrderRefreshResponse,
+OrderReviewGiftResult,
 OrderSingleRefreshResponse,
 PaginatedResponse
 } from './models';
@@ -380,4 +381,15 @@ export const revokeOrderOwnership = async (orderId: string): Promise<void> => {
     params: { path: { order_id: orderId } },
     signal,
   }));
+};
+
+// sendOrderReviewGift 在评价卡片漏收时为订单补发一次评价赠品；服务端与评价卡片共用防重，同一订单同一规则最多发送一次。
+// 每次调用对应一次补发请求，调用方必须自行防止重复提交；失败以 ApiError 抛出。
+export const sendOrderReviewGift = async (orderId: string): Promise<OrderReviewGiftResult> => {
+  // result 是补发结果响应。
+  const result = await runContractRequest(/* signal 是本次补发请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/review-gift', {
+    params: { path: { order_id: orderId } },
+    signal,
+  }));
+  return { status: result.data.status === 'queued' ? 'queued' : 'sent', startedRules: result.data.started_rules };
 };

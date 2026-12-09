@@ -17,6 +17,8 @@ type ServiceSet struct {
 	ManualShip *ManualShipService
 	// AdjustPrice 负责未付款订单改价用例。
 	AdjustPrice *AdjustPriceService
+	// ReviewGift 负责评价卡片漏收时的人工补发评价赠品。
+	ReviewGift *ReviewGiftService
 	// OwnershipApproval 负责错绑订单人工改挂确认的记录与撤销。
 	OwnershipApproval *OwnershipApprovalService
 	// Refresh 负责订单发现、详情刷新和缺失清理用例。
@@ -26,8 +28,8 @@ type ServiceSet struct {
 }
 
 // NewServiceSet 使用应用层 Port 构造完整订单服务集合。
-// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器。
-func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, manualRuntime ManualShipRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
+// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器；reviewGiftRuntime 通常与 manualRuntime 是同一适配器。
+func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, manualRuntime ManualShipRuntime, reviewGiftRuntime ReviewGiftRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
 	return &ServiceSet{
 		List:              NewListService(repository),
 		Detail:            NewDetailService(repository),
@@ -35,6 +37,7 @@ func NewServiceSet(repository Repository, refreshRepository RefreshRepository, a
 		Update:            NewUpdateService(repository),
 		Import:            NewImportService(repository),
 		ManualShip:        NewManualShipService(repository, manualRuntime),
+		ReviewGift:        NewReviewGiftService(repository, reviewGiftRuntime),
 		AdjustPrice:       NewAdjustPriceService(repository, priceRuntime),
 		OwnershipApproval: NewOwnershipApprovalService(approvals),
 		Refresh:           NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),

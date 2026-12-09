@@ -42,7 +42,7 @@ const StatusBadge: React.FC<{ /** status 表示状态。 */ status: OrderStatus 
 };
 
 // OrderList 渲染订单列表组件。
-const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: OwnershipReviewSection }) => {
+const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: OwnershipReviewSection, reviewGiftSection: ReviewGiftSection }) => {
   // orderQuery 负责订单查询、筛选、分页和展示辅助数据。
   const orderQuery = useOrderQuery();
   // { 解构得到当前 Hook 返回的状态和操作函数。
@@ -388,6 +388,13 @@ const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: Ownership
                 <OwnershipReviewSection key={`ownership-${selectedOrder.order_id}`} orderId={selectedOrder.order_id}
                   currentCookieId={selectedOrder.cookie_id} accounts={accounts} accountLabel={accountNickname} />
               </Suspense>
+
+              {/* 评价赠品补发：只对已完成或已发货订单显示，按订单号 key 挂载，切换订单丢弃旧提交结果 */}
+              {(selectedOrder.status === 'completed' || selectedOrder.status === 'shipped') && (
+                <Suspense fallback={null}>
+                  <ReviewGiftSection key={`review-gift-${selectedOrder.order_id}`} orderId={selectedOrder.order_id} />
+                </Suspense>
+              )}
             </div>
 
             <div className="modal-footer">

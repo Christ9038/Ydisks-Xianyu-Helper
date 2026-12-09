@@ -54,6 +54,8 @@ const AccountEditModal = lazy(/* 账号编辑弹窗随账号页面按需加载�
 const OrderList = lazy(/* OrderList 页面按路由激活时加载。 */ () => import('../features/orders/pages/OrderList'));
 // OwnershipReviewSection 在订单详情首次打开时按需加载，保持订单页主分片在预算内。
 const OwnershipReviewSection = lazy(/* 归属复核区块随订单详情按需加载。 */ () => import('../features/orders/components/OwnershipReviewSection').then(/* module 提供归属复核区块的具名导出。 */ module => ({ default: module.OwnershipReviewSection })));
+// ReviewGiftSection 在打开已完成订单详情时按需加载，保持订单页主分片在预算内。
+const ReviewGiftSection = lazy(/* 补发评价赠品区块随订单详情按需加载。 */ () => import('../features/orders/components/ReviewGiftSection').then(/* module 提供补发评价赠品区块的具名导出。 */ module => ({ default: module.ReviewGiftSection })));
 // SalesStats 是按需加载的销售统计页面，避免首屏载入图表代码。
 const SalesStats = lazy(/* SalesStats 页面按路由激活时加载。 */ () => import('../features/sales/pages/SalesStats'));
 // CardList 是按需加载的卡密页面，避免首屏载入卡密批量处理代码。
@@ -155,7 +157,7 @@ export const AppContent: React.FC<AppContentProps> = ({
       case 'dashboard': return <Dashboard />;
       case 'accounts': return <AccountList accountEditModal={AccountEditModal} onOpenChat={onOpenChat} />;
       case 'chat': return <Chat libraryImageChooser={LibraryImageChooser} initialChatLink={chatDeepLink} />;
-      case 'orders': return <OrderList ownershipReviewSection={OwnershipReviewSection} />;
+      case 'orders': return <OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />;
       case 'sales': return <SalesStats />;
       case 'cards': return <CardList libraryImageChooser={LibraryImageChooser} />;
       case 'items': return <ItemList onConfigureDelivery={handleConfigureDelivery} publishSpecsEditor={PublishSpecsEditor} publishImagesEditor={PublishImagesEditor} itemAISettingsModal={ItemAISettingsModal} itemStockModal={ItemStockModal} libraryImagePicker={LibraryImagePicker} />;

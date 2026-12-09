@@ -1920,6 +1920,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{order_id}/review-gift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 补发评价赠品
+         * @description 评价系统卡片漏收时，按用户确认为已完成或系统已发货的订单执行一次“评价后发送赠品”规则。与评价卡片共用防重，同一订单同一规则最多发送一次；不请求平台接口，赠品通过订单所属账号的聊天连接发送。409 表示已发送、正在发送、等待自动重试或订单/账号不满足条件；422 表示没有启用的评价赠品规则。
+         */
+        post: operations["postApiV1OrdersByorder_idReviewGift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/{order_id}/ownership-approval": {
         parameters: {
             query?: never;
@@ -4011,6 +4031,18 @@ export interface components {
         OrderOwnershipApprovalResponse: {
             success: boolean;
             data: components["schemas"]["OrderOwnershipApproval"];
+        };
+        OrderReviewGiftResponse: {
+            success: boolean;
+            data: {
+                /**
+                 * @description sent 表示已发送；queued 表示动作带延迟，已进入延迟队列
+                 * @enum {string}
+                 */
+                status: "sent" | "queued";
+                /** @description 本次开始执行的评价赠品规则数量 */
+                started_rules: number;
+            };
         };
         OrderListResponse: {
             success: boolean;
@@ -14565,6 +14597,82 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrdersByorder_idReviewGift: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderReviewGiftResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

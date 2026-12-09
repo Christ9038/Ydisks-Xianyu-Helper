@@ -38,6 +38,18 @@ Only orders in Pending Shipment status can be shipped manually (Deliver Now is o
 
 If you are unsure whether a card was already sent, inspect chat history, inventory changes, and automation exceptions before choosing full delivery. When the order is already marked as shipped by the system or has delivered-card records (including cards sent by another account before a reassignment), full delivery first asks you to confirm again and does nothing if you cancel. If the order already has a successful delivery-content snapshot but the Xianyu status was not synced, the system tells you to choose “change Xianyu shipping status only”.
 
+## Resending a missed review gift
+
+Review gifts are sent when the seller account receives Xianyu's "有新交易评价" (new review) system card. If the buyer has reviewed but the rule log has no Buyer Review entry and the gift was not sent, the card was not received or not recognized (for example the account was offline when the buyer reviewed). Check the runtime log first:
+
+- "收到买家评价系统事件" (review system event received) means the card arrived; look at the rule log for why it was skipped.
+- "收到疑似评价卡片但未识别为买家评价" (suspected review card not recognized) means a card arrived but did not match the known protocol. The line includes `reason` (`missing_review_key` or `not_system_message`) and `update_key_shape` with chat and order numbers removed; include them when reporting an issue.
+- Neither line means the card never reached the account.
+
+To send the gift anyway, open the order's details. Completed and shipped orders have a **评价赠品** (review gift) section; click **补发评价赠品** (resend review gift) and confirm. It runs the account's enabled Review Gift rules once for the order and records the review time, so timed review reminders stop for that order. It shares duplicate protection with the review card: the same rule never sends twice for the same order, even if the review card arrives later. If the last attempt failed because it was definitely not sent, the system retries it automatically and the button reports that instead of sending again.
+
+The order must be completed or marked as shipped by the system, belong to an online, enabled, unpaused account, and have a product ID, chat_id, and buyer ID. No Xianyu platform request is made except the chat messages that deliver the gift. Endpoint: `POST /api/v1/orders/{order_id}/review-gift` (no body); 409 means already sent, retry pending, or not eligible, and 422 means no enabled Review Gift rule matches.
+
 ## Changing the price of an unpaid order
 
 Only orders the buyer has not yet paid for (status Processing in the list) can be repriced. Click **改价** (Change Price) on the row, enter the new **order total in yuan**, and confirm; the app then calls Xianyu's seller price-change endpoint.

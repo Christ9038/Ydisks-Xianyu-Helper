@@ -6915,6 +6915,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/review-gift":
+    post:
+      operationId: postApiV1OrdersByorder_idReviewGift
+      summary: 补发评价赠品
+      description: 评价系统卡片漏收时，按用户确认为已完成或系统已发货的订单执行一次“评价后发送赠品”规则。与评价卡片共用防重，同一订单同一规则最多发送一次；不请求平台接口，赠品通过订单所属账号的聊天连接发送。409 表示已发送、正在发送、等待自动重试或订单/账号不满足条件；422 表示没有启用的评价赠品规则。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderReviewGiftResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/orders/{order_id}/ownership-approval":
     post:
       operationId: postApiV1OrdersByorder_idOwnershipApproval
@@ -11424,6 +11479,17 @@ components:
       properties:
         success: {type: boolean}
         data: {$ref: '#/components/schemas/OrderOwnershipApproval'}
+    OrderReviewGiftResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data:
+          type: object
+          required: [status, started_rules]
+          properties:
+            status: {type: string, enum: [sent, queued], description: sent 表示已发送；queued 表示动作带延迟，已进入延迟队列}
+            started_rules: {type: integer, minimum: 0, description: 本次开始执行的评价赠品规则数量}
     OrderListResponse:
       type: object
       required: [success, data, total, page, page_size, total_pages]

@@ -139,6 +139,11 @@ func (transport testOrdersTransport) RevokeOwnership(ctx context.Context, userID
 	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
 }
 
+// SendReviewGift 转发测试组合根的补发评价赠品用例。
+func (transport testOrdersTransport) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
+	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)
+}
+
 // newTestPlatformPort 将生产平台 Port 包装为可替换的测试 Port。
 func newTestPlatformPort(platform *adapter.PlatformDependencies) *testPlatformPort {
 	if platform == nil {
