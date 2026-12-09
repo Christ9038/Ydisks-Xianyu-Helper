@@ -330,6 +330,7 @@ func (s *Server) listCookieDetails(w http.ResponseWriter, r *http.Request) {
 			RateContent:           tasks.RateContent,
 			AutoPolishEnabled:     tasks.AutoPolishEnabled,
 			PolishTime:            tasks.PolishTime,
+			AutoFlowerEnabled:     tasks.AutoFlowerEnabled,
 			LastRateScanAt:        tasks.LastRateScanAt,
 			LastPolishDate:        tasks.LastPolishDate,
 			LastPolishAt:          tasks.LastPolishAt,
@@ -371,7 +372,7 @@ func (s *Server) getCookieDetails(w http.ResponseWriter, r *http.Request) {
 		Username: summary.Username, Nickname: cachedCookieSummaryNickname(summary), AvatarURL: summary.AvatarURL,
 		LoginMethod: summary.LoginMethod, LastLoginAt: summary.LastLoginAt, ProfileError: "", HasCookie: true,
 		AutoRateEnabled: tasks.AutoRateEnabled, RateContent: tasks.RateContent,
-		AutoPolishEnabled: tasks.AutoPolishEnabled, PolishTime: tasks.PolishTime,
+		AutoPolishEnabled: tasks.AutoPolishEnabled, PolishTime: tasks.PolishTime, AutoFlowerEnabled: tasks.AutoFlowerEnabled,
 		LastRateScanAt: tasks.LastRateScanAt, LastPolishDate: tasks.LastPolishDate, LastPolishAt: tasks.LastPolishAt,
 	})
 }
@@ -389,30 +390,6 @@ func (s *Server) getCookieDetails(w http.ResponseWriter, r *http.Request) {
 // 响应结构迁移不影响后台运行实例重启行为。
 // 后续兼容清理需先完成客户端调用方迁移。
 // 该说明与 API 版本化迁移文档保持一致。
-
-// refreshCookieProfile 主动刷新账号昵称/头像。列表接口不自动刷新，避免 100 个账号时对闲鱼打 100 次请求。
-func (s *Server) refreshCookieProfile(w http.ResponseWriter, r *http.Request) {
-	cid := chi.URLParam(r, "cid")                // cid 是请求路径中的账号 ID。
-	sess := auth.SessionFromContext(r.Context()) // sess 是当前认证会话。
-	// profile、err 用于本次流程后续判断的profile、err
-	profile, err := s.accountProfileApplication().RefreshProfile(r.Context(), sess.UserID, cid)
-	if err != nil {
-		if errors.Is(err, accountapp.ErrForbidden) {
-			writeErr(w, http.StatusForbidden, "无权限操作该账号")
-			return
-		}
-		if errors.Is(err, accountapp.ErrNotFound) {
-			// 旧路径将不存在与无权账号统一视为不可操作，保留既有客户端状态码兼容性。
-			writeErr(w, http.StatusForbidden, "无权限操作该账号")
-			return
-		}
-		writeInternalErr(w, r, http.StatusInternalServerError, "刷新账号资料失败", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, cookieProfileResponse{
-		Success: profile.ErrorMessage == "", ID: cid, Nickname: profile.Nickname, AvatarURL: profile.AvatarURL, ProfileError: profile.ErrorMessage,
-	})
-}
 
 // 账号新增和资料刷新仍使用旧路径薄适配，业务逻辑不复制。
 // 账号凭证写入始终在凭证锁内完成。

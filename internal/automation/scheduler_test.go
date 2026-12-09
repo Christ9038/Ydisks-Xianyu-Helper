@@ -45,10 +45,56 @@ func TestParseReviewRuleConfig(t *testing.T) {
 	if cfg.AfterShippedHours != 72 {
 		t.Fatalf("非法 JSON 应兜底默认: %+v", cfg)
 	}
-	// 0 或负值应被忽略（保留默认）。
+	// 首次等待小时显式为 0 表示立即发送（#175），必须被采用；max_attempts 非正值仍忽略。
 	cfg = parseReviewRuleConfig(`{"after_shipped_hours":0,"max_attempts":-1}`)
-	if cfg.AfterShippedHours != 72 || cfg.MaxAttempts != 1 {
-		t.Fatalf("非正值应忽略: %+v", cfg)
+	if cfg.AfterShippedHours != 0 || cfg.MaxAttempts != 1 {
+		t.Fatalf("显式 0 小时应采用、非正次数应忽略: %+v", cfg)
+	}
+	// 兼容旧字段 first_delay_hours 同样允许显式 0。
+	cfg = parseReviewRuleConfig(`{"first_delay_hours":"0"}`)
+	if cfg.AfterShippedHours != 0 {
+		t.Fatalf("first_delay_hours 显式 0 应采用: %+v", cfg)
+	}
+	// 负数、空串、非数字或字段缺失保留默认 72。
+	// raw 表示当前遍历的非法或缺失首次等待配置。
+	for _, raw := range []string{`{"after_shipped_hours":-3}`, `{"after_shipped_hours":""}`, `{"after_shipped_hours":"abc"}`, `{"after_shipped_hours":null}`, `{"max_attempts":2}`} {
+		cfg = parseReviewRuleConfig(raw)
+		if cfg.AfterShippedHours != 72 {
+			t.Fatalf("%s 应保留默认 72: %+v", raw, cfg)
+		}
+	}
+}
+
+// TestReviewRequestRuleDueZeroWait 验证首次等待 0 小时时：系统发货订单立即到期、按确认收货计时需等收货、达到次数上限后停止。
+func TestReviewRequestRuleDueZeroWait(t *testing.T) {
+	// now 是本用例的发货/收货时间基点，使用刚刚发生的时间模拟“立即发送”。
+	now := time.Now().UTC().Format(time.RFC3339)
+	// shippedRule 是按发货计时、等待 0 小时的求评价（提醒收货）规则。
+	shippedRule := db.AutomationRule{ConfigJSON: `{"after_shipped_hours":0,"max_attempts":1}`}
+	// shipped 是刚由系统发货、尚未确认收货的订单。
+	shipped := db.Order{SystemShipped: true, ShippedAt: now}
+	if !reviewRequestRuleDue(shipped, shippedRule) {
+		t.Fatal("等待 0 小时的规则应在系统发货后立即到期")
+	}
+	// notSystemShipped 是非系统发货但已确认收货的订单，按发货计时的规则不得处理。
+	notSystemShipped := db.Order{ShippedAt: now, CompletedAt: now}
+	if reviewRequestRuleDue(notSystemShipped, shippedRule) {
+		t.Fatal("按发货计时的规则不应处理非系统发货订单")
+	}
+	// sentOnce 是已经发送过一次的订单，达到次数上限后不再发送。
+	sentOnce := db.Order{SystemShipped: true, ShippedAt: now, ReviewRequestCount: 1, LastReviewRequestAt: now}
+	if reviewRequestRuleDue(sentOnce, shippedRule) {
+		t.Fatal("达到最多次数后不应再次到期")
+	}
+	// completedRule 是按确认收货计时、等待 0 小时的规则。
+	completedRule := db.AutomationRule{ConfigJSON: `{"basis":"completed","after_shipped_hours":0,"max_attempts":1}`}
+	if reviewRequestRuleDue(shipped, completedRule) {
+		t.Fatal("按确认收货计时的规则在买家确认收货前不应到期")
+	}
+	// completed 是刚确认收货的系统发货订单。
+	completed := db.Order{SystemShipped: true, ShippedAt: now, CompletedAt: now}
+	if !reviewRequestRuleDue(completed, completedRule) {
+		t.Fatal("按确认收货计时、等待 0 小时的规则应在确认收货后立即到期")
 	}
 }
 

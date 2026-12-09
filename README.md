@@ -72,7 +72,7 @@ links and view data.
 | Credential renewal | Scheduled Cookie/token renewal, WebSocket credential updates, recovery, cooldowns, and failure disabling. |
 | Instant messaging | Account-isolated chat, history, Xianyu emoji, text/images, official system-message recognition, keyword replies (multiple expressions, contains or regular-expression matching, multi-product scope), default replies, and one-reply limits. Per-item first replies send one preset message (text and optional image) the first time a buyer asks about selected items. |
 | Automation center | Unpaid-order price changes, paid delivery, staged bargain free shipping, review gifts, review reminders, failure recovery, manual-intervention notifications, and idempotency checkpoints. |
-| Account tasks | Event-driven automatic reviews based on locally recorded buyer-confirmed-receipt events, daily product refresh, manual execution, execution records, and idempotency protection. |
+| Account tasks | Event-driven automatic reviews and once-per-order red-flower requests based on locally recorded buyer-confirmed-receipt events, daily product refresh, manual execution, execution records, and idempotency protection. |
 | Card inventory | Text, batch cards, images, and API delivery, with batch import, quantity, and delay settings. |
 | Product management | Optional per-account auto relist after sale (web-editable categories only; not for shop accounts), per-item stock adjustment (single- and multi-variant, optimistic concurrency), synchronization, manual association, list-card `isSKU`-based single- or multi-variant detection (missing or `false` means single-variant), publishing, image ordering, category lookup, and bulk listing. |
 | Delivery templates | Ordered multi-message delivery and order, buyer, card, and custom variables. |
@@ -84,7 +84,7 @@ links and view data.
 | Light and dark themes | Follow-system, light and dark themes switchable from the sidebar or mobile “More” drawer and remembered per browser; the brand blue stays the same and dark backgrounds are neutral gray. |
 | Dashboard and sales | Active accounts, orders, revenue, and card inventory, plus sales statistics by period. |
 | Runtime logs | Administrator-only in-memory log viewer with level, source, and keyword filters; entries carry caller, route, run, and request IDs and are redacted. |
-| Request pacing | Per-account MTOP pacing, bounded batches that stop on risk control, and an account-level block of automatic reviews and polishing after a risk hit. |
+| Request pacing | Per-account MTOP pacing, bounded batches that stop on risk control, and an account-level block of automatic reviews, red-flower requests and polishing after a risk hit. |
 | Notifications | Bark, DingTalk, Feishu, WeCom, Telegram, email, custom Webhooks, and the Agent event channel. |
 | AI Agent operation | `ydxianyu-cli` (`npm install -g @ydisks/ydxianyu-cli`, published with formal releases) and an operator Skill for shell-capable agents, signed agent event push, and per-token hourly write budgets with audit. See [AI Agent access](docs/wiki/AI-Agent-CLI.md). |
 | Storage and security | SQLite/MySQL/PostgreSQL, embedded Goose migrations, AES-256-GCM sensitive-field encryption, log redaction, and outbound-address validation. |

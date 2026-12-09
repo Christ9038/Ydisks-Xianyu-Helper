@@ -113,7 +113,7 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
   automation tasks runs <cid>
       账号任务运行记录 [automation:read]
 * automation tasks run <cid> --task_type
-      立即执行评价或擦亮（会请求闲鱼；--task_type auto_rate|auto_polish） [automation:manage]
+      立即执行评价、擦亮或求小红花（会请求闲鱼；--task_type auto_rate|auto_polish|auto_flower） [automation:manage]
 ```
 
 `events verify` 的签名密钥读取环境变量 `YDXIANYU_EVENT_SECRET`，也可以用 `--secret-file <文件>` 指定（优先于环境变量）。

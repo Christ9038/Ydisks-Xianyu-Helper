@@ -145,6 +145,8 @@ type Order struct {
 	SellerRated bool
 	// SellerFeedback 是卖家评价内容。
 	SellerFeedback string
+	// FlowerRequests 是卖家对该订单成功求小红花的次数；平台只允许一次，测试据此断言没有重复骚扰买家。
+	FlowerRequests int
 	// BuyerRated 表示买家是否已评价卖家。
 	BuyerRated bool
 	// CreatedAt 是下单时间。

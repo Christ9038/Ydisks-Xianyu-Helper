@@ -62,8 +62,58 @@ func TestChatHistoryAndAccountTaskSettingsEndpoints(t *testing.T) {
 	}
 	// settings、err 用于本次流程后续判断的settings、err
 	settings, err := store.AccountTasks.Get(context.Background(), "acc1")
-	if err != nil || !settings.AutoRateEnabled || !settings.AutoPolishEnabled || settings.PolishTime != "04:30" {
+	if err != nil || !settings.AutoRateEnabled || !settings.AutoPolishEnabled || settings.PolishTime != "04:30" || settings.AutoFlowerEnabled {
 		t.Fatalf("settings=%+v err=%v", settings, err)
+	}
+}
+
+// TestAccountTaskSettingsFlowerFlagKeepsValueWhenOmitted 验证求小红花开关：明确开启/关闭按请求保存，
+// 旧客户端省略该字段时保留当前值，响应携带 auto_flower_enabled。
+func TestAccountTaskSettingsFlowerFlagKeepsValueWhenOmitted(t *testing.T) {
+	// srv、store、cleanup 是带聊天能力的测试服务器、存储和释放函数。
+	srv, store, cleanup := newTestServerWithChat(t)
+	defer cleanup()
+	// handler 是真实 HTTP 路由。
+	handler := srv.Router()
+	// cookie 是管理员会话。
+	cookie := loginHelper(t, handler)
+	// put 发送一次账号任务设置保存请求并返回响应体。
+	put := func(body string) string {
+		t.Helper()
+		// request 是账号任务设置保存请求。
+		request := httptest.NewRequest(http.MethodPut, "/api/account-tasks/acc1", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.AddCookie(cookie)
+		// recorder 保存保存请求的响应。
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("保存任务设置 status=%d body=%s", recorder.Code, recorder.Body.String())
+		}
+		return recorder.Body.String()
+	}
+	// flowerOf 读取数据库中当前的求花开关。
+	flowerOf := func() bool {
+		t.Helper()
+		// settings、err 是当前账号任务设置及读取错误。
+		settings, err := store.AccountTasks.Get(context.Background(), "acc1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.AutoFlowerEnabled
+	}
+	// enabledBody 是明确开启求花后的响应体。
+	enabledBody := put(`{"auto_rate_enabled":false,"rate_content":"交易愉快","auto_polish_enabled":false,"polish_time":"03:00","auto_flower_enabled":true}`)
+	if !flowerOf() || !strings.Contains(enabledBody, `"auto_flower_enabled":true`) {
+		t.Fatalf("明确开启求花应保存: body=%s", enabledBody)
+	}
+	put(`{"account_id":"ignored","auto_rate_enabled":true,"rate_content":"交易愉快","auto_polish_enabled":false,"polish_time":"03:00"}`)
+	if !flowerOf() {
+		t.Fatal("省略 auto_flower_enabled 时应保留已开启的求花开关")
+	}
+	put(`{"auto_rate_enabled":true,"rate_content":"交易愉快","auto_polish_enabled":false,"polish_time":"03:00","auto_flower_enabled":false}`)
+	if flowerOf() {
+		t.Fatal("明确关闭求花应保存为关闭")
 	}
 }
 

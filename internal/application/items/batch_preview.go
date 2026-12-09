@@ -360,8 +360,9 @@ func (service *BatchPreviewService) validateAutomation(ctx context.Context, user
 	validateCards(config.PaidDelivery, "付款发货")
 	validateCards(config.ReviewGift, "评价赠品")
 	if config.ReviewRequest.Enabled {
-		if config.ReviewRequest.AfterShippedHours <= 0 {
-			errorsFound = append(errorsFound, "求评价等待小时必须大于 0")
+		// 等待 0 小时表示发货后立即发送（可作发货后提醒收货），只有负数才是非法配置。
+		if config.ReviewRequest.AfterShippedHours < 0 {
+			errorsFound = append(errorsFound, "求评价等待小时不能小于 0")
 		}
 		if strings.TrimSpace(config.ReviewRequest.Message) == "" {
 			errorsFound = append(errorsFound, "求评价文案不能为空")

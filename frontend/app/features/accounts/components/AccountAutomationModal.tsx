@@ -1,4 +1,4 @@
-import { CalendarClock,Loader2,MessageSquareQuote,Play,Save,Sparkles,X } from 'lucide-react';
+import { CalendarClock,Flower2,Loader2,MessageSquareQuote,Play,Save,Sparkles,X } from 'lucide-react';
 import React from 'react';
 import { AccountDetail,AccountTaskSettings } from '../api';
 import { useAccountAutomation } from '../accountAutomationHooks';
@@ -85,6 +85,27 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                   </button>
                 </div>
                 <div className="mt-3 text-xs text-slate-400">上次完成：{form.last_polish_at ? new Date(form.last_polish_at * 1000).toLocaleString('zh-CN') : '尚未执行'}</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex items-start gap-4">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600"><Flower2 className="h-5 w-5" /></div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h4 className="font-black text-slate-900">自动求小红花</h4>
+                    <p className="mt-1 text-xs leading-5 text-slate-500">买家确认收货后自动向买家发送求小红花卡片，每单只发一次；只处理最近 72 小时内确认收货的订单。</p>
+                  </div>
+                  <Toggle checked={form.auto_flower_enabled} onChange={/* 当前回调切换自动求小红花开关。 */ () => setForm(/* 当前回调基于上一状态翻转求花开关。 */ current => ({ ...current, auto_flower_enabled: !current.auto_flower_enabled }))} label="自动求小红花" />
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button type="button" disabled={running !== '' || !account.enabled} onClick={/* 当前回调立即执行一次求小红花任务。 */ () => void run('auto_flower')}
+                    className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50">
+                    {running === 'auto_flower' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即求花
+                  </button>
+                </div>
               </div>
             </div>
           </section>

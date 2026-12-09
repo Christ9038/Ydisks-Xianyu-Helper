@@ -320,6 +320,38 @@ func TestReviewFlowShippedBasisIgnoresCompletedOnlyOrders(t *testing.T) {
 	}
 }
 
+// TestReviewFlowZeroWaitSendsRightAfterShipment 覆盖 #175：首次等待 0 小时的规则在自动发货后的第一次扫描即发送
+// （可用作发货后提醒收货），只发送一次，重复扫描不重发，且全过程不产生 MTOP 请求。
+func TestReviewFlowZeroWaitSendsRightAfterShipment(t *testing.T) {
+	// flow 是求评价环境；本用例只用固定文本，不调用 AI。
+	flow := newReviewFlow(t, llmclient.ProtocolOpenAI)
+	// itemID 是同时配置了付款发货与 0 小时提醒规则的商品。
+	itemID := flow.addItem(flowItemTitle, false)
+	flow.addTextCard(31, flowCardText)
+	flow.addRule(itemID, TriggerOrderPaid, db.AutomationActionInput{ActionType: ActionSendCard, CardID: 31, DeliveryCount: 1})
+	flow.addReviewRule(itemID, `{"after_shipped_hours":0,"max_attempts":1}`, db.AutomationActionInput{ActionType: ActionSendText, MessageTemplate: flowLeadText})
+	// orderID 是刚刚自动发货、发货时间未回拨的订单。
+	orderID := flow.deliverAndShip(itemID)
+	flow.resetMessages()
+	// mtopBefore 是扫描前平台已收到的 MTOP 请求数。
+	mtopBefore := flow.mtopCalls()
+
+	flow.scan()
+	flow.wantTexts(flowLeadText)
+	if flow.reviewCount(orderID) != 1 || flow.runStatus(orderID) != "success" {
+		t.Fatalf("0 小时规则应在发货后首轮扫描发送一次: count=%d status=%s", flow.reviewCount(orderID), flow.runStatus(orderID))
+	}
+	// 再次扫描：已达最多次数，不得重复发送。
+	flow.resetMessages()
+	flow.scan()
+	if len(flow.sender.messages) != 0 {
+		t.Fatalf("达到最多次数后不应重复发送: %v", flow.sender.texts())
+	}
+	if flow.mtopCalls() != mtopBefore {
+		t.Fatalf("发货后提醒不得产生 MTOP 请求: %v", flow.gateway.CallSequence())
+	}
+}
+
 // TestReviewFlowLLMOutageThenRecovery 覆盖 AI 故障：第一条消息发出之前文案生成失败，买家不会收到半套消息；
 // 运行进入失败重试；网关恢复后重试成功，且整套消息只发送一次。
 func TestReviewFlowLLMOutageThenRecovery(t *testing.T) {

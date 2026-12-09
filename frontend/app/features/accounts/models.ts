@@ -85,6 +85,8 @@ export interface AccountDetail {
 	auto_polish_enabled?: boolean;
 	/** 每日擦亮执行时间。 */
 	polish_time?: string;
+	/** 是否在买家确认收货后自动求小红花。 */
+	auto_flower_enabled?: boolean;
 	/** 最近一次自动评价扫描时间。 */
 	last_rate_scan_at?: number;
 	/** 最近一次擦亮日期。 */
@@ -105,6 +107,8 @@ export interface AccountTaskSettings {
 	auto_polish_enabled: boolean;
 	/** 每日擦亮执行时间。 */
 	polish_time: string;
+	/** 是否在买家确认收货后自动求小红花（每单一次）。 */
+	auto_flower_enabled: boolean;
 	/** 最近一次自动评价扫描时间。 */
 	last_rate_scan_at?: number;
 	/** 最近一次擦亮日期。 */
@@ -116,7 +120,7 @@ export interface AccountTaskSettings {
 /** 由当前 feature adapter 归一后的 AccountTaskSummary UI 模型；不直接暴露 HTTP DTO。 */
 export interface AccountTaskSummary {
 	/** 任务类型。 */
-	task_type: 'auto_rate' | 'auto_polish';
+	task_type: 'auto_rate' | 'auto_polish' | 'auto_flower';
 	/** 发现的任务数量。 */
 	found: number;
 	/** 成功处理的任务数量。 */
@@ -272,6 +276,8 @@ export interface AccountSummaryResponse {
   auto_polish_enabled: boolean;
   /** 自动擦亮本地时间。 */
   polish_time: string;
+  /** 买家确认收货后自动求小红花的开关。 */
+  auto_flower_enabled: boolean;
   /** 最近一次自动评价扫描时间。 */
   last_rate_scan_at: number;
   /** 最近一次自动擦亮日期。 */
@@ -399,6 +405,8 @@ export interface AccountTaskSettingsResponse {
   auto_polish_enabled: boolean;
   /** 自动擦亮本地时间。 */
   polish_time: string;
+  /** 买家确认收货后自动求小红花的开关。 */
+  auto_flower_enabled: boolean;
   /** 最近一次评价扫描时间。 */
   last_rate_scan_at: number;
   /** 最近一次擦亮日期。 */

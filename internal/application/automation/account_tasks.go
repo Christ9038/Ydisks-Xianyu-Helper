@@ -20,6 +20,9 @@ const TaskAutoRate = "auto_rate"
 // TaskAutoPolish 表示商品擦亮任务。
 const TaskAutoPolish = "auto_polish"
 
+// TaskAutoFlower 表示买家确认收货后自动向买家索要小红花的任务。
+const TaskAutoFlower = "auto_flower"
+
 // accountTaskTimePattern 校验擦亮任务每天执行的本地时间格式。
 var accountTaskTimePattern = regexp.MustCompile(`^(?:[01]\d|2[0-3]):[0-5]\d$`)
 
@@ -35,6 +38,8 @@ type AccountTaskSettings struct {
 	AutoPolishEnabled bool `json:"auto_polish_enabled"`
 	// PolishTime 是每天执行擦亮的本地时间，格式为 HH:mm。
 	PolishTime string `json:"polish_time"`
+	// AutoFlowerEnabled 表示是否在买家确认收货后自动向买家索要小红花（每单一次）。
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
 	// LastRateScanAt 是上次扫描待评价订单的 Unix 秒时间。
 	LastRateScanAt int64 `json:"last_rate_scan_at"`
 	// LastPolishDate 是上次擦亮日期，使用 YYYY-MM-DD 格式。
@@ -168,8 +173,13 @@ func (s *Service) Run(ctx context.Context, accountID, taskType string) (TaskSumm
 	if s == nil || s.runner == nil {
 		return TaskSummary{}, ErrUnavailable
 	}
-	if taskType != TaskAutoRate && taskType != TaskAutoPolish {
+	if !IsAccountTaskType(taskType) {
 		return TaskSummary{}, ErrInvalidTaskType
 	}
 	return s.runner.RunAccountTask(ctx, strings.TrimSpace(accountID), taskType)
+}
+
+// IsAccountTaskType 判断 taskType 是否是可手动执行的账号任务类型（自动评价、商品擦亮、自动求小红花）。
+func IsAccountTaskType(taskType string) bool {
+	return taskType == TaskAutoRate || taskType == TaskAutoPolish || taskType == TaskAutoFlower
 }

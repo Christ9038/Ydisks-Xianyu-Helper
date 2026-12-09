@@ -2885,6 +2885,8 @@ export interface components {
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
+            /** @description 买家确认收货后自动向买家索要小红花（每单一次） */
+            auto_flower_enabled: boolean;
             last_rate_scan_at: number;
             last_polish_date: string;
             last_polish_at: number;
@@ -2895,13 +2897,15 @@ export interface components {
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
+            /** @description 买家确认收货后自动向买家索要小红花；省略时保留当前值 */
+            auto_flower_enabled?: boolean;
             last_rate_scan_at?: number;
             last_polish_date?: string;
             last_polish_at?: number;
         };
         AccountTaskRunRequest: {
             /** @enum {string} */
-            task_type: "auto_rate" | "auto_polish";
+            task_type: "auto_rate" | "auto_polish" | "auto_flower";
         };
         AccountTaskRunResponse: {
             id: number;
@@ -2923,7 +2927,7 @@ export interface components {
         };
         AccountTaskSummaryResponse: {
             /** @enum {string} */
-            task_type: "auto_rate" | "auto_polish";
+            task_type: "auto_rate" | "auto_polish" | "auto_flower";
             found: number;
             success: number;
             failed: number;
@@ -3694,6 +3698,7 @@ export interface components {
             rate_content: string;
             auto_polish_enabled: boolean;
             polish_time: string;
+            auto_flower_enabled: boolean;
             last_rate_scan_at: number;
             last_polish_date: string;
             last_polish_at: number;

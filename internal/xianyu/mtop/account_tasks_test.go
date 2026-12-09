@@ -314,3 +314,31 @@ func TestPolishItemSessionExpiredDoesNotCallBackupOrTokenAPI(t *testing.T) {
 		t.Fatalf("session expiry must stop all fallback/retry requests, calls=%d", calls)
 	}
 }
+
+// TestIsRequireFlowerRejectedErrOnlyMatchesBusinessErrors 验证求花永久失败判断只接受平台普通业务错误；
+// 会话失效、风控验证、Token 过期、系统错误和普通本地错误都必须保留重试或中止批次的语义。
+func TestIsRequireFlowerRejectedErrOnlyMatchesBusinessErrors(t *testing.T) {
+	// cases 是错误分类到期望判断结果的表。
+	cases := []struct {
+		// name 是用例名称。
+		name string
+		// err 是待判断的求花错误。
+		err error
+		// want 表示是否应按永久业务拒绝收口。
+		want bool
+	}{
+		{name: "空错误", err: nil, want: false},
+		{name: "业务拒绝", err: &MTopResponseError{API: "mtop.taobao.idlemessage.red.flower", Kind: MTopErrorBusiness, Ret: []string{"FAIL_BIZ_BAD_REQUEST::当前订单不能求小红花"}}, want: true},
+		{name: "风控验证", err: &MTopResponseError{Kind: MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}, want: false},
+		{name: "会话失效", err: &MTopResponseError{Kind: MTopErrorSessionExpired, Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}}, want: false},
+		{name: "Token 过期", err: &MTopResponseError{Kind: MTopErrorTokenExpired, Ret: []string{"FAIL_SYS_TOKEN_EXOIRED::令牌过期"}}, want: false},
+		{name: "系统错误", err: &MTopResponseError{Kind: MTopErrorSystem, Ret: []string{"FAIL_SYS_SERVICE_TIMEOUT::超时"}}, want: false},
+		{name: "本地错误", err: errors.New("网络中断"), want: false},
+	}
+	// tc 是当前执行的错误分类用例。
+	for _, tc := range cases {
+		if got := IsRequireFlowerRejectedErr(tc.err); got != tc.want { // got 是实际判断结果。
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -105,6 +105,8 @@ type ClientImpl struct {
 	RateCreateURL  string
 	RateListURL    string
 	PolishItemURL  string
+	// RequireFlowerURL 允许测试将求小红花请求指向本地 HTTP 服务；生产空值使用闲鱼官方端点。
+	RequireFlowerURL string
 	// DownShelfItemURL 允许测试将商品下架请求指向本地 HTTP 服务；生产空值使用闲鱼 PC 下架端点。
 	DownShelfItemURL string
 	// ItemEditDetailURL 允许测试将商品编辑详情读取指向本地 HTTP 服务；生产空值使用闲鱼 PC editDetail 端点。

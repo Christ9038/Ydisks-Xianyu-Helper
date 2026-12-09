@@ -56,6 +56,8 @@ const (
 	RetAlreadyRated = "FAIL_BIZ_BAD_REQUEST::您已经评价过了"
 	// RetRateNotAllowed 是订单尚未完成、不能评价的标记。
 	RetRateNotAllowed = "FAIL_BIZ_BAD_REQUEST::当前订单不能评价"
+	// RetFlowerNotAllowed 是订单未完成或已求过小红花、不能求花的标记；真实平台文案尚未经真实账号核实，模拟器只保证它属于普通业务错误。
+	RetFlowerNotAllowed = "FAIL_BIZ_BAD_REQUEST::当前订单不能求小红花"
 	// RetOrderNotFound 是订单不存在或不属于当前卖家的标记。
 	RetOrderNotFound = "FAIL_BIZ_ORDER_NOT_EXIST::订单不存在"
 	// RetOrderStatusInvalid 是订单当前状态不允许该操作的标记。
@@ -94,6 +96,8 @@ const (
 	APIRateList = "mtop.taobao.idle.merchant.rate.list"
 	// APIRateCreate 评价买家。
 	APIRateCreate = "mtop.taobao.idle.rate.create"
+	// APIRequireFlower 向买家索要小红花（求花）。
+	APIRequireFlower = "mtop.taobao.idlemessage.red.flower"
 	// APIPolish 擦亮商品（主接口）。
 	APIPolish = "mtop.taobao.idle.item.polish"
 	// APIDownShelf 下架在售商品；只改变在售状态，不删除商品。

@@ -131,6 +131,26 @@ func TestServiceRunValidatesTypeAndPropagatesRunner(t *testing.T) {
 	if invalidErr := serviceRunInvalid(service); !errors.Is(invalidErr, ErrInvalidTaskType) {
 		t.Fatalf("非法任务类型错误=%v", err)
 	}
+	// flowerErr 保存自动求小红花任务的执行错误；该类型必须被接受并透传给执行器。
+	if _, flowerErr := service.Run(context.Background(), "account-1", TaskAutoFlower); flowerErr != nil || runner.taskType != TaskAutoFlower {
+		t.Fatalf("求小红花任务应被接受: task=%q err=%v", runner.taskType, flowerErr)
+	}
+}
+
+// TestIsAccountTaskTypeAcceptsOnlyKnownTasks 验证只有自动评价、擦亮和求小红花是可手动执行的账号任务类型。
+func TestIsAccountTaskTypeAcceptsOnlyKnownTasks(t *testing.T) {
+	// taskType 是当前验证的合法任务类型。
+	for _, taskType := range []string{TaskAutoRate, TaskAutoPolish, TaskAutoFlower} {
+		if !IsAccountTaskType(taskType) {
+			t.Errorf("%s 应为合法任务类型", taskType)
+		}
+	}
+	// taskType 是当前验证的非法任务类型。
+	for _, taskType := range []string{"", "auto_review", "AUTO_RATE"} {
+		if IsAccountTaskType(taskType) {
+			t.Errorf("%q 不应为合法任务类型", taskType)
+		}
+	}
 }
 
 // TestServiceReadsHistoryAndPropagatesTaskErrors 验证设置读取、历史分页、保存失败和手动任务错误路径。

@@ -21,6 +21,9 @@ type accountTaskFlowRepository struct {
 	// dueOrderIDs、dueOrderIDsErr 保存本地买家确认收货事实筛选出的订单及读取错误。
 	dueOrderIDs    []string
 	dueOrderIDsErr error
+	// dueFlowerIDs、dueFlowerErr 保存本地求小红花候选订单及读取错误。
+	dueFlowerIDs []string
+	dueFlowerErr error
 	// updateErr 保存外部动作返回 Cookie 的持久化错误。
 	updateErr error
 	// claimed、claimErr 保存周期任务抢占结果和错误。
@@ -50,6 +53,11 @@ func (repository *accountTaskFlowRepository) GetValue(context.Context, string) (
 // DueAutoRateOrderIDs 返回测试预置的本地买家已确认收货订单，确保评价流程不依赖远端列表扫描。
 func (repository *accountTaskFlowRepository) DueAutoRateOrderIDs(context.Context, string, int) ([]string, error) {
 	return repository.dueOrderIDs, repository.dueOrderIDsErr
+}
+
+// DueAutoFlowerOrderIDs 返回测试预置的本地求小红花候选订单。
+func (repository *accountTaskFlowRepository) DueAutoFlowerOrderIDs(context.Context, string, int, time.Time) ([]string, error) {
+	return repository.dueFlowerIDs, repository.dueFlowerErr
 }
 
 // UpdateValueExisting 返回测试预置的 Cookie 持久化错误。
@@ -108,6 +116,20 @@ type accountTaskFlowClient struct {
 	// polishResult、polishErr 保存擦亮动作结果和错误。
 	polishResult *mtop.AccountTaskResult
 	polishErr    error
+	// flowerResult、flowerErr 保存求小红花动作结果和错误。
+	flowerResult *mtop.AccountTaskResult
+	flowerErr    error
+}
+
+// RequireFlower 返回测试预置的求小红花结果。
+func (client *accountTaskFlowClient) RequireFlower(context.Context, string, string) (*mtop.AccountTaskResult, error) {
+	if client.flowerErr != nil {
+		return client.flowerResult, client.flowerErr
+	}
+	if client.flowerResult == nil {
+		return &mtop.AccountTaskResult{Success: true}, nil
+	}
+	return client.flowerResult, nil
 }
 
 // accountTaskRecovererBoundary 是会话恢复结果可控的测试替身。

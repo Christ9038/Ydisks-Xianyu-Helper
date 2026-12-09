@@ -12,6 +12,9 @@ test('账号任务默认设置继承账号配置并保持安全文案',
   () => {
     expect(buildAccountTaskDefaults(accountFixture)).toMatchObject({ account_id: 'a1', auto_rate_enabled: true, rate_content: '交易愉快', polish_time: '03:00' });
     expect(buildAccountTaskDefaults({ ...accountFixture, rate_content: '' }).rate_content).toBe('不错的买家，交易愉快');
+    // 求小红花开关缺省时按关闭处理，账号已开启时继承为开启。
+    expect(buildAccountTaskDefaults(accountFixture).auto_flower_enabled).toBe(false);
+    expect(buildAccountTaskDefaults({ ...accountFixture, auto_flower_enabled: true }).auto_flower_enabled).toBe(true);
   });
 test('账号任务阻断重复提交并拒绝过期响应',
   // 动作边界测试验证保存或执行中不会重复发起任务，账号切换后的旧响应不能写入。

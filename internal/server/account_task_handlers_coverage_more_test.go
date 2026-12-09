@@ -78,15 +78,18 @@ func TestAccountTaskHandlersCoverSuccessAndRequestValidation(t *testing.T) {
 		t.Fatalf("读取任务历史 status=%d body=%s", runsRecorder.Code, runsRecorder.Body.String())
 	}
 
-	// runRequest 是执行自动评价任务的成功请求。
-	runRequest := httptest.NewRequest(http.MethodPost, "/api/account-tasks/acc1/run", strings.NewReader(`{"task_type":"auto_rate"}`))
-	runRequest.Header.Set("Content-Type", "application/json")
-	runRequest.AddCookie(cookie)
-	// runRecorder 保存成功执行任务的 HTTP 响应。
-	runRecorder := httptest.NewRecorder()
-	handler.ServeHTTP(runRecorder, runRequest)
-	if runRecorder.Code != http.StatusOK || !strings.Contains(runRecorder.Body.String(), "summary") {
-		t.Fatalf("执行任务 status=%d body=%s", runRecorder.Code, runRecorder.Body.String())
+	// taskType 是当前验证可手动执行的账号任务类型，包含新增的自动求小红花。
+	for _, taskType := range []string{"auto_rate", "auto_polish", "auto_flower"} {
+		// runRequest 是执行当前账号任务的成功请求。
+		runRequest := httptest.NewRequest(http.MethodPost, "/api/account-tasks/acc1/run", strings.NewReader(`{"task_type":"`+taskType+`"}`))
+		runRequest.Header.Set("Content-Type", "application/json")
+		runRequest.AddCookie(cookie)
+		// runRecorder 保存成功执行任务的 HTTP 响应。
+		runRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(runRecorder, runRequest)
+		if runRecorder.Code != http.StatusOK || !strings.Contains(runRecorder.Body.String(), "summary") {
+			t.Fatalf("执行任务 %s status=%d body=%s", taskType, runRecorder.Code, runRecorder.Body.String())
+		}
 	}
 
 	// invalidRequests 保存应由请求层拒绝的账号任务请求。
@@ -148,6 +151,7 @@ func TestAccountTaskHandlersCoverApplicationErrors(t *testing.T) {
 		want int
 	}{
 		{path: "/api/account-tasks/acc1", method: http.MethodGet, port: accountTaskHandlerErrorPort{getErr: errors.New("get failed")}, want: http.StatusInternalServerError},
+		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{getErr: errors.New("get failed")}, want: http.StatusInternalServerError},
 		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{updateErr: errors.New("保存失败")}, want: http.StatusInternalServerError},
 		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{updateErr: errors.New("内容不能为空")}, want: http.StatusBadRequest},
 		{path: "/api/account-tasks/acc1/runs", method: http.MethodGet, port: accountTaskHandlerErrorPort{listErr: errors.New("list failed")}, want: http.StatusInternalServerError},

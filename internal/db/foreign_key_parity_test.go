@@ -151,7 +151,7 @@ func TestMultiDB_SessionForeignKeyAndReconciliationUpgrade(t *testing.T) {
 			pending("o-live", "c901")
 			pending("o-orphan", "no-such-account")
 			// err 是重新升级错误。
-			if err := goose.UpTo(store.DB, "migrations/"+subdir, 76); err != nil {
+			if err := goose.UpTo(store.DB, "migrations/"+subdir, 77); err != nil {
 				t.Fatalf("up: %v", err)
 			}
 			if count(`SELECT COUNT(*) FROM automation_rule_actions`) != 0 {
