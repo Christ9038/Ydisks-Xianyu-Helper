@@ -57,6 +57,13 @@ func TestMultiDB_AccountTaskFlower(t *testing.T) {
 			if enabledErr != nil || !found {
 				t.Fatalf("flower-only account should be enabled: %+v err=%v", enabled, enabledErr)
 			}
+			// 保留模式：旧客户端未携带求花开关，只改评价；ON CONFLICT 不得覆盖已开启的求花列。
+			if err := s.AccountTasks.Upsert(ctx, AccountTaskSettings{CookieID: cookieID, AutoRateEnabled: true, KeepAutoFlower: true}); err != nil { // err 是保留模式写入错误。
+				t.Fatalf("keep flower upsert: %v", err)
+			}
+			if stored, err = s.AccountTasks.Get(ctx, cookieID); err != nil || !stored.AutoFlowerEnabled || !stored.AutoRateEnabled {
+				t.Fatalf("keep flower settings=%+v err=%v", stored, err)
+			}
 			// 冲突更新：关闭求花、开启评价，验证 ON CONFLICT 会更新求花列。
 			if err := s.AccountTasks.Upsert(ctx, AccountTaskSettings{CookieID: cookieID, AutoRateEnabled: true}); err != nil { // err 是更新错误。
 				t.Fatalf("update settings: %v", err)

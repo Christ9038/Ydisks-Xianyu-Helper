@@ -3,6 +3,7 @@ package items
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -40,9 +41,28 @@ func parseAutomation(fields map[string]any) BatchPreviewAutomation {
 	return BatchPreviewAutomation{
 		PaidDelivery:        BatchPreviewCardAutomation{Enabled: parseBool(firstString(fields, "paid_delivery_enabled", "付款发货启用")), Actions: paidActions, ParseError: withTemplateInputError(paidError, paidActions, inputs)},
 		ReviewGift:          BatchPreviewCardAutomation{Enabled: parseBool(firstString(fields, "review_gift_enabled", "评价赠品启用")), Actions: reviewActions, ParseError: withTemplateInputError(reviewError, reviewActions, inputs)},
-		ReviewRequest:       BatchPreviewReviewRequest{Enabled: parseBool(firstString(fields, "review_request_enabled", "求评价启用")), AfterShippedHours: parseIntDefault(firstString(fields, "review_request_after_hours", "求评价等待小时"), 72), Message: firstString(fields, "review_request_message", "求评价文案"), MaxAttempts: parseIntDefault(firstString(fields, "review_request_max_attempts", "求评价最多次数"), 1), DelaySeconds: parseIntDefault(firstString(fields, "review_request_delay_seconds", "求评价延迟秒"), 0)},
+		ReviewRequest:       BatchPreviewReviewRequest{Enabled: parseBool(firstString(fields, "review_request_enabled", "求评价启用")), AfterShippedHours: parseReviewWaitHours(firstString(fields, "review_request_after_hours", "求评价等待小时")), Message: firstString(fields, "review_request_message", "求评价文案"), MaxAttempts: parseIntDefault(firstString(fields, "review_request_max_attempts", "求评价最多次数"), 1), DelaySeconds: parseIntDefault(firstString(fields, "review_request_delay_seconds", "求评价延迟秒"), 0)},
 		sheetTemplateInputs: inputs,
 	}
+}
+
+// invalidReviewWaitHours 是表格“求评价等待小时”无法解析为非负整数时的标记值；预检据此报告行错误，不会发布。
+const invalidReviewWaitHours = -1
+
+// parseReviewWaitHours 解析表格“求评价等待小时”单元格 raw：留空按默认 72；非负整数（含表格软件导出的 "24.0"）原样采用，
+// 0 表示发货后立即发送；小数、负数或非数字返回 invalidReviewWaitHours，绝不截断，避免 0.5 被误当作立即发送。
+func parseReviewWaitHours(raw string) int {
+	// trimmed 是去除首尾空白后的单元格文本。
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 72
+	}
+	// value、err 是按数字解析的小时数及解析错误。
+	value, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || value < 0 || value != math.Trunc(value) || value > math.MaxInt32 {
+		return invalidReviewWaitHours
+	}
+	return int(value)
 }
 
 // withTemplateInputError 在动作文本本身无误且包含模板动作时，返回模板输入列的格式错误；

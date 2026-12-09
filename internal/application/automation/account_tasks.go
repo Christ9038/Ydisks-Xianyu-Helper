@@ -40,6 +40,9 @@ type AccountTaskSettings struct {
 	PolishTime string `json:"polish_time"`
 	// AutoFlowerEnabled 表示是否在买家确认收货后自动向买家索要小红花（每单一次）。
 	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
+	// KeepAutoFlower 仅用于保存：为 true 时持久化层原子保留已存储的求花开关（兼容未携带该字段的旧客户端），
+	// AutoFlowerEnabled 此时被忽略；读取结果中恒为 false，不序列化。
+	KeepAutoFlower bool `json:"-"`
 	// LastRateScanAt 是上次扫描待评价订单的 Unix 秒时间。
 	LastRateScanAt int64 `json:"last_rate_scan_at"`
 	// LastPolishDate 是上次擦亮日期，使用 YYYY-MM-DD 格式。

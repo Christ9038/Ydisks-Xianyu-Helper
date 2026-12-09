@@ -24,7 +24,7 @@ func TestBatchPreviewValidateAutomationCoversAllRuleBranches(t *testing.T) {
 	// invalidMessage 保存拼接后的校验提示。
 	invalidMessage := strings.Join(invalidErrors, "|")
 	// expected 表示当前必须出现的自动化校验提示。
-	for _, expected := range []string{"付款发货动作解析失败", "评价赠品第1项卡密组不存在", "评价赠品第1项每件份数必须大于0", "评价赠品第1项延迟秒必须在 0 到 3600 之间", "求评价等待小时不能小于 0", "求评价文案不能为空", "求评价最多次数必须大于 0"} {
+	for _, expected := range []string{"付款发货动作解析失败", "评价赠品第1项卡密组不存在", "评价赠品第1项每件份数必须大于0", "评价赠品第1项延迟秒必须在 0 到 3600 之间", "求评价等待小时必须是不小于 0 的整数", "求评价文案不能为空", "求评价最多次数必须大于 0"} {
 		if !strings.Contains(invalidMessage, expected) {
 			t.Errorf("自动化校验提示缺少 %q: %s", expected, invalidMessage)
 		}
@@ -99,5 +99,36 @@ func TestBatchPreviewValidateRowCoversMissingRequiredFields(t *testing.T) {
 		if !strings.Contains(message, expected) {
 			t.Errorf("缺失字段提示缺少 %q: %s", expected, message)
 		}
+	}
+}
+
+// TestParseReviewWaitHoursIsStrict 验证表格“求评价等待小时”严格按非负整数解析：留空为 72，0 与整数原样采用，
+// 小数、负数和非数字标记为非法并在预检中报错，绝不截断为 0（立即发送）。
+func TestParseReviewWaitHoursIsStrict(t *testing.T) {
+	// cases 是单元格文本到期望小时数的表。
+	cases := map[string]int{"": 72, "  ": 72, "0": 0, "24": 24, "24.0": 24, " 6 ": 6,
+		"0.5": invalidReviewWaitHours, "-0.5": invalidReviewWaitHours, "-1": invalidReviewWaitHours, "abc": invalidReviewWaitHours, "1e99": invalidReviewWaitHours}
+	// raw、want 是当前单元格文本和期望结果。
+	for raw, want := range cases {
+		if got := parseReviewWaitHours(raw); got != want { // got 是实际解析结果。
+			t.Errorf("parseReviewWaitHours(%q)=%d want %d", raw, got, want)
+		}
+	}
+	// service 是不涉及卡券的预检服务。
+	service, err := NewBatchPreviewService(batchPreviewOwnershipFake{}, batchPreviewImageFake{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// automation 是表格中求评价等待小时填 0.5 的自动化配置。
+	automation := parseAutomation(map[string]any{"求评价启用": "是", "求评价等待小时": "0.5", "求评价文案": "请评价", "求评价最多次数": "1"})
+	// problems 是该配置的预检错误。
+	problems := strings.Join(service.validateAutomation(context.Background(), 7, automation), "|")
+	if !strings.Contains(problems, "求评价等待小时必须是不小于 0 的整数") {
+		t.Fatalf("0.5 小时应报错而不是截断为立即发送: %q", problems)
+	}
+	// zero 是显式填 0 的合法配置。
+	zero := parseAutomation(map[string]any{"求评价启用": "是", "求评价等待小时": "0", "求评价文案": "请评价", "求评价最多次数": "1"})
+	if zero.ReviewRequest.AfterShippedHours != 0 || len(service.validateAutomation(context.Background(), 7, zero)) != 0 {
+		t.Fatalf("显式 0 小时应合法: %+v", zero.ReviewRequest)
 	}
 }

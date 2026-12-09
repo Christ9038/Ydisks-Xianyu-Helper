@@ -10,9 +10,34 @@ import (
 	"xianyu-go/internal/xianyu/mtop"
 )
 
+const (
+	// autoFlowerBatchLimit 是单轮求花最多处理的订单数；每单一次后台节流（≥5 秒）的 MTOP 请求，
+	// 保持很小以免账号任务阻塞分钟级调度中的求评价与恢复扫描，其余留待下一轮。
+	autoFlowerBatchLimit = 5
+	// autoFlowerRejectedRetryDelay 是平台业务拒绝求花后的重试退避时间。
+	autoFlowerRejectedRetryDelay = time.Hour
+)
+
+// flowerFailurePlan 按求花失败 err 的分类决定运行记录原因与下一次自动执行时间；message 是原始失败原因，now 是当前时间。
+//   - 会话失效、Token 耗尽、风控：平台未处理该请求，10 分钟后可重试（调用方同时中止本批次并登记阻断）。
+//   - 平台业务拒绝：买家不会收到卡片，但可能只是确认收货后订单状态尚未同步，1 小时后只再试一次；
+//     原因带 db.FlowerRejectedPrefix，候选查询在第二次拒绝后不再返回该订单。
+//   - 其余（网络超时、响应无法解析、平台系统错误、未确认成功）：平台可能已发出卡片，结果不确定，
+//     为避免重复打扰买家按永久失败收口，不再自动重试。
+func flowerFailurePlan(err error, message string, now time.Time) (string, int64) {
+	switch {
+	case mtop.IsSessionExpiredErr(err) || mtop.IsMTopTokenExpiredErr(err) || mtop.IsRiskVerificationErr(err):
+		return message, now.Add(10 * time.Minute).Unix()
+	case mtop.IsRequireFlowerRejectedErr(err):
+		return db.FlowerRejectedPrefix + ": " + message, now.Add(autoFlowerRejectedRetryDelay).Unix()
+	default:
+		return db.NoRetryErrorPrefix + ": 求花结果不确定，为避免重复打扰买家不再自动重试：" + message, 0
+	}
+}
+
 // runAutoFlower 为本地已确认收货（WebSocket 事实）且在求花窗口内的订单向买家索要小红花，每单最多成功一次。
 // 它只读取本地候选，不扫描远端列表；单轮最多 autoFlowerBatchLimit 单，每单一次后台节流请求。
-// 平台业务拒绝（不可求花、已求过）按永久失败收口不再重试，避免重复打扰买家；Session 失效、Token 耗尽或风控立即中止本批次。
+// 失败按 flowerFailurePlan 分类收口：业务拒绝最多再试一次，结果不确定时不自动重试；Session 失效、Token 耗尽或风控立即中止本批次。
 func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.AccountTaskSettings) (AccountTaskSummary, error) {
 	// summary 汇总本轮求花的候选、成功、失败和跳过数量。
 	summary := AccountTaskSummary{TaskType: TaskAutoFlower}
@@ -62,12 +87,8 @@ func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.
 			if result != nil && result.Message != "" {
 				message = result.Message
 			}
-			// retryAt 是失败运行的下一次自动执行时间；平台业务拒绝属于永久失败，保持为零并排除后续抢占。
-			retryAt := time.Now().UTC().Add(10 * time.Minute).Unix()
-			if mtop.IsRequireFlowerRejectedErr(flowerErr) {
-				message = db.NoRetryErrorPrefix + ": " + message
-				retryAt = 0
-			}
+			// message、retryAt 是按失败分类决定的运行记录原因与下一次自动执行时间。
+			message, retryAt := flowerFailurePlan(flowerErr, message, time.Now().UTC())
 			// finishErr 保存失败结果的落库错误；失败时隔离运行记录，避免错误状态不明导致重放。
 			finishErr := c.finishAccountTaskRun(ctx, runKey, "failed", 0, 1, message, retryAt)
 			if finishErr != nil {

@@ -151,7 +151,6 @@ func TestAccountTaskHandlersCoverApplicationErrors(t *testing.T) {
 		want int
 	}{
 		{path: "/api/account-tasks/acc1", method: http.MethodGet, port: accountTaskHandlerErrorPort{getErr: errors.New("get failed")}, want: http.StatusInternalServerError},
-		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{getErr: errors.New("get failed")}, want: http.StatusInternalServerError},
 		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{updateErr: errors.New("保存失败")}, want: http.StatusInternalServerError},
 		{path: "/api/account-tasks/acc1", method: http.MethodPut, body: `{"auto_rate_enabled":true,"rate_content":"ok","auto_polish_enabled":false,"polish_time":"03:00"}`, port: accountTaskHandlerErrorPort{updateErr: errors.New("内容不能为空")}, want: http.StatusBadRequest},
 		{path: "/api/account-tasks/acc1/runs", method: http.MethodGet, port: accountTaskHandlerErrorPort{listErr: errors.New("list failed")}, want: http.StatusInternalServerError},

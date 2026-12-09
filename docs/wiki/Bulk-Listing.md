@@ -23,7 +23,7 @@ English headers are also supported; avoid mixing Chinese and English headers. He
 - Each product has 1–9 images. Separate multiple values with the English semicolon `;`. Use publicly accessible `http(s)://` URLs (preflight only checks the prefix; the download happens when that row is published, and a failed download fails the row) or relative paths inside the ZIP (preflight checks that the file exists).
 - The upload-page default category may be blank. To specify one, select an account, enter a keyword, and use Xianyu’s category recommendation response. A row’s Category ID + Category Name + Channel Category ID overrides the current row; all three must be supplied together.
 - Fill Taobao Category ID from the Xianyu recommendation response. Leave the value empty for Electronic Materials.
-- Review-reminder wait hours default to 72 when blank; 0 sends about one minute after shipment (useful as a "please confirm receipt" reminder); negative values are rejected.
+- Review-reminder wait hours default to 72 when blank; 0 sends about one minute after shipment (useful as a "please confirm receipt" reminder). The value must be a whole number ≥ 0; decimals, negative values and text fail preflight for that row.
 - Review-reminder delay is optional and should be an integer ≥ 0 (preflight does not validate this column); blank means send immediately.
 - The local-image ZIP is limited to 200 MiB (at most 500 files and 500 MiB after extraction), each image to 10 MiB, and the table to 20 MiB.
 - CSV files must use UTF-8; BOM is recommended.

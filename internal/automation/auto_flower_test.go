@@ -73,8 +73,9 @@ func TestAutoFlowerRequestsOncePerCompletedOrder(t *testing.T) {
 	}
 }
 
-// TestAutoFlowerBusinessRejectionIsPermanent 验证平台业务拒绝按永久失败收口：只请求一次、不再重试，且不阻断同批其他订单。
-func TestAutoFlowerBusinessRejectionIsPermanent(t *testing.T) {
+// TestAutoFlowerBusinessRejectionRetriesWithBackoff 验证平台业务拒绝（可能只是确认收货后订单状态尚未同步）不按永久失败收口：
+// 记录为可重试失败并按 1 小时退避，冷却期内不再请求，且不阻断同批其他订单。
+func TestAutoFlowerBusinessRejectionRetriesWithBackoff(t *testing.T) {
 	// rejectErr 是平台明确的求花业务拒绝。
 	rejectErr := &mtop.MTopResponseError{API: "mtop.taobao.idlemessage.red.flower", Kind: mtop.MTopErrorBusiness,
 		Ret: []string{"FAIL_BIZ_BAD_REQUEST::当前订单不能求小红花"}}
@@ -91,18 +92,31 @@ func TestAutoFlowerBusinessRejectionIsPermanent(t *testing.T) {
 	}
 	// status、message、nextRetryAt 是被拒绝订单的运行记录。
 	status, message, nextRetryAt := flowerRunState(t, store, ctx, "rejected")
-	if status != "failed" || !strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt != 0 {
-		t.Fatalf("业务拒绝应为永久失败: status=%q message=%q next=%d", status, message, nextRetryAt)
+	// minRetryAt 是 1 小时退避的最早时间（留出 1 分钟执行误差）。
+	minRetryAt := time.Now().UTC().Add(autoFlowerRejectedRetryDelay - time.Minute).Unix()
+	if status != "failed" || strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt < minRetryAt {
+		t.Fatalf("业务拒绝应为可重试失败并按长退避延后: status=%q message=%q next=%d", status, message, nextRetryAt)
 	}
-	// again、againErr 保存再次执行结果；永久失败订单不得再次请求。
+	// again、againErr 保存冷却期内再次执行的结果；不得再次请求。
 	again, againErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
 	if againErr != nil || again.Found != 0 || client.flowerCalls != 2 {
-		t.Fatalf("永久失败订单不应再次请求: summary=%+v flower=%d err=%v", again, client.flowerCalls, againErr)
+		t.Fatalf("冷却期内不应再次请求: summary=%+v flower=%d err=%v", again, client.flowerCalls, againErr)
+	}
+	// 冷却到期后（模拟把下一次重试时间拨到过去），订单重新成为候选，平台已同步后求花成功。
+	if _, expireErr := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET next_retry_at=1 WHERE run_key=?`, "flower:cid:rejected"); expireErr != nil { // expireErr 是拨回重试时间的写入错误。
+		t.Fatal(expireErr)
+	}
+	delete(client.flowerErrs, "rejected")
+	// retried、retriedErr 保存冷却到期后的重试结果。
+	retried, retriedErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
+	if retriedErr != nil || retried.Success != 1 || client.flowerCalls != 3 {
+		t.Fatalf("冷却到期后应重试成功: summary=%+v flower=%d err=%v", retried, client.flowerCalls, retriedErr)
 	}
 }
 
-// TestAutoFlowerTransientFailureSchedulesRetry 验证网络等暂时性失败记录为可重试失败（非永久），并继续处理同批其他订单。
-func TestAutoFlowerTransientFailureSchedulesRetry(t *testing.T) {
+// TestAutoFlowerUncertainOutcomeIsNotRetried 验证网络中断等结果不确定的失败（平台可能已发出卡片）按永久失败收口：
+// 不再自动重试以免重复打扰买家，且不阻断同批其他订单。
+func TestAutoFlowerUncertainOutcomeIsNotRetried(t *testing.T) {
 	// client 对 flaky 订单返回网络错误。
 	client := &fakeAccountTaskClient{flowerErrs: map[string]error{"flaky": errors.New("连接被重置")}}
 	// center、store、ctx 是只开启求花的测试环境。
@@ -112,12 +126,82 @@ func TestAutoFlowerTransientFailureSchedulesRetry(t *testing.T) {
 	// summary、runErr 保存执行结果。
 	summary, runErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
 	if runErr != nil || summary.Failed != 1 || summary.Success != 1 || client.flowerCalls != 2 {
-		t.Fatalf("暂时性失败不应中止批次: summary=%+v flower=%d err=%v", summary, client.flowerCalls, runErr)
+		t.Fatalf("结果不确定的失败不应中止批次: summary=%+v flower=%d err=%v", summary, client.flowerCalls, runErr)
 	}
-	// status、message、nextRetryAt 是暂时失败订单的运行记录。
+	// status、message、nextRetryAt 是结果不确定订单的运行记录。
 	status, message, nextRetryAt := flowerRunState(t, store, ctx, "flaky")
-	if status != "failed" || strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt <= time.Now().UTC().Unix() {
-		t.Fatalf("暂时性失败应可延后重试: status=%q message=%q next=%d", status, message, nextRetryAt)
+	if status != "failed" || !strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt != 0 {
+		t.Fatalf("结果不确定应永久失败不再重试: status=%q message=%q next=%d", status, message, nextRetryAt)
+	}
+	// again、againErr 保存再次执行结果；不得再次请求该订单。
+	again, againErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
+	if againErr != nil || again.Found != 0 || client.flowerCalls != 2 {
+		t.Fatalf("结果不确定的订单不应再次请求: summary=%+v flower=%d err=%v", again, client.flowerCalls, againErr)
+	}
+}
+
+// TestAutoFlowerSecondRejectionStopsRetrying 验证业务拒绝最多重试一次：第二次仍被拒绝后订单不再成为候选，单单最多 2 次请求。
+func TestAutoFlowerSecondRejectionStopsRetrying(t *testing.T) {
+	// rejectErr 是平台持续返回的求花业务拒绝（例如卖家已手动求过）。
+	rejectErr := &mtop.MTopResponseError{API: "mtop.taobao.idlemessage.red.flower", Kind: mtop.MTopErrorBusiness, Ret: []string{"FAIL_BIZ_BAD_REQUEST::已求过"}}
+	// client 对该订单持续返回业务拒绝。
+	client := &fakeAccountTaskClient{flowerErrs: map[string]error{"asked": rejectErr}}
+	// center、store、ctx 是只开启求花的测试环境。
+	center, store, ctx := newFlowerTestCenter(t, client)
+	seedLocalCompletedOrders(t, store, ctx, "asked")
+	// expire 把运行的下一次重试时间拨到过去，模拟 1 小时冷却结束。
+	expire := func() {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET next_retry_at=1 WHERE run_key=?`, "flower:cid:asked"); err != nil { // err 是拨回重试时间的写入错误。
+			t.Fatal(err)
+		}
+	}
+	// round 是当前执行轮次。
+	for round := 1; round <= 3; round++ {
+		if _, err := center.RunAccountTask(ctx, "cid", TaskAutoFlower); err != nil { // err 是本轮执行错误。
+			t.Fatalf("第 %d 轮执行错误: %v", round, err)
+		}
+		expire()
+	}
+	if client.flowerCalls != 2 {
+		t.Fatalf("业务拒绝最多重试一次（共 2 次请求），实际 %d 次", client.flowerCalls)
+	}
+	// message 是最终运行记录原因，必须保留业务拒绝前缀以便排查。
+	if _, message, _ := flowerRunState(t, store, ctx, "asked"); !strings.HasPrefix(message, db.FlowerRejectedPrefix) {
+		t.Fatalf("业务拒绝原因应带前缀: %q", message)
+	}
+}
+
+// TestFlowerFailurePlanClassifiesOutcomes 验证求花失败分类：凭证/风控 10 分钟重试、业务拒绝 1 小时重试并带前缀、其余结果不确定永久失败。
+func TestFlowerFailurePlanClassifiesOutcomes(t *testing.T) {
+	// now 是固定当前时间。
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	// cases 是失败错误到期望原因前缀与重试时间的表。
+	cases := []struct {
+		// name 是用例名称。
+		name string
+		// err 是求花失败错误。
+		err error
+		// wantPrefix 是期望的原因前缀，空串表示无前缀。
+		wantPrefix string
+		// wantRetryAt 是期望的下一次自动执行时间。
+		wantRetryAt int64
+	}{
+		{name: "风控", err: &mtop.RiskVerificationError{API: "x"}, wantRetryAt: now.Add(10 * time.Minute).Unix()},
+		{name: "会话失效", err: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}, wantRetryAt: now.Add(10 * time.Minute).Unix()},
+		{name: "Token 耗尽", err: &mtop.MTopResponseError{Kind: mtop.MTopErrorTokenExpired}, wantRetryAt: now.Add(10 * time.Minute).Unix()},
+		{name: "业务拒绝", err: &mtop.MTopResponseError{Kind: mtop.MTopErrorBusiness}, wantPrefix: db.FlowerRejectedPrefix, wantRetryAt: now.Add(autoFlowerRejectedRetryDelay).Unix()},
+		{name: "系统错误", err: &mtop.MTopResponseError{Kind: mtop.MTopErrorSystem}, wantPrefix: db.NoRetryErrorPrefix},
+		{name: "网络错误", err: errors.New("timeout"), wantPrefix: db.NoRetryErrorPrefix},
+		{name: "未确认成功", err: nil, wantPrefix: db.NoRetryErrorPrefix},
+	}
+	// tc 是当前分类用例。
+	for _, tc := range cases {
+		// message、retryAt 是分类结果。
+		message, retryAt := flowerFailurePlan(tc.err, "原因", now)
+		if retryAt != tc.wantRetryAt || (tc.wantPrefix != "" && !strings.HasPrefix(message, tc.wantPrefix)) || (tc.wantPrefix == "" && message != "原因") {
+			t.Errorf("%s: message=%q retryAt=%d want prefix %q retryAt %d", tc.name, message, retryAt, tc.wantPrefix, tc.wantRetryAt)
+		}
 	}
 }
 

@@ -40,6 +40,7 @@ func (r *AccountTaskRepository) SaveSettings(ctx context.Context, settings autom
 	return r.store.AccountTasks.Upsert(ctx, db.AccountTaskSettings{
 		CookieID: settings.CookieID, AutoRateEnabled: settings.AutoRateEnabled, RateContent: settings.RateContent,
 		AutoPolishEnabled: settings.AutoPolishEnabled, PolishTime: settings.PolishTime, AutoFlowerEnabled: settings.AutoFlowerEnabled,
+		KeepAutoFlower: settings.KeepAutoFlower,
 		LastRateScanAt: settings.LastRateScanAt, LastPolishDate: settings.LastPolishDate, LastPolishAt: settings.LastPolishAt,
 	})
 }
