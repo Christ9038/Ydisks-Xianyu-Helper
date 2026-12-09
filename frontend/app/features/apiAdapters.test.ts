@@ -28,7 +28,7 @@ updateAccountTaskSettings,
 import { appendCardData,batchCreateCards,createCard,deleteCard,exportCard,getCardDetails,getCardSaleRecords,getCards,getCardAPIEditor,testCardAPI,updateCard } from './cards/api';
 import { getChatMessagePage,getChatMessages,getChatSessionPage,getChatSessions,markChatRead,sendChatImage,sendChatMessage } from './chat/api';
 import { getDashboardStats,getOrderAnalytics,getValidOrders } from './dashboard/api';
-import { cancelItemPublishBatch,createItem,deleteItem,deleteItemPublishBatch,getItemDetail,getItemPublishBatch,getItemPublishBatches,getItems,previewItemPublishBatch,publishItem,recommendPublishCategory,retryFailedItemPublishBatch,startItemPublishBatch,syncItemsFromAccount,updateItem } from './items/api';
+import { cancelItemPublishBatch,createItem,deleteItem,deleteItemPublishBatch,exportItems,getItemDetail,getItemPublishBatch,getItemPublishBatches,getItems,previewItemPublishBatch,publishItem,recommendPublishCategory,retryFailedItemPublishBatch,startItemPublishBatch,syncItemsFromAccount,updateItem } from './items/api';
 import { createNotificationChannel,deleteAccountNotifications,deleteMessageNotification,deleteNotificationChannel,getAccountBindings,getMessageNotifications,getNotificationChannel,getNotificationChannels,setAccountBindings,setMessageNotification,testNotificationChannel,updateNotificationChannel,updateSystemSettings as updateNotificationSystemSettings } from './notifications/api';
 import { OrderRefreshStillRunningError } from './orders/refreshErrors';
 import { adjustOrderPrice,approveOrderOwnership,cancelOrderRefreshJob,deleteOrder,getAdminStats,getOrderDeliveredCards,getOrderDetail,getOrderOwnershipApproval,getOrders,manualShipOrder,revokeOrderOwnership,sendOrderReviewGift,syncOrders,syncSingleOrder,updateOrder } from './orders/api';
@@ -2070,4 +2070,24 @@ test('sendOrderReviewGift 归一补发结果', /* 补发评价赠品 adapter 用
   expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/orders/o%201/review-gift');
   expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
   await expect(sendOrderReviewGift('o 1')).resolves.toEqual({ status: 'queued', startedRules: 2 });
+});
+
+// 用例：商品导出 adapter 按账号筛选拼接查询串，并从 Content-Disposition 还原文件名；失败抛出统一 ApiError。
+test('exportItems 按账号导出 CSV 并还原文件名', /* 商品导出 adapter 用例回调。 */ async () => {
+  // fetchMock 依次返回带文件名、无文件名与失败的响应。
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response('csv-all', { status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': "attachment; filename*=utf-8''%E5%95%86%E5%93%81%E5%88%97%E8%A1%A8-20261209.csv" } }))
+    .mockResolvedValueOnce(new Response('csv-acc', { status: 200, headers: { 'Content-Type': 'text/csv' } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ success: false, code: 'forbidden', message: '无权限操作该账号' }), { status: 403, headers: { 'content-type': 'application/json' } }));
+  stubContractFetch(fetchMock);
+  // all 是全部账号的导出结果。
+  const all = await exportItems('');
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/items/export');
+  expect(all.filename).toBe('商品列表-20261209.csv');
+  expect(await all.blob.text()).toBe('csv-all');
+  // single 是单个账号的导出结果。
+  const single = await exportItems('acc 1');
+  expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/items/export?cookie_id=acc%201');
+  expect(single.filename).toBe('items.csv');
+  await expect(exportItems('other')).rejects.toMatchObject({ status: 403 });
 });

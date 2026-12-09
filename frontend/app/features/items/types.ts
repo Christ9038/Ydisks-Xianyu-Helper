@@ -4,6 +4,7 @@ import type { PublishImagesEditorProps } from './components/PublishImagesEditor'
 import type { PublishSpecsEditorProps } from '../../../shared/ui/publish/PublishSpecsEditor';
 import type { ItemAISettingsModalProps } from './components/ItemAISettingsModal';
 import type { ItemStockModalProps } from './components/ItemStockModal';
+import type { ItemExportButtonProps } from './components/ItemExportButton';
 import type { PublishLocation } from './api';
 
 // ItemListProps 描述商品页面从父级接收的规则配置回调。
@@ -20,6 +21,8 @@ export interface ItemListProps {
   itemStockModal?: ComponentType<ItemStockModalProps>;
   // libraryImagePicker 是应用壳按需注入的图片库选择器，缺省时单品发布不显示图片库入口。
   libraryImagePicker?: ComponentType<LibraryImagePickerSlotProps>;
+  // itemExportButton 是应用壳按需注入的商品导出按钮；缺省时不显示导出入口。
+  itemExportButton?: ComponentType<ItemExportButtonProps>;
 }
 
 // LibraryImagePickerSlotProps 描述应用壳注入的图片库选择器；items 只依赖该最小结构，不引用 library feature。
