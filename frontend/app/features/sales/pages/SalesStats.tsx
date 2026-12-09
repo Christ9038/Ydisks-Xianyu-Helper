@@ -1,8 +1,8 @@
 import { Activity,AlertCircle,DollarSign,PackageCheck,RotateCcw,TrendingUp } from 'lucide-react';
 import React,{ useState } from 'react';
 import { Area,AreaChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts';
-import { TimeRange, validateCustomDateRange } from '../../../../dateRange';
-import { useSalesStats } from '../hooks';
+import { formatLocalDate,validateCustomDateRange } from '../../../../dateRange';
+import { type SalesTimeRange,useSalesStats } from '../hooks';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
 /** 读取设计系统颜色变量。 */
@@ -32,9 +32,9 @@ const StatCard: React.FC<{ /** title 表示卡片标题。 */ title: string; /**
 /** SalesStats 渲染销售统计页面。 */
 const SalesStats: React.FC = () => {
   // [timeRange, setTimeRange] 保存用户当前选中的范围标签，自定义标签在点击“应用”前不会改变已生效范围。
-  const [timeRange, setTimeRange] = useState<TimeRange>('7days');
+  const [timeRange, setTimeRange] = useState<SalesTimeRange>('7days');
   // [appliedRange, setAppliedRange] 保存真正用于请求的已生效范围，预设立即生效，自定义经校验后才生效。
-  const [appliedRange, setAppliedRange] = useState<{ /** range 是已生效的范围类型。 */ range: TimeRange; /** startDate 是已生效的自定义起始日期。 */ startDate: string; /** endDate 是已生效的自定义结束日期。 */ endDate: string }>({ range: '7days', startDate: '', endDate: '' });
+  const [appliedRange, setAppliedRange] = useState<{ /** range 是已生效的范围类型。 */ range: SalesTimeRange; /** startDate 是已生效的自定义起始日期。 */ startDate: string; /** endDate 是已生效的自定义结束日期。 */ endDate: string }>({ range: '7days', startDate: '', endDate: '' });
   // [draftStartDate, setDraftStartDate] 保存自定义起始日期草稿，编辑时不触发请求。
   const [draftStartDate, setDraftStartDate] = useState('');
   // [draftEndDate, setDraftEndDate] 保存自定义结束日期草稿，编辑时不触发请求。
@@ -47,10 +47,15 @@ const SalesStats: React.FC = () => {
   const { data, loading, error, refresh } = sales;
 
   // selectRange 处理范围标签点击：预设范围立即生效，自定义标签只切换输入区。
-  const selectRange = (/* key 是被点击的范围标签。 */ key: TimeRange) => {
+  const selectRange = (/* key 是被点击的范围标签。 */ key: SalesTimeRange) => {
     setTimeRange(key);
     setDraftError('');
-    if (key !== 'custom') setAppliedRange({ range: key, startDate: '', endDate: '' });
+    // 打开自定义时结束日期默认今天，大多数统计都截止到当天；用户已填写的草稿保持不变。
+    if (key === 'custom') {
+      setDraftEndDate(/* previous 是当前结束日期草稿。 */ previous => previous || formatLocalDate(new Date()));
+      return;
+    }
+    setAppliedRange({ range: key, startDate: '', endDate: '' });
   };
   // applyCustomRange 校验并应用自定义日期；校验失败只提示，不清空已加载数据；范围未变时重新加载。
   const applyCustomRange = () => {
@@ -67,12 +72,13 @@ const SalesStats: React.FC = () => {
 
   // timeRangeOptions 是预设时间范围选项。
   const timeRangeOptions = [
-    { key: 'today' as TimeRange, label: '今天' },
-    { key: 'yesterday' as TimeRange, label: '昨天' },
-    { key: '3days' as TimeRange, label: '三天内' },
-    { key: '7days' as TimeRange, label: '7天内' },
-    { key: '30days' as TimeRange, label: '一个月内' },
-    { key: 'custom' as TimeRange, label: '自定义' },
+    { key: 'today' as SalesTimeRange, label: '今天' },
+    { key: 'yesterday' as SalesTimeRange, label: '昨天' },
+    { key: '3days' as SalesTimeRange, label: '三天内' },
+    { key: '7days' as SalesTimeRange, label: '7天内' },
+    { key: '30days' as SalesTimeRange, label: '一个月内' },
+    { key: 'all' as SalesTimeRange, label: '全部' },
+    { key: 'custom' as SalesTimeRange, label: '自定义' },
   ];
   // formatCurrency 格式化金额函数。
   const formatCurrency = (value: number) => `¥${Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

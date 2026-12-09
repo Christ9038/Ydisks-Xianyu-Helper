@@ -17,6 +17,7 @@
 ## 当前状态
 
 2026-12-09（#166 商品列表导出，分支 feat/166-item-export）：独立于六阶段计划的用户需求，六阶段状态未变，无迁移。新增 `GET /api/v1/items/export`（`cookie_id` 可选，越权 403），`items.CatalogService.ExportCSV` 复用既有商品列表读取（已排除软删除），生成带 UTF-8 BOM、公式注入防护的 CSV，不含 `item_detail` 原始 JSON；只读本地数据库，不请求 MTOP。前端商品页按当前账号筛选导出。
+2026-12-09（#161 销售统计“全部”范围，分支 feat/161-sales-all-range）：独立于六阶段计划的用户需求，六阶段状态未变，无迁移、无接口变更。销售统计页新增“全部”（`SalesTimeRange` 仅在销售 feature 内扩展，不改仪表盘共享的 `TimeRange`），请求以空的 `start_date`/`end_date` 调用既有接口，服务端空日期即不设边界；打开自定义时结束日期草稿为空则默认今天。
 
 2026-12-09（#162 评价赠品漏发的诊断与人工补发，分支 fix/162-review-gift-manual）：独立于六阶段计划的用户需求，六阶段状态未变，无迁移。代码核对结论：评价事件一旦被识别，必定写入 `buyer_reviewed_at` 并留下规则日志；报告中两者皆无，说明评价卡片未送达或未被 `ExtractTaskFromWS` 识别（缺少 `BUYER_RATE_SELLER` 业务键，或被标为普通聊天方向后被入口门禁丢弃），此前两种情况都不留日志。新增纯函数 `automation.DetectUnrecognizedReviewNotice`，消息分发器对未识别的疑似评价卡片输出 INFO 诊断（只含会话号、订单号、内容类型、原因与去标识的业务键形状，不含正文）；`buyer_reviewed` 入口日志由 DEBUG 提升为 INFO。识别条件未放宽。新增 `POST /api/v1/orders/{order_id}/review-gift` 与 `Center.ManualReviewGift`：仅已完成或系统已发货订单、账号在线启用未暂停时，按订单执行“评价后发送赠品”规则并写 `buyer_reviewed_at`；与评价卡片共用幂等键 `buyer_reviewed:<订单号>`，成功/执行中/转人工/已取消的运行不重开，失败运行留给恢复调度器按退避重试。前端订单详情按需加载“评价赠品”区块。不新增任何 MTOP 请求。
 

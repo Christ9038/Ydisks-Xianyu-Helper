@@ -1207,3 +1207,44 @@ func TestAtoiDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestSalesStatsEmptyDatesCoverAllHistory 验证销售统计“全部”范围：起止日期为空时不设边界，跨年份的订单都计入。
+func TestSalesStatsEmptyDatesCoverAllHistory(t *testing.T) {
+	// srv、store、cleanup 是测试服务器、存储和清理函数。
+	srv, store, cleanup := newTestServer(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// rows 是分布在不同年份的已完成订单。
+	rows := []struct{ id, createdAt string }{{"all-old", "2024-01-02 04:00:00"}, {"all-new", "2026-12-08 04:00:00"}}
+	// row 是当前待写入订单。
+	for _, row := range rows {
+		// err 是订单写入错误。
+		if _, err := store.DB.ExecContext(ctx, `INSERT INTO orders (order_id,item_id,amount,order_status,cookie_id,created_at) VALUES (?,?,?,?,?,?)`,
+			row.id, "item1", "5.00", "completed", "acc1", row.createdAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// h 是真实路由。
+	h := srv.Router()
+	// cookie 是管理员登录会话。
+	cookie := loginHelper(t, h)
+	// req 是前端“全部”范围发出的空日期请求。
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/analytics/sales?start_date=&end_date=&timezone_offset_minutes=0", nil)
+	req.AddCookie(cookie)
+	// rec 是捕获响应的记录器。
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// got 是销售统计响应 DTO。
+	var got salesStatsResponse
+	// err 是响应 JSON 反序列化错误。
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.SalesOrders != 2 || got.SalesAmount != 10 || len(got.Daily) != 2 {
+		t.Fatalf("空日期应统计全部历史订单: %+v", got)
+	}
+}

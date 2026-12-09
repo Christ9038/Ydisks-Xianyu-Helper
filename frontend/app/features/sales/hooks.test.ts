@@ -152,4 +152,14 @@ describe('useSalesStats', /* 当前测试组验证销售统计 Hook 的成功、
     expect(hook.result.current.data?.salesOrders).toBe(4);
     hook.unmount();
   });
+
+  test('全部范围不带日期请求', /* 验证 all 不限日期。 */ async () => {
+    // hook 保存全部范围的销售统计 Hook 测试实例。
+    const hook = renderHook(/* hookFactory 创建全部范围的 Hook 实例。 */ () => useSalesStats({ range: 'all', customStartDate: '', customEndDate: '' }));
+    await waitInitialLoad();
+    expect(statsMock).toHaveBeenCalledTimes(1);
+    expect(statsMock.mock.calls[0][0]).toEqual({ start_date: '', end_date: '' });
+    expect(hook.result.current.error).toBe('');
+    hook.unmount();
+  });
 });
