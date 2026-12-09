@@ -49,7 +49,8 @@ func TestCardUnitCostAndSalesProfitEndToEnd(t *testing.T) {
 	list := sendCardJSON(t, handler, session, http.MethodGet, "/api/v1/cards", "")
 	// rows 是卡券列表。
 	var rows []map[string]any
-	if err := json.Unmarshal(list.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0]["unit_cost"] != "2.50" {
+	if // err 是卡券列表 JSON 解码错误。
+	err := json.Unmarshal(list.Body.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0]["unit_cost"] != "2.50" {
 		t.Fatalf("列表应返回 unit_cost=2.50: %s err=%v", list.Body.String(), err)
 	}
 	// cardID 是新建卡券的标识。
@@ -79,7 +80,8 @@ func TestCardUnitCostAndSalesProfitEndToEnd(t *testing.T) {
 	stats := sendCardJSON(t, handler, session, http.MethodGet, "/api/v1/analytics/sales?start_date=&end_date=&timezone_offset_minutes=0", "")
 	// got 是销售统计 DTO。
 	var got salesStatsResponse
-	if err := json.Unmarshal(stats.Body.Bytes(), &got); err != nil || stats.Code != http.StatusOK {
+	if // err 是销售统计 JSON 解码错误。
+	err := json.Unmarshal(stats.Body.Bytes(), &got); err != nil || stats.Code != http.StatusOK {
 		t.Fatalf("统计失败: %d %s err=%v", stats.Code, stats.Body.String(), err)
 	}
 	if got.CostAmount != 2.5 || got.GrossProfit != 7.4 || got.CostedOrders != 1 || got.SalesAmount != 9.9 {

@@ -53,7 +53,8 @@ func TestMultiDB_CardUnitCostSnapshot(t *testing.T) {
 			// card 是整体更新前读取的卡密组。
 			card, _ := tg.store.Cards.Get(ctx, cardID)
 			card.UnitCostCents = 0
-			if updateErr := tg.store.Cards.Update(ctx, card); updateErr != nil {
+			if // updateErr 是整体更新卡密组的错误。
+			updateErr := tg.store.Cards.Update(ctx, card); updateErr != nil {
 				t.Fatal(updateErr)
 			}
 			// cleared、clearedErr 是清零后的卡密组。
