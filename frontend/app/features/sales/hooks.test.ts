@@ -29,6 +29,7 @@ const sampleStats = {
     { date: '2026-10-10', salesAmount: 18.5, receivedAmount: 8, refundedAmount: 5.25, orderCount: 3 },
     { date: '2026-10-11', salesAmount: 10, receivedAmount: 8, refundedAmount: 0, orderCount: 1 },
   ],
+  costAmount: 3, grossProfit: 25.5, costedOrders: 2,
 };
 
 // StrictModeWrapperProps 描述 StrictMode 测试包装器接收的 React 子节点。

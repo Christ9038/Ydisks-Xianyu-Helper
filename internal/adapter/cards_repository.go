@@ -124,7 +124,7 @@ func (r *CardsRepository) UpdateDataMetadata(ctx context.Context, card cardsapp.
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return r.store.Cards.UpdateDataMetadata(ctx, &db.CardFull{ID: card.ID, Name: card.Name, Type: card.Type, Description: card.Description, Enabled: card.Enabled, DelaySeconds: card.DelaySeconds, IsMultiSpec: card.IsMultiSpec, SpecName: card.SpecName, SpecValue: card.SpecValue})
+	return r.store.Cards.UpdateDataMetadata(ctx, &db.CardFull{ID: card.ID, Name: card.Name, Type: card.Type, Description: card.Description, Enabled: card.Enabled, DelaySeconds: card.DelaySeconds, IsMultiSpec: card.IsMultiSpec, SpecName: card.SpecName, SpecValue: card.SpecValue, UnitCostCents: card.UnitCostCents})
 }
 
 // Delete 删除指定卡券组；引用冲突转换为应用层 *InUseError，其他数据库错误原样返回。
@@ -247,6 +247,7 @@ func cardApplicationModel(record db.CardFull) cardsapp.Card {
 		TextContent: record.TextContent, DataContent: record.DataContent, ImageURL: record.ImageURL, LibraryImageID: record.LibraryImageID,
 		Description: record.Description, Enabled: record.Enabled, DelaySeconds: record.DelaySeconds,
 		IsMultiSpec: record.IsMultiSpec, SpecName: record.SpecName, SpecValue: record.SpecValue, UserID: record.UserID,
+		UnitCostCents: record.UnitCostCents,
 	}
 }
 
@@ -257,6 +258,7 @@ func cardDatabaseModel(card cardsapp.Card) db.CardFull {
 		TextContent: card.TextContent, DataContent: card.DataContent, ImageURL: card.ImageURL, LibraryImageID: card.LibraryImageID,
 		Description: card.Description, Enabled: card.Enabled, DelaySeconds: card.DelaySeconds,
 		IsMultiSpec: card.IsMultiSpec, SpecName: card.SpecName, SpecValue: card.SpecValue, UserID: card.UserID,
+		UnitCostCents: card.UnitCostCents,
 	}
 }
 

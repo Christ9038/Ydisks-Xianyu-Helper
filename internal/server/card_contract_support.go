@@ -1,6 +1,10 @@
 package server
 
-import cardsapp "xianyu-go/internal/application/cards"
+import (
+	"fmt"
+
+	cardsapp "xianyu-go/internal/application/cards"
+)
 
 // apiCardConfigResponse 是 API 卡券查询接口的脱敏响应 DTO。
 type apiCardConfigResponse struct {
@@ -50,6 +54,7 @@ func newCardResponse(card cardsapp.Card) cardResponse {
 		TextContent: card.TextContent, DataContent: card.DataContent, ImageURL: card.ImageURL, LibraryImageID: card.LibraryImageID,
 		Description: card.Description, Enabled: card.Enabled, DelaySeconds: card.DelaySeconds,
 		IsMultiSpec: card.IsMultiSpec, SpecName: card.SpecName, SpecValue: card.SpecValue, UserID: card.UserID, SoldCount: card.SoldCount,
+		UnitCost: formatCents(card.UnitCostCents),
 	}
 }
 
@@ -62,4 +67,12 @@ func newCardResponses(cards []cardsapp.Card) []cardResponse {
 		result = append(result, newCardResponse(card))
 	}
 	return result
+}
+
+// formatCents 把非负分值格式化为两位小数的元文本，例如 150 → "1.50"；负值按 0 处理。
+func formatCents(cents int64) string {
+	if cents < 0 {
+		cents = 0
+	}
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
 }

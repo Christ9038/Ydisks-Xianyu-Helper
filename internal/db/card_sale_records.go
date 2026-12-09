@@ -53,6 +53,8 @@ type CardSaleRecord struct {
 	// CreatedAt 是扣减库存时刻（Unix 秒）；SoldAt 是确认售出时刻（Unix 秒），未确认时为零。
 	CreatedAt int64
 	SoldAt    int64
+	// CostCents 是写入时卡密组单位成本的快照（分），之后修改成本不影响该记录；升级前的记录为 0。
+	CostCents int64
 }
 
 // CardSaleQuery 描述售出台账的分页查询条件。
@@ -79,7 +81,7 @@ type CardSalePage struct {
 }
 
 // saleRecordColumns 是读取台账记录时统一使用的列顺序，必须与 scanSaleRecord 保持一致。
-const saleRecordColumns = `id,user_id,card_id,card_name,card_type,content,status,run_id,cookie_id,order_id,item_id,buyer_id,created_at,sold_at`
+const saleRecordColumns = `id,user_id,card_id,card_name,card_type,content,status,run_id,cookie_id,order_id,item_id,buyer_id,created_at,sold_at,cost_cents`
 
 // scanSaleRecord 按 saleRecordColumns 的顺序读取一行台账；scan 是 Rows.Scan 或 Row.Scan。
 func scanSaleRecord(scan func(dest ...any) error) (CardSaleRecord, error) {
@@ -88,7 +90,7 @@ func scanSaleRecord(scan func(dest ...any) error) (CardSaleRecord, error) {
 	// scanErr 保存读取行的数据库错误。
 	scanErr := scan(&record.ID, &record.UserID, &record.CardID, &record.CardName, &record.CardType, &record.Content,
 		&record.Status, &record.RunID, &record.CookieID, &record.OrderID, &record.ItemID, &record.BuyerID,
-		&record.CreatedAt, &record.SoldAt)
+		&record.CreatedAt, &record.SoldAt, &record.CostCents)
 	return record, scanErr
 }
 
@@ -100,10 +102,10 @@ func insertSaleRecord(ctx context.Context, exec DBTX, dialect Dialect, record Ca
 		soldAt = record.CreatedAt
 	}
 	return insertReturningID(ctx, exec, dialect,
-		`INSERT INTO card_sale_records (user_id,card_id,card_name,card_type,content,status,run_id,cookie_id,order_id,item_id,buyer_id,created_at,sold_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO card_sale_records (user_id,card_id,card_name,card_type,content,status,run_id,cookie_id,order_id,item_id,buyer_id,created_at,sold_at,cost_cents)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		record.UserID, record.CardID, record.CardName, record.CardType, record.Content, record.Status,
-		record.RunID, record.CookieID, record.OrderID, record.ItemID, record.BuyerID, record.CreatedAt, soldAt)
+		record.RunID, record.CookieID, record.OrderID, record.ItemID, record.BuyerID, record.CreatedAt, soldAt, record.CostCents)
 }
 
 // ReserveBatchData 原子扣减 data 卡密组的第一条卡密，并在同一事务中写入 reserved 台账。
@@ -133,10 +135,10 @@ func (c *Cards) tryReserveBatchData(ctx context.Context, cardID int64, meta Card
 	var dataContent sql.NullString
 	// name、cardType 保存卡密组名称与类型快照。
 	var name, cardType string
-	// userID 保存卡密组所有者，台账按所有者隔离。
-	var userID int64
+	// userID、costCents 保存卡密组所有者（台账按所有者隔离）与当前单位成本快照（分）。
+	var userID, costCents int64
 	// scanErr 保存读取库存快照的错误，无行时映射为 ErrNotFound。
-	scanErr := tx.QueryRowContext(ctx, `SELECT data_content,name,type,user_id FROM cards WHERE id=?`, cardID).Scan(&dataContent, &name, &cardType, &userID)
+	scanErr := tx.QueryRowContext(ctx, `SELECT data_content,name,type,user_id,unit_cost_cents FROM cards WHERE id=?`, cardID).Scan(&dataContent, &name, &cardType, &userID, &costCents)
 	if scanErr != nil {
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			return "", 0, false, ErrNotFound
@@ -171,7 +173,7 @@ func (c *Cards) tryReserveBatchData(ctx context.Context, cardID int64, meta Card
 	id, insertErr := insertSaleRecord(ctx, tx, c.Dialect, CardSaleRecord{
 		UserID: userID, CardID: cardID, CardName: name, CardType: cardType, Content: lines[0], Status: SaleStatusReserved,
 		RunID: meta.RunID, CookieID: meta.CookieID, OrderID: meta.OrderID, ItemID: meta.ItemID, BuyerID: meta.BuyerID,
-		CreatedAt: time.Now().UTC().Unix(),
+		CreatedAt: time.Now().UTC().Unix(), CostCents: costCents,
 	})
 	if insertErr != nil {
 		return "", 0, false, insertErr
@@ -250,10 +252,10 @@ func (c *Cards) RecordAPISale(ctx context.Context, cardID int64, meta CardSaleMe
 	}
 	// name、cardType、userID 保存卡密组当前快照。
 	var name, cardType string
-	// userID 保存卡密组所有者。
-	var userID int64
+	// userID、costCents 保存卡密组所有者与当前单位成本快照（分）。
+	var userID, costCents int64
 	// scanErr 保存读取卡密组快照的错误，无行时映射为 ErrNotFound。
-	if scanErr := c.DB.QueryRowContext(ctx, `SELECT name,type,user_id FROM cards WHERE id=?`, cardID).Scan(&name, &cardType, &userID); scanErr != nil {
+	if scanErr := c.DB.QueryRowContext(ctx, `SELECT name,type,user_id,unit_cost_cents FROM cards WHERE id=?`, cardID).Scan(&name, &cardType, &userID, &costCents); scanErr != nil {
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			return 0, ErrNotFound
 		}
@@ -262,7 +264,7 @@ func (c *Cards) RecordAPISale(ctx context.Context, cardID int64, meta CardSaleMe
 	return insertSaleRecord(ctx, c.DB, c.Dialect, CardSaleRecord{
 		UserID: userID, CardID: cardID, CardName: name, CardType: cardType, Content: content, Status: status,
 		RunID: meta.RunID, CookieID: meta.CookieID, OrderID: meta.OrderID, ItemID: meta.ItemID, BuyerID: meta.BuyerID,
-		CreatedAt: time.Now().UTC().Unix(),
+		CreatedAt: time.Now().UTC().Unix(), CostCents: costCents,
 	})
 }
 

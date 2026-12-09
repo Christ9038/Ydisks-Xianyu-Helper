@@ -579,6 +579,8 @@ type CardFull struct {
 	SpecName       string `json:"spec_name"`
 	SpecValue      string `json:"spec_value"`
 	UserID         int64  `json:"user_id"`
+	// UnitCostCents 是卡密组单位成本（分），0 表示未设置；售出时快照到售出记录，用于成本与毛利统计。
+	UnitCostCents int64 `json:"unit_cost_cents"`
 }
 
 // ExistsOwned 判断卡密组是否属于指定用户。
@@ -601,10 +603,10 @@ func (c *Cards) Get(ctx context.Context, cardID int64) (*CardFull, error) {
 	// err 用于本次流程后续判断的err
 	err := c.DB.QueryRowContext(ctx,
 		`SELECT id, name, type, api_config, text_content, data_content, image_url, library_image_id, description,
-		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id
+		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents
 		 FROM cards WHERE id=?`, cardID).Scan(
 		&cf.ID, &cf.Name, &cf.Type, &apiCfg, &textContent, &dataContent, &imageURL, &cf.LibraryImageID, &desc,
-		&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID)
+		&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -630,7 +632,7 @@ func (c *Cards) AllForUser(ctx context.Context, userID int64) ([]CardFull, error
 	// rows、err 用于本次流程后续判断的rows、err
 	rows, err := c.DB.QueryContext(ctx,
 		`SELECT id, name, type, api_config, text_content, data_content, image_url, library_image_id, description,
-		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id
+		        enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents
 		 FROM cards WHERE user_id=? ORDER BY id DESC`, userID)
 	if err != nil {
 		return nil, err
@@ -647,7 +649,7 @@ func (c *Cards) AllForUser(ctx context.Context, userID int64) ([]CardFull, error
 		var apiCfg, textContent, dataContent, imageURL, specName, specValue, desc sql.NullString
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&cf.ID, &cf.Name, &cf.Type, &apiCfg, &textContent, &dataContent, &imageURL, &cf.LibraryImageID, &desc,
-			&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID); err != nil {
+			&enabled, &cf.DelaySeconds, &isMultiSpec, &specName, &specValue, &cf.UserID, &cf.UnitCostCents); err != nil {
 			return nil, err
 		}
 		if cf.APIConfig, err = c.decryptAPIConfig(cf.Type, cf.UserID, apiCfg.String); err != nil {
@@ -675,11 +677,11 @@ func (c *Cards) Create(ctx context.Context, cf *CardFull) (int64, error) {
 	}
 	return insertReturningID(ctx, c.DB, c.Dialect,
 		`INSERT INTO cards (name, type, api_config, text_content, data_content, image_url, library_image_id, description,
-		    enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		    enabled, delay_seconds, is_multi_spec, spec_name, spec_value, user_id, unit_cost_cents)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		cf.Name, cf.Type, nullable(apiConfig), nullable(cf.TextContent), nullable(cf.DataContent),
 		nullable(cf.ImageURL), cf.LibraryImageID, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds,
-		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UserID)
+		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UserID, cf.UnitCostCents)
 }
 
 // Update 更新卡券。
@@ -709,12 +711,12 @@ func (c *Cards) updateCard(ctx context.Context, cf *CardFull, guard string, guar
 	// args 保存 SET 字段、主键和可选守卫条件的参数，顺序与 SQL 占位符一致。
 	args := []any{cf.Name, cf.Type, nullable(apiConfig), nullable(cf.TextContent), nullable(cf.DataContent),
 		nullable(cf.ImageURL), cf.LibraryImageID, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds,
-		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.ID}
+		boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.ID}
 	args = append(args, guardArgs...)
 	// result 保存更新语句的执行结果，用于判断守卫条件是否命中。
 	result, err := c.DB.ExecContext(ctx,
 		`UPDATE cards SET name=?, type=?, api_config=?, text_content=?, data_content=?, image_url=?, library_image_id=?,
-		    description=?, enabled=?, delay_seconds=?, is_multi_spec=?, spec_name=?, spec_value=?, updated_at=CURRENT_TIMESTAMP
+		    description=?, enabled=?, delay_seconds=?, is_multi_spec=?, spec_name=?, spec_value=?, unit_cost_cents=?, updated_at=CURRENT_TIMESTAMP
 		 WHERE id=?`+guard, args...)
 	if err != nil {
 		return false, err
@@ -730,7 +732,7 @@ func (c *Cards) updateCard(ctx context.Context, cf *CardFull, guard string, guar
 // UpdateDataMetadata 只更新 data 卡券的元数据，避免覆盖自动发货并发消费后的库存正文。
 func (c *Cards) UpdateDataMetadata(ctx context.Context, cf *CardFull) error {
 	// err 保存元数据更新的数据库错误。
-	_, err := c.DB.ExecContext(ctx, `UPDATE cards SET name=?,type=?,description=?,enabled=?,delay_seconds=?,is_multi_spec=?,spec_name=?,spec_value=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND type='data'`, cf.Name, cf.Type, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds, boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.ID)
+	_, err := c.DB.ExecContext(ctx, `UPDATE cards SET name=?,type=?,description=?,enabled=?,delay_seconds=?,is_multi_spec=?,spec_name=?,spec_value=?,unit_cost_cents=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND type='data'`, cf.Name, cf.Type, nullable(cf.Description), boolToInt(cf.Enabled), cf.DelaySeconds, boolToInt(cf.IsMultiSpec), nullable(cf.SpecName), nullable(cf.SpecValue), cf.UnitCostCents, cf.ID)
 	return err
 }
 

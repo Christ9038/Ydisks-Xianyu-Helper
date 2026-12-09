@@ -24,6 +24,8 @@ export interface AddCardForm {
   enabled: boolean;
   // delay_seconds 是自动发货延迟秒数。
   delay_seconds: number;
+  // unit_cost 是成本单价（元）输入文本，空字符串表示 0；只对 data 与 API 卡密提交。
+  unit_cost: string;
   // api_method 是 API 卡密请求方法。
   api_method: 'GET' | 'POST';
   // api_timeout 是 API 请求超时时间。

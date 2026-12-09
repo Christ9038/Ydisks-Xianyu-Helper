@@ -54,6 +54,10 @@ With "enable idempotent retry" checked, the same card unit is requested at most 
 - Deleting asks for confirmation. A group still referenced by an automation rule (a delivery action or a delivery-template variable) is not deleted; the message states how many rules reference it, so remove those references first. If it mentions rules removed together with a product, those rules still have pending runs: cancel them in the manual-handling panel on the automation page, then delete (in-progress runs may take a few minutes to appear). Bulk-listing references are not checked, so confirm those yourself.
 - Before launch, check that the group is enabled, inventory is sufficient, and card values contain no unintended spaces or blank lines.
 
+## Unit cost
+
+Batch-data and API card groups have an optional **成本单价** (unit cost, in yuan, 0–10,000,000 with up to two decimals) in the create and edit dialogs; leave it empty for zero. Every card sent records the group's unit cost at that moment, so changing the cost later only affects cards sent afterwards. Sales Statistics uses these records for total cost and gross profit (see [Sales Statistics](Sales-Statistics)). Text and image cards have no cost field. The API field is `unit_cost` (a yuan string) on card create/update and in the card list.
+
 ## Sales ledger (sold / unsold)
 
 Click the "Inventory records" icon in the list's action column to open the **Inventory records** dialog (available for batch-data and API cards):

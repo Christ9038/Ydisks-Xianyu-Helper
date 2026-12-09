@@ -18,6 +18,8 @@ Three figures are shown side by side and are **not netted against each other**:
 | Received payment (CNY) | Orders with status completed |
 | Refunded payment (CNY) | Orders with status cancelled (a cancelled order is treated as refunded) |
 
+A second row shows **Total cost (CNY)** and **Gross profit (CNY)**. Total cost adds up the cost of the cards sent for orders counted in sales, using each card group's **unit cost at the time the card was sent** (see [Card Inventory](Card-Inventory#unit-cost)); refunded orders are not included. Only batch-data and API cards record a cost; text and image cards and orders without a cost count as zero cost. Gross profit = sales amount − total cost. The hint under Total cost shows how many orders carried a cost.
+
 Below the cards you get a **daily trend chart** and a **daily detail table** (order count, sales, received, refunded). The empty state means no shipped, completed or cancelled orders exist in the range.
 
 ## How amounts are calculated

@@ -28,6 +28,9 @@ type analyticsRepositoryFake struct {
 	validOrders []ValidOrderRecord
 	// salesDaily 保存销售按日聚合原始订单记录。
 	salesDaily []SalesDailyRecord
+	// saleCosts、saleCostsErr 保存按订单汇总的成本（分）与查询错误。
+	saleCosts    map[string]int64
+	saleCostsErr error
 	// total 保存有效订单总数。
 	total int
 	// err 保存所有测试 Port 调用返回的错误。
@@ -139,6 +142,42 @@ func (f *analyticsRepositoryFake) QuerySalesDaily(context.Context, Filter) ([]Sa
 		return nil, f.dailyErr
 	}
 	return f.salesDaily, f.err
+}
+
+// QuerySaleCosts 返回预置的订单成本映射。
+func (f *analyticsRepositoryFake) QuerySaleCosts(context.Context, Filter) (map[string]int64, error) {
+	return f.saleCosts, f.saleCostsErr
+}
+
+// TestSalesStatsCostAndGrossProfit 验证成本只计入已发货、已完成订单，退款订单不计，毛利为销售额减成本，以及成本查询失败的错误传播。
+func TestSalesStatsCostAndGrossProfit(t *testing.T) {
+	// records 是三笔订单：已完成、已发货（无成本）、已取消（有成本但不计）。
+	records := []SalesDailyRecord{
+		{OrderID: "o-done", Amount: "10.00", Status: "completed", CreatedAt: "2026-12-01 04:00:00"},
+		{OrderID: "o-ship", Amount: "5.50", Status: "shipped", CreatedAt: "2026-12-01 05:00:00"},
+		{OrderID: "o-cancel", Amount: "3.00", Status: "cancelled", CreatedAt: "2026-12-01 06:00:00"},
+	}
+	// repository 是带成本映射的仓储替身。
+	repository := &analyticsRepositoryFake{salesDaily: records, saleCosts: map[string]int64{"o-done": 420, "o-cancel": 100}}
+	// result、err 是统计结果。
+	result, err := NewService(repository).SalesStats(context.Background(), Query{UserID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CostAmount != 4.2 || result.GrossProfit != 11.3 || result.CostedOrders != 1 || result.SalesAmount != 15.5 {
+		t.Fatalf("成本或毛利错误: %+v", result)
+	}
+	// noCost 是没有任何成本记录时的结果，毛利应等于销售额。
+	noCost, noCostErr := NewService(&analyticsRepositoryFake{salesDaily: records}).SalesStats(context.Background(), Query{UserID: 1})
+	if noCostErr != nil || noCost.CostAmount != 0 || noCost.GrossProfit != noCost.SalesAmount || noCost.CostedOrders != 0 {
+		t.Fatalf("无成本时毛利应等于销售额: %+v err=%v", noCost, noCostErr)
+	}
+	// expected 是成本查询失败的原因。
+	expected := errors.New("cost query failed")
+	// _, failErr 是成本查询失败时的结果。
+	if _, failErr := NewService(&analyticsRepositoryFake{salesDaily: records, saleCostsErr: expected}).SalesStats(context.Background(), Query{UserID: 1}); !errors.Is(failErr, expected) {
+		t.Fatalf("成本查询失败应返回错误: %v", failErr)
+	}
 }
 
 // TestDashboardStatsUsesNarrowStockPort 验证仪表盘只依赖非敏感库存数量 Port。

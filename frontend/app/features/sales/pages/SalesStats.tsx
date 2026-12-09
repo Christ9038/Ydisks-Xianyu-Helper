@@ -180,6 +180,24 @@ const SalesStats: React.FC = () => {
         />
       </div>
 
+      {/* 成本与毛利：只统计设置了成本的 data 与 API 卡密 */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <StatCard
+          title="总成本 (CNY)"
+          value={formatCurrency(data.costAmount)}
+          count={`${data.costedOrders} 单计入成本（按发货时的卡密组成本，仅 data/API 卡密）`}
+          icon={DollarSign}
+          colorClass="bg-amber-500"
+        />
+        <StatCard
+          title="毛利 (CNY)"
+          value={formatCurrency(data.grossProfit)}
+          count="销售额 − 总成本；未设置成本的订单按零成本计入"
+          icon={Activity}
+          colorClass="bg-emerald-500"
+        />
+      </div>
+
       {/* 按日趋势 */}
       <div className="ios-card p-8 rounded-xl">
         <div className="mb-10">

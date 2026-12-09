@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"xianyu-go/internal/money"
 )
 
 // ErrInvalidUser 表示调用方未提供有效的用户身份。
@@ -99,6 +101,8 @@ type Card struct {
 	UserID int64
 	// SoldCount 是该卡密组已确认售出的记录数，只在查询时由售出台账填充，写入时忽略。
 	SoldCount int64
+	// UnitCostCents 是卡密组单位成本（分），0 表示未设置；售出时快照到售出台账，用于成本与毛利统计。
+	UnitCostCents int64
 }
 
 // Draft 是创建或更新卡券组时允许提交的业务字段。
@@ -143,6 +147,12 @@ type Draft struct {
 	SpecValueSet bool
 	// SoldCount 是该卡密组已确认售出的记录数，只在查询时由售出台账填充，写入时忽略。
 	SoldCount int64
+	// UnitCost 是用户填写的单位成本（元，最多两位小数）；空字符串表示 0。
+	UnitCost string
+	// UnitCostSet 表示请求是否明确提交了单位成本；未提交时更新保留旧值、创建为 0。
+	UnitCostSet bool
+	// unitCostCents 是服务校验 UnitCost 后得到的分值，仅由服务内部设置后写入持久化模型。
+	unitCostCents int64
 }
 
 // Repository 定义卡券 CRUD 用例所需的最小持久化能力。
@@ -258,6 +268,10 @@ func (s *Service) Create(ctx context.Context, userID int64, draft Draft) (int64,
 		}
 		draft.APIConfig = normalized
 	}
+	// costErr 表示单位成本格式或范围错误。
+	if costErr := resolveUnitCost(&draft, 0); costErr != nil {
+		return 0, costErr
+	}
 	// err 表示卡券草稿未满足类型、内容或延迟范围约束的校验错误。
 	if err := validateDraft(draft); err != nil {
 		return 0, err
@@ -283,6 +297,10 @@ func (s *Service) Update(ctx context.Context, userID, cardID int64, draft Draft)
 			return &ValidationError{Message: normalizeErr.Error()}
 		}
 		draft.APIConfig = normalized
+	}
+	// costErr 表示单位成本格式或范围错误；未提交时沿用现有成本。
+	if costErr := resolveUnitCost(&draft, existing.UnitCostCents); costErr != nil {
+		return costErr
 	}
 	if draft.Type == existing.Type {
 		// 未明确提交的多规格字段沿用现有值，避免普通编辑把匹配条件清空。
@@ -463,5 +481,28 @@ func cardFromDraft(cardID, userID int64, draft Draft) Card {
 		TextContent: draft.TextContent, DataContent: draft.DataContent, ImageURL: draft.ImageURL, LibraryImageID: draft.LibraryImageID,
 		Description: draft.Description, Enabled: draft.Enabled, DelaySeconds: draft.DelaySeconds,
 		IsMultiSpec: draft.IsMultiSpec, SpecName: draft.SpecName, SpecValue: draft.SpecValue, UserID: userID,
+		UnitCostCents: draft.unitCostCents,
 	}
+}
+
+// resolveUnitCost 校验 draft.UnitCost 并写入分值；未提交时使用 fallbackCents（更新沿用旧值，创建为 0）。
+// 空字符串表示 0；格式必须为非负、最多两位小数，且不超过单笔订单金额上限。
+func resolveUnitCost(draft *Draft, fallbackCents int64) error {
+	if !draft.UnitCostSet {
+		draft.unitCostCents = fallbackCents
+		return nil
+	}
+	// raw 是去除空白后的成本文本。
+	raw := strings.TrimSpace(draft.UnitCost)
+	if raw == "" {
+		draft.unitCostCents = 0
+		return nil
+	}
+	// cents、err 是换算后的分值及格式错误。
+	cents, err := money.ParseYuanToCents(raw)
+	if err != nil || cents > money.MaxOrderAmountCents {
+		return &ValidationError{Message: "成本单价必须是 0 到 10000000 之间、最多两位小数的金额"}
+	}
+	draft.unitCostCents = cents
+	return nil
 }
