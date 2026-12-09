@@ -15,6 +15,8 @@ type DetailResult struct {
 	Order *Order
 	// Item 是关联商品信息，读取失败时允许为空。
 	Item *ItemInfo
+	// OwnershipApproval 是用户已确认、尚待目标账号同步执行的改挂；没有时为空。
+	OwnershipApproval *OwnershipApproval
 }
 
 // DetailRepository 定义订单详情用例所需的最小数据访问能力。
@@ -25,6 +27,8 @@ type DetailRepository interface {
 	GetOrder(ctx context.Context, orderID string) (*Order, error)
 	// GetItem 读取订单关联商品信息。
 	GetItem(ctx context.Context, cookieID, itemID string) (*ItemInfo, error)
+	// FindOwnershipApproval 读取 userID 名下 orderID 待执行的改挂确认，不存在时 found 为假。
+	FindOwnershipApproval(ctx context.Context, userID int64, orderID string) (approval OwnershipApproval, found bool, err error)
 }
 
 // DetailService 承载订单详情读取和所有权规则，不依赖 HTTP 或数据库实现。
@@ -77,5 +81,15 @@ func (s *DetailService) GetView(ctx context.Context, userID int64, orderID strin
 	if itemErr != nil {
 		item = nil
 	}
-	return DetailResult{Order: order, Item: item}, nil
+	// approval、found、approvalErr 保存待执行的改挂确认；读取失败按数据库错误返回，避免界面误以为没有确认。
+	approval, found, approvalErr := s.repository.FindOwnershipApproval(ctx, userID, order.OrderID)
+	if approvalErr != nil {
+		return DetailResult{}, approvalErr
+	}
+	// result 保存订单、商品与可选确认。
+	result := DetailResult{Order: order, Item: item}
+	if found {
+		result.OwnershipApproval = &approval
+	}
+	return result, nil
 }

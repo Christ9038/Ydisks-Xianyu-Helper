@@ -66,6 +66,10 @@ type OrdersPort interface {
 	Import(context.Context, int64, []orderapp.ImportOrder) (orderapp.ImportResult, error)
 	ManualShip(context.Context, orderapp.ManualShipRequest) (orderapp.ManualShipResult, error)
 	AdjustPrice(context.Context, orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error)
+	// ApproveOwnership 记录用户把错绑订单改挂到目标账号的确认，只写数据库。
+	ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error)
+	// RevokeOwnership 撤销用户对订单的改挂确认，没有确认时幂等成功。
+	RevokeOwnership(ctx context.Context, userID int64, orderID string) error
 }
 
 // OrderRefreshJobsPort 定义订单刷新任务 HTTP 接口所需的最小能力。
@@ -348,8 +352,8 @@ type CardsPort interface {
 	ExportUnsold(context.Context, int64, int64) (cardsapp.Export, error)
 	// ExportSold 导出卡密组的售出记录 CSV。
 	ExportSold(context.Context, int64, int64) (cardsapp.Export, error)
-	// SaleRecordsByOrder 读取某账号某订单已发出的卡密；调用方必须先确认订单归属。
-	SaleRecordsByOrder(context.Context, int64, string, string) ([]cardsapp.SaleRecord, error)
+	// SaleRecordsByOrder 读取用户名下某订单已发出的卡密（不限发出账号）；调用方必须先确认订单归属。
+	SaleRecordsByOrder(context.Context, int64, string) ([]cardsapp.SaleRecord, error)
 }
 
 // APIRequestTesterPort 定义卡券 API 测试请求所需的最小应用能力。

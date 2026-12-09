@@ -1920,6 +1920,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{order_id}/ownership-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认错绑订单改挂到真实卖家账号
+         * @description 只记录确认，不请求平台；目标账号下次一键同步、平台已售列表确认这笔订单属于它时才执行迁移。迁移保留已发货标记，不会重复自动发货。重复确认覆盖旧确认。
+         */
+        post: operations["postApiV1OrdersByorder_idOwnershipApproval"];
+        /**
+         * 撤销错绑订单的改挂确认
+         * @description 没有确认时幂等成功。
+         */
+        delete: operations["deleteApiV1OrdersByorder_idOwnershipApproval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/import": {
         parameters: {
             query?: never;
@@ -3971,6 +3995,22 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at?: string;
+            ownership_approval?: components["schemas"]["OrderOwnershipApproval"];
+        };
+        /** @description 待执行的错绑订单改挂确认；只在订单详情中返回。 */
+        OrderOwnershipApproval: {
+            order_id: string;
+            /** @description 用户确认的真实卖家账号 */
+            target_cookie_id: string;
+            /** @description 确认时间，Unix 秒 */
+            approved_at: number;
+        };
+        OrderOwnershipApprovalRequest: {
+            target_cookie_id: string;
+        };
+        OrderOwnershipApprovalResponse: {
+            success: boolean;
+            data: components["schemas"]["OrderOwnershipApproval"];
         };
         OrderListResponse: {
             success: boolean;
@@ -4087,6 +4127,8 @@ export interface components {
             order_ids: string[];
             /** @enum {string} */
             ship_mode: "status_only" | "full_delivery";
+            /** @description 完整发货时确认订单曾发过货（含改挂前其他账号发出的卡密）仍继续；未确认时这类订单返回 needs_confirmation 且不执行任何动作 */
+            confirm_prior_delivery?: boolean;
         };
         OrderBatchResult: {
             order_id?: string;
@@ -14523,6 +14565,144 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrdersByorder_idOwnershipApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderOwnershipApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOwnershipApprovalResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteApiV1OrdersByorder_idOwnershipApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

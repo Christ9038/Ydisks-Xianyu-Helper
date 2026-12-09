@@ -16,6 +16,8 @@ type ManualShipRequest struct {
 	OrderIDs []string
 	// ShipMode 是发货模式，支持 status_only 和 full_delivery。
 	ShipMode string
+	// ConfirmPriorDelivery 表示用户已确认：即使订单曾由系统发过货（含改挂前其他账号发出的卡密），仍执行完整发货。
+	ConfirmPriorDelivery bool
 }
 
 // ManualShipItemResult 描述单个订单的手动发货结果。
@@ -66,6 +68,8 @@ type ManualShipRepository interface {
 	ListOwnedIDs(ctx context.Context, userID int64) ([]string, error)
 	// GetOrder 读取待发货订单。
 	GetOrder(ctx context.Context, orderID string) (*Order, error)
+	// CountOrderSaleRecords 统计 userID 名下 orderID 已发出的卡密台账条数（不限发出账号）。
+	CountOrderSaleRecords(ctx context.Context, userID int64, orderID string) (int, error)
 	// UpsertOrder 写入远端确认后的本地订单状态。
 	UpsertOrder(ctx context.Context, orderID string, options UpsertOptions) error
 }
@@ -146,12 +150,37 @@ func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRe
 			continue
 		}
 		if request.ShipMode == "full_delivery" {
+			if !request.ConfirmPriorDelivery {
+				// prior、priorErr 表示订单是否曾由系统发货或已有卡密台账；读取失败时保守要求确认。
+				prior, priorErr := s.hasPriorDelivery(ctx, request.UserID, order)
+				if prior || priorErr != nil {
+					result.FailedCount++
+					result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: ManualShipNeedsConfirmation, Message: priorDeliveryMessage})
+					continue
+				}
+			}
 			s.manualFullDelivery(ctx, order, orderID, &result)
 			continue
 		}
 		s.manualStatusShip(ctx, request.UserID, order, orderID, &result)
 	}
 	return result, nil
+}
+
+// ManualShipNeedsConfirmation 是完整发货因订单曾发过货而等待用户二次确认时的结果状态，未执行任何动作。
+const ManualShipNeedsConfirmation = "needs_confirmation"
+
+// priorDeliveryMessage 是等待二次确认时展示给用户的说明。
+const priorDeliveryMessage = "该订单曾由系统发过货或已发出卡密（可能来自改挂前的账号），再次完整发货可能重复发卡；确认买家确实没有收到后再继续"
+
+// hasPriorDelivery 判断 order 是否已有系统发货标记或 userID 名下任何账号发出的卡密台账；ctx 控制读取。
+func (s *ManualShipService) hasPriorDelivery(ctx context.Context, userID int64, order *Order) (bool, error) {
+	if order.SystemShipped {
+		return true, nil
+	}
+	// count、err 保存该订单的卡密台账条数。
+	count, err := s.repository.CountOrderSaleRecords(ctx, userID, order.OrderID)
+	return count > 0, err
 }
 
 // appendFailure 追加一条手动发货失败记录并更新失败计数。

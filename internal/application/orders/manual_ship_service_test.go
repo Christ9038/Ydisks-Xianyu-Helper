@@ -21,6 +21,14 @@ type manualShipRepositoryFake struct {
 	upsertID string
 	// upsertOptions 保存最近一次订单写入字段。
 	upsertOptions UpsertOptions
+	// saleRecords、saleRecordsErr 是预设的订单卡密台账条数与读取错误。
+	saleRecords    int
+	saleRecordsErr error
+}
+
+// CountOrderSaleRecords 返回预设的订单卡密台账条数。
+func (f *manualShipRepositoryFake) CountOrderSaleRecords(context.Context, int64, string) (int, error) {
+	return f.saleRecords, f.saleRecordsErr
 }
 
 // ListOwnedIDs 返回测试用户拥有的账号标识。

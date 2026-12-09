@@ -52,7 +52,7 @@ func TestCards_ReserveBatchDataWritesReservedRecord(t *testing.T) {
 		t.Fatalf("库存应扣掉首行, got %q", got)
 	}
 	// records 是按订单读取的台账。
-	records, err := s.Cards.ListSaleRecordsByOrder(ctx, uid, "c1", "o1")
+	records, err := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o1")
 	if err != nil || len(records) != 1 {
 		t.Fatalf("records=%v err=%v", records, err)
 	}
@@ -62,8 +62,18 @@ func TestCards_ReserveBatchDataWritesReservedRecord(t *testing.T) {
 		t.Fatalf("台账字段错误: %#v", r)
 	}
 	// 其他用户读取同一订单必须为空。
-	if other, err := s.Cards.ListSaleRecordsByOrder(ctx, uid+99, "c1", "o1"); err != nil || len(other) != 0 {
+	if other, err := s.Cards.ListSaleRecordsByOrder(ctx, uid+99, "o1"); err != nil || len(other) != 0 {
 		t.Fatalf("跨用户不得读到台账: %v err=%v", other, err)
+	}
+	// 订单人工改挂后，原账号 c1 与新账号 c2 发出的台账都属于这笔订单，按发出顺序返回并标明各自账号。
+	if // err 保存新账号预留错误。
+	_, _, err := s.Cards.ReserveBatchData(ctx, cardID, CardSaleMeta{RunID: 8, CookieID: "c2", OrderID: "o1", ItemID: "i1", BuyerID: "b1"}); err != nil {
+		t.Fatalf("reserve c2: %v", err)
+	}
+	// both 是改挂场景下按订单读取的全部台账。
+	both, err := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o1")
+	if err != nil || len(both) != 2 || both[0].CookieID != "c1" || both[1].CookieID != "c2" {
+		t.Fatalf("应返回两个账号发出的台账: %#v err=%v", both, err)
 	}
 }
 
@@ -124,7 +134,7 @@ func TestCards_ReleaseBatchDataRestoresStockAndDeletesRecord(t *testing.T) {
 		t.Fatalf("库存应恢复, got %q", got)
 	}
 	// records 保存读取到的台账记录，用于断言数量、状态与内容。
-	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "c1", "o1"); len(records) != 0 {
+	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o1"); len(records) != 0 {
 		t.Fatalf("台账应被删除, got %v", records)
 	}
 	// 空内容和不存在卡密组的错误分支。
@@ -168,7 +178,7 @@ func TestCards_MarkSaleRecordsSoldAndCounts(t *testing.T) {
 		t.Fatalf("已售数只含 sold: %v err=%v", counts, err)
 	}
 	// records 保存读取到的台账记录，用于断言数量、状态与内容。
-	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "c1", "o1"); len(records) != 1 || records[0].Status != SaleStatusSold || records[0].SoldAt == 0 {
+	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o1"); len(records) != 1 || records[0].Status != SaleStatusSold || records[0].SoldAt == 0 {
 		t.Fatalf("o1 应为已售: %#v", records)
 	}
 }
@@ -205,7 +215,7 @@ func TestCards_RecordAPISale(t *testing.T) {
 		t.Fatal(err)
 	}
 	// records 保存读取到的台账记录，用于断言数量、状态与内容。
-	records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "c1", "o9")
+	records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o9")
 	if len(records) != 2 || records[0].Status != SaleStatusSold || records[0].SoldAt == 0 || records[1].Status != SaleStatusReserved || records[1].SoldAt != 0 {
 		t.Fatalf("API 台账状态错误: %#v", records)
 	}
@@ -291,7 +301,7 @@ func TestAutomationFinishRunSettlesReservedRecords(t *testing.T) {
 		t.Fatalf("只应确认本次运行的台账, got %v", counts)
 	}
 	// records 保存读取到的台账记录，用于断言数量、状态与内容。
-	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "c1", "o2"); records[0].Status != SaleStatusReserved {
+	if records, _ := s.Cards.ListSaleRecordsByOrder(ctx, uid, "o2"); records[0].Status != SaleStatusReserved {
 		t.Fatalf("其他运行的台账不得被确认: %#v", records)
 	}
 }
@@ -352,7 +362,7 @@ func TestMultiDB_CardSaleLedger(t *testing.T) {
 				t.Fatalf("已售统计错误: %v err=%v", counts, countErr)
 			}
 			// byOrder 保存按订单读取的台账。
-			byOrder, orderErr := tg.store.Cards.ListSaleRecordsByOrder(ctx, uid, cid, "o1")
+			byOrder, orderErr := tg.store.Cards.ListSaleRecordsByOrder(ctx, uid, "o1")
 			if orderErr != nil || len(byOrder) != 1 || byOrder[0].Content != "k1" || byOrder[0].Status != SaleStatusSold || byOrder[0].BuyerID != "b1" {
 				t.Fatalf("按订单读取错误: %+v err=%v", byOrder, orderErr)
 			}

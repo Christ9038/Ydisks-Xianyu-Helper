@@ -84,6 +84,8 @@ type orderOwnershipAudit struct {
 	CreatedAt string `json:"created_at"`
 	// UpdatedAt 保存修正前的最后更新时间。
 	UpdatedAt string `json:"updated_at"`
+	// ApprovedAt 是人工确认改挂的时间（Unix 秒）；同步自动恢复时为 0 并省略。
+	ApprovedAt int64 `json:"approved_at,omitempty"`
 }
 
 // RecoverSoldOwnership 在 o 中原子修复已获应用层真实卖家响应授权的订单；不执行任何网络或外部动作。
@@ -134,29 +136,13 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 	if affected != 1 {
 		return ErrOrderConflict
 	}
-	// audit 保存行锁保护下的旧账户上下文，恢复失败时不会持久化。
-	audit := orderOwnershipAudit{Ownership: expected}
-	// shipped、reviewCount、reviewAt 保存必须阻止迁移的发送状态，绝不清空它们来绕过幂等保护。
-	var shipped, reviewCount int
-	// reviewAt 保存已有催评发送时间，即使计数缺失也拒绝恢复。
-	var reviewAt string
-	// deletedAt 接收三方言可空的软删除时间，避免活跃订单扫描 NULL 失败。
-	var deletedAt sql.NullString
-	// createdAt、updatedAt 接收三方言的可空时间，使用原驱动表示保存旧审计语义。
-	var createdAt, updatedAt sql.NullString
-	// err 保存锁定订单的旧上下文读取错误，不允许缺失字段后继续迁移。
-	if err := transaction.QueryRowContext(ctx, `SELECT COALESCE(order_status,''),COALESCE(chat_id,''),
-		COALESCE(paid_at,''),COALESCE(shipped_at,''),COALESCE(completed_at,''),COALESCE(buyer_reviewed_at,''),
-		deleted_at,COALESCE(system_shipped,0),review_request_count,COALESCE(last_review_request_at,''),
-		COALESCE(amount,''),COALESCE(quantity,''),COALESCE(spec_name,''),COALESCE(spec_value,''),COALESCE(is_bargain,0),created_at,updated_at
-		FROM orders WHERE order_id=?`, expected.OrderID).Scan(&audit.Status, &audit.ChatID, &audit.PaidAt, &audit.ShippedAt,
-		&audit.CompletedAt, &audit.BuyerReviewedAt, &deletedAt, &shipped, &reviewCount, &reviewAt,
-		&audit.Amount, &audit.Quantity, &audit.SpecName, &audit.SpecValue, &audit.IsBargain, &createdAt, &updatedAt); err != nil {
+	// audit、trace、err 保存行锁保护下的旧账户上下文、发送痕迹与读取错误，恢复失败时不会持久化。
+	audit, trace, err := readOwnershipAudit(ctx, transaction, expected)
+	if err != nil {
 		return err
 	}
-	audit.DeletedAt = deletedAt.String
-	audit.CreatedAt, audit.UpdatedAt = createdAt.String, updatedAt.String
-	if shipped != 0 || reviewCount != 0 || reviewAt != "" {
+	// 已确认发货或已求评价是必须阻止自动迁移的发送状态，绝不清空它们来绕过幂等保护。
+	if trace.shipped != 0 || trace.reviewCount != 0 || trace.reviewAt != "" {
 		return ErrOrderRecoveryUnsafe
 	}
 	// err 保存履约痕迹检查结果，业务阻断或数据库错误均触发回滚。
@@ -164,7 +150,7 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 		return err
 	}
 	// err 保存买家账号残留运行的停用错误，失败时整个迁移回滚。
-	if err := o.cancelBuyerOrderRuns(ctx, transaction, expected.OrderID, expected.CookieID); err != nil {
+	if err := o.cancelOldOwnerRuns(ctx, transaction, expected.OrderID, expected.CookieID, buyerCopyCanceledReason); err != nil {
 		return err
 	}
 	// oldFields、err 序列化具名审计模型；此模型没有账号秘密或任务载荷字段。
@@ -194,13 +180,13 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 // buyerCopyCanceledReason 是买家账号残留运行被归属迁移停用时记录的原因，不带可重领标记。
 const buyerCopyCanceledReason = "订单属于卖家账号，买家账号的运行已停用"
 
-// cancelBuyerOrderRuns 在 o 的 transaction 中停用 buyerCookieID 对 orderID 仍可续跑或重试的运行，记录保留作审计。
-// ctx 控制写入；只修改 running 与 failed 状态，返回数据库错误。
-func (o *Orders) cancelBuyerOrderRuns(ctx context.Context, transaction *sql.Tx, orderID, buyerCookieID string) error {
+// cancelOldOwnerRuns 在 o 的 transaction 中停用旧归属账号 oldCookieID 对 orderID 仍可续跑或重试的运行，记录保留作审计。
+// ctx 控制写入；reason 是写入运行的停用原因；只修改 running 与 failed 状态，返回数据库错误。
+func (o *Orders) cancelOldOwnerRuns(ctx context.Context, transaction *sql.Tx, orderID, oldCookieID, reason string) error {
 	// err 保存运行停用写入错误。
 	_, err := transaction.ExecContext(ctx, `UPDATE automation_runs
 		SET status='canceled',action_started=0,lease_expires_at=0,next_retry_at=0,error_message=?,updated_at=CURRENT_TIMESTAMP
-		WHERE order_id=? AND cookie_id=? AND status IN ('running','failed')`, buyerCopyCanceledReason, orderID, buyerCookieID)
+		WHERE order_id=? AND cookie_id=? AND status IN ('running','failed')`, reason, orderID, oldCookieID)
 	return err
 }
 
@@ -257,9 +243,15 @@ func (o *Orders) checkRecoverySideEffects(ctx context.Context, transaction *sql.
 	if unsafe {
 		return ErrOrderRecoveryUnsafe
 	}
+	return checkSellerPendingTasks(ctx, transaction, o.Dialect, orderID, newCookieID)
+}
+
+// checkSellerPendingTasks 在 transaction 中检查卖家账号 newCookieID 是否有引用 orderID 或无法解析的待执行任务；dialect 决定是否加行锁。
+// ctx 控制读取；存在即返回 ErrOrderRecoveryUnsafe，任务原文只在本函数解析，禁止审计或输出。
+func checkSellerPendingTasks(ctx context.Context, transaction *sql.Tx, dialect Dialect, orderID, newCookieID string) error {
 	// query 只检查卖家账号的全状态任务；买家账号的任务在归属迁移后无法再写入或执行该订单。
 	query := `SELECT task_key,task_json FROM automation_pending_tasks WHERE cookie_id=?`
-	if o.Dialect != DialectSQLite {
+	if dialect != DialectSQLite {
 		query += ` FOR UPDATE`
 	}
 	// rows、err 保存任务游标及数据库读取错误，数据库错误必须触发上层回滚。
@@ -290,4 +282,41 @@ func (o *Orders) checkRecoverySideEffects(ctx context.Context, transaction *sql.
 		}
 	}
 	return rows.Err()
+}
+
+// ownershipTrace 是迁移前必须核对的订单发送痕迹，只在事务内使用，不输出或持久化。
+type ownershipTrace struct {
+	// shipped 是订单行 system_shipped 的整数值，非零表示系统曾确认发货。
+	shipped int
+	// reviewCount 是已发送求评价的次数。
+	reviewCount int
+	// reviewAt 是最后一次求评价发送时间，计数缺失时也作为已发送证据。
+	reviewAt string
+}
+
+// readOwnershipAudit 在 transaction 中读取已被 CAS 占有的 expected 订单的旧上下文与发送痕迹；ctx 控制读取。
+// 返回不含秘密的审计模型、发送痕迹与读取错误；缺失字段时返回错误，不允许继续迁移。
+func readOwnershipAudit(ctx context.Context, transaction *sql.Tx, expected OrderOwnership) (orderOwnershipAudit, ownershipTrace, error) {
+	// audit 保存行锁保护下的旧账户上下文，恢复失败时不会持久化。
+	audit := orderOwnershipAudit{Ownership: expected}
+	// trace 保存发送状态，由调用方决定是否阻止迁移。
+	var trace ownershipTrace
+	// deletedAt 接收三方言可空的软删除时间，避免活跃订单扫描 NULL 失败。
+	var deletedAt sql.NullString
+	// createdAt、updatedAt 接收三方言的可空时间，使用原驱动表示保存旧审计语义。
+	var createdAt, updatedAt sql.NullString
+	// err 保存锁定订单的旧上下文读取错误。
+	err := transaction.QueryRowContext(ctx, `SELECT COALESCE(order_status,''),COALESCE(chat_id,''),
+		COALESCE(paid_at,''),COALESCE(shipped_at,''),COALESCE(completed_at,''),COALESCE(buyer_reviewed_at,''),
+		deleted_at,COALESCE(system_shipped,0),review_request_count,COALESCE(last_review_request_at,''),
+		COALESCE(amount,''),COALESCE(quantity,''),COALESCE(spec_name,''),COALESCE(spec_value,''),COALESCE(is_bargain,0),created_at,updated_at
+		FROM orders WHERE order_id=?`, expected.OrderID).Scan(&audit.Status, &audit.ChatID, &audit.PaidAt, &audit.ShippedAt,
+		&audit.CompletedAt, &audit.BuyerReviewedAt, &deletedAt, &trace.shipped, &trace.reviewCount, &trace.reviewAt,
+		&audit.Amount, &audit.Quantity, &audit.SpecName, &audit.SpecValue, &audit.IsBargain, &createdAt, &updatedAt)
+	if err != nil {
+		return orderOwnershipAudit{}, ownershipTrace{}, err
+	}
+	audit.DeletedAt = deletedAt.String
+	audit.CreatedAt, audit.UpdatedAt = createdAt.String, updatedAt.String
+	return audit, trace, nil
 }

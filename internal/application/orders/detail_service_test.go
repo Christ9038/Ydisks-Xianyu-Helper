@@ -20,6 +20,15 @@ type detailRepositoryStub struct {
 	item *ItemInfo
 	// itemErr 保存商品读取错误。
 	itemErr error
+	// approval、approvalFound、approvalErr 是预设的改挂确认读取结果。
+	approval      OwnershipApproval
+	approvalFound bool
+	approvalErr   error
+}
+
+// FindOwnershipApproval 返回测试替身预设的改挂确认。
+func (s *detailRepositoryStub) FindOwnershipApproval(context.Context, int64, string) (OwnershipApproval, bool, error) {
+	return s.approval, s.approvalFound, s.approvalErr
 }
 
 // ExistsOwned 返回测试替身预设的账号归属结果。

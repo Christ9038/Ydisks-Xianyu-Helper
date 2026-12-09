@@ -355,12 +355,13 @@ func saleRecordFilter(query CardSaleQuery) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
-// ListSaleRecordsByOrder 返回某账号某订单已发出的全部台账，按发出顺序排列；userID 防止跨用户读取。
-func (c *Cards) ListSaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]CardSaleRecord, error) {
+// ListSaleRecordsByOrder 返回用户名下某订单已发出的全部台账，按发出顺序排列；userID 防止跨用户读取。
+// 不按账号过滤：订单人工改挂后，原账号发出的卡密仍属于这笔订单，每条记录的 CookieID 标明实际发出账号。
+func (c *Cards) ListSaleRecordsByOrder(ctx context.Context, userID int64, orderID string) ([]CardSaleRecord, error) {
 	// rows、queryErr 保存按订单读取台账的结果。
 	rows, queryErr := c.DB.QueryContext(ctx,
-		`SELECT `+saleRecordColumns+` FROM card_sale_records WHERE user_id=? AND cookie_id=? AND order_id=? ORDER BY id`,
-		userID, cookieID, orderID)
+		`SELECT `+saleRecordColumns+` FROM card_sale_records WHERE user_id=? AND order_id=? ORDER BY id`,
+		userID, orderID)
 	if queryErr != nil {
 		return nil, queryErr
 	}
@@ -376,6 +377,15 @@ func (c *Cards) ListSaleRecordsByOrder(ctx context.Context, userID int64, cookie
 		out = append(out, record)
 	}
 	return out, rows.Err()
+}
+
+// CountSaleRecordsByOrder 统计用户名下某订单已发出（含待核对）的台账条数，不限发出账号；userID 防止跨用户读取。
+func (c *Cards) CountSaleRecordsByOrder(ctx context.Context, userID int64, orderID string) (int, error) {
+	// count 保存台账条数。
+	var count int
+	// err 保存计数查询错误。
+	err := c.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM card_sale_records WHERE user_id=? AND order_id=?`, userID, orderID).Scan(&count)
+	return count, err
 }
 
 // SaleCounts 返回用户每个卡密组已确认售出的记录数，键为卡密组标识；只统计 sold，不含待核对。

@@ -124,6 +124,12 @@ func TestPendingShipOrdersWithoutPaidRunAfterFilters(t *testing.T) {
 	seedCatchupOrder(t, s, "o-hit", cookieID, "item-1", "chat-hit", "pending_ship")
 	// 订单状态不是待发货 → 平台侧已发货或已完成，不能再补发。
 	seedCatchupOrder(t, s, "o-shipped", cookieID, "item-1", "chat-shipped", "shipped")
+	// 系统已确认发货（如人工改挂前原账号已发卡）→ 没有可恢复的动作，不能重复发货。
+	seedCatchupOrder(t, s, "o-systemshipped", cookieID, "item-1", "chat-systemshipped", "pending_ship")
+	// systemShippedErr 保存系统发货标记夹具写入错误。
+	if _, systemShippedErr := s.DB.ExecContext(ctx, `UPDATE orders SET system_shipped=1 WHERE order_id='o-systemshipped'`); systemShippedErr != nil {
+		t.Fatal(systemShippedErr)
+	}
 	// 缺少会话标识 → 没有会话就无法向买家发起发送。
 	seedCatchupOrder(t, s, "o-nochat", cookieID, "item-1", "", "pending_ship")
 	// 商品没有任何匹配的启用规则 → 没有可执行动作，不能空触发。

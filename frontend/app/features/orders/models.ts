@@ -275,8 +275,8 @@ export interface OrderBatchResponse {
 export interface OrderBatchResult {
   /** 订单平台标识。 */
   order_id?: string;
-  /** 订单动作状态：failed、succeeded 或 reconciliation_required。 */
-  status?: 'failed' | 'succeeded' | 'reconciliation_required';
+  /** 订单动作状态：failed、succeeded、reconciliation_required，或 needs_confirmation（订单曾发过货，需二次确认后才完整发货）。 */
+  status?: 'failed' | 'succeeded' | 'reconciliation_required' | 'needs_confirmation';
   /** 表示该订单是否处理成功。 */
   success?: boolean;
   /** 该订单处理结果说明。 */
@@ -453,4 +453,16 @@ export interface OrderDeliveredCard {
   cardName: string;
   /** 确认发出的 Unix 毫秒时间；待核对记录回退为扣库存时间。 */
   deliveredAtMs: number;
+  /** 实际发出该卡密的账号；订单人工改挂后可能不同于订单当前账号。 */
+  cookieId: string;
+}
+
+/** 待执行的错绑订单改挂确认 UI 模型；目标账号下次一键同步、平台确认后才真正迁移。 */
+export interface OrderOwnershipApproval {
+  /** 被确认改挂的订单号。 */
+  orderId: string;
+  /** 用户确认的真实卖家账号。 */
+  targetCookieId: string;
+  /** 确认时间，Unix 毫秒。 */
+  approvedAtMs: number;
 }

@@ -17,6 +17,8 @@ type ServiceSet struct {
 	ManualShip *ManualShipService
 	// AdjustPrice 负责未付款订单改价用例。
 	AdjustPrice *AdjustPriceService
+	// OwnershipApproval 负责错绑订单人工改挂确认的记录与撤销。
+	OwnershipApproval *OwnershipApprovalService
 	// Refresh 负责订单发现、详情刷新和缺失清理用例。
 	Refresh *RefreshService
 	// RefreshJobs 负责订单刷新后台任务的持久化操作。
@@ -24,16 +26,18 @@ type ServiceSet struct {
 }
 
 // NewServiceSet 使用应用层 Port 构造完整订单服务集合。
-func NewServiceSet(repository Repository, refreshRepository RefreshRepository, manualRuntime ManualShipRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
+// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器。
+func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, manualRuntime ManualShipRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
 	return &ServiceSet{
-		List:        NewListService(repository),
-		Detail:      NewDetailService(repository),
-		Delete:      NewDeleteService(repository),
-		Update:      NewUpdateService(repository),
-		Import:      NewImportService(repository),
-		ManualShip:  NewManualShipService(repository, manualRuntime),
-		AdjustPrice: NewAdjustPriceService(repository, priceRuntime),
-		Refresh:     NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),
-		RefreshJobs: refreshJobs,
+		List:              NewListService(repository),
+		Detail:            NewDetailService(repository),
+		Delete:            NewDeleteService(repository),
+		Update:            NewUpdateService(repository),
+		Import:            NewImportService(repository),
+		ManualShip:        NewManualShipService(repository, manualRuntime),
+		AdjustPrice:       NewAdjustPriceService(repository, priceRuntime),
+		OwnershipApproval: NewOwnershipApprovalService(approvals),
+		Refresh:           NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),
+		RefreshJobs:       refreshJobs,
 	}
 }

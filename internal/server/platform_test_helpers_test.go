@@ -129,6 +129,16 @@ func (transport testOrdersTransport) AdjustPrice(ctx context.Context, request or
 	return transport.services.AdjustPrice.AdjustPrice(ctx, request)
 }
 
+// ApproveOwnership 转发测试组合根的改挂确认用例。
+func (transport testOrdersTransport) ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error) {
+	return transport.services.OwnershipApproval.Approve(ctx, userID, orderID, targetCookieID)
+}
+
+// RevokeOwnership 转发测试组合根的撤销改挂确认用例。
+func (transport testOrdersTransport) RevokeOwnership(ctx context.Context, userID int64, orderID string) error {
+	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
+}
+
 // newTestPlatformPort 将生产平台 Port 包装为可替换的测试 Port。
 func newTestPlatformPort(platform *adapter.PlatformDependencies) *testPlatformPort {
 	if platform == nil {

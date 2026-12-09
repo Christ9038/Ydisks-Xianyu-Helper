@@ -255,7 +255,7 @@ func (s *Server) manualShipOrders(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	// result、err 用于本次流程后续判断的result、err
 	result, err := s.orders().ManualShip(r.Context(), manualShipRequest{
-		UserID: sess.UserID, OrderIDs: req.OrderIDs, ShipMode: req.ShipMode,
+		UserID: sess.UserID, OrderIDs: req.OrderIDs, ShipMode: req.ShipMode, ConfirmPriorDelivery: req.ConfirmPriorDelivery,
 	})
 	if err != nil {
 		writeInternalErr(w, r, http.StatusInternalServerError, "查询账号失败", err)

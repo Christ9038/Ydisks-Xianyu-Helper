@@ -191,14 +191,14 @@ func (r *CardsRepository) AllSaleRecords(ctx context.Context, userID, cardID int
 	return saleApplicationModels(records), nil
 }
 
-// SaleRecordsByOrder 返回某账号某订单已发出的卡密台账。
-func (r *CardsRepository) SaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]cardsapp.SaleRecord, error) {
+// SaleRecordsByOrder 返回用户名下某订单已发出的卡密台账，包括订单改挂前由其他账号发出的记录。
+func (r *CardsRepository) SaleRecordsByOrder(ctx context.Context, userID int64, orderID string) ([]cardsapp.SaleRecord, error) {
 	// err 保存仓储依赖校验错误，依赖缺失时直接拒绝请求。
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	// records、err 保存订单维度台账及错误。
-	records, err := r.store.Cards.ListSaleRecordsByOrder(ctx, userID, cookieID, orderID)
+	records, err := r.store.Cards.ListSaleRecordsByOrder(ctx, userID, orderID)
 	if err != nil {
 		return nil, err
 	}

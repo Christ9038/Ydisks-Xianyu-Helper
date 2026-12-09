@@ -209,6 +209,26 @@ describe('useOrderActions 订单动作协调器', /* 当前回调验证订单动
     expect(hook.result.current.shipResult).toEqual({ success: false, message: '发货网络失败' });
   });
 
+  test('订单曾发过货时完整发货需二次确认，取消则不重复发货', /* 当前回调验证 needs_confirmation 分支。 */ async () => {
+    // actionContext 保存发货动作 Hook 和刷新依赖。
+    const { hook, loadOrders } = createActionHook();
+    act(/* openShipAction 打开发货弹窗。 */ () => hook.result.current.handleShip('order-1'));
+    // needsConfirmation 是服务端要求二次确认的结果。
+    const needsConfirmation = { results: [{ status: 'needs_confirmation', success: false, message: '该订单曾由系统发过货' }] };
+    orderActionMocks.manualShipOrder.mockResolvedValueOnce(needsConfirmation);
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await act(/* cancelShipAction 取消二次确认。 */ async () => hook.result.current.executeShip('full_delivery'));
+    expect(orderActionMocks.manualShipOrder).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.shipResult).toEqual({ success: false, message: '已取消：订单曾发过货，未重复发货' });
+
+    orderActionMocks.manualShipOrder.mockResolvedValueOnce(needsConfirmation).mockResolvedValueOnce({ results: [{ success: true, message: '完整发货成功' }] });
+    vi.mocked(window.confirm).mockReturnValueOnce(true);
+    await act(/* confirmShipAction 确认后带标记重新提交。 */ async () => hook.result.current.executeShip('full_delivery'));
+    expect(orderActionMocks.manualShipOrder).toHaveBeenLastCalledWith(['order-1'], 'full_delivery', true);
+    expect(hook.result.current.shipResult).toEqual({ success: true, message: '完整发货成功' });
+    expect(loadOrders).toHaveBeenCalled();
+  });
+
   test('编辑草稿使用函数式补丁并在保存失败时保留弹窗', /* 当前回调验证订单编辑草稿和失败收束。 */ async () => {
     // actionContext 保存订单编辑动作 Hook 和刷新依赖。
     const { hook } = createActionHook();

@@ -16,6 +16,8 @@
 
 ## 当前状态
 
+2026-12-08（#159 错绑订单人工确认改挂，分支 fix/159-ownership-manual-reassign）：独立于六阶段计划的用户需求，六阶段状态未变。新增迁移 00075（三方言对齐）：表 `order_ownership_approvals`（订单号主键、目标账号外键级联、确认时的旧归属与版本、Unix 秒确认时间；删除账号时 `deleteCookieTx` 显式清理）与 `order_ownership_repairs.repair_kind`（`sold_sync`/`manual_approved`）。新增 `POST`/`DELETE /api/v1/orders/{order_id}/ownership-approval`，订单详情返回 `ownership_approval`，手动发货请求增加 `confirm_prior_delivery`。确认只写数据库；目标账号已售同步在自动恢复不满足时读取确认，平台卖家会话与远端订单核对一致才调用 `RecoverApprovedOwnership`：旧账号不必是买家，其运行、守卫、`system_shipped`、发货时间与求评价计数保留，清空 `chat_id`，停用旧账号 running/failed 运行，写审计并消费确认；未解决补偿或目标账号自身痕迹仍拒绝，旧归属/版本变化返回确认失效。待发货兜底查询排除 `system_shipped=1`；完整手动发货遇系统发货或任一账号卡密台账返回 `needs_confirmation`，带确认才执行。订单已发卡密改为按用户与订单读取（不限账号）并标注发出账号。不新增任何 MTOP 请求（mtopsim 双账号端到端验证确认前后同步请求序列一致）。
+
 2026-12-08（#165 双号会话串号，分支 fix/chat-skip-foreign-pair）：紧急缺陷修复，独立于六阶段计划，六阶段状态未变。无迁移、无新 API、无新增平台请求。联系人刷新时会话 pair 不含本账号平台用户则不写入本店并软隐藏同 chat_id 会话；读不到本账号平台标识时整页报错而不是隐藏全部会话。实时消息与历史拉取在“兄弟账号已与第三方持有同 chat_id、本店对端却既非自己也非该第三方”时拒绝落库并软隐藏，隐藏失败向上返回；互拍会话放行。前端切换账号时清空当前会话。`internal/chat/service.go` 超过 800 行门禁，按职责拆出 `foreign_pair_guard.go` 与 `conversation_unread.go`（纯移动）。贡献者 PR 中“OpenAI 请求不再发送 temperature”的提交已回退，留待 temperature 可配置后处理。
 
 2026-12-08（#170 AI 备用模型故障切换，分支 feat/ai-backup-failover）：独立于六阶段计划的功能，六阶段状态未变。无数据库迁移、无新 API。系统设置新增 `ai_backup_url`、`ai_backup_model`、`ai_backup_protocol`（留空沿用主协议）与敏感键 `ai_backup_api_key`（信封加密并纳入访问审计）；系统设置页新增“备用模型”区域。主模型超时、网络错误或 5xx 且未被买家新消息顶替时，当条消息立即改用备用模型；连续 3 次切到备用，之后每 30 分钟探测主模型，成功即切回；429、其他 4xx 与取消不计入。状态按账号存于内存。切换与回切告警由 `engine.New` 注入的回调经账号 `alertEvent` 以 `system_error` 类别发出（切换 warn、回切 info）；贡献者原方案中借用“自动化需要人工处理”通知的通知端口和 Manager/Adapter 装配改动未采用。

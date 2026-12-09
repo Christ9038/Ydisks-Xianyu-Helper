@@ -10,6 +10,12 @@ import (
 // ErrSoldRecoveryUnsafe 表示订单存在不可安全迁移的历史动作或身份冲突，调用方应保留原数据并展示失败项。
 var ErrSoldRecoveryUnsafe = errors.New("订单归属冲突，暂不能安全恢复")
 
+// ErrOwnershipApprovalStale 表示人工改挂确认与订单当前归属或版本不再一致（或已被撤销），需要用户重新确认。
+var ErrOwnershipApprovalStale = errors.New("改挂确认已失效，请在订单详情重新确认")
+
+// soldRecoveryBlockedMessage 是无法自动迁移且没有可用人工确认时的失败明细，提示用户人工确认入口。
+const soldRecoveryBlockedMessage = "订单归属待核验，或存在历史自动化动作，未自动迁移；其他订单继续同步。确认属于本账号时，可在订单详情中“改挂到真实卖家账号”后重新同步"
+
 // RefreshOwnership 是同步专用的非敏感归属快照，包含软删除记录但不包含地址、凭证或消息正文。
 type RefreshOwnership struct {
 	// OrderID 是平台订单标识。
@@ -69,6 +75,28 @@ func canRecoverSoldOwnership(cookieID, sellerID string, old RefreshOwnership, re
 		remote.ItemID != "" && (old.ItemID == "" || old.ItemID == remote.ItemID) && old.OrderID == remote.OrderID
 }
 
+// canRecoverApprovedOwnership 判断人工确认路径的平台证据是否充分：sellerID 必须来自实际已售请求会话且不是买家，
+// remote 必须是同一订单并带商品号，旧商品号已记录时必须一致；旧账号不要求是平台买家，发货痕迹由仓储按确认规则处理。
+func canRecoverApprovedOwnership(cookieID, sellerID string, old RefreshOwnership, remote RefreshSoldOrder) bool {
+	return old.Owned && old.CookieID != "" && old.CookieID != cookieID &&
+		sellerID != "" && sellerID != remote.BuyerID &&
+		remote.ItemID != "" && (old.ItemID == "" || old.ItemID == remote.ItemID) && old.OrderID == remote.OrderID
+}
+
+// recoverApproved 在自动恢复条件不满足时尝试消费用户对 remote 订单改挂到 cookieID 的确认；userID 限定确认可见性。
+// 返回 tried（是否找到指向本账号且平台证据充分的确认）与迁移结果；确认读取失败作为基础设施错误返回。
+func (s *RefreshService) recoverApproved(ctx context.Context, userID int64, cookieID, sellerID string, ownership RefreshOwnership, remote RefreshSoldOrder) (bool, error) {
+	// approval、found、err 保存该订单的人工确认。
+	approval, found, err := s.repository.FindOwnershipApproval(ctx, userID, remote.OrderID)
+	if err != nil {
+		return false, fmt.Errorf("读取改挂确认失败: %w", err)
+	}
+	if !found || approval.TargetCookieID != cookieID || !canRecoverApprovedOwnership(cookieID, sellerID, ownership, remote) {
+		return false, nil
+	}
+	return true, s.repository.RecoverApprovedOwnership(ctx, userID, cookieID, ownership, soldRecoveryOptions(cookieID, remote))
+}
+
 // persistSoldSnapshot 使用 userID 的权限对完整 remoteOrders 逐单核对归属，cookieID 为目标账号，sellerID 为请求身份。
 // 返回已提交新增/更新统计、恢复明细、完整远端订单集合及错误；业务冲突隔离，任何失败阻止调用方执行缺失软删除。
 func (s *RefreshService) persistSoldSnapshot(ctx context.Context, userID int64, cookieID, sellerID string, remoteOrders []RefreshSoldOrder) (int, int, refreshDiscoveryResult, map[string]struct{}, error) {
@@ -121,15 +149,29 @@ func (s *RefreshService) persistSoldSnapshot(ctx context.Context, userID int64, 
 				row.Message = "已核验并恢复历史错误归属订单"
 			}
 		}
+		if errors.Is(writeErr, ErrSoldRecoveryUnsafe) && ownership.Owned && ownership.CookieID != cookieID {
+			// tried、approvedErr 保存人工确认路径是否适用及其迁移结果；读取确认失败是基础设施错误。
+			tried, approvedErr := s.recoverApproved(ctx, userID, cookieID, sellerID, ownership, remote)
+			if tried || approvedErr != nil {
+				writeErr = approvedErr
+			}
+			if tried && approvedErr == nil {
+				result.Reassigned++
+				row.Message = "已按人工确认改挂到本账号"
+			}
+		}
 		row.Success = writeErr == nil
 		if writeErr != nil {
 			// knownConflict 仅把已知业务拒绝隔离；数据库不可用或取消必须中断，不能伪装成普通归属冲突。
-			knownConflict := errors.Is(writeErr, ErrSoldRecoveryUnsafe) || errors.Is(writeErr, ErrForbidden)
+			knownConflict := errors.Is(writeErr, ErrSoldRecoveryUnsafe) || errors.Is(writeErr, ErrForbidden) || errors.Is(writeErr, ErrOwnershipApprovalStale)
 			if !knownConflict {
 				return 0, 0, result, activeIDs, fmt.Errorf("恢复订单失败: %w", writeErr)
 			}
 			blocked = true
-			row.Error = "订单归属待核验，或存在历史自动化动作，未自动迁移；其他订单继续同步"
+			row.Error = soldRecoveryBlockedMessage
+			if errors.Is(writeErr, ErrOwnershipApprovalStale) {
+				row.Error = ErrOwnershipApprovalStale.Error()
+			}
 		}
 		result.Results = append(result.Results, row)
 	}

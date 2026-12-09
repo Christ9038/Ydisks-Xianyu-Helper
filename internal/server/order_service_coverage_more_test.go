@@ -30,6 +30,20 @@ type orderAdapterPortFake struct {
 	manualShipFn func(context.Context, orderapp.ManualShipRequest) (orderapp.ManualShipResult, error)
 	// adjustPriceFn 保存订单改价测试行为。
 	adjustPriceFn func(context.Context, orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error)
+	// approveFn 保存改挂确认测试行为。
+	approveFn func(context.Context, int64, string, string) (orderapp.OwnershipApproval, error)
+	// revokeFn 保存撤销改挂确认测试行为。
+	revokeFn func(context.Context, int64, string) error
+}
+
+// ApproveOwnership 返回测试配置的改挂确认结果。
+func (f orderAdapterPortFake) ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error) {
+	return f.approveFn(ctx, userID, orderID, targetCookieID)
+}
+
+// RevokeOwnership 返回测试配置的撤销结果。
+func (f orderAdapterPortFake) RevokeOwnership(ctx context.Context, userID int64, orderID string) error {
+	return f.revokeFn(ctx, userID, orderID)
 }
 
 // AdjustPrice 返回测试配置的订单改价结果。

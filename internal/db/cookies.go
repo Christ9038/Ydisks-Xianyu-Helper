@@ -465,6 +465,11 @@ func deleteCookieTx(ctx context.Context, tx *sql.Tx, cookieID string) error {
 			return err
 		}
 	}
+	// 改挂确认引用的目标或旧归属账号被删除后确认失去意义；显式删除，不依赖多层外键级联。
+	// err 保存删除改挂确认的错误。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM order_ownership_approvals WHERE target_cookie_id=? OR expected_cookie_id=?`, cookieID, cookieID); err != nil {
+		return err
+	}
 	// 账号删除后订单随之级联删除，待补偿记录再也无法完成；保留记录作为“外部动作可能已成功”的证据，只停止重试。
 	// err 保存终止补偿记录的错误。
 	if _, err := tx.ExecContext(ctx, `UPDATE order_reconciliations SET status='abandoned',error_message=?,updated_at=CURRENT_TIMESTAMP WHERE cookie_id=? AND status='pending'`,

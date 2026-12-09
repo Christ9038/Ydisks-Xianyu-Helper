@@ -15,6 +15,10 @@ type Repository interface {
 	GetOrder(ctx context.Context, orderID string) (*Order, error)
 	// GetItem 查询账号下的商品信息。
 	GetItem(ctx context.Context, cookieID, itemID string) (*ItemInfo, error)
+	// FindOwnershipApproval 读取 userID 名下 orderID 待执行的改挂确认，不存在时 found 为假。
+	FindOwnershipApproval(ctx context.Context, userID int64, orderID string) (approval OwnershipApproval, found bool, err error)
+	// CountOrderSaleRecords 统计 userID 名下 orderID 已发出的卡密台账条数（不限发出账号）。
+	CountOrderSaleRecords(ctx context.Context, userID int64, orderID string) (int, error)
 	// SoftDeleteOrder 逻辑删除订单。
 	SoftDeleteOrder(ctx context.Context, orderID string) (bool, error)
 	// WithTransaction 在订单写入用例中执行单个事务。

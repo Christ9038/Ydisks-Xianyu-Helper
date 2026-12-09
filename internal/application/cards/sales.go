@@ -181,16 +181,16 @@ func (s *Service) ExportSold(ctx context.Context, userID, cardID int64) (Export,
 	return Export{Filename: exportFilename(card.Name, "已售", "csv"), ContentType: "text/csv; charset=utf-8", Body: body}, nil
 }
 
-// SaleRecordsByOrder 返回某账号某订单已发出的卡密；调用方必须已确认订单属于 userID。
-func (s *Service) SaleRecordsByOrder(ctx context.Context, userID int64, cookieID, orderID string) ([]SaleRecord, error) {
+// SaleRecordsByOrder 返回用户名下某订单已发出的卡密，包括订单改挂前其他账号发出的记录；调用方必须已确认订单属于 userID。
+func (s *Service) SaleRecordsByOrder(ctx context.Context, userID int64, orderID string) ([]SaleRecord, error) {
 	// err 保存用户校验错误，用户非法时拒绝查询。
 	if err := s.validateUser(userID); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cookieID) == "" || strings.TrimSpace(orderID) == "" {
-		return nil, &ValidationError{Message: "账号和订单号不能为空"}
+	if strings.TrimSpace(orderID) == "" {
+		return nil, &ValidationError{Message: "订单号不能为空"}
 	}
-	return s.repository.SaleRecordsByOrder(ctx, userID, cookieID, orderID)
+	return s.repository.SaleRecordsByOrder(ctx, userID, orderID)
 }
 
 // saleCSVHeader 是已售导出的列头；时间按北京时间展示。

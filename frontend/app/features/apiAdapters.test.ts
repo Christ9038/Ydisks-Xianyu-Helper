@@ -31,7 +31,7 @@ import { getDashboardStats,getOrderAnalytics,getValidOrders } from './dashboard/
 import { cancelItemPublishBatch,createItem,deleteItem,deleteItemPublishBatch,getItemDetail,getItemPublishBatch,getItemPublishBatches,getItems,previewItemPublishBatch,publishItem,recommendPublishCategory,retryFailedItemPublishBatch,startItemPublishBatch,syncItemsFromAccount,updateItem } from './items/api';
 import { createNotificationChannel,deleteAccountNotifications,deleteMessageNotification,deleteNotificationChannel,getAccountBindings,getMessageNotifications,getNotificationChannel,getNotificationChannels,setAccountBindings,setMessageNotification,testNotificationChannel,updateNotificationChannel,updateSystemSettings as updateNotificationSystemSettings } from './notifications/api';
 import { OrderRefreshStillRunningError } from './orders/refreshErrors';
-import { adjustOrderPrice,cancelOrderRefreshJob,deleteOrder,getAdminStats,getOrderDeliveredCards,getOrderDetail,getOrders,manualShipOrder,syncOrders,syncSingleOrder,updateOrder } from './orders/api';
+import { adjustOrderPrice,approveOrderOwnership,cancelOrderRefreshJob,deleteOrder,getAdminStats,getOrderDeliveredCards,getOrderDetail,getOrderOwnershipApproval,getOrders,manualShipOrder,revokeOrderOwnership,syncOrders,syncSingleOrder,updateOrder } from './orders/api';
 import { clearDefaultReplyRecords,clearItemGreetingRecords,deleteDefaultReply,deleteItemGreeting,getItemGreetings,saveItemGreeting,deleteReplyRule,deleteShippingRule,getAutomationIssues,getDefaultReplies,getDefaultReply,getReplyRules,getShippingRules,getShippingRulesPage,resolveAutomationRun,resolveDeferredAutomationTask,updateDefaultReply,updateReplyRule,updateShippingRule } from './rules/api';
 import { initializeAdmin,login,logout,verifySession } from './session/api';
 import { changePassword,fetchAIModels,getSystemSettings,updateLoginCredentials,updateSystemSettings } from './settings/api';
@@ -2021,7 +2021,40 @@ test('getOrderDeliveredCards 使用版本化路径并把秒级时间归一为毫
   const cards = await getOrderDeliveredCards('o 1');
   expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/orders/o%201/delivered-cards');
   expect(cards).toEqual([
-    { id: 2, content: 'K1', status: 'sold', cardName: '组A', deliveredAtMs: 200_000 },
-    { id: 1, content: 'K2', status: 'reserved', cardName: '接口', deliveredAtMs: 100_000 },
+    { id: 2, content: 'K1', status: 'sold', cardName: '组A', deliveredAtMs: 200_000, cookieId: 'acc1' },
+    { id: 1, content: 'K2', status: 'reserved', cardName: '接口', deliveredAtMs: 100_000, cookieId: 'acc1' },
   ]);
+});
+
+// 用例：改挂确认 adapter 使用版本化路径、把秒级时间归一为毫秒，并从订单详情读取待执行确认。
+test('改挂确认 adapter 的确认、撤销与读取', /* 改挂确认 adapter 用例回调。 */ async () => {
+  // approval 是服务端返回的确认 DTO。
+  const approval = { order_id: 'o 1', target_cookie_id: 'acc2', approved_at: 1_700_000_000 };
+  // fetchMock 依次返回确认、撤销、带确认的详情与不带确认的详情。
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ success: true, data: approval }))
+    .mockResolvedValueOnce(jsonResponse({ success: true }))
+    .mockResolvedValueOnce(jsonResponse({ success: true, data: { order_id: 'o 1', item_id: 'i', item_title: '', item_image: '', buyer_id: 'b', quantity: '1', amount: '1', order_status: 'shipped', status: 'shipped', cookie_id: 'acc1', created_at: '2026-12-01T00:00:00Z', ownership_approval: approval } }))
+    .mockResolvedValueOnce(jsonResponse({ success: true, data: { order_id: 'o 1', item_id: 'i', item_title: '', item_image: '', buyer_id: 'b', quantity: '1', amount: '1', order_status: 'shipped', status: 'shipped', cookie_id: 'acc1', created_at: '2026-12-01T00:00:00Z' } }));
+  stubContractFetch(fetchMock);
+  // expected 是归一后的确认 UI 模型。
+  const expected = { orderId: 'o 1', targetCookieId: 'acc2', approvedAtMs: 1_700_000_000_000 };
+  await expect(approveOrderOwnership('o 1', 'acc2')).resolves.toEqual(expected);
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/orders/o%201/ownership-approval');
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ target_cookie_id: 'acc2' });
+  await expect(revokeOrderOwnership('o 1')).resolves.toBeUndefined();
+  expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
+  await expect(getOrderOwnershipApproval('o 1')).resolves.toEqual(expected);
+  await expect(getOrderOwnershipApproval('o 1')).resolves.toBeNull();
+});
+
+// 用例：手动发货透传二次确认标记，并保留 needs_confirmation 状态。
+test('manualShipOrder 透传二次确认并保留待确认状态', /* 手动发货确认 adapter 用例回调。 */ async () => {
+  // fetchMock 返回一条待确认结果。
+  const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ partial_failure: true, message: 'm', success_count: 0, failed_count: 1, results: [{ order_id: 'o1', status: 'needs_confirmation', message: '曾发过货' }] }));
+  stubContractFetch(fetchMock);
+  // result 是归一后的批量结果。
+  const result = await manualShipOrder(['o1'], 'full_delivery', true);
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ order_ids: ['o1'], ship_mode: 'full_delivery', confirm_prior_delivery: true });
+  expect(result.results[0].status).toBe('needs_confirmation');
 });

@@ -3,14 +3,18 @@ import React,{ useState } from 'react';
 import { formatLocalDateTime } from '../../../../dateTime';
 import { useOrderDeliveredCards } from '../deliveredCards';
 
-// DeliveredCardsSectionProps 描述已发卡密区块需要的订单号。
+// DeliveredCardsSectionProps 描述已发卡密区块需要的订单号与账号展示信息。
 export interface DeliveredCardsSectionProps {
   // orderId 是被查看的订单号；组件以它作为 key 挂载，切换订单会重新加载。
   orderId: string;
+  // currentCookieId 是订单当前归属账号；与卡密发出账号不同时（订单人工改挂过）标注发出账号。
+  currentCookieId?: string;
+  // accountLabel 把账号标识转换为展示名称，省略时直接显示账号标识。
+  accountLabel?: (cookieId: string) => string;
 }
 
 // DeliveredCardsSection 在订单详情中展示该订单自动发货时发出的卡密，明文显示并支持复制。
-export const DeliveredCardsSection: React.FC<DeliveredCardsSectionProps> = ({ orderId }) => {
+export const DeliveredCardsSection: React.FC<DeliveredCardsSectionProps> = ({ orderId, currentCookieId, accountLabel }) => {
   // delivered 是该订单已发卡密的加载状态。
   const delivered = useOrderDeliveredCards(orderId);
   // copiedId 是刚复制成功的记录标识，用于短暂显示“已复制”；属于瞬时 UI 状态。
@@ -47,6 +51,9 @@ export const DeliveredCardsSection: React.FC<DeliveredCardsSectionProps> = ({ or
                 <div className="mt-1 text-xs text-gray-500">
                   {card.cardName} · {formatLocalDateTime(card.deliveredAtMs)}
                   {card.status === 'reserved' && <span className="ml-2 rounded-md bg-amber-50 px-2 py-0.5 font-bold text-amber-600">待核对</span>}
+                  {currentCookieId && card.cookieId && card.cookieId !== currentCookieId && (
+                    <span className="ml-2 rounded-md bg-blue-50 px-2 py-0.5 font-bold text-blue-700">由 {accountLabel ? accountLabel(card.cookieId) : card.cookieId} 发出（改挂前账号）</span>
+                  )}
                 </div>
               </div>
               <button type="button" onClick={/* 点击复制该条卡密。 */ () => void copyContent(card.id, card.content)} aria-label={`复制卡密 ${card.content}`}

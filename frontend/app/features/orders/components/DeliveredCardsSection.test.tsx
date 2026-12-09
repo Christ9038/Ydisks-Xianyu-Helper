@@ -12,8 +12,8 @@ const listMock = vi.mocked(getOrderDeliveredCards);
 
 // cardsFixture 是一条已售和一条待核对的已发卡密。
 const cardsFixture: OrderDeliveredCard[] = [
-  { id: 1, content: 'KEY-AAA', status: 'sold', cardName: '批量组', deliveredAtMs: 1_700_000_000_000 },
-  { id: 2, content: 'KEY-BBB', status: 'reserved', cardName: '批量组', deliveredAtMs: 1_700_000_100_000 },
+  { id: 1, content: 'KEY-AAA', status: 'sold', cardName: '批量组', deliveredAtMs: 1_700_000_000_000, cookieId: 'acc-a' },
+  { id: 2, content: 'KEY-BBB', status: 'reserved', cardName: '批量组', deliveredAtMs: 1_700_000_100_000, cookieId: 'acc-b' },
 ];
 
 // deferred 创建可由测试手动完成的 Promise，用于构造乱序响应。
@@ -46,6 +46,15 @@ describe('DeliveredCardsSection', /* 当前回调验证订单已发卡密区块�
     fireEvent.click(screen.getByLabelText('复制卡密 KEY-AAA'));
     await waitFor(/* 等待复制成功提示。 */ () => expect(screen.getByText('已复制')).toBeTruthy());
     expect(writeText).toHaveBeenCalledWith('KEY-AAA');
+  });
+
+  // 用例：订单改挂后，由原账号发出的卡密标注发出账号，当前账号发出的不标注。
+  test('改挂后标注原账号发出的卡密', async () => {
+    listMock.mockResolvedValue(cardsFixture);
+    render(<DeliveredCardsSection orderId="order-1" currentCookieId="acc-b" accountLabel={/* 账号展示名替身。 */ id => `昵称-${id}`} />);
+    await waitFor(/* 等待卡密渲染。 */ () => expect(screen.getByText('KEY-AAA')).toBeTruthy());
+    expect(screen.getByText('KEY-AAA').closest('li')?.textContent).toContain('由 昵称-acc-a 发出（改挂前账号）');
+    expect(screen.getByText('KEY-BBB').closest('li')?.textContent).not.toContain('改挂前账号');
   });
 
   // 用例：剪贴板不可用时不报错也不显示已复制。
