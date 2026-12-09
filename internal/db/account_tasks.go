@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 )
@@ -25,10 +26,13 @@ type AccountTaskSettings struct {
 	AutoPolishEnabled bool   `json:"auto_polish_enabled"`
 	PolishTime        string `json:"polish_time"`
 	// AutoFlowerEnabled 表示买家确认收货后是否自动向买家索要小红花（每单一次）。
-	AutoFlowerEnabled bool   `json:"auto_flower_enabled"`
-	LastRateScanAt    int64  `json:"last_rate_scan_at"`
-	LastPolishDate    string `json:"last_polish_date"`
-	LastPolishAt      int64  `json:"last_polish_at"`
+	AutoFlowerEnabled bool `json:"auto_flower_enabled"`
+	// KeepAutoFlower 仅用于写入：为 true 时 Upsert 不覆盖已存在行的求花开关（新建行按关闭写入），
+	// 供未携带该字段的旧客户端在同一条 SQL 中原子保留当前值；读取结果中恒为 false，不序列化。
+	KeepAutoFlower bool   `json:"-"`
+	LastRateScanAt int64  `json:"last_rate_scan_at"`
+	LastPolishDate string `json:"last_polish_date"`
+	LastPolishAt   int64  `json:"last_polish_at"`
 }
 
 // AccountTaskRun 用于本次流程后续判断的账号任务运行
@@ -90,16 +94,25 @@ func (s *AccountTaskStore) Upsert(ctx context.Context, settings AccountTaskSetti
 	if settings.PolishTime == "" {
 		settings.PolishTime = "03:00"
 	}
+	if settings.KeepAutoFlower {
+		// 保留模式下新建行按关闭写入，已存在行由下方冲突更新列表排除该列而保持原值。
+		settings.AutoFlowerEnabled = false
+	}
 	// now 用于本次流程后续判断的now
 	now := time.Now().UTC().Unix()
+	// updates 是冲突时需要覆盖的列；保留模式下不包含求花开关，使旧值在同一条语句中原子保留。
+	updates := map[string]string{
+		"auto_rate_enabled": "EXCLUDED.auto_rate_enabled", "rate_content": "EXCLUDED.rate_content",
+		"auto_polish_enabled": "EXCLUDED.auto_polish_enabled", "polish_time": "EXCLUDED.polish_time",
+		"updated_at": "EXCLUDED.updated_at",
+	}
+	if !settings.KeepAutoFlower {
+		updates["auto_flower_enabled"] = "EXCLUDED.auto_flower_enabled"
+	}
 	// query 用于本次流程后续判断的查询
 	query := `INSERT INTO account_task_settings
 		(cookie_id,auto_rate_enabled,rate_content,auto_polish_enabled,polish_time,last_rate_scan_at,last_polish_date,last_polish_at,auto_flower_enabled,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)` + dialectUpsert(s.Dialect, []string{"cookie_id"}, map[string]string{
-		"auto_rate_enabled": "EXCLUDED.auto_rate_enabled", "rate_content": "EXCLUDED.rate_content",
-		"auto_polish_enabled": "EXCLUDED.auto_polish_enabled", "polish_time": "EXCLUDED.polish_time",
-		"auto_flower_enabled": "EXCLUDED.auto_flower_enabled", "updated_at": "EXCLUDED.updated_at",
-	})
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)` + dialectUpsert(s.Dialect, []string{"cookie_id"}, updates)
 	// err 用于本次流程后续判断的err
 	_, err := s.DB.ExecContext(ctx, query, settings.CookieID, boolInt(settings.AutoRateEnabled), settings.RateContent,
 		boolInt(settings.AutoPolishEnabled), settings.PolishTime, settings.LastRateScanAt, settings.LastPolishDate,
@@ -179,16 +192,24 @@ func (s *AccountTaskStore) DueAutoFlowerOrderIDs(ctx context.Context, cookieID s
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	// rows、err 分别保存按确认收货时间倒序的本地候选订单和查询错误。
-	rows, err := s.queryCompletedOrderTaskCandidates(ctx, cookieID, "auto_flower", "DESC", limit)
+	// rows、err 分别保存按确认收货时间文本倒序的本地候选订单和查询错误；SQL 固定读取 200 行扫描上限，
+	// 窗口过滤与最终排序在 Go 中按解析后的时间完成，避免混合时间格式的文本排序把窗口内订单挤出 limit。
+	rows, err := s.queryCompletedOrderTaskCandidates(ctx, cookieID, "auto_flower", "DESC", 200)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	// cutoff 是窗口起点；早于它确认收货的订单不再求花。
 	cutoff := now.UTC().Add(-AutoFlowerWindow)
-	// orderIDs 保存本轮允许尝试求花的近期已确认收货订单标识。
-	orderIDs := make([]string, 0)
+	// candidate 是窗口内一条候选订单及其解析后的确认收货时间。
+	type candidate struct {
+		// orderID 是订单业务标识。
+		orderID string
+		// completedAt 是解析后的 UTC 确认收货时间。
+		completedAt time.Time
+	}
+	// candidates 保存窗口内的候选订单。
+	candidates := make([]candidate, 0)
 	for rows.Next() {
 		// orderID、completedAt 保存当前已确认收货订单的业务标识和确认收货时间文本。
 		var orderID, completedAt string
@@ -201,9 +222,28 @@ func (s *AccountTaskStore) DueAutoFlowerOrderIDs(ctx context.Context, cookieID s
 		if !ok || completedTime.Before(cutoff) {
 			continue
 		}
-		orderIDs = append(orderIDs, orderID)
+		candidates = append(candidates, candidate{orderID: orderID, completedAt: completedTime})
 	}
-	return orderIDs, rows.Err()
+	if err := rows.Err(); err != nil { // err 是遍历候选行时的数据库错误。
+		return nil, err
+	}
+	// 按真实确认收货时间倒序（相同时间按订单号倒序）排列，确保新确认收货的订单优先。
+	sort.SliceStable(candidates, func(i, j int) bool { // i、j 是待比较的两条候选下标。
+		if !candidates[i].completedAt.Equal(candidates[j].completedAt) {
+			return candidates[i].completedAt.After(candidates[j].completedAt)
+		}
+		return candidates[i].orderID > candidates[j].orderID
+	})
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	// orderIDs 保存本轮允许尝试求花的近期已确认收货订单标识。
+	orderIDs := make([]string, 0, len(candidates))
+	// item 是当前输出的候选订单。
+	for _, item := range candidates {
+		orderIDs = append(orderIDs, item.orderID)
+	}
+	return orderIDs, nil
 }
 
 // queryCompletedOrderTaskCandidates 查询账号 cookieID 下买家已确认收货、且 taskType 账号任务仍可领取的订单号与确认收货时间。
@@ -224,14 +264,21 @@ func (s *AccountTaskStore) queryCompletedOrderTaskCandidates(ctx context.Context
 		cookieID, taskType, accountTaskMaxAttempts, NoRetryErrorPrefix+"%", time.Now().UTC().Unix(), limit)
 }
 
-// parseAccountTaskOrderTime 解析订单事件时间文本 raw；生产写入 RFC3339 UTC，兼容历史的无时区“日期 时间”格式（按 UTC 解释）。
-// 返回解析后的时间以及是否解析成功。
+// parseAccountTaskOrderTime 解析订单事件时间文本 raw，口径与自动化调度器 parseDBTime 一致：
+// 生产写入 RFC3339 UTC；兼容历史 Postgres TEXT(CURRENT_TIMESTAMP) 的“日期 时间.微秒+00”带时区格式，
+// 以及 SQLite/MySQL 历史的无时区“日期 时间”格式（按项目既有约定解释为 UTC）。返回解析后的 UTC 时间以及是否解析成功。
 func parseAccountTaskOrderTime(raw string) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	// layout 是当前尝试的时间格式。
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999Z07",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05.999999999",
+	} {
 		// parsed、err 是按当前格式解析的结果和错误。
-		if parsed, err := time.Parse(layout, raw); err == nil {
+		if parsed, err := time.ParseInLocation(layout, raw, time.UTC); err == nil {
 			return parsed.UTC(), true
 		}
 	}

@@ -57,7 +57,7 @@ func TestParseReviewRuleConfig(t *testing.T) {
 	}
 	// 负数、空串、非数字或字段缺失保留默认 72。
 	// raw 表示当前遍历的非法或缺失首次等待配置。
-	for _, raw := range []string{`{"after_shipped_hours":-3}`, `{"after_shipped_hours":""}`, `{"after_shipped_hours":"abc"}`, `{"after_shipped_hours":null}`, `{"max_attempts":2}`} {
+	for _, raw := range []string{`{"after_shipped_hours":0.5}`, `{"after_shipped_hours":"0.5"}`, `{"after_shipped_hours":-3}`, `{"after_shipped_hours":""}`, `{"after_shipped_hours":"abc"}`, `{"after_shipped_hours":null}`, `{"max_attempts":2}`} {
 		cfg = parseReviewRuleConfig(raw)
 		if cfg.AfterShippedHours != 72 {
 			t.Fatalf("%s 应保留默认 72: %+v", raw, cfg)

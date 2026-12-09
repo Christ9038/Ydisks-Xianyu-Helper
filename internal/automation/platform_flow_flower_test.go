@@ -49,7 +49,7 @@ func TestPlatformFlowAutoFlower(t *testing.T) {
 	}
 }
 
-// TestPlatformFlowAutoFlowerPlatformRejection 经模拟器验证平台业务拒绝（已在别处求过花）按永久失败收口：只请求一次，后续不再重试。
+// TestPlatformFlowAutoFlowerPlatformRejection 经模拟器验证平台业务拒绝（已在别处求过花）记为可重试失败：只请求一次，冷却期内不再请求。
 func TestPlatformFlowAutoFlowerPlatformRejection(t *testing.T) {
 	// flow 是独立的平台流程环境。
 	flow := newPlatformFlow(t)
@@ -84,6 +84,6 @@ func TestPlatformFlowAutoFlowerPlatformRejection(t *testing.T) {
 	}
 	flow.gateway.ResetCalls()
 	if summary, taskErr = flow.center.RunAccountTask(flow.ctx, platformAccountID, TaskAutoFlower); taskErr != nil || summary.Found != 0 || flow.gateway.CallCount() != 0 {
-		t.Fatalf("平台拒绝后不得再次请求: %+v err=%v calls=%v", summary, taskErr, flow.gateway.CallSequence())
+		t.Fatalf("平台拒绝后冷却期内不得再次请求: %+v err=%v calls=%v", summary, taskErr, flow.gateway.CallSequence())
 	}
 }

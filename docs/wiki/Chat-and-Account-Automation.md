@@ -54,8 +54,8 @@ The dialog shows the latest scan time. This is not a daily task. Use Review Now 
 The same dialog has an "自动求小红花" (request red flowers) switch, off by default. When it is on, after the buyer confirms receipt the system sends the platform's "request a red flower" card to the buyer once per order:
 
 - Only orders whose receipt confirmation was recorded from the real-time message in the last 72 hours are processed, so turning the switch on does not message buyers of old orders.
-- Each order is requested at most once. If the platform refuses (for example the order cannot request a flower, or one was already requested), the order is not retried.
-- Each scan handles at most 20 orders, one platform request per order with background pacing; the rest wait for the next scan. A platform security check, expired session or exhausted token stops the batch immediately, and scheduled scans for that account stay paused until its credentials change or you run the task manually.
+- Each order is successfully requested at most once. If the platform refuses (for example its order state has not caught up with the receipt yet, or a flower was already requested), no card reaches the buyer; the order is retried after one hour, up to the account-task retry limit and only within the 72-hour window.
+- Each scan handles at most 5 orders, one platform request per order with background pacing; the rest wait for the next scan. A platform security check, expired session or exhausted token stops the batch immediately, and scheduled scans for that account stay paused until its credentials change or you run the task manually.
 - "立即求花" (request now) runs one pass immediately. It does not run when the account is disabled or paused.
 
 ## Daily listing refresh

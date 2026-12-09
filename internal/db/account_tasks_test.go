@@ -70,6 +70,29 @@ func TestAccountTaskStoreSQLiteLifecycle(t *testing.T) {
 	if flowerEnabledErr != nil || len(flowerEnabled) != 1 || !flowerEnabled[0].AutoFlowerEnabled {
 		t.Fatalf("只开启求小红花的账号应进入启用列表: settings=%+v err=%v", flowerEnabled, flowerEnabledErr)
 	}
+	// keep 是未携带求花开关的旧客户端保存：只改评价设置，KeepAutoFlower 要求原子保留已开启的求花开关。
+	keep := AccountTaskSettings{CookieID: "task-cookie", AutoRateEnabled: true, KeepAutoFlower: true}
+	// keepErr 保存保留模式写入错误。
+	if keepErr := store.AccountTasks.Upsert(ctx, keep); keepErr != nil {
+		t.Fatal(keepErr)
+	}
+	// kept、keptErr 保存保留模式写入后的设置。
+	kept, keptErr := store.AccountTasks.Get(ctx, "task-cookie")
+	if keptErr != nil || !kept.AutoFlowerEnabled || !kept.AutoRateEnabled || kept.KeepAutoFlower {
+		t.Fatalf("保留模式应只更新其他字段并保留求花开关: settings=%+v err=%v", kept, keptErr)
+	}
+	// freshCookieErr 保存保留模式新建行所属账号的写入错误。
+	if freshCookieErr := store.Cookies.Save(ctx, "fresh-keep", "sid=fresh", user.ID); freshCookieErr != nil {
+		t.Fatal(freshCookieErr)
+	}
+	// freshKeepErr 保存保留模式下首次新建设置行的写入错误；新建行求花开关必须为关闭。
+	if freshKeepErr := store.AccountTasks.Upsert(ctx, AccountTaskSettings{CookieID: "fresh-keep", AutoFlowerEnabled: true, KeepAutoFlower: true}); freshKeepErr != nil {
+		t.Fatal(freshKeepErr)
+	}
+	// fresh、freshErr 保存保留模式新建行的读取结果。
+	if fresh, freshErr := store.AccountTasks.Get(ctx, "fresh-keep"); freshErr != nil || fresh.AutoFlowerEnabled {
+		t.Fatalf("保留模式新建行应按关闭写入: settings=%+v err=%v", fresh, freshErr)
+	}
 	// restoreErr 保存恢复评价与擦亮设置的写入错误，供后续生命周期断言使用。
 	if restoreErr := store.AccountTasks.Upsert(ctx, settings); restoreErr != nil {
 		t.Fatal(restoreErr)
@@ -320,6 +343,8 @@ func TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders(t *testing.T) {
 	seed("recent-1", now.Add(-2*time.Hour).Format(time.RFC3339Nano))
 	seed("recent-2", now.Add(-1*time.Hour).Format(time.RFC3339Nano))
 	seed("legacy-format", now.Add(-3*time.Hour).Format("2006-01-02 15:04:05"))
+	seed("pg-legacy", now.Add(-4*time.Hour).Format("2006-01-02 15:04:05.999999")+"+00")
+	seed("pg-offset", now.Add(-5*time.Hour).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.999999-07:00"))
 	seed("garbled", "not-a-time")
 	seed("flowered", now.Add(-30*time.Minute).Format(time.RFC3339Nano))
 	finish("auto_flower", "flowered", "success", "")
@@ -334,7 +359,12 @@ func TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders(t *testing.T) {
 		t.Fatal(candidatesErr)
 	}
 	// want 是期望的候选集合，按确认收货时间倒序。
-	want := []string{"rated", "recent-2", "recent-1", "legacy-format"}
+	want := []string{"rated", "recent-2", "recent-1", "legacy-format", "pg-legacy", "pg-offset"}
+	// top2、top2Err 验证 limit 在窗口过滤与按真实时间排序之后才截断。
+	top2, top2Err := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-account", 2, now)
+	if top2Err != nil || !reflect.DeepEqual(top2, want[:2]) {
+		t.Fatalf("limit 截断错误: got=%v err=%v", top2, top2Err)
+	}
 	if !reflect.DeepEqual(candidates, want) {
 		t.Fatalf("求花候选错误: got=%v want=%v", candidates, want)
 	}

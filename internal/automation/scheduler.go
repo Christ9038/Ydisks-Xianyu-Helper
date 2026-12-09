@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -711,8 +712,9 @@ func parseReviewRuleConfig(raw string) reviewRuleConfig {
 	return cfg
 }
 
-// nonNegativeIntField 读取规则配置 m 中 key 对应的小时数；仅当字段存在且为可解析的非负整数（JSON 数字或数字字符串）时
-// 返回该值和 true，用于区分“显式填 0”与“未配置”。字段缺失、负数、空串或无法解析时返回 0 和 false，调用方保留默认值。
+// nonNegativeIntField 读取规则配置 m 中 key 对应的小时数；仅当字段存在且为可解析的非负整数（JSON 整数或整数字符串）时
+// 返回该值和 true，用于区分“显式填 0”与“未配置”。字段缺失、负数、小数、空串或无法解析时返回 0 和 false，调用方保留默认值；
+// 小数不得截断，否则 0.5 会被误当作 0（立即发送）。
 func nonNegativeIntField(m map[string]any, key string) (int, bool) {
 	// raw、present 分别是配置中该字段的原始 JSON 值以及字段是否出现。
 	raw, present := m[key]
@@ -722,7 +724,7 @@ func nonNegativeIntField(m map[string]any, key string) (int, bool) {
 	switch // x 是字段原始值的具体类型分支。
 	x := raw.(type) {
 	case float64:
-		if x < 0 {
+		if x < 0 || x != math.Trunc(x) {
 			return 0, false
 		}
 		return int(x), true

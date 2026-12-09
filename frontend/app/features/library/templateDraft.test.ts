@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { actionsInScope, draftFromTemplate, emptyDraft, isActionComplete, newAction, pruneAutomation, reconcileDraftSpecs, specScopes, syncTemplateBindings, toRequest, validateDraft, type TemplateDraft } from './templateDraft';
+import { actionsInScope, draftFromTemplate, emptyDraft, isActionComplete, newAction, pruneAutomation, reconcileDraftSpecs, specScopes, syncTemplateBindings, templateReviewWaitHours, toRequest, validateDraft, type TemplateDraft } from './templateDraft';
 import { reconcilePublishSkuRows, type PublishSpec } from '../../../shared/ui/publish/publishSpecs';
 import type { ProductTemplate } from './types';
 
@@ -112,5 +112,17 @@ describe('templateDraft', /* 草稿转换与校验的纯逻辑测试。 */ () =>
     expect(draft.specImageIds).toEqual({ x: 21 });
     expect(draft.skuRows.map(/* row 取价格库存。 */ row => [row.price, row.quantity])).toEqual([['5.00', '3'], ['6.00', '4']]);
     expect(draft.price).toBe('');
+  });
+});
+
+describe('templateReviewWaitHours', /* 当前回调验证模板求评价等待小时的输入归一。 */ () => {
+  test('非负整数原样采用，0 表示立即发送；清空、负数、小数或非数字回退 72', /* 当前回调覆盖各类输入。 */ () => {
+    expect(templateReviewWaitHours('0')).toBe(0);
+    expect(templateReviewWaitHours('24')).toBe(24);
+    expect(templateReviewWaitHours('')).toBe(72);
+    expect(templateReviewWaitHours('  ')).toBe(72);
+    expect(templateReviewWaitHours('-1')).toBe(72);
+    expect(templateReviewWaitHours('0.5')).toBe(72);
+    expect(templateReviewWaitHours('abc')).toBe(72);
   });
 });

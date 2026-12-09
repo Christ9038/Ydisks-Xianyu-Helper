@@ -73,8 +73,9 @@ func TestAutoFlowerRequestsOncePerCompletedOrder(t *testing.T) {
 	}
 }
 
-// TestAutoFlowerBusinessRejectionIsPermanent 验证平台业务拒绝按永久失败收口：只请求一次、不再重试，且不阻断同批其他订单。
-func TestAutoFlowerBusinessRejectionIsPermanent(t *testing.T) {
+// TestAutoFlowerBusinessRejectionRetriesWithBackoff 验证平台业务拒绝（可能只是确认收货后订单状态尚未同步）不按永久失败收口：
+// 记录为可重试失败并按 1 小时退避，冷却期内不再请求，且不阻断同批其他订单。
+func TestAutoFlowerBusinessRejectionRetriesWithBackoff(t *testing.T) {
 	// rejectErr 是平台明确的求花业务拒绝。
 	rejectErr := &mtop.MTopResponseError{API: "mtop.taobao.idlemessage.red.flower", Kind: mtop.MTopErrorBusiness,
 		Ret: []string{"FAIL_BIZ_BAD_REQUEST::当前订单不能求小红花"}}
@@ -91,13 +92,25 @@ func TestAutoFlowerBusinessRejectionIsPermanent(t *testing.T) {
 	}
 	// status、message、nextRetryAt 是被拒绝订单的运行记录。
 	status, message, nextRetryAt := flowerRunState(t, store, ctx, "rejected")
-	if status != "failed" || !strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt != 0 {
-		t.Fatalf("业务拒绝应为永久失败: status=%q message=%q next=%d", status, message, nextRetryAt)
+	// minRetryAt 是 1 小时退避的最早时间（留出 1 分钟执行误差）。
+	minRetryAt := time.Now().UTC().Add(autoFlowerRejectedRetryDelay - time.Minute).Unix()
+	if status != "failed" || strings.HasPrefix(message, db.NoRetryErrorPrefix) || nextRetryAt < minRetryAt {
+		t.Fatalf("业务拒绝应为可重试失败并按长退避延后: status=%q message=%q next=%d", status, message, nextRetryAt)
 	}
-	// again、againErr 保存再次执行结果；永久失败订单不得再次请求。
+	// again、againErr 保存冷却期内再次执行的结果；不得再次请求。
 	again, againErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
 	if againErr != nil || again.Found != 0 || client.flowerCalls != 2 {
-		t.Fatalf("永久失败订单不应再次请求: summary=%+v flower=%d err=%v", again, client.flowerCalls, againErr)
+		t.Fatalf("冷却期内不应再次请求: summary=%+v flower=%d err=%v", again, client.flowerCalls, againErr)
+	}
+	// 冷却到期后（模拟把下一次重试时间拨到过去），订单重新成为候选，平台已同步后求花成功。
+	if _, expireErr := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET next_retry_at=1 WHERE run_key=?`, "flower:cid:rejected"); expireErr != nil { // expireErr 是拨回重试时间的写入错误。
+		t.Fatal(expireErr)
+	}
+	delete(client.flowerErrs, "rejected")
+	// retried、retriedErr 保存冷却到期后的重试结果。
+	retried, retriedErr := center.RunAccountTask(ctx, "cid", TaskAutoFlower)
+	if retriedErr != nil || retried.Success != 1 || client.flowerCalls != 3 {
+		t.Fatalf("冷却到期后应重试成功: summary=%+v flower=%d err=%v", retried, client.flowerCalls, retriedErr)
 	}
 }
 

@@ -19,11 +19,9 @@ const (
 	TaskAutoRate   = "auto_rate"
 	TaskAutoPolish = "auto_polish"
 	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
-	TaskAutoFlower = "auto_flower"
-	// autoFlowerBatchLimit 是单轮求花最多处理的订单数；每单一次后台节流的 MTOP 请求，其余留待下一轮。
-	autoFlowerBatchLimit = 20
-	polishItemPageSize   = 20
-	polishItemMaxPages   = 20
+	TaskAutoFlower     = "auto_flower"
+	polishItemPageSize = 20
+	polishItemMaxPages = 20
 )
 
 // accountTaskRiskMinHold 是账号任务遇到平台风控后必须保持阻断的最短时长。

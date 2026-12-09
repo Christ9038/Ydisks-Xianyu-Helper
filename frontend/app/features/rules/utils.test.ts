@@ -68,6 +68,8 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
     expect(reviewWaitHours('')).toBe(72);
     expect(reviewWaitHours(-1)).toBe(72);
     expect(reviewWaitHours('abc')).toBe(72);
+    expect(reviewWaitHours(0.5)).toBe(72);
+    expect(reviewWaitHours('0.5')).toBe(72);
     // 0 小时在规范化后被保留，不再被 `|| 72` 吞掉。
     expect(buildReviewConfig('{"after_shipped_hours":0}')).toBe('{"after_shipped_hours":0,"repeat_interval_hours":24,"max_attempts":1}');
     expect(JSON.parse(buildReviewConfig(undefined, { after_shipped_hours: 0 })).after_shipped_hours).toBe(0);

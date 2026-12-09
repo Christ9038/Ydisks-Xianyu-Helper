@@ -97,12 +97,12 @@ export const parseJSONObject = (raw?: string): Record<string, any> => {
 };
 
 // reviewWaitHours 返回求评价首次等待小时数，口径与后端 parseReviewRuleConfig 一致：显式的非负整数（含 0，表示计时起点后立即发送，
-// 可用作发货后提醒收货）原样采用；缺失、空串、负数或非数字回退默认 72 小时。raw 是配置中的原始字段值。
+// 可用作发货后提醒收货）原样采用；缺失、空串、负数、小数或非数字回退默认 72 小时（小数不截断，避免 0.5 变成立即发送）。raw 是配置中的原始字段值。
 export const reviewWaitHours = (raw: unknown) => {
   if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return 72;
   // value 是原始字段转换后的数字小时数。
   const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 72;
+  return Number.isInteger(value) && value >= 0 ? value : 72;
 };
 
 // reviewLookbackHours 返回求评价规则实际生效的回溯窗口小时数，口径与后端 effectiveLookbackHours 一致：

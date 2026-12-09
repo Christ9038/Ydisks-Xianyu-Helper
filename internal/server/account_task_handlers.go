@@ -49,18 +49,8 @@ func (s *Server) updateAccountTaskSettings(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
-	// input 是转换后的应用层账号任务设置。
+	// input 是转换后的应用层账号任务设置；未携带求花开关时由持久化层原子保留当前值。
 	input := request.settings(cid)
-	if request.AutoFlowerEnabled == nil {
-		// 兼容未携带求小红花开关的旧客户端：省略该字段时保留当前值，避免整表保存时把已开启的开关静默关闭。
-		// current、currentErr 保存当前账号任务设置及读取错误。
-		current, currentErr := s.accountTaskApplication().GetSettings(r.Context(), cid)
-		if currentErr != nil {
-			writeInternalErr(w, r, http.StatusInternalServerError, "读取账号任务配置失败", currentErr)
-			return
-		}
-		input.AutoFlowerEnabled = current.AutoFlowerEnabled
-	}
 	// stored、err 保存应用服务规范化后的设置及写入错误。
 	stored, err := s.accountTaskApplication().UpdateSettings(r.Context(), input)
 	if err != nil {
@@ -141,13 +131,15 @@ type accountTaskSettingsUpdateRequest struct {
 	LastPolishAt int64 `json:"last_polish_at"`
 }
 
-// settings 将请求 DTO 转换为账号 accountID 的应用层设置；未携带的求花开关先按关闭填充，由调用方决定是否沿用当前值。
+// settings 将请求 DTO 转换为账号 accountID 的应用层设置；未携带求花开关时标记 KeepAutoFlower，
+// 由持久化层在同一条 upsert 中保留已存储值，避免“先读后写”被并发保存覆盖。
 func (request accountTaskSettingsUpdateRequest) settings(accountID string) automationapp.AccountTaskSettings {
 	// flowerEnabled 是请求中明确携带的求花开关值。
 	flowerEnabled := request.AutoFlowerEnabled != nil && *request.AutoFlowerEnabled
 	return automationapp.AccountTaskSettings{
 		CookieID: accountID, AutoRateEnabled: request.AutoRateEnabled, RateContent: request.RateContent,
 		AutoPolishEnabled: request.AutoPolishEnabled, PolishTime: request.PolishTime, AutoFlowerEnabled: flowerEnabled,
+		KeepAutoFlower: request.AutoFlowerEnabled == nil,
 		LastRateScanAt: request.LastRateScanAt, LastPolishDate: request.LastPolishDate, LastPolishAt: request.LastPolishAt,
 	}
 }

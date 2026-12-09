@@ -10,9 +10,18 @@ import (
 	"xianyu-go/internal/xianyu/mtop"
 )
 
+const (
+	// autoFlowerBatchLimit 是单轮求花最多处理的订单数；每单一次后台节流（≥5 秒）的 MTOP 请求，
+	// 保持很小以免账号任务阻塞分钟级调度中的求评价与恢复扫描，其余留待下一轮。
+	autoFlowerBatchLimit = 5
+	// autoFlowerRejectedRetryDelay 是平台业务拒绝求花后的重试退避时间。
+	autoFlowerRejectedRetryDelay = time.Hour
+)
+
 // runAutoFlower 为本地已确认收货（WebSocket 事实）且在求花窗口内的订单向买家索要小红花，每单最多成功一次。
 // 它只读取本地候选，不扫描远端列表；单轮最多 autoFlowerBatchLimit 单，每单一次后台节流请求。
-// 平台业务拒绝（不可求花、已求过）按永久失败收口不再重试，避免重复打扰买家；Session 失效、Token 耗尽或风控立即中止本批次。
+// 平台业务拒绝（订单状态尚未同步、不可求花、已求过等）不会向买家发出任何卡片，因此按较长退避延后重试，
+// 由账号任务共用的最大执行次数和求花窗口兜底收口；Session 失效、Token 耗尽或风控立即中止本批次。
 func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.AccountTaskSettings) (AccountTaskSummary, error) {
 	// summary 汇总本轮求花的候选、成功、失败和跳过数量。
 	summary := AccountTaskSummary{TaskType: TaskAutoFlower}
@@ -62,11 +71,12 @@ func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.
 			if result != nil && result.Message != "" {
 				message = result.Message
 			}
-			// retryAt 是失败运行的下一次自动执行时间；平台业务拒绝属于永久失败，保持为零并排除后续抢占。
+			// retryAt 是失败运行的下一次自动执行时间；暂时性错误 10 分钟后重试。
 			retryAt := time.Now().UTC().Add(10 * time.Minute).Unix()
 			if mtop.IsRequireFlowerRejectedErr(flowerErr) {
-				message = db.NoRetryErrorPrefix + ": " + message
-				retryAt = 0
+				// 平台业务拒绝可能只是确认收货后订单状态尚未同步，不能永久放弃；拒绝不会打扰买家，
+				// 但为避免反复请求同一明确拒绝，使用更长的退避，最终由最大执行次数与求花窗口收口。
+				retryAt = time.Now().UTC().Add(autoFlowerRejectedRetryDelay).Unix()
 			}
 			// finishErr 保存失败结果的落库错误；失败时隔离运行记录，避免错误状态不明导致重放。
 			finishErr := c.finishAccountTaskRun(ctx, runKey, "failed", 0, 1, message, retryAt)
