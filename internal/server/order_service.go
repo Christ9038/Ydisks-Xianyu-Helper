@@ -447,6 +447,11 @@ func (a *orderHTTPAdapter) RevokeOwnership(ctx context.Context, userID int64, or
 	return a.services.RevokeOwnership(ctx, userID, orderID)
 }
 
+// SendReviewGift 转发人工补发评价赠品用例。
+func (a *orderHTTPAdapter) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
+	return a.services.SendReviewGift(ctx, userID, orderID)
+}
+
 // AdjustPrice 转发未付款订单改价用例；请求和结果已是应用层模型，无需兼容转换。
 func (a *orderHTTPAdapter) AdjustPrice(ctx context.Context, request orderapp.AdjustPriceRequest) (orderapp.AdjustPriceResult, error) {
 	return a.services.AdjustPrice(ctx, request)

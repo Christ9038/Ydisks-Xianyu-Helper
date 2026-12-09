@@ -205,6 +205,12 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 		}
 		return
 	}
+	// notice、suspected 保存疑似买家评价卡片的诊断摘要；只输出日志，后续仍按原有聊天分流处理，不改变任何自动化判断。
+	if notice, suspected := automation.DetectUnrecognizedReviewNotice(decrypted); suspected {
+		d.logger.InfoContext(ctx, "收到疑似评价卡片但未识别为买家评价，未触发评价赠品",
+			"chat_id", notice.ChatID, "order_id", notice.OrderID, "content_type", notice.ContentType,
+			"reason", notice.Reason, "update_key_shape", notice.KeyShape)
+	}
 	// ownEcho 保存当前账号从官方客户端发出后回显的消息；它必须实时落库，但绝不能进入自动回复防抖链。
 	if ownEcho := extractOwnWebSocketEcho(decrypted, d.cookieID, d.currentCookie()); ownEcho != nil {
 		ownEcho.ObservedAt = observedAt

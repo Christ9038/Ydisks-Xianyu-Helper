@@ -185,6 +185,11 @@ func (transport ordersTransport) RevokeOwnership(ctx context.Context, userID int
 	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
 }
 
+// SendReviewGift 转发人工补发评价赠品用例。
+func (transport ordersTransport) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
+	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)
+}
+
 // Recover 对确认会话失效的平台错误启动账号恢复。
 func (transport sessionRecoveryTransport) Recover(ctx context.Context, accountID string, err error) bool {
 	return transport.handler != nil && transport.handler(ctx, accountID, err)

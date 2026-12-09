@@ -10,6 +10,7 @@ import (
 
 	accountmanager "xianyu-go/internal/account"
 	orderapp "xianyu-go/internal/application/orders"
+	"xianyu-go/internal/automation"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
@@ -19,6 +20,8 @@ import (
 type OrderAutomation interface {
 	// ManualFullDelivery 执行一次订单完整发货并返回实际发送数量。
 	ManualFullDelivery(context.Context, *db.Order) (int, error)
+	// ManualReviewGift 按订单执行一次评价后发送赠品规则，与评价卡片共用幂等键。
+	ManualReviewGift(context.Context, *db.Order) (automation.ManualReviewGiftResult, error)
 }
 
 // OrderNotifier 定义订单发货结果所需的最小通知能力，通知实现不进入订单应用层。
@@ -45,6 +48,8 @@ type OrderRuntimeHooks struct {
 	AutomationReady func() bool
 	// ManualFullDelivery 执行完整自动化发货；订单模型转换由装配回调负责。
 	ManualFullDelivery func(context.Context, *orderapp.Order) (int, error)
+	// ManualReviewGift 执行人工补发评价赠品；自动化错误由装配回调翻译为订单应用层错误。
+	ManualReviewGift func(context.Context, *orderapp.Order) (orderapp.ReviewGiftOutcome, error)
 	// UpdateRunningCookie 同步平台响应中的最新 Cookie 到账号运行实例。
 	UpdateRunningCookie func(context.Context, string, string)
 	// NotifyDelivery 发送手动发货结果通知。
@@ -71,6 +76,14 @@ func NewOrderRuntimeHooks(client func() mtop.Client, manager *accountmanager.Man
 				return 0, errors.New("自动化中心未初始化")
 			}
 			return automation.ManualFullDelivery(ctx, OrderForAutomation(order))
+		},
+		ManualReviewGift: func(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
+			if automation == nil {
+				return orderapp.ReviewGiftOutcome{}, errors.New("自动化中心未初始化")
+			}
+			// result、giftErr 是自动化中心的补发结果及错误。
+			result, giftErr := automation.ManualReviewGift(ctx, OrderForAutomation(order))
+			return orderapp.ReviewGiftOutcome{Started: result.Started, Queued: result.Queued}, translateReviewGiftError(giftErr)
 		},
 		UpdateRunningCookie: updateCookie,
 		NotifyDelivery: func(cookieID, buyerID, itemID, chatID, message string) {
@@ -127,6 +140,54 @@ func (r *OrderRuntime) ManualFullDelivery(ctx context.Context, order *orderapp.O
 		return 0, errors.New("自动化中心未初始化")
 	}
 	return r.hooks.ManualFullDelivery(ctx, order)
+}
+
+// ManualReviewGift 执行人工补发评价赠品。
+func (r *OrderRuntime) ManualReviewGift(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
+	if r == nil || r.hooks.ManualReviewGift == nil {
+		return orderapp.ReviewGiftOutcome{}, errors.New("自动化中心未初始化")
+	}
+	return r.hooks.ManualReviewGift(ctx, order)
+}
+
+// reviewGiftError 让自动化层错误同时匹配订单应用层哨兵，并保留原始可读原因作为错误文本。
+type reviewGiftError struct {
+	// kind 是订单应用层哨兵错误，供 HTTP 层映射状态码。
+	kind error
+	// cause 是自动化中心返回的原始错误，文本直接展示给用户。
+	cause error
+}
+
+// Error 返回自动化中心的原始错误文本。
+func (e reviewGiftError) Error() string { return e.cause.Error() }
+
+// Unwrap 同时暴露应用层哨兵和原始错误。
+func (e reviewGiftError) Unwrap() []error { return []error{e.kind, e.cause} }
+
+// translateReviewGiftError 把自动化中心的补发错误映射为订单应用层哨兵；无法识别的错误原样返回。
+func translateReviewGiftError(err error) error {
+	if err == nil {
+		return nil
+	}
+	// mapping 是自动化错误到应用层哨兵的对应关系。
+	mapping := []struct {
+		// from 是自动化中心错误。
+		from error
+		// to 是订单应用层哨兵。
+		to error
+	}{
+		{automation.ErrReviewGiftAlreadyHandled, orderapp.ErrReviewGiftAlreadySent},
+		{automation.ErrReviewGiftRetryPending, orderapp.ErrReviewGiftRetryPending},
+		{automation.ErrReviewGiftNoRule, orderapp.ErrReviewGiftNoRule},
+		{automation.ErrReviewGiftNotEligible, orderapp.ErrReviewGiftNotEligible},
+	}
+	// pair 是当前核对的映射。
+	for _, pair := range mapping {
+		if errors.Is(err, pair.from) {
+			return reviewGiftError{kind: pair.to, cause: err}
+		}
+	}
+	return err
 }
 
 // MTopAvailable 判断平台客户端是否已由 Server 显式装配。

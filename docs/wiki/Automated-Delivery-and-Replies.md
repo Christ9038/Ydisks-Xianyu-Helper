@@ -40,7 +40,7 @@ For result notifications, bind a notification channel to the account and select 
 
 ## Configure review gifts and reminders
 
-Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit.
+Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit. If a buyer reviewed but no gift was sent, see [Resending a missed review gift](Orders#resending-a-missed-review-gift).
 
 To configure review reminders:
 
