@@ -277,6 +277,13 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 	if err != nil {
 		return SalesStats{}, &StageError{Stage: StageSales, Err: err}
 	}
+	// costs 按订单号保存已发卡密的成本快照合计（分）。
+	costs, costErr := svc.repository.QuerySaleCosts(ctx, filter)
+	if costErr != nil {
+		return SalesStats{}, &StageError{Stage: StageSales, Err: costErr}
+	}
+	// costTotal、costedOrders 是计入销售额订单的成本合计（分）与有成本记录的订单数。
+	costTotal, costedOrders := int64(0), 0
 	// total 是累计中的总计（单位：分）。
 	total := salesCents{}
 	// dailyMap 按用户本地日期累计三项指标与订单数。
@@ -298,6 +305,11 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 		// status 是兼容数字码转换后的归一化状态名称。
 		status := normalizeStatus(record.Status)
 		total.add(status, cents)
+		// cost 是该订单已发卡密的成本；只有计入销售额（已发货、已完成）的订单计入成本，退款订单不计。
+		if cost := costs[record.OrderID]; cost > 0 && (status == "shipped" || status == "completed") {
+			costTotal += cost
+			costedOrders++
+		}
 		// created 是解析后的订单创建时间；无法解析时只计入总计，不进入按日明细。
 		created := parseDBTime(record.CreatedAt)
 		if created.IsZero() {
@@ -341,7 +353,7 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 		SalesAmount: centsToYuan(total.sales), SalesOrders: total.salesOrders,
 		ReceivedAmount: centsToYuan(total.received), ReceivedOrders: total.receivedOrders,
 		RefundedAmount: centsToYuan(total.refunded), RefundedOrders: total.refundedOrders,
-		Daily: daily,
+		Daily: daily, CostAmount: centsToYuan(costTotal), GrossProfit: centsToYuan(total.sales - costTotal), CostedOrders: costedOrders,
 	}, nil
 }
 

@@ -3,6 +3,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Card, testCardAPI } from '../api';
 import { APIRequestBuilder } from '../components/APIRequestBuilder';
+import { costApplies } from '../createCardDraft';
 import { apiConfigFromEditForm, updateAPIEditForm } from '../editConfig';
 import { useCardActions } from '../cardActions';
 import { BatchCardImportModal } from '../components/BatchCardImportModal';
@@ -125,6 +126,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                   // lines 文本行列表。
                   const lines = (card.data_content ?? '').split('\n').filter(/* 当前回调处理集合中的单个元素。 */ line => line.trim());
                   stockInfo = `未售 ${lines.length} 条 · 已售 ${card.sold_count ?? 0} 条`;
+                  if (card.unit_cost && card.unit_cost !== '0.00') stockInfo += ` · 成本 ¥${card.unit_cost}`;
                 } else if (card.type === 'text' && card.text_content) {
                   stockInfo = card.text_content;
                 } else if (card.type === 'api' && card.api_config) {
@@ -355,6 +357,17 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                       />
                       <p className="text-xs text-gray-500 mt-2">图片库图片发货时由服务端读取；外链图片发货时会临时下载并上传到闲鱼</p>
                     </div>
+                  </div>
+                )}
+
+                {/* 成本单价：只对 data 与 API 卡密显示 */}
+                {costApplies(editForm.type) && (
+                  <div>
+                    <label htmlFor="card-edit-unit-cost" className="block text-sm font-bold text-gray-700 mb-2">成本单价（元，可选）</label>
+                    <input id="card-edit-unit-cost" inputMode="decimal" value={editForm.unit_cost ?? ''} placeholder="例如 1.50"
+                      onChange={/* 修改成本单价草稿。 */ (e) => setEditForm({ ...editForm, unit_cost: e.target.value })}
+                      className="w-full ios-input px-4 py-3 rounded-xl" />
+                    <p className="text-xs text-gray-500 mt-2">清空表示 0；修改后只影响之后发出的卡密，已发出的按当时成本计算。</p>
                   </div>
                 )}
 

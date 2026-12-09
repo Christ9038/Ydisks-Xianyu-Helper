@@ -65,6 +65,8 @@ type cardResponse struct {
 	UserID int64 `json:"user_id,omitempty"`
 	// SoldCount 是该卡密组已确认售出的记录数，来自售出台账。
 	SoldCount int64 `json:"sold_count"`
+	// UnitCost 是单位成本（元，两位小数文本），未设置时为 "0.00"。
+	UnitCost string `json:"unit_cost"`
 }
 
 // cardBatchResponse 是卡券批量创建接口的具名响应 DTO。
@@ -668,6 +670,12 @@ type salesStatsResponse struct {
 	RefundedOrders int `json:"refunded_orders"`
 	// Daily 是按用户本地日期聚合的销售明细。
 	Daily []salesDailyStatsResponse `json:"daily"`
+	// CostAmount 是计入销售额订单的卡密成本合计（元），按发货时的卡密组成本快照计算。
+	CostAmount float64 `json:"cost_amount"`
+	// GrossProfit 是销售额减成本（元）；未设置成本的订单按零成本计入。
+	GrossProfit float64 `json:"gross_profit"`
+	// CostedOrders 是计入销售额且有成本记录的订单数。
+	CostedOrders int `json:"costed_orders"`
 }
 
 // validOrdersResponse 是有效订单分页查询的具名响应 DTO。

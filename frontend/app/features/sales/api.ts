@@ -31,6 +31,12 @@ export interface SalesStatsModel {
   refundedOrders: number;
   /** 按用户本地日期聚合的销售明细。 */
   daily: SalesDailyItem[];
+  /** 计入销售额订单的卡密成本合计（元），按发货时的卡密组单位成本计算，只含 data 与 API 卡密。 */
+  costAmount: number;
+  /** 毛利（元）= 销售额 − 成本；未设置成本的订单按零成本计入。 */
+  grossProfit: number;
+  /** 计入销售额且有成本记录的订单数。 */
+  costedOrders: number;
 }
 
 /** 读取指定自然日范围的销售统计，并显式传递浏览器时区偏移。 */
@@ -50,6 +56,9 @@ export const getSalesStats = async (
     receivedOrders: data.received_orders,
     refundedAmount: data.refunded_amount,
     refundedOrders: data.refunded_orders,
+    costAmount: data.cost_amount,
+    grossProfit: data.gross_profit,
+    costedOrders: data.costed_orders,
     daily: (data.daily || []).map(/* item 是服务端按日聚合的传输 DTO。 */ item => ({
       date: item.date,
       salesAmount: item.sales_amount,

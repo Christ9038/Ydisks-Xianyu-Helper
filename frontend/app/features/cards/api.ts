@@ -76,6 +76,7 @@ const cardPayload = (data: CardMutation) => ({
   is_multi_spec: data.is_multi_spec,
   spec_name: data.spec_name,
   spec_value: data.spec_value,
+  unit_cost: data.unit_cost,
 });
 
 // getCards 读取卡密列表。

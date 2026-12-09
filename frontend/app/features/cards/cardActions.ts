@@ -1,6 +1,7 @@
 import { useCallback,useEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import type { Card,CardMutation } from './api';
 import { deleteCard,getCardAPIEditor,updateCard } from './api';
+import { costApplies,validateUnitCost } from './createCardDraft';
 import { apiConfigFromEditForm } from './editConfig';
 import { filterCards } from './batchState';
 import type { EditCardForm } from './types';
@@ -134,6 +135,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
       delay_seconds: card.delay_seconds || 0,
       description: card.description || '',
       enabled: card.enabled,
+      // 未设置成本（0.00）时输入框留空，便于直接填写。
+      unit_cost: card.unit_cost && card.unit_cost !== '0.00' ? card.unit_cost : '',
     });
     setShowEditModal(true);
     if (card.type !== 'api') return;
@@ -164,6 +167,12 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
       alert('请选择卡密类型');
       return;
     }
+    // costError 是成本单价校验结果，只对计入成本的类型校验。
+    const costError = costApplies(editForm.type) ? validateUnitCost(editForm.unit_cost ?? '') : '';
+    if (costError) {
+      alert(costError);
+      return;
+    }
     try {
       // updateData 保存映射到卡密更新接口的字段。
       const updateData: CardMutation = {
@@ -173,6 +182,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
         delay_seconds: editForm.delay_seconds || 0,
         enabled: editForm.enabled ?? true,
       };
+      // 只有 data 与 API 卡密提交成本；空字符串表示清零。
+      if (costApplies(editForm.type)) updateData.unit_cost = editForm.unit_cost?.trim() ?? '';
       if (editForm.type === 'api') {
         updateData.api_config = apiConfigFromEditForm(editForm);
       } else if (editForm.type === 'text') {

@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -269,6 +270,46 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 		records = append(records, record)
 	}
 	return records, rows.Err()
+}
+
+// QuerySaleCosts 返回与 QuerySalesDaily 相同订单范围内按订单号汇总的已发卡密成本（分）；售出台账按订单所属用户隔离。
+func (r *AnalyticsRepository) QuerySaleCosts(ctx context.Context, filter analyticsapp.Filter) (map[string]int64, error) {
+	// where、args、amountFilter 是与销售统计一致的订单范围条件。
+	where, args, _, amountFilter := r.orderScope(filter, "amount")
+	// userCondition、userArgs 限定售出台账属于同一用户，避免跨用户的同号订单混入成本。
+	userCondition, userArgs := "", []any{}
+	if filter.UserID != 0 {
+		userCondition, userArgs = " AND r.user_id = ?", []any{filter.UserID}
+	}
+	// rows、err 是按订单汇总成本的查询结果及错误。
+	rows, err := r.store.Analytics.QueryContext(ctx, `
+		SELECT r.order_id, SUM(r.cost_cents)
+		FROM card_sale_records r
+		WHERE r.cost_cents > 0`+userCondition+` AND r.order_id IN (SELECT order_id FROM orders `+where+amountFilter+`)
+		GROUP BY r.order_id`, append(userArgs, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// costs 是订单号到成本合计（分）的映射。
+	costs := make(map[string]int64)
+	for rows.Next() {
+		// orderID 是当前订单号。
+		var orderID string
+		// sumText 是成本合计的文本形式：PostgreSQL 与 MySQL 的 SUM 返回 NUMERIC/DECIMAL，统一按文本读取再解析为整数分。
+		var sumText string
+		if // scanErr 是当前行读取错误。
+		scanErr := rows.Scan(&orderID, &sumText); scanErr != nil {
+			return nil, scanErr
+		}
+		// cents、parseErr 是解析后的整数分及错误；成本列为整数，合计不会带小数。
+		cents, parseErr := strconv.ParseInt(strings.TrimSpace(sumText), 10, 64)
+		if parseErr != nil {
+			return nil, fmt.Errorf("解析订单成本合计: %w", parseErr)
+		}
+		costs[orderID] = cents
+	}
+	return costs, rows.Err()
 }
 
 // orderScope 构造订单查询的用户、日期、状态和金额过滤条件。

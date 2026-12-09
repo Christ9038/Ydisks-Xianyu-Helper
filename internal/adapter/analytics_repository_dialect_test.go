@@ -91,6 +91,7 @@ func TestAnalyticsRepositoryExternalDialects(t *testing.T) {
 				t.Fatal(saveErr)
 			}
 			assertAnalyticsCentsScenario(t, store, 0)
+			assertSaleCostsScenario(t, store, owner.ID)
 		})
 	}
 }

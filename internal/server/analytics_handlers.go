@@ -163,7 +163,7 @@ func salesStatsResponseFromApplication(result analyticsapp.SalesStats) salesStat
 		SalesAmount: result.SalesAmount, SalesOrders: result.SalesOrders,
 		ReceivedAmount: result.ReceivedAmount, ReceivedOrders: result.ReceivedOrders,
 		RefundedAmount: result.RefundedAmount, RefundedOrders: result.RefundedOrders,
-		Daily: daily,
+		Daily: daily, CostAmount: result.CostAmount, GrossProfit: result.GrossProfit, CostedOrders: result.CostedOrders,
 	}
 }
 

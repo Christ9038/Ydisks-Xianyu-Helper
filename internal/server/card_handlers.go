@@ -43,6 +43,8 @@ type cardMutationRequest struct {
 	SpecName *string `json:"spec_name"`
 	// SpecValue 是多规格匹配使用的规格值；指针用于区分省略和显式空字符串。
 	SpecValue *string `json:"spec_value"`
+	// UnitCost 是单位成本（元，最多两位小数）；指针用于区分省略（更新时保留旧值）和显式空字符串（清零）。
+	UnitCost *string `json:"unit_cost"`
 }
 
 // cardAppendRequest 是 data 类型卡券追加库存接口的具名请求 DTO。
@@ -295,6 +297,11 @@ func decodeCardDraft(r *http.Request) (cardsapp.Draft, error) {
 	if request.SpecValue != nil {
 		specValue = *request.SpecValue
 	}
+	// unitCost 是请求提交的单位成本文本，省略时为空并由 UnitCostSet 区分。
+	unitCost := ""
+	if request.UnitCost != nil {
+		unitCost = *request.UnitCost
+	}
 	return cardsapp.Draft{
 		Name: request.Name, Type: request.Type, APIConfig: apiConfig,
 		TextContent: request.TextContent, DataContent: dataContent, DataContentSet: dataContentSet, ImageURL: request.ImageURL, LibraryImageID: request.LibraryImageID,
@@ -303,6 +310,7 @@ func decodeCardDraft(r *http.Request) (cardsapp.Draft, error) {
 		IsMultiSpec: isMultiSpec, IsMultiSpecSet: isMultiSpecSet,
 		SpecName: specName, SpecNameSet: specNameSet,
 		SpecValue: specValue, SpecValueSet: specValueSet,
+		UnitCost: unitCost, UnitCostSet: request.UnitCost != nil,
 	}, nil
 }
 

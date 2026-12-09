@@ -211,6 +211,12 @@ type SalesStats struct {
 	RefundedOrders int
 	// Daily 是按用户本地日期聚合的销售额/已收货款/退货货款明细。
 	Daily []SalesDailyStats
+	// CostAmount 是计入销售额的订单所发卡密的成本合计（元），按发货时的卡密组单位成本快照计算。
+	CostAmount float64
+	// GrossProfit 是销售额减去 CostAmount（元）；没有设置成本的订单按零成本计入。
+	GrossProfit float64
+	// CostedOrders 是计入销售额且有成本记录的订单数。
+	CostedOrders int
 }
 
 // SalesDailyStats 是单个本地日期的销售聚合结果。
@@ -289,6 +295,8 @@ type Repository interface {
 	ListValidOrders(ctx context.Context, filter Filter, limit, offset int) ([]ValidOrderRecord, error)
 	// QuerySalesDaily 返回销售统计所需的逐单原始记录（订单号、金额、状态、创建时间）；filter.Statuses 由调用方传入销售相关状态集合。
 	QuerySalesDaily(ctx context.Context, filter Filter) ([]SalesDailyRecord, error)
+	// QuerySaleCosts 返回与 QuerySalesDaily 相同订单范围内、按订单号汇总的已发卡密成本（分），没有成本的订单不出现。
+	QuerySaleCosts(ctx context.Context, filter Filter) (map[string]int64, error)
 }
 
 // SalesDailyRecord 是销售按日聚合使用的单订单原始记录。

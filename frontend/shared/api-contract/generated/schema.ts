@@ -3330,6 +3330,8 @@ export interface components {
             is_multi_spec?: boolean;
             spec_name?: string;
             spec_value?: string;
+            /** @description 单位成本（元，0 到 10000000、最多两位小数）；空字符串表示 0，省略时更新保留原值、创建为 0。只计入 data 与 API 卡密的售出成本。 */
+            unit_cost?: string;
         };
         CardAppendRequest: {
             content: string;
@@ -3410,6 +3412,8 @@ export interface components {
             user_id?: number;
             /** @description 该卡密组已确认售出的记录数。 */
             sold_count?: number;
+            /** @description 单位成本（元，两位小数文本），未设置时为 0.00。 */
+            unit_cost?: string;
         };
         APICardConfigMutation: {
             /** Format: uri */
@@ -4283,6 +4287,12 @@ export interface components {
             truncated: boolean;
         };
         SalesStatsResponse: {
+            /** @description 计入销售额订单的卡密成本合计（元），按发货时的卡密组单位成本快照计算；只有 data 与 API 卡密有成本记录。 */
+            cost_amount: number;
+            /** @description 销售额减 cost_amount（元）；未设置成本的订单按零成本计入。 */
+            gross_profit: number;
+            /** @description 计入销售额且有成本记录的订单数。 */
+            costed_orders: number;
             sales_amount: number;
             sales_orders: number;
             received_amount: number;

@@ -18,7 +18,7 @@ vi.mock('recharts', /* rechartsFactory 用空组件替换图表，避免 jsdom �
 // statsMock 是销售统计请求的可控测试替身。
 const statsMock = vi.mocked(getSalesStats);
 // sampleStats 是服务端返回形状的销售统计样例数据。
-const sampleStats = { salesAmount: 10, salesOrders: 1, receivedAmount: 5, receivedOrders: 1, refundedAmount: 0, refundedOrders: 0, daily: [] };
+const sampleStats = { salesAmount: 10, salesOrders: 1, receivedAmount: 5, receivedOrders: 1, refundedAmount: 0, refundedOrders: 0, daily: [], costAmount: 2.5, grossProfit: 7.5, costedOrders: 1 };
 
 // flush 等待已解决的请求刷新页面状态。
 const flush = async (): Promise<void> => { await act(/* flushAction 刷新异步状态。 */ async () => {}); };
@@ -115,5 +115,14 @@ describe('SalesStats 自定义日期', /* 当前测试组验证草稿、校验�
     fireEvent.click(screen.getByText('一个月内'));
     await flush();
     expect(statsMock.mock.calls[2][0].start_date).not.toBe('');
+  });
+
+  test('展示总成本与毛利卡片', /* 验证成本与毛利的展示文案。 */ async () => {
+    render(<SalesStats />);
+    await flush();
+    expect(screen.getByText('总成本 (CNY)')).toBeTruthy();
+    expect(screen.getByText('¥2.50')).toBeTruthy();
+    expect(screen.getByText('¥7.50')).toBeTruthy();
+    expect(screen.getByText(/1 单计入成本/)).toBeTruthy();
   });
 });

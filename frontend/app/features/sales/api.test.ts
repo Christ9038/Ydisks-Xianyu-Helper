@@ -29,6 +29,7 @@ const transportPayload = {
   daily: [
     { date: '2026-10-10', sales_amount: 18.5, received_amount: 8, refunded_amount: 5.25, order_count: 3 },
   ],
+  cost_amount: 4.2, gross_profit: 24.3, costed_orders: 2,
 };
 
 // GetCallOptions 是测试中读取契约查询参数的最小参数模型。
@@ -58,6 +59,9 @@ describe('sales stats API adapter', /* 销售统计 API 适配测试覆盖传输
     expect(result.daily.length).toBe(1);
     expect(result.daily[0].salesAmount).toBe(18.5);
     expect(result.daily[0].orderCount).toBe(3);
+    expect(result.costAmount).toBe(4.2);
+    expect(result.grossProfit).toBe(24.3);
+    expect(result.costedOrders).toBe(2);
   });
 
   test('服务端省略按日明细时回退为空数组', /* 当前回调验证缺省字段的容错归一。 */ async () => {

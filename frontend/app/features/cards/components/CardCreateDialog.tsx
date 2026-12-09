@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import type { CardCreateDialogProps } from '../../../../shared/ui/cardCreate';
 import { createCard, testCardAPI } from '../api';
-import { buildCreatePayload, emptyAddForm, validateAddForm } from '../createCardDraft';
+import { buildCreatePayload, costApplies, emptyAddForm, validateAddForm } from '../createCardDraft';
 import { updateAPIAddForm, apiConfigFromAddForm } from '../editConfig';
 import type { AddCardForm } from '../types';
 import { APIRequestBuilder } from './APIRequestBuilder';
@@ -138,6 +138,13 @@ export const CardCreateDialog = ({ onClose, onCreated, libraryImageChooser }: Ca
                 <input type="number" value={form.delay_seconds} onChange={/* 修改延时秒数。 */ e => setForm({ ...form, delay_seconds: parseInt(e.target.value) || 0 })} className="w-full ios-input px-4 py-3 rounded-xl" min="0" max="3600" />
               </div>
             </div>
+            {costApplies(form.type) && (
+              <div className="space-y-2">
+                <label htmlFor="card-create-unit-cost" className="block text-sm font-bold text-gray-700">成本单价（元，可选）</label>
+                <input id="card-create-unit-cost" inputMode="decimal" value={form.unit_cost} onChange={/* 修改成本单价。 */ e => setForm({ ...form, unit_cost: e.target.value })} placeholder="例如 1.50" className="w-full ios-input px-4 py-3 rounded-xl" />
+                <p className="text-xs text-gray-500">每发出一条卡密按此成本计入销售统计的总成本与毛利；修改后只影响之后发出的卡密。</p>
+              </div>
+            )}
           </div>
         </div>
 

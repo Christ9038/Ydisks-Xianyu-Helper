@@ -118,6 +118,11 @@ func TestAnalyticsRepositoryCoversClosedDatabaseOperations(t *testing.T) {
 			_, err := repository.QuerySalesDaily(ctx, filter)
 			return err
 		}(),
+		func() error {
+			// err 表示订单成本汇总在关闭数据库后的底层错误。
+			_, err := repository.QuerySaleCosts(ctx, filter)
+			return err
+		}(),
 	}
 	// operation 表示当前待验证的订单分析操作错误。
 	for _, operation := range operations {
