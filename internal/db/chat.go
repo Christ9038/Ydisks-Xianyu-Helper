@@ -761,3 +761,48 @@ func (s *ChatStore) ListMessages(ctx context.Context, userID int64, cookieID, ch
 	}
 	return result, rows.Err()
 }
+
+// RecentSellerChatByItem 查询账号下某商品的唯一活跃卖家会话：最近一条消息时间落在
+// 距 now 不超过 window 内且该商品没有第二个活跃会话时才返回 chat_id，否则返回空串。
+// 用于静默买家付款后开口的场景：订单先落库、会话后出现，按商品与时间窗安全补关联。
+func (s *ChatStore) RecentSellerChatByItem(ctx context.Context, cookieID, itemID string, window time.Duration) (string, error) {
+	// accountID 是规范化后的账号标识。
+	accountID := strings.TrimSpace(cookieID)
+	// productID 是规范化后的商品标识。
+	productID := strings.TrimSpace(itemID)
+	if accountID == "" || productID == "" {
+		return "", nil
+	}
+	if window <= 0 {
+		return "", nil
+	}
+	// sinceMs 是窗口起点的毫秒时间戳，与 chat_sessions.last_message_at 同口径。
+	sinceMs := time.Now().Add(-window).UnixMilli()
+	// rows、err 保存窗口内活跃的卖家会话。
+	rows, err := s.DB.QueryContext(ctx, `SELECT chat_id FROM chat_sessions
+		WHERE cookie_id=? AND item_id=? AND account_role='seller' AND TRIM(chat_id)<>'' AND last_message_at>=?
+		ORDER BY last_message_at DESC LIMIT 2`, accountID, productID, sinceMs)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	// chatIDs 保存候选；超过一个时放弃匹配避免串发。
+	chatIDs := make([]string, 0, 2)
+	for rows.Next() {
+		// chatID 保存当前候选会话标识。
+		var chatID string
+		if // scanErr 保存候选会话字段扫描错误。
+		scanErr := rows.Scan(&chatID); scanErr != nil {
+			return "", scanErr
+		}
+		chatIDs = append(chatIDs, chatID)
+	}
+	if // iterationErr 保存候选会话遍历结束时的游标错误。
+	iterationErr := rows.Err(); iterationErr != nil {
+		return "", iterationErr
+	}
+	if len(chatIDs) == 1 {
+		return chatIDs[0], nil
+	}
+	return "", nil
+}

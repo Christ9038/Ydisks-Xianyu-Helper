@@ -206,7 +206,10 @@ type RefreshRepository interface {
 	// BatchUpsertOrders 在单个事务中批量执行归属校验与版本 CAS；任一订单失败时整批回滚。
 	BatchUpsertOrders(ctx context.Context, rows []RefreshOrderWrite) error
 	// SoftDeleteMissingOrders 标记远端订单列表中缺失的本地订单。
-	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error)
+	// localActiveBefore 是同步前本地存活订单数，平台返回数少于它即判定快照残缺而跳过清理。
+	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, localActiveBefore int) (int, error)
+	// CountActiveOrders 返回账号当前存活（未软删）订单数，供缺失清理覆盖率校验使用。
+	CountActiveOrders(ctx context.Context, cookieID string) (int, error)
 	// ListOrdersByCookieCursor 保留显式详情补全的兼容读取能力；批量订单列表同步不会调用它。
 	ListOrdersByCookieCursor(ctx context.Context, cookieID string, limit int, afterCreatedAt, afterOrderID string) ([]OrderRow, error)
 }
@@ -488,6 +491,14 @@ func (s *RefreshService) discoverAccount(ctx context.Context, userID int64, cook
 	unlock()
 	// state 保存多页提交之间共享的统计、基线凭证和完整快照集合。
 	state := &soldDiscoveryState{baseline: latest, result: emptyResult, activeIDs: make(map[string]struct{})}
+	// localActiveBefore 必须在任何页写入之前记录：同步过程中可能新增订单抬高本地存活数，
+	// 从而让覆盖率校验误判为快照残缺。
+	if baselineCount, countErr := s.repository.CountActiveOrders(ctx, cookieID); countErr == nil {
+		state.localActiveBefore = baselineCount
+	} else {
+		// 读取失败时保持 0：退化为依赖空快照保护，避免错误阻断全部清理。
+		state.localActiveBefore = 0
+	}
 	// fetchResult、discoveryErr 保存锁外分页读取的最终身份、Cookie 状态及错误；每页在 handler 内即时提交。
 	fetchResult, discoveryErr := s.fetchSoldPaged(ctx, latest, func(pageCtx context.Context, page RefreshSoldPage) error {
 		// commitErr 保存本页提交错误，非空时终止后续分页。
@@ -530,7 +541,7 @@ func (s *RefreshService) discoverAccount(ctx context.Context, userID int64, cook
 	writeErr := state.blockedErr
 	if writeErr == nil {
 		// deleted、deleteErr 保存完整快照成功处理后的缺失清理结果，有冲突或写入失败时不清理。
-		deleted, deleteErr := s.repository.SoftDeleteMissingOrders(ctx, cookieID, state.activeIDs)
+		deleted, deleteErr := s.repository.SoftDeleteMissingOrders(ctx, cookieID, state.activeIDs, state.localActiveBefore)
 		result.SoftDeleted = deleted
 		if deleteErr != nil {
 			writeErr = fmt.Errorf("标记缺失订单失败: %w", deleteErr)

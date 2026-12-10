@@ -32,7 +32,10 @@ type Repository interface {
 	// UpdateRenewalCookie 更新账号续期 Cookie 和 metadata。
 	UpdateRenewalCookie(ctx context.Context, cookieID, value, metadata string, at int64) error
 	// SoftDeleteMissingOrders 删除账号下远端已不存在的订单。
-	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error)
+	// localActiveBefore 是同步前本地存活订单数，平台返回数少于它即判定快照残缺而跳过清理。
+	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, localActiveBefore int) (int, error)
 	// ListOrdersByCookieCursor 使用复合游标读取账号订单，避免大 OFFSET 扫描。
 	ListOrdersByCookieCursor(ctx context.Context, cookieID string, limit int, afterCreatedAt, afterOrderID string) ([]OrderRow, error)
+	// CountActiveOrders 返回账号当前存活（未软删）订单数。
+	CountActiveOrders(ctx context.Context, cookieID string) (int, error)
 }

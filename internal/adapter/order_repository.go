@@ -268,9 +268,14 @@ func (r OrderRepository) UpdateRenewalCookie(ctx context.Context, cookieID, valu
 	return r.store.Cookies.UpdateRenewalCookie(ctx, cookieID, value, metadata, at)
 }
 
-// SoftDeleteMissingOrders 委托账号远端缺失订单清理。
-func (r OrderRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
-	return r.store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, activeIDs)
+// SoftDeleteMissingOrders 委托账号远端缺失订单清理；localActiveBefore 是同步前本地存活订单数。
+func (r OrderRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, localActiveBefore int) (int, error) {
+	return r.store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, activeIDs, localActiveBefore)
+}
+
+// CountActiveOrders 委托订单存活计数，供同步前记录缺失清理基线。
+func (r OrderRepository) CountActiveOrders(ctx context.Context, cookieID string) (int, error) {
+	return r.store.Orders.CountActiveByCookie(ctx, cookieID)
 }
 
 // ListOrdersByCookieCursor 委托订单复合游标查询并转换应用层模型。

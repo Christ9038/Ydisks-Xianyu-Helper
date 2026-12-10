@@ -85,7 +85,7 @@ func (r *discoveryRaceRepository) BatchUpsertOrders(ctx context.Context, rows []
 }
 
 // SoftDeleteMissingOrders 在 r.mu 内按 activeIDs 清理 cookieID 的缺失订单；ctx 取消时不计入清理次数。
-func (r *discoveryRaceRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
+func (r *discoveryRaceRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, _ int) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() != nil {

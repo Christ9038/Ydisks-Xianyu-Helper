@@ -7,6 +7,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
+	"time"
 )
 
 // ObsoleteRunReasonMarker 标记「订单离开待发货时被安全取消、且从未触达任何外部动作」的付款运行。
@@ -329,6 +331,116 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
 		candidate.Order.Version = version
 		candidate.Order.SystemShipped = sysShipped != 0
 		out = append(out, candidate)
+	}
+	return out, rows.Err()
+}
+
+// PendingShipOrdersMissingChatAfter 用稳定游标分页扫描「已付款待发货、尚无 chat_id、且没有任何
+// order_paid 运行」的订单，供调度器为其补关联聊天会话。静默买家订单同步时无会话可匹配，
+// 本查询把这些订单重新暴露给每分钟扫描，等买家开口后即可补上 chat_id。
+func (a *AutomationRules) PendingShipOrdersMissingChatAfter(ctx context.Context, afterOrderID string, limit int) ([]Order, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	// cursorSQL 保存游标分页片段。
+	cursorSQL := ""
+	// args 保存查询参数。
+	args := []any{}
+	if afterOrderID != "" {
+		cursorSQL = " AND o.order_id>?"
+		args = append(args, afterOrderID)
+	}
+	args = append(args, limit)
+	// rows、err 保存候选页查询结果及数据库错误。
+	rows, err := a.DB.QueryContext(ctx, `
+SELECT order_id,item_id,buyer_id,spec_name,spec_value,quantity,amount,order_status,cookie_id,is_bargain,
+       receiver_name,receiver_phone,receiver_address,receiver_city,version,chat_id,system_shipped,
+       COALESCE(paid_at,''),COALESCE(shipped_at,''),COALESCE(completed_at,''),
+       COALESCE(buyer_reviewed_at,''),COALESCE(last_review_request_at,''),review_request_count,
+       created_at,updated_at
+  FROM orders o
+WHERE o.order_status IN `+pendingShipStatusSQLList()+`
+   AND o.deleted_at IS NULL
+   AND COALESCE(o.chat_id,'')=''
+   AND NOT EXISTS (SELECT 1 FROM automation_runs r
+                    WHERE r.order_id=o.order_id AND r.trigger_type='order_paid')
+   AND EXISTS (SELECT 1 FROM automation_rules r2
+                WHERE r2.cookie_id=o.cookie_id AND r2.trigger_type='order_paid'
+                  AND r2.deleted_at IS NULL AND r2.enabled=1
+                  AND (r2.item_id=o.item_id OR r2.item_id=''))`+cursorSQL+`
+ ORDER BY o.order_id ASC
+ LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// out 保存扫描出的缺 chat 待发货订单。
+	out, scanErr := scanPendingShipOrderRows(rows)
+	return out, scanErr
+}
+
+// AttachChatToOrder 为订单回填唯一匹配的聊天会话标识；只有唯一候选时才安全写入，
+// 返回是否实际更新了 chat_id；多候选场景保持为空，避免误串单。
+func (a *AutomationRules) AttachChatToOrder(ctx context.Context, orderID, cookieID, chatID string) (bool, error) {
+	if strings.TrimSpace(orderID) == "" || strings.TrimSpace(cookieID) == "" || strings.TrimSpace(chatID) == "" {
+		return false, nil
+	}
+	// result、err 保存条件更新结果；只在 chat_id 仍为空时写入，避免覆盖更权威的事实。
+	result, err := a.DB.ExecContext(ctx, `UPDATE orders SET chat_id=?, version=version+1, updated_at=?
+	 WHERE order_id=? AND cookie_id=? AND COALESCE(chat_id,'')=''`,
+		strings.TrimSpace(chatID), a.utcNow(), orderID, cookieID)
+	if err != nil {
+		return false, err
+	}
+	// affected、rowsErr 表示是否实际写入。
+	affected, rowsErr := result.RowsAffected()
+	return affected == 1, rowsErr
+}
+
+// utcNow 返回统一 UTC 墙钟文本，避免各调用点自行拼接格式。
+func (a *AutomationRules) utcNow() string {
+	return time.Now().UTC().Format("2006-01-02 15:04:05")
+}
+
+// scanPendingShipOrderRows 把待发货订单扫描列序（与 PendingShipOrdersWithoutPaidRunAfter 一致）
+// 扫描为 Order 切片；缺 chat 扫描与主扫描共用列序，避免两份扫描代码漂移。
+func scanPendingShipOrderRows(rows *sql.Rows) ([]Order, error) {
+	defer rows.Close()
+	// out 保存扫描结果。
+	out := []Order{}
+	for rows.Next() {
+		// ord 保存当前订单事实。
+		var ord Order
+		// isBargain、version、sysShipped 保存整型事实字段。
+		var isBargain, version, sysShipped int
+		// itemID 等保存可空文本字段。
+		var itemID, buyerID, specName, specValue, qty, amount, status, cookieID,
+			receiverName, receiverPhone, receiverAddr, receiverCity, chatID sql.NullString
+		if // err 保存缺会话待发货订单行的扫描失败原因。
+		err := rows.Scan(&ord.OrderID, &itemID, &buyerID, &specName, &specValue, &qty, &amount,
+			&status, &cookieID, &isBargain, &receiverName, &receiverPhone, &receiverAddr,
+			&receiverCity, &version, &chatID, &sysShipped, &ord.PaidAt,
+			&ord.ShippedAt, &ord.CompletedAt, &ord.BuyerReviewedAt, &ord.LastReviewRequestAt,
+			&ord.ReviewRequestCount, &ord.CreatedAt, &ord.UpdatedAt); err != nil {
+			return nil, err
+		}
+		ord.ItemID = itemID.String
+		ord.BuyerID = buyerID.String
+		ord.SpecName = specName.String
+		ord.SpecValue = specValue.String
+		ord.Quantity = qty.String
+		ord.Amount = amount.String
+		ord.OrderStatus = status.String
+		ord.CookieID = cookieID.String
+		ord.ReceiverName = receiverName.String
+		ord.ReceiverPhone = receiverPhone.String
+		ord.ReceiverAddr = receiverAddr.String
+		ord.ReceiverCity = receiverCity.String
+		ord.ChatID = chatID.String
+		ord.IsBargain = isBargain
+		ord.Version = version
+		ord.SystemShipped = sysShipped != 0
+		out = append(out, ord)
 	}
 	return out, rows.Err()
 }

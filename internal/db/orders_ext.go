@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
@@ -437,48 +436,6 @@ func scanOrderRows(rows *sql.Rows, cookieID string) ([]OrderRow, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
-}
-
-// SoftDeleteMissingForCookie 将本次完整卖家订单同步中未出现的本地订单逻辑删除。
-// activeIDs 为空表示线上已确认没有任何卖家订单；调用方必须确保同步完整成功后再调用。
-// SoftDeleteMissingForCookie 封装SoftDeleteMissingFor登录凭证业务协调。
-func (o *Orders) SoftDeleteMissingForCookie(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
-	if strings.TrimSpace(cookieID) == "" {
-		return 0, errors.New("cookie_id 不能为空")
-	}
-	// args 保存批量 UPDATE 的参数，首个参数是账号 ID。
-	args := []any{cookieID}
-	// query 保存批量逻辑删除 SQL。
-	query := `UPDATE orders SET deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
-		WHERE cookie_id=? AND deleted_at IS NULL`
-	if len(activeIDs) > 0 {
-		// activeOrderIDs 按稳定顺序保存线上仍存在的订单 ID，便于日志和测试复现。
-		activeOrderIDs := make([]string, 0, len(activeIDs))
-		// orderID 表示当前线上仍存在的订单标识。
-		for orderID := range activeIDs {
-			activeOrderIDs = append(activeOrderIDs, orderID)
-		}
-		sort.Strings(activeOrderIDs)
-		// placeholders 保存 NOT IN 子句所需的占位符。
-		placeholders := make([]string, len(activeOrderIDs))
-		// i、orderID 分别表示占位符序号和线上订单标识。
-		for i, orderID := range activeOrderIDs {
-			placeholders[i] = "?"
-			args = append(args, orderID)
-		}
-		query += ` AND order_id NOT IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	// result、err 保存批量逻辑删除结果及错误。
-	result, err := o.DB.ExecContext(ctx, query, args...)
-	if err != nil {
-		return 0, err
-	}
-	// deleted 保存本次批量逻辑删除的订单数量。
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return int(deleted), nil
 }
 
 // OrderStatusMap 将数字状态码转换为文本状态。

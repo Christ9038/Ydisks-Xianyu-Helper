@@ -257,11 +257,16 @@ func (f *refreshRepositoryFake) BatchUpsertOrders(ctx context.Context, rows []Re
 }
 
 // SoftDeleteMissingOrders 返回测试软删除数量。
-func (f *refreshRepositoryFake) SoftDeleteMissingOrders(context.Context, string, map[string]struct{}) (int, error) {
+func (f *refreshRepositoryFake) SoftDeleteMissingOrders(_ context.Context, _ string, _ map[string]struct{}, _ int) (int, error) {
 	if f.deleteErr != nil {
 		return 0, f.deleteErr
 	}
 	return f.soldDeleteCount, nil
+}
+
+// CountActiveOrders 返回测试本地存活订单基线。
+func (f *refreshRepositoryFake) CountActiveOrders(context.Context, string) (int, error) {
+	return len(f.orders), nil
 }
 
 // ListOrdersByCookieCursor 返回测试详情目标。

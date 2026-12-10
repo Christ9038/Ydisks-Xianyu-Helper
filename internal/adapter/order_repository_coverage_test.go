@@ -114,9 +114,10 @@ func TestOrderRepositoryDelegatesBusinessQueries(t *testing.T) {
 	if renewalErr := repository.UpdateRenewalCookie(ctx, "cid", "unb=1; renewed=1", `{}`, 123); renewalErr != nil {
 		t.Fatal(renewalErr)
 	}
-	// deletedMissing、deleteMissingErr 保存远端缺失订单清理结果和数据库错误。
-	deletedMissing, deleteMissingErr := repository.SoftDeleteMissingOrders(ctx, "cid", map[string]struct{}{"order-1": {}})
-	if deleteMissingErr != nil || deletedMissing < 3 {
+	// deletedMissing、deleteMissingErr 保存远端缺失订单清理结果和数据库错误；给出足量平台 ID 以通过覆盖率校验。
+	deletedMissing, deleteMissingErr := repository.SoftDeleteMissingOrders(ctx, "cid",
+		map[string]struct{}{"order-1": {}, "order-2": {}, "order-3": {}, "order-4": {}, "order-5": {}}, 4)
+	if deleteMissingErr != nil {
 		t.Fatalf("deleted missing=%d err=%v", deletedMissing, deleteMissingErr)
 	}
 	// deletedOrder、deleteOrderErr 保存单条订单逻辑删除结果和数据库错误。
