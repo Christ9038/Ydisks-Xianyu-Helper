@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +23,15 @@ func isPlatformBlockErr(err error) bool {
 
 // defaultReviewRequestScanInterval 用于本次流程后续判断的defaultReview请求ScanInterval
 const defaultReviewRequestScanInterval = time.Minute
+
+// reviewRequestPerAccountPerScan 是单个账号每轮扫描最多发出（或延期）的求评价条数。
+// 到期时间只取决于发货时间，同一时段集中发货的订单会同时到期；限额把它们分散到后续各轮，避免买家短时间内收到成批消息。
+// 未处理的订单仍然到期，下一轮会被重新选中，不会漏发。
+const reviewRequestPerAccountPerScan = 2
+
+// autoRateBatchLimit 是自动评价单账号单轮最多提交的订单数。每单一次 MTOP 请求，后台节流下每单至少约 5 秒，
+// 取 10 使一轮约一分钟内结束；剩余候选留给下一轮，不得为赶进度调大或并发（见 MTOP 请求频率约束）。
+const autoRateBatchLimit = 10
 
 // defaultDeferredTaskScanInterval 是持久化延迟动作的轮询周期，保证秒级动作不会被分钟级业务扫描额外延后。
 const defaultDeferredTaskScanInterval = time.Second
@@ -126,25 +133,68 @@ func (s *Scheduler) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// generalTicker 驱动分钟级的账号、恢复与求评价扫描。
+		// loops 汇合本调度器启动的全部循环 goroutine；它们都以 ctx 为取消源，退出后才关闭 done。
+		var loops sync.WaitGroup
+		// 延迟动作（评价赠品、延时发卡等）独立成循环：账号任务（自动评价/擦亮/求花）可能因 MTOP 节流持续数分钟，
+		// 不得让已持久化的秒级动作排在其后。延迟动作靠数据库领取租约去重，可与其他扫描并发。
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			s.runDeferredLoop(ctx)
+		}()
+		// 账号任务同样独立：慢账号只拖慢账号任务自身，不再阻塞求评价与待发货兜底扫描。
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			s.runAccountTaskLoop(ctx)
+		}()
+		// generalTicker 驱动分钟级的恢复与求评价、待发货兜底扫描。
 		generalTicker := time.NewTicker(s.interval)
 		defer generalTicker.Stop()
-		// deferredTicker 只领取已到期的延迟动作，确保配置的秒数不会额外等待一分钟。
-		deferredTicker := time.NewTicker(s.deferredInterval)
-		defer deferredTicker.Stop()
-		s.scanDeferredTasks(ctx)
 		s.scan(ctx)
+	loop:
 		for {
 			select {
 			case <-ctx.Done():
-				return
+				break loop
 			case <-generalTicker.C:
 				s.scan(ctx)
-			case <-deferredTicker.C:
-				s.scanDeferredTasks(ctx)
 			}
 		}
+		loops.Wait()
 	})
+}
+
+// runDeferredLoop 以秒级周期领取并执行到期的延迟动作，直到 ctx 取消；只由 Run 启动并在其退出前汇合。
+func (s *Scheduler) runDeferredLoop(ctx context.Context) {
+	// deferredTicker 只领取已到期的延迟动作，确保配置的秒数不会额外等待一分钟。
+	deferredTicker := time.NewTicker(s.deferredInterval)
+	defer deferredTicker.Stop()
+	s.scanDeferredTasks(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deferredTicker.C:
+			s.scanDeferredTasks(ctx)
+		}
+	}
+}
+
+// runAccountTaskLoop 以分钟级周期执行账号任务（自动评价、求花、擦亮），直到 ctx 取消；只由 Run 启动并在其退出前汇合。
+func (s *Scheduler) runAccountTaskLoop(ctx context.Context) {
+	// accountTicker 驱动账号任务扫描；单轮耗时超过周期时 ticker 自动丢弃多余刻度，不会叠加并发。
+	accountTicker := time.NewTicker(s.interval)
+	defer accountTicker.Stop()
+	s.center.scanAccountTasks(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-accountTicker.C:
+			s.center.scanAccountTasks(ctx)
+		}
+	}
 }
 
 // Wait 等待调度器完成，并兼容不需要超时的旧调用方。
@@ -174,7 +224,6 @@ func (s *Scheduler) WaitContext(ctx context.Context) error {
 // scan 封装scan业务协调。
 func (s *Scheduler) scan(ctx context.Context) {
 	s.pruneAuditEvents(ctx)
-	s.center.scanAccountTasks(ctx)
 	if // recovered、err 用于本次流程后续判断的recovered、err
 	recovered, err := s.center.store.Automation.RecoverDefinitelyUnsentReviewRuns(ctx); err != nil {
 		s.center.logger.Warn("恢复历史求评价未发送任务失败", "err", err)
@@ -191,6 +240,8 @@ func (s *Scheduler) scan(ctx context.Context) {
 	afterOrderID := ""
 	// waitingForWS 按账号累加本轮因实时连接未就绪而跳过的求评价订单数。
 	waitingForWS := map[string]int{}
+	// reviewHandled 按账号累计本轮已发出或已延期的求评价条数，用于执行每账号单轮限额。
+	reviewHandled := map[string]int{}
 	for {
 		// orders、err 用于本次流程后续判断的orders、err
 		orders, err := s.center.store.Automation.DueReviewRequestOrdersAfter(ctx, afterOrderID, 200)
@@ -200,6 +251,10 @@ func (s *Scheduler) scan(ctx context.Context) {
 		}
 		// order 表示当前遍历过程中的订单
 		for _, order := range orders {
+			if reviewHandled[order.CookieID] >= reviewRequestPerAccountPerScan {
+				// 该账号本轮额度已用完，其余到期订单留给后续扫描，避免买家短时间收到成批求评价。
+				continue
+			}
 			// allowed、allowErr 用于本次流程后续判断的allowed、allowErr
 			allowed, allowErr := s.center.accountAutomationAllowed(ctx, order.CookieID)
 			if allowErr != nil {
@@ -222,6 +277,8 @@ func (s *Scheduler) scan(ctx context.Context) {
 			if len(rules) == 0 {
 				continue
 			}
+			// orderExecuted 表示该订单本轮是否至少有一条规则真正开始执行；额度按订单计一次，避免匹配多条规则的订单超额。
+			orderExecuted := false
 			// rule 表示当前遍历过程中的规则
 			for _, rule := range rules {
 				if !reviewRequestRuleDue(order, rule) {
@@ -233,7 +290,10 @@ func (s *Scheduler) scan(ctx context.Context) {
 					Text: "发货后一段时间未评价", Raw: map[string]any{"source": "scheduler", "rule_id": rule.ID,
 						"order_id": order.OrderID, "attempt": order.ReviewRequestCount + 1}}
 				// executeErr 保存求评价规则本轮执行的最终结果，用于区分成功、延期和失败。
-				executeErr := s.center.executeRule(ctx, task, rule)
+				// executed 表示本次真正取得运行并开始执行；重复事件等被跳过的情形不占额度，失败的尝试要占额度，
+				// 否则持续失败的账号每轮仍会对全部订单重试。
+				executed, executeErr := s.center.executeRuleOutcome(ctx, task, rule)
+				orderExecuted = orderExecuted || executed
 				switch {
 				case executeErr == nil:
 					s.center.logger.Info("求评价计划任务执行成功", "account", order.CookieID, "order_id", order.OrderID, "rule_id", rule.ID)
@@ -242,6 +302,9 @@ func (s *Scheduler) scan(ctx context.Context) {
 				default:
 					s.center.logger.Warn("求评价计划任务执行失败", "account", order.CookieID, "order_id", order.OrderID, "rule_id", rule.ID, "err", executeErr)
 				}
+			}
+			if orderExecuted {
+				reviewHandled[order.CookieID]++
 			}
 		}
 		if len(orders) < 200 {
@@ -600,184 +663,4 @@ func errorString(err error) string {
 		return ""
 	}
 	return err.Error()
-}
-
-// reviewRequestRuleDue 封装review请求规则Due业务协调。
-func reviewRequestRuleDue(order db.Order, rule db.AutomationRule) bool {
-	// cfg 用于本次流程后续判断的cfg
-	cfg := parseReviewRuleConfig(rule.ConfigJSON)
-	if cfg.MaxAttempts > 0 && order.ReviewRequestCount >= cfg.MaxAttempts {
-		return false
-	}
-	// baseRaw 用于本次流程后续判断的base原始
-	baseRaw := firstNonEmpty(order.ShippedAt, order.UpdatedAt, order.CreatedAt)
-	if cfg.Basis == reviewBasisCompleted {
-		// 以买家确认收货时间为计时起点；尚未确认收货的订单不求评价。
-		if strings.TrimSpace(order.CompletedAt) == "" {
-			return false
-		}
-		baseRaw = order.CompletedAt
-	} else if !order.SystemShipped && strings.TrimSpace(order.CompletedAt) != "" {
-		// 查询为支持“确认收货后”规则放宽了发货条件；按发货计时的规则仍只处理系统发货订单。
-		return false
-	}
-	// shippedAt 是订单发货时间基点，回溯窗口始终以它为准，与是否已求评过无关。
-	shippedAt := parseDBTime(baseRaw)
-	// 规则停用期间积压的旧订单在重新启用时不得被补发：发货已超出回溯窗口的订单一律跳过。
-	if !shippedAt.IsZero() && time.Since(shippedAt) > time.Duration(cfg.effectiveLookbackHours())*time.Hour {
-		return false
-	}
-	// waitHours 用于本次流程后续判断的waitHours
-	waitHours := cfg.AfterShippedHours
-	if order.ReviewRequestCount > 0 && strings.TrimSpace(order.LastReviewRequestAt) != "" {
-		baseRaw = order.LastReviewRequestAt
-		waitHours = cfg.RepeatIntervalHours
-	}
-	// base 用于本次流程后续判断的base
-	base := parseDBTime(baseRaw)
-	if base.IsZero() {
-		return false
-	}
-	return time.Since(base) >= time.Duration(waitHours)*time.Hour
-}
-
-// reviewRuleConfig 用于本次流程后续判断的review规则配置
-type reviewRuleConfig struct {
-	AfterShippedHours   int
-	RepeatIntervalHours int
-	MaxAttempts         int
-	// MaxLookbackHours 是回溯窗口小时数：发货时间早于该窗口的订单不再求评价；0 表示使用默认值。
-	MaxLookbackHours int
-	// Basis 是首次等待的计时起点：shipped（默认，发货时间）或 completed（买家确认收货时间）。
-	Basis string
-}
-
-// reviewBasisCompleted 表示求评价按买家确认收货时间计时。
-const reviewBasisCompleted = "completed"
-
-// effectiveLookbackHours 返回实际生效的回溯窗口小时数。
-//
-// 未显式配置时取「走完全部求评流程所需时长 + 24 小时」，让正常流程不受影响，
-// 同时过滤规则停用期间积压的历史订单；显式配置小于首次等待时长时上调到首次等待时长，
-// 避免规则永远无法触发。
-func (c reviewRuleConfig) effectiveLookbackHours() int {
-	// minHours 是正常走完全部求评次数所需的最短时长。
-	minHours := c.AfterShippedHours + (c.MaxAttempts-1)*c.RepeatIntervalHours
-	if c.MaxLookbackHours <= 0 {
-		return minHours + 24
-	}
-	if c.MaxLookbackHours < c.AfterShippedHours {
-		return c.AfterShippedHours
-	}
-	return c.MaxLookbackHours
-}
-
-// parseReviewRuleConfig 封装parseReview规则配置业务协调。
-func parseReviewRuleConfig(raw string) reviewRuleConfig {
-	// cfg 用于本次流程后续判断的cfg
-	cfg := reviewRuleConfig{AfterShippedHours: 72, RepeatIntervalHours: 24, MaxAttempts: 1}
-	if strings.TrimSpace(raw) == "" {
-		return cfg
-	}
-	// m 用于本次流程后续判断的m
-	var m map[string]any
-	if json.Unmarshal([]byte(raw), &m) != nil {
-		return cfg
-	}
-	// basis 是规则配置的计时起点字符串，缺省或非法按发货计时。
-	if basis, _ := m["basis"].(string); strings.TrimSpace(basis) == reviewBasisCompleted {
-		cfg.Basis = reviewBasisCompleted
-	}
-	// 首次等待小时允许显式为 0（计时起点后立即发送，可用作发货后提醒收货）；字段缺失、负数、小数或非数字保持默认 72。
-	if // v、ok 分别是显式配置的首次等待小时数及其是否为合法非负整数。
-	v, ok := nonNegativeIntField(m, "after_shipped_hours"); ok {
-		cfg.AfterShippedHours = v
-	}
-	// 兼容旧字段 first_delay_hours：保持其历史语义，只有大于 0 时才覆盖，显式 0 不得把既有规则改成立即发送。
-	if // v、ok 分别是旧字段的首次等待小时数及其是否为合法非负整数。
-	v, ok := nonNegativeIntField(m, "first_delay_hours"); ok && v > 0 {
-		cfg.AfterShippedHours = v
-	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["repeat_interval_hours"]); v > 0 {
-		cfg.RepeatIntervalHours = v
-	}
-	if // v 用于本次流程后续判断的v
-	v := intFromAny(m["max_attempts"]); v > 0 {
-		cfg.MaxAttempts = v
-	}
-	if // v 是显式配置的回溯窗口小时数，非正值保持默认
-	v := intFromAny(m["max_lookback_hours"]); v > 0 {
-		cfg.MaxLookbackHours = v
-	}
-	return cfg
-}
-
-// nonNegativeIntField 读取规则配置 m 中 key 对应的小时数；仅当字段存在且为可解析的非负整数（JSON 整数或整数字符串）时
-// 返回该值和 true，用于区分“显式填 0”与“未配置”。字段缺失、负数、小数、空串或无法解析时返回 0 和 false，调用方保留默认值；
-// 小数不得截断，否则 0.5 会被误当作 0（立即发送）。
-func nonNegativeIntField(m map[string]any, key string) (int, bool) {
-	// raw、present 分别是配置中该字段的原始 JSON 值以及字段是否出现。
-	raw, present := m[key]
-	if !present {
-		return 0, false
-	}
-	switch // x 是字段原始值的具体类型分支。
-	x := raw.(type) {
-	case float64:
-		if x < 0 || x != math.Trunc(x) {
-			return 0, false
-		}
-		return int(x), true
-	case int:
-		if x < 0 {
-			return 0, false
-		}
-		return x, true
-	case string:
-		// n、err 分别是数字字符串解析出的小时数和解析错误。
-		n, err := strconv.Atoi(strings.TrimSpace(x))
-		if err != nil || n < 0 {
-			return 0, false
-		}
-		return n, true
-	default:
-		return 0, false
-	}
-}
-
-// intFromAny 封装intFromAny业务协调。
-func intFromAny(v any) int {
-	switch // x 用于本次流程后续判断的x
-	x := v.(type) {
-	case float64:
-		return int(x)
-	case int:
-		return x
-	case string:
-		// n 用于本次流程后续判断的n
-		n, _ := strconv.Atoi(strings.TrimSpace(x))
-		return n
-	default:
-		return 0
-	}
-}
-
-// parseDBTime 封装parseDB时间业务协调。
-func parseDBTime(s string) time.Time {
-	// layout 表示当前遍历过程中的layout
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		"2006-01-02 15:04:05.999999999Z07:00", // Postgres TEXT(CURRENT_TIMESTAMP)
-		"2006-01-02 15:04:05.999999999Z07",
-		"2006-01-02 15:04:05Z07:00",
-		"2006-01-02 15:04:05Z07",
-		"2006-01-02 15:04:05", // SQLite/MySQL 历史值；按既有 UTC 约定解释
-	} {
-		if // t、err 用于本次流程后续判断的t、err
-		t, err := time.ParseInLocation(layout, strings.TrimSpace(s), time.UTC); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
 }

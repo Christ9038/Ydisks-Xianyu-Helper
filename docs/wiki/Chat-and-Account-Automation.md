@@ -46,6 +46,7 @@ Go to Account Management → Automatic Reviews and Daily Refresh. This is an acc
 2. Enter one uniform positive-review message, up to 500 characters (the default text is "不错的买家，交易愉快"; it cannot be saved with an empty message while enabled).
 3. After saving, the backend continuously scans pending-review orders.
 4. Each order is processed idempotently by transaction order ID; handled orders are not reviewed twice.
+5. Each scan (including "Review Now") reviews at most 10 orders per account, one platform request per order with background pacing; the rest wait for the next scan. Automatic reviews run in their own loop, so a long review backlog never delays review gifts, delayed card or template actions, or review requests.
 
 The dialog shows the latest scan time. This is not a daily task. Use Review Now for a one-time scan or rely on the continuous scanner. It does not run when the account is disabled or paused.
 
@@ -86,7 +87,7 @@ Official system messages are for platform-event recognition only and should not 
 
 ## Review requests: writing the review for the buyer
 
-The "review request" rule is scanned once a minute. When an unreviewed order is due, up to three messages are sent in order, with a random pause between them to mimic a human:
+The "review request" rule is scanned once a minute. Each account sends at most 2 review requests per scan; orders that fall due together are spread over the following scans, so buyers never receive a burst of messages. When an unreviewed order is due, up to three messages are sent in order, with a random pause between them to mimic a human:
 
 1. **Lead-in** (customizable), for example "If you are happy with the product, please leave a review, thanks~".
 2. **Review copy**: a ready-made review the buyer can copy and paste. Pick one source:

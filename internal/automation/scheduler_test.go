@@ -559,30 +559,50 @@ func TestSchedulerScansMoreThanOneReviewPage(t *testing.T) {
 	ctx := context.Background()
 	// admin 用于本次流程后续判断的admin
 	admin, _ := store.Users.GetByUsername(ctx, "admin")
-	if // err 用于本次流程后续判断的err
-	_, err := store.Automation.Create(ctx, db.AutomationRuleInput{
-		UserID: admin.ID, CookieID: "cid", Name: "review-all", TriggerType: TriggerReviewMissingTimeout, Enabled: true,
-		ConfigJSON: `{"after_shipped_hours":1,"max_attempts":1}`,
-		Actions:    []db.AutomationActionInput{{ActionType: ActionSendText, MessageTemplate: "review", Enabled: true}},
-	}); err != nil {
+	// cid2 是第二个账号，需与夹具默认的 cid 一样开启自动发货，才会被求评价扫描放行。
+	if // err 是写入 cid2 账号凭证夹具的错误。
+	err := store.Cookies.Save(ctx, "cid2", "unb=456; _m_h5_tk=tk_2;", admin.ID); err != nil {
 		t.Fatal(err)
+	}
+	// enabled 表示 cid2 开启自动发货。
+	enabled := true
+	if // err 是开启 cid2 自动发货设置的错误。
+	_, err := store.Cookies.UpdateSettings(ctx, "cid2", db.AccountSettingsUpdate{UserID: admin.ID, AutoConsign: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	// 两个账号各有一条求评价规则：cid 占满第一页（200 单），cid2 的订单排在第二页。
+	for _, cookieID := range []string{"cid", "cid2"} {
+		if // err 用于本次流程后续判断的err
+		_, err := store.Automation.Create(ctx, db.AutomationRuleInput{
+			UserID: admin.ID, CookieID: cookieID, Name: "review-" + cookieID, TriggerType: TriggerReviewMissingTimeout, Enabled: true,
+			ConfigJSON: `{"after_shipped_hours":1,"max_attempts":1}`,
+			Actions:    []db.AutomationActionInput{{ActionType: ActionSendText, MessageTemplate: "review", Enabled: true}},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// shipped 用于本次流程后续判断的shipped
 	shipped := time.Now().UTC().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
 	for // i 用于本次流程后续判断的i
 	i := 0; i < 205; i++ {
+		// cookieID 是订单所属账号：前 200 单（第一页）属于 cid，其余属于 cid2。
+		cookieID := "cid"
+		if i >= 200 {
+			cookieID = "cid2"
+		}
 		if // err 用于本次流程后续判断的err
 		_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
 			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at)
-			VALUES (?,?,?,?,1,?,0,?)`, fmt.Sprintf("review-%03d", i), "cid", "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
+			VALUES (?,?,?,?,1,?,0,?)`, fmt.Sprintf("review-%03d", i), cookieID, "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// sender 用于本次流程后续判断的sender
 	sender := &testSender{}
 	NewScheduler(New(store, testSenderProvider{sender: sender}, nil)).scan(ctx)
-	if len(sender.texts) != 205 {
-		t.Fatalf("sent=%d want 205", len(sender.texts))
+	// 两个账号各受每账号单轮限额约束；cid2 的订单全在第二页，它也发满额度即证明扫描仍会翻页。
+	if want := 2 * reviewRequestPerAccountPerScan; len(sender.texts) != want {
+		t.Fatalf("sent=%d want %d", len(sender.texts), want)
 	}
 }
 

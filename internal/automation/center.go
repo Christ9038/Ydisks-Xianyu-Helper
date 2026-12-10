@@ -520,6 +520,11 @@ func (c *Center) executeRule(ctx context.Context, task Task, rule db.AutomationR
 	return c.runs.executeRule(ctx, task, rule)
 }
 
+// executeRuleOutcome 委托运行协调器执行规则，并报告是否真正开始执行（被跳过时为 false）。
+func (c *Center) executeRuleOutcome(ctx context.Context, task Task, rule db.AutomationRule) (bool, error) {
+	return c.runs.executeRuleOutcome(ctx, task, rule)
+}
+
 // executeRunActions 将动作执行委托给运行协调器，保持手动发货等调用方的兼容入口。
 func (c *Center) executeRunActions(ctx context.Context, task Task, ruleID int64, run *db.AutomationRun, actions []db.AutomationAction, skipDelays bool) (int, bool, error) {
 	return c.runs.executeRunActions(ctx, task, ruleID, run, actions, skipDelays)

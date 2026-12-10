@@ -233,7 +233,7 @@ var numberRules = []numberRule{
 		docs:    []docKeyword{{"账号管理.zh-CN.md", "暂停"}, {"Account-Management.md", "pause"}},
 	},
 	{
-		name: "求评价规则默认等待、间隔与次数", source: "internal/automation/scheduler.go",
+		name: "求评价规则默认等待、间隔与次数", source: "internal/automation/review_request_rules.go",
 		pattern: regexp.MustCompile(`AfterShippedHours: (\d+), RepeatIntervalHours: (\d+), MaxAttempts: (\d+)`),
 		docs:    []docKeyword{{"自动化发货与回复.zh-CN.md", "默认"}, {"Automated-Delivery-and-Replies.md", "default"}},
 	},

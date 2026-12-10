@@ -463,7 +463,7 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 		return summary, fmt.Errorf("账号任务存储未初始化")
 	}
 	// orderIDs、err 保存本地买家已确认收货候选订单及读取错误；该读取不触达闲鱼平台。
-	orderIDs, err := c.repository.DueAutoRateOrderIDs(ctx, settings.CookieID, 200)
+	orderIDs, err := c.repository.DueAutoRateOrderIDs(ctx, settings.CookieID, autoRateBatchLimit)
 	if err != nil {
 		return summary, fmt.Errorf("读取本地已评价订单: %w", err)
 	}
