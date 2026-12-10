@@ -491,6 +491,8 @@ func TestReviewFlowPoolRotatesInOrderAcrossOrders(t *testing.T) {
 		orders = append(orders, orderID)
 	}
 	flow.resetMessages()
+	// 同账号单轮最多处理 reviewRequestPerAccountPerScan 笔（2 笔），三笔订单需要两轮扫描才能全部发出。
+	flow.scan()
 	flow.scan()
 	// copies 是三笔订单收到的好评文案（每笔订单的第二条消息），按订单号升序处理。
 	var copies []string
