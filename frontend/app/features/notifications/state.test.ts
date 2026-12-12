@@ -90,6 +90,24 @@ test('通知表单覆盖各渠道归一化和独立 SMTP 校验',
     expect(notificationErrorMessage({}, '备用错误')).toBe('备用错误');
   });
 
+test('Bark 编辑保留已有配置，明确替换仍需提供服务器和 Device Key', /* 验证 Bark 编辑和替换请求的配置边界。 */ () => {
+  // form 模拟从脱敏渠道摘要打开，并将订阅改成系统错误。
+  const form = normalizeNotificationForm({ id: 'bark-1', ...createForm({ config: {}, event_types: ['system_error'] }) }, {});
+  expect(form.config).toEqual({});
+  expect(validateNotificationForm(form)).toBe('');
+  expect(validateNotificationForm({ ...form, name: '' })).toBe('请填写渠道名称');
+  expect(buildNotificationPayload(form)).toEqual({ name: '测试渠道', type: 'bark', enabled: true, event_types: ['system_error'] });
+
+  // replacement 表示用户明确选择重新填写整套 Bark 配置。
+  const replacement = { ...form, preserveBarkConfig: false };
+  expect(validateNotificationForm(replacement)).toContain('Bark 服务器');
+  expect(validateNotificationForm({ ...replacement, config: { server_url: 'https://bark.example.invalid' } })).toContain('Device Key');
+  // updated 包含新配置测试值，仅用于验证替换请求。
+  const updated = { ...replacement, config: { server_url: 'https://bark.example.invalid', device_key: 'fixture-key' } };
+  expect(validateNotificationForm(updated)).toBe('');
+  expect(buildNotificationPayload(updated).config).toEqual(updated.config);
+});
+
 // 原有 SMTP 保留模式只发送收件地址，明确重新配置时才发送完整 SMTP 配置。
 test('邮件编辑保留现有 SMTP，显式替换仍需完整配置', /* preservedSMTPTest 验证表单状态与请求载荷边界。 */ () => {
   // form 模拟旧版独立 SMTP 渠道，只在浏览器内保存非秘密编辑值。
