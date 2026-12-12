@@ -16,6 +16,8 @@
 
 ## 当前状态
 
+2026-12-12（Bark 通知设置）：编辑已有 Bark 渠道时，默认沿用服务端已保存的配置。仅修改通知事件等设置时，更新请求省略 `config`；选中“重新配置 Bark”后仍可替换整套配置。沿用既有部分更新契约，六阶段状态无变化。
+
 2026-12-09（#166 商品列表导出，分支 feat/166-item-export）：独立于六阶段计划的用户需求，六阶段状态未变，无迁移。新增 `GET /api/v1/items/export`（`cookie_id` 可选，越权 403），`items.CatalogService.ExportCSV` 复用既有商品列表读取（已排除软删除），生成带 UTF-8 BOM、公式注入防护的 CSV，不含 `item_detail` 原始 JSON；只读本地数据库，不请求 MTOP。前端商品页按当前账号筛选导出。
 2026-12-09（#161 销售统计“全部”范围，分支 feat/161-sales-all-range）：独立于六阶段计划的用户需求，六阶段状态未变，无迁移、无接口变更。销售统计页新增“全部”（`SalesTimeRange` 仅在销售 feature 内扩展，不改仪表盘共享的 `TimeRange`），请求以空的 `start_date`/`end_date` 调用既有接口，服务端空日期即不设边界；打开自定义时结束日期草稿为空则默认今天。
 2026-12-09（#168 卡密成本与毛利最小版，分支 feat/168-card-cost）：独立于六阶段计划的用户需求，六阶段状态未变。新增迁移 00076（三方言对齐）：`cards.unit_cost_cents` 与 `card_sale_records.cost_cents`（默认 0）。data 卡 `ReserveBatchData` 与 API 卡 `RecordAPISale` 在写台账时快照卡密组单位成本，之后改成本不影响历史记录；text/image 卡不写台账，不计成本。卡密创建、更新请求与列表响应新增 `unit_cost`（元字符串，0 到 1000 万、最多两位小数，省略时更新保留原值）。销售统计新增 `cost_amount`、`gross_profit`、`costed_orders`：`AnalyticsRepository.QuerySaleCosts` 按与销售统计相同的订单范围、按售出台账所属用户汇总成本，只对计入销售额（已发货、已完成）的订单计成本。不做批次、供应商、Excel 导入与单品利润。

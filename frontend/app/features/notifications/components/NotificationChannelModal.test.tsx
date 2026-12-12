@@ -52,9 +52,27 @@ interface HarnessProps {
 // Harness 以真实 useState 驱动 form，使类型切换与弹窗联动与页面一致。
 const Harness: React.FC<HarnessProps> = ({ editing = false, withPanel = true, onBound, onSave = vi.fn(), initialType = 'feishu', showModal = true, accountsStatus = 'ready', onRetryAccounts, initialAccountIds = [] }) => {
   // form 是弹窗表单值，初始类型由用例指定。
-  const [form, setForm] = React.useState<NotificationForm>({ ...emptyNotificationForm(), type: initialType, account_ids: initialAccountIds });
-  return <NotificationChannelModal showModal={showModal} editing={editing ? { id: 1 } as never : null} form={form} setForm={setForm} smtp={{} as SystemSettings} showChannelSmtpPassword={false} setShowChannelSmtpPassword={vi.fn()} saving={false} onClose={vi.fn()} onSave={onSave} feishuBindingPanel={withPanel ? StubPanel : undefined} onFeishuBound={onBound} accountOptions={[{ id: 'a', label: '账号A' }, { id: 'b', label: '账号B' }]} accountsStatus={accountsStatus} onRetryAccounts={onRetryAccounts} />;
+  const [form, setForm] = React.useState<NotificationForm>({ ...emptyNotificationForm(), type: initialType, account_ids: initialAccountIds, preserveBarkConfig: editing && initialType === 'bark' });
+  return <NotificationChannelModal showModal={showModal} editing={editing ? { id: '1', type: initialType, name: '测试渠道', config: {}, enabled: true } : null} form={form} setForm={setForm} smtp={{} as SystemSettings} showChannelSmtpPassword={false} setShowChannelSmtpPassword={vi.fn()} saving={false} onClose={vi.fn()} onSave={onSave} feishuBindingPanel={withPanel ? StubPanel : undefined} onFeishuBound={onBound} accountOptions={[{ id: 'a', label: '账号A' }, { id: 'b', label: '账号B' }]} accountsStatus={accountsStatus} onRetryAccounts={onRetryAccounts} />;
 };
+
+test('已有 Bark 渠道默认隐藏配置，显式重新配置后可恢复原配置', /* 验证编辑弹窗里的配置替换开关。 */ () => {
+  render(<Harness editing initialType="bark" />);
+  expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
+  expect(screen.getByRole('button', { name: '保存' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Bark' }));
+  expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重新配置 Bark' }));
+  fireEvent.change(screen.getByPlaceholderText('你的 Bark 设备 Key'), { target: { value: 'fixture-key' } });
+  fireEvent.click(screen.getByRole('button', { name: '沿用原配置' }));
+  expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '重新配置 Bark' }));
+  expect((screen.getByPlaceholderText('你的 Bark 设备 Key') as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getByRole('button', { name: 'Telegram' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bark' }));
+  expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
+  cleanup();
+});
 
 describe('NotificationChannelModal 飞书连接方式', /* 当前测试组验证飞书机器人在新建渠道弹窗内以链接为基本盘、扫码授权为可选连接方式。 */ () => {
   afterEach(/* 当前回调清理渲染并重置替身状态。 */ () => {
