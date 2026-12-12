@@ -117,6 +117,9 @@ export const notificationEventSummary = (events?: NotificationEventType[]): stri
 
 // normalizeNotificationForm 将编辑中的渠道配置复制为独立表单对象。
 export const normalizeNotificationForm = (channel: NotificationChannel, smtp: SystemSettings): NotificationForm => {
+  if (channel.type === 'bark') {
+    return { name: channel.name, type: channel.type, enabled: channel.enabled, config: {}, preserveBarkConfig: true, event_types: normalizeNotificationEventTypes(channel.event_types || []), account_ids: [] };
+  }
   // normalizedEmailConfig 是邮件渠道的兼容配置副本。
   const normalizedEmailConfig = channel.type === 'email' ? normalizeEmailChannelConfig({ ...(channel.config || {}) }) : null;
   // config 是编辑表单实际使用的渠道配置。
@@ -130,12 +133,14 @@ export const normalizeNotificationForm = (channel: NotificationChannel, smtp: Sy
 export const validateNotificationForm = (form: NotificationForm): string => {
   // meta 是当前渠道类型的静态校验配置。
   const meta = notificationChannelTypes[form.type];
-  // missingField 是第一个未填写的渠道必填字段。
-  const missingField = meta.fields.find(
-    // field 是当前渠道字段定义。
-    field => field.required && !String(form.config[field.key] || '').trim(),
-  );
-  if (missingField) return `请填写 ${missingField.label}`;
+  if (form.type !== 'bark' || !form.preserveBarkConfig) {
+    // missingField 是第一个未填写的渠道必填字段。
+    const missingField = meta.fields.find(
+      // field 是当前渠道字段定义。
+      field => field.required && !String(form.config[field.key] || '').trim(),
+    );
+    if (missingField) return `请填写 ${missingField.label}`;
+  }
   if (!form.name.trim()) return '请填写渠道名称';
   if (form.type === 'agent_event' && String(form.config.secret || '').length < 16) return '签名密钥至少需要 16 个字符';
   if (form.type === 'email') {
@@ -164,7 +169,7 @@ export const buildNotificationPayload = (form: NotificationForm): NotificationPa
   type: form.type,
   ...(form.type === 'email' && form.preserveSMTP
     ? { email_recipient: String(form.config.to_email ?? '').trim() }
-    : form.type === 'feishu_app'
+    : form.type === 'feishu_app' || (form.type === 'bark' && form.preserveBarkConfig)
       ? {}
       : { config: form.type === 'email' ? buildEmailChannelConfig(form.config) : form.config }),
   event_types: form.event_types,

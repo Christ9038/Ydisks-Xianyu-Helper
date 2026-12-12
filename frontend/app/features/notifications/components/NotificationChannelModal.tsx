@@ -59,6 +59,8 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
   }
   // scanMode 表示当前是否处于“新建飞书渠道 + 扫码授权”连接方式；编辑已有渠道或面板不可用时始终为 false。
   const scanMode = !editing && form.type === 'feishu' && feishuMode === 'scan' && FeishuBindingPanel !== undefined;
+  // keepingBarkConfig 表示使用服务端已有配置，编辑器只展示通知设置。
+  const keepingBarkConfig = form.type === 'bark' && form.preserveBarkConfig === true;
   // meta 是当前渠道类型对应的字段和指南。
   const meta = notificationChannelTypes[form.type];
   // handleNameChange 更新渠道名称。
@@ -70,10 +72,10 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
   const handleTypeChange = (event: React.MouseEvent<HTMLButtonElement>) => {
     // type 是按钮数据属性中的目标渠道类型。
     const type = event.currentTarget.dataset.type as NotificationChannelType | undefined;
-    if (!type) return;
+    if (!type || type === form.type) return;
     setForm(
-      // nextFormUpdater 使用函数式更新渠道类型。
-      current => ({ ...current, type, config: {}, preserveSMTP: false }),
+      // nextFormUpdater 清空其他类型的输入，切回原 Bark 类型时继续沿用它的配置。
+      current => ({ ...current, type, config: {}, preserveSMTP: false, preserveBarkConfig: type === 'bark' && editing?.type === 'bark' }),
     );
   };
   // handleConfigFieldChange 更新普通或独立 SMTP 配置字段。
@@ -173,8 +175,22 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
             </div>
           )}
           {scanMode && FeishuBindingPanel && <Suspense fallback={<div className="flex justify-center py-10"><Loader2 className="h-6 w-6 text-brand animate-spin" /></div>}><FeishuBindingPanel form={{ name: form.name, eventTypes: form.event_types, enabled: form.enabled, accountIds: accountsStatus === 'ready' ? form.account_ids : undefined }} onSuccess={onFeishuBound} onClose={onClose} onLockChange={setFormLocked} /></Suspense>}
-          {!scanMode && <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2"><div className="flex items-center gap-2"><Bell className="w-4 h-4 text-amber-600" /><span className="text-sm font-bold text-amber-800">{form.type === 'feishu_app' ? '关于扫码授权的渠道' : `如何获取 ${meta.label} 配置？`}</span></div><ol className="space-y-1.5 text-xs text-amber-900/90 leading-5 list-decimal pl-5">{meta.guide.steps.map(renderGuideStep)}</ol>{meta.guide.urlFormat && <div className="text-xs text-amber-900/90"><span className="font-bold">格式示例：</span><code className="mt-1 block bg-amber-100/70 px-2.5 py-1.5 rounded-lg break-all font-mono text-[11px]">{meta.guide.urlFormat}</code></div>}{meta.guide.note && <p className="text-xs text-amber-800/80 leading-5 pt-1">💡 {meta.guide.note}</p>}</div>}
-          {!scanMode && <div className="space-y-3">
+          {editing?.type === 'bark' && form.type === 'bark' && (
+            <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm">
+              <p>{keepingBarkConfig ? '保存时会沿用已有的 Bark 配置。' : '保存会替换整套 Bark 配置，请填写新的服务器和 Device Key。'}</p>
+              <button
+                type="button"
+                className="mt-2 font-bold text-blue-700"
+                onClick={/* 切换时清空草稿，避免取消替换后再提交新凭据。 */ () => setForm(
+                  /* current 是正处于保留或替换模式的 Bark 表单。 */ current => ({ ...current, config: {}, preserveBarkConfig: !keepingBarkConfig }),
+                )}
+              >
+                {keepingBarkConfig ? '重新配置 Bark' : '沿用原配置'}
+              </button>
+            </div>
+          )}
+          {!scanMode && !keepingBarkConfig && <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-2"><div className="flex items-center gap-2"><Bell className="w-4 h-4 text-amber-600" /><span className="text-sm font-bold text-amber-800">{form.type === 'feishu_app' ? '关于扫码授权的渠道' : `如何获取 ${meta.label} 配置？`}</span></div><ol className="space-y-1.5 text-xs text-amber-900/90 leading-5 list-decimal pl-5">{meta.guide.steps.map(renderGuideStep)}</ol>{meta.guide.urlFormat && <div className="text-xs text-amber-900/90"><span className="font-bold">格式示例：</span><code className="mt-1 block bg-amber-100/70 px-2.5 py-1.5 rounded-lg break-all font-mono text-[11px]">{meta.guide.urlFormat}</code></div>}{meta.guide.note && <p className="text-xs text-amber-800/80 leading-5 pt-1">💡 {meta.guide.note}</p>}</div>}
+          {!scanMode && !keepingBarkConfig && <div className="space-y-3">
             {meta.fields.map(
               // field 是当前渠道配置字段。
               field => <div key={field.key} className="space-y-2"><label className="block text-sm font-bold text-gray-800">{field.label}{field.required && <span className="text-red-500 ml-1">*</span>}</label><input data-field={field.key} type={field.type === 'password' ? 'password' : field.type === 'number' ? 'number' : 'text'} value={String(form.config[field.key] || '')} onChange={handleConfigFieldChange} placeholder={field.placeholder} className="w-full ios-input px-4 py-3 rounded-xl text-sm" />{field.help && <p className="text-xs text-gray-500">{field.help}</p>}</div>,

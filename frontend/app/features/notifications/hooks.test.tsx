@@ -125,6 +125,17 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
     expect(hook.result.current.toast).toEqual({ type: 'success', text: '已创建' });
   });
 
+  test('仅修改已有 Bark 渠道的通知内容时省略配置', /* 从脱敏摘要打开后，无需重新输入凭据即可保存。 */ async () => {
+    // hook 提供通知编辑和保存入口。
+    const hook = renderHook(/* 创建普通用户通知 Hook。 */ () => useNotifications(false));
+    await waitFor(/* 等待渠道列表加载完成。 */ () => expect(hook.result.current.loading).toBe(false));
+    await act(/* 打开不含 Bark 配置的渠道摘要。 */ async () => hook.result.current.openEdit({ ...channelFixture, config: {} }));
+    await act(/* 将订阅改为新消息。 */ async () => hook.result.current.setForm(/* current 保留渠道其余字段。 */ current => ({ ...current, event_types: ['chat_message_received'] })));
+    await act(/* 保存并刷新渠道。 */ async () => hook.result.current.handleSave());
+    expect(updateChannelMock).toHaveBeenCalledWith('channel-1', { name: '测试渠道', type: 'bark', event_types: ['chat_message_received'], enabled: true }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(hook.result.current.toast).toEqual({ type: 'success', text: '已更新' });
+  });
+
   test('编辑渠道回显该渠道已绑定账号，并可整体替换', /* 当前回调验证编辑路径与账号管理读取同一份绑定。 */ async () => {
     // hook 是通知 Hook 的渲染结果。
     const hook = renderHook(/* 创建普通用户通知 Hook。 */ () => useNotifications(false));
