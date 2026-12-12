@@ -60,7 +60,7 @@ test('已有 Bark 渠道默认隐藏配置，显式重新配置后可恢复原�
   render(<Harness editing initialType="bark" />);
   expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
   expect(screen.getByRole('button', { name: '保存' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Bark', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bark' }));
   expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '重新配置 Bark' }));
   fireEvent.change(screen.getByPlaceholderText('你的 Bark 设备 Key'), { target: { value: 'fixture-key' } });
@@ -68,8 +68,8 @@ test('已有 Bark 渠道默认隐藏配置，显式重新配置后可恢复原�
   expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '重新配置 Bark' }));
   expect((screen.getByPlaceholderText('你的 Bark 设备 Key') as HTMLInputElement).value).toBe('');
-  fireEvent.click(screen.getByRole('button', { name: 'Telegram', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Bark', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Telegram' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Bark' }));
   expect(screen.queryByPlaceholderText('你的 Bark 设备 Key')).toBeNull();
   cleanup();
 });
