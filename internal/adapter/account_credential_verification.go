@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	accountapp "xianyu-go/internal/application/account"
 	"xianyu-go/internal/xianyu/cookierefresh"
@@ -22,6 +23,22 @@ type CredentialVerificationAdapter struct {
 	repository accountapp.CredentialRepository
 	// starter 是创建验证会话的平台能力。
 	starter CredentialVerificationStarter
+	// egress 返回账号绑定代理的 HTTP 客户端；为空或账号未绑定时验证会话直连。
+	egress func(accountID string) (*http.Client, bool)
+}
+
+// credentialVerificationViaStarter 是支持经指定客户端出站的验证会话创建能力，由 qrlogin.Manager 实现。
+type credentialVerificationViaStarter interface {
+	// StartCredentialVerificationVia 与 StartCredentialVerification 相同，但验证会话的全部请求经 client 出站。
+	StartCredentialVerificationVia(ctx context.Context, client *http.Client, cookieHeader string, snapshot []cookierefresh.BrowserCookie, verificationURL string) (string, error)
+}
+
+// WithEgress 返回带账号代理解析器的适配器副本；绑定了代理的账号验证会话必须经代理，不能回落直连。
+func (a *CredentialVerificationAdapter) WithEgress(resolver func(accountID string) (*http.Client, bool)) *CredentialVerificationAdapter {
+	// clone 是适配器副本，只替换代理解析器，不改动原实例。
+	clone := *a
+	clone.egress = resolver
+	return &clone
 }
 
 // NewCredentialVerificationAdapter 构造适配器并校验全部必需依赖。
@@ -56,6 +73,17 @@ func (a *CredentialVerificationAdapter) StartCredentialVerification(ctx context.
 	snapshot, complete := cookierefresh.SnapshotFromMetadataOK(detail.MetadataJSON)
 	if !complete {
 		snapshot = nil
+	}
+	if a.egress != nil {
+		// proxied、bound 是账号绑定代理的客户端及其是否存在。
+		if proxied, bound := a.egress(accountID); bound {
+			// via、supported 是验证服务的“经代理出站”能力及其是否存在；账号已绑定代理而服务不支持时必须拒绝，不能直连。
+			via, supported := a.starter.(credentialVerificationViaStarter)
+			if !supported {
+				return "", errors.New("账号绑定了代理，但验证服务不支持经代理出站，已拒绝以免暴露本机 IP")
+			}
+			return via.StartCredentialVerificationVia(ctx, proxied, detail.Value, snapshot, verificationURL)
+		}
 	}
 	return a.starter.StartCredentialVerification(ctx, detail.Value, snapshot, verificationURL)
 }

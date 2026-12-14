@@ -14,3 +14,8 @@ func (server *Server) accountDeleteApplication() AccountDeletePort {
 func (server *Server) loginAuditApplication() LoginAuditPort {
 	return server.applicationServiceSet().loginAudit
 }
+
+// accountProxiesApplication 返回账号代理用例；未装配时为 nil。
+func (server *Server) accountProxiesApplication() AccountProxiesPort {
+	return server.applicationServiceSet().accountProxies
+}

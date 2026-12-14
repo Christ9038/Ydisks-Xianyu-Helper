@@ -16,6 +16,7 @@ import (
 	"xianyu-go/internal/account"
 	"xianyu-go/internal/adapter"
 	accountapp "xianyu-go/internal/application/account"
+	"xianyu-go/internal/application/accountproxy"
 	adminapp "xianyu-go/internal/application/admin"
 	agentreplyapp "xianyu-go/internal/application/agentreply"
 	analyticsapp "xianyu-go/internal/application/analytics"
@@ -37,6 +38,7 @@ import (
 	"xianyu-go/internal/chat"
 	"xianyu-go/internal/netguard"
 	"xianyu-go/internal/notify"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 const (
@@ -107,6 +109,10 @@ type Services struct {
 	credentialVerification *accountapp.CredentialVerificationService
 	// accountSettings 是账号设置、登录信息、启停和暂停应用服务。
 	accountSettings *accountapp.SettingsService
+	// accountProxy 是账号级 IP 代理用例；未装配路由表时为空。
+	accountProxy *accountproxy.Service
+	// egress 是进程级出站路由表，供扫码会话构造代理客户端。
+	egress *egress.Registry
 	// accountRuntime 是账号凭证写回后的运行时同步与状态快照应用服务。
 	accountRuntime *accountapp.RuntimeService
 	// accountSummaries 是账号摘要、所有权和管理员账号列表应用服务。
@@ -208,6 +214,12 @@ type Dependencies struct {
 	SessionRecovery adapter.SessionRecoveryHandler
 	// LifecycleContext 返回进程协调器拥有的应用生命周期 Context。
 	LifecycleContext func() context.Context
+	// Egress 是进程级账号代理路由表；为空表示不启用账号级代理能力（仅测试）。
+	Egress *egress.Registry
+	// EgressReloader 是进程唯一的路由刷新器（含失败隔离与后台重试）；为空时由组合根为测试临时构造。
+	EgressReloader *adapter.EgressRouteReloader
+	// BrowserEvict 驱逐账号的浏览器缓存，使代理变更对浏览器链路生效；为空表示无浏览器。
+	BrowserEvict func(accountIDs []string)
 }
 
 // settingsRuntimeTransport 将账号运行时控制投影给设置用例，并确保启用或 Cookie 重启永远使用进程生命周期 Context。
@@ -361,6 +373,7 @@ type TransportPorts struct {
 	AccountLongLogin            *accountapp.LongLoginService
 	CredentialVerification      *accountapp.CredentialVerificationService
 	AccountSettings             *accountapp.SettingsService
+	AccountProxies              *accountproxy.Service
 	AccountRuntime              *accountapp.RuntimeService
 	AccountSummaries            *accountapp.SummaryService
 	AccountTasks                *automationapp.Service
@@ -402,13 +415,29 @@ func (services *Services) TransportPorts() TransportPorts {
 		ItemCatalogMutation: services.itemCatalogMutation, ItemAISettings: services.itemAISettings, AccountLogin: services.accountLogin, QRLogin: services.qrLogin,
 		PlatformCredentials: services.platformCredentials, Authentication: services.authentication, LoginAudit: services.loginAudit,
 		PasswordLogin: services.passwordLogin, AccountDelete: services.accountDelete, AccountProfile: services.accountProfile,
-		AccountLongLogin: services.accountLongLogin, CredentialVerification: services.credentialVerification, AccountSettings: services.accountSettings, AccountRuntime: services.accountRuntime,
+		AccountLongLogin: services.accountLongLogin, CredentialVerification: services.credentialVerification, AccountSettings: services.accountSettings, AccountProxies: services.accountProxy, AccountRuntime: services.accountRuntime,
 		AccountSummaries: services.accountSummaries, AccountTasks: services.accountTasks, Chat: services.chat,
 		UncertainNotifications: services.uncertainNotifications, NotificationChannels: services.notificationChannels,
 		Analytics: services.analytics, AutomationIssues: services.automationIssues, AutomationAudit: services.automationAudit, AutomationRules: services.automationRules, DeliveryTemplates: services.deliveryTemplates,
 		Cards: services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, AgentReplies: services.agentReplies, Library: services.library,
 		Keywords: services.keywords, Settings: services.settings, Admin: services.admin, RuntimeLogs: services.runtimeLogs,
 	}
+}
+
+// EgressRegistry 返回进程级出站路由表；未装配时为 nil。
+func (services *Services) EgressRegistry() *egress.Registry {
+	if services == nil {
+		return nil
+	}
+	return services.egress
+}
+
+// AccountProxies 返回账号级 IP 代理用例；未装配出站路由表（仅测试）时为 nil。
+func (services *Services) AccountProxies() *accountproxy.Service {
+	if services == nil {
+		return nil
+	}
+	return services.accountProxy
 }
 
 // New 由进程组合根装配全部应用服务，并在启动前拒绝半初始化依赖。
@@ -453,12 +482,10 @@ func New(dependencies Dependencies) (*Services, error) {
 	if loginServicesErr != nil {
 		return nil, loginServicesErr
 	}
-	// settingsRuntime 将运行时启停绑定到协调器 Context，避免把请求 Context 错误当成账号实例生命周期。
-	settingsRuntime := accountapp.SettingsRuntime(settingsRuntimeTransport{manager: dependencies.Manager, lifecycleContext: dependencies.LifecycleContext})
-	// accountSettings、accountSettingsErr 保存账号设置应用服务及其装配错误。
-	accountSettings, accountSettingsErr := accountapp.NewSettingsService(dependencies.AccountDependencies.NewAccountSettingsRepository(), settingsRuntime)
-	if accountSettingsErr != nil {
-		return nil, fmt.Errorf("构造账号设置服务失败: %w", accountSettingsErr)
+	// accountSettings、accountProxy、settingsErr 分别是账号设置用例、账号级 IP 代理用例（未装配路由表时为空）及其装配错误。
+	accountSettings, accountProxy, settingsErr := buildAccountSettingsAndProxy(dependencies)
+	if settingsErr != nil {
+		return nil, settingsErr
 	}
 	// accountSummaryRepository 保存普通用户与管理员共用的摘要查询适配器。
 	accountSummaryRepository := dependencies.AccountDependencies.NewAccountSummaryRepository()
@@ -510,10 +537,10 @@ func New(dependencies Dependencies) (*Services, error) {
 	if accountLoginCreateErr != nil {
 		return nil, fmt.Errorf("构造账号登录创建服务失败: %w", accountLoginCreateErr)
 	}
-	// accountQRLogin、accountQRLoginErr 分别是扫码成功凭证持久化应用服务及其装配错误。
-	accountQRLogin, accountQRLoginErr := accountapp.NewQRLoginService(dependencies.AccountDependencies.NewQRLoginRepository(), loginLifecycle)
+	// accountQRLogin、accountQRLoginErr 分别是扫码成功凭证持久化应用服务及其装配错误；有代理服务时扫码登录会在运行时启动前绑定代理。
+	accountQRLogin, accountQRLoginErr := buildQRLoginApplication(dependencies, loginLifecycle, accountProxy)
 	if accountQRLoginErr != nil {
-		return nil, fmt.Errorf("构造扫码登录服务失败: %w", accountQRLoginErr)
+		return nil, accountQRLoginErr
 	}
 	// qrSessionRegistry 将扫码会话所有权、过期回收和幂等结果放在应用边界内。
 	qrSessionRegistry := accountapp.NewQRLoginSessionRegistry()
@@ -549,7 +576,7 @@ func New(dependencies Dependencies) (*Services, error) {
 		itemCatalog:            catalogServices.catalog,
 		itemCatalogMutation:    catalogServices.mutation,
 		itemAISettings:         catalogServices.aiSettings,
-		accountLogin:           &accountLoginService{cookieWriterFactory: cookieWriterFactory, cookieUpdaterFactory: cookieUpdaterFactory, sessionPort: accountRepository, createApplication: accountLoginCreate, qrApplication: accountQRLogin, qrSessions: qrSessionRegistry},
+		accountLogin:           &accountLoginService{cookieWriterFactory: cookieWriterFactory, cookieUpdaterFactory: cookieUpdaterFactory, sessionPort: accountRepository, createApplication: accountLoginCreate, qrApplication: accountQRLogin, qrSessions: qrSessionRegistry, qrProxies: map[string]int64{}},
 		loginAudit:             loginAudit,
 		passwordLogin:          accountapp.NewPasswordLoginService(),
 		accountDelete:          accountDelete,
@@ -557,6 +584,8 @@ func New(dependencies Dependencies) (*Services, error) {
 		accountLongLogin:       accountLongLogin,
 		credentialVerification: credentialVerification,
 		accountSettings:        accountSettings,
+		accountProxy:           accountProxy,
+		egress:                 dependencies.Egress,
 		accountRuntime:         accountRuntime,
 		accountSummaries:       accountSummaries,
 		accountTasks:           dependencies.TransportApplications.AccountTasks,

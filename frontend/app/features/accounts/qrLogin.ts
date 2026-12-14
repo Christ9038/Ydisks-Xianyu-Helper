@@ -34,9 +34,9 @@ export interface AccountQRCodeLoginState {
   // qrFlow 区分扫码登录与续期安全验证，仅影响弹窗文案。
   qrFlow: 'login' | 'credential';
   // startQRLogin 启动二维码登录或账号重新授权流程。
-  startQRLogin: (target?: AccountDetail) => Promise<void>;
+  startQRLogin: (target?: AccountDetail, proxyId?: number) => Promise<void>;
   // startCredentialVerification 为续期被要求安全验证的账号启动人工验证；登记过期时回退到扫码。
-  startCredentialVerification: (target: AccountDetail) => Promise<void>;
+  startCredentialVerification: (target: AccountDetail, proxyId?: number) => Promise<void>;
   // closeQRModal 关闭二维码登录弹窗并取消相关异步资源。
   closeQRModal: () => void;
 }
@@ -176,7 +176,7 @@ export const useAccountQRCodeLogin = ({ onLoginSuccess }: AccountQRCodeLoginOpti
   };
 
   // startQRLogin 启动二维码生成、轮询和成功后的账号持久化流程。
-  const startQRLogin = async (target?: AccountDetail): Promise<void> => {
+  const startQRLogin = async (target?: AccountDetail, proxyId?: number): Promise<void> => {
     stopQRPolling();
     qrGenerateAbortRef.current?.abort();
 	qrCompleteAbortRef.current?.abort();
@@ -198,7 +198,7 @@ export const useAccountQRCodeLogin = ({ onLoginSuccess }: AccountQRCodeLoginOpti
     setFaceQrUrl('');
     try {
       // response 保存二维码生成接口返回值。
-      const response = await generateQRLogin({ signal: controller.signal });
+      const response = await generateQRLogin({ signal: controller.signal, proxyId });
       if (!qrRequestGateRef.current?.isCurrent(requestGeneration)) return;
       if (!response.success || !response.qr_code_url || !response.session_id) {
         throw new Error(response.message || '闲鱼未返回可用的登录二维码');
@@ -221,7 +221,7 @@ export const useAccountQRCodeLogin = ({ onLoginSuccess }: AccountQRCodeLoginOpti
 
   // startCredentialVerification 为续期被平台要求安全验证的账号创建人工验证会话并开始轮询。
   // 没有待验证登记（已过期或已被使用）时服务端返回 409，自动回退到普通扫码重新授权。
-  const startCredentialVerification = async (target: AccountDetail): Promise<void> => {
+  const startCredentialVerification = async (target: AccountDetail, proxyId?: number): Promise<void> => {
     stopQRPolling();
     qrGenerateAbortRef.current?.abort();
     qrCompleteAbortRef.current?.abort();
@@ -254,7 +254,7 @@ export const useAccountQRCodeLogin = ({ onLoginSuccess }: AccountQRCodeLoginOpti
       if (controller.signal.aborted) return;
       if (isVerificationExpiredError(error)) {
         // 验证登记已过期或已被使用：回退到普通扫码重新授权，startQRLogin 会开启新的流程代次。
-        await startQRLogin(target);
+        await startQRLogin(target, proxyId);
         return;
       }
       setQrErrorMessage(error instanceof Error ? error.message : '安全验证会话创建失败，请稍后重试');

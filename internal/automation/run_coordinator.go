@@ -10,6 +10,7 @@ import (
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/logging"
+	"xianyu-go/internal/xianyu/mtop"
 )
 
 // automationRunCompensationTimeout 限制动作取消后的状态补偿写入时间，避免安全收口无限等待数据库。
@@ -91,6 +92,8 @@ func (r automationRunCoordinator) executeRuleReporting(ctx context.Context, task
 		slog.String("trigger", string(task.TriggerType)),
 		slog.Int64("rule_id", rule.ID),
 	)
+	// 声明出站账号作用域：发货、改价、账号任务、图片发送等 MTOP 请求按该账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, task.AccountID)
 	// runStarted 是本次运行开始执行动作的时刻，用于输出运行耗时。
 	runStarted := time.Now()
 	r.audit.record(ctx, task, auditEvent{eventType: auditEventRunStarted, status: db.AuditStatusRunning, ruleID: rule.ID, runID: run.ID, summary: fmt.Sprintf("开始执行，共 %d 个动作", len(task.ActionPlan))})

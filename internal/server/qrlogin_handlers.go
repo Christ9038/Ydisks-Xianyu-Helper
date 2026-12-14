@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -44,8 +45,27 @@ func (s *Server) generateQRLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "二维码服务未初始化")
 		return
 	}
+	// proxyChoice 是请求体声明的代理标签页：nil 表示未声明（不改变账号代理绑定），0 表示直连，>0 表示指定代理。
+	proxyChoice, choiceErr := decodeQRLoginProxyChoice(r)
+	if choiceErr != nil {
+		writeErr(w, http.StatusBadRequest, "请求体无效")
+		return
+	}
 	// sessionID、qrCodeURL、err 用于本次流程后续判断的会话ID、qrCodeURL、err
-	sessionID, qrCodeURL, err := qrService.GenerateQRCode(generateCtx)
+	var sessionID, qrCodeURL string
+	// err 是 error 类型的待填充变量，由后续流程写入。
+	var err error
+	if proxyChoice != nil && *proxyChoice > 0 {
+		// 代理标签页：二维码会话的全部平台请求必须经该代理，不能回落直连。
+		proxyQR, supported := qrService.(QRLoginProxyPort)
+		if !supported {
+			writeErr(w, http.StatusServiceUnavailable, "当前二维码服务不支持代理登录")
+			return
+		}
+		sessionID, qrCodeURL, err = proxyQR.GenerateQRCodeViaProxy(generateCtx, sess.UserID, *proxyChoice)
+	} else {
+		sessionID, qrCodeURL, err = qrService.GenerateQRCode(generateCtx)
+	}
 	if err != nil {
 		// message 用于本次流程后续判断的消息
 		message := "生成二维码失败: " + err.Error()
@@ -72,6 +92,15 @@ func (s *Server) generateQRLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accountLogin.RegisterQRSession(sessionID, sess.UserID, time.Now().UTC())
+	if proxyChoice != nil {
+		// 登记会话所在代理标签页，登录成功时在运行时启动前完成绑定。
+		registrar, supported := accountLogin.(QRSessionProxyRegistrar)
+		if !supported || !registrar.RegisterQRSessionProxy(sessionID, *proxyChoice) {
+			// 无法登记代理选择时不能继续：否则账号会在无代理绑定的情况下创建并从本机 IP 出站。
+			writeErr(w, http.StatusServiceUnavailable, "扫码会话不支持代理绑定")
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, qrLoginGenerateResponse{
 		Success: true, SessionID: sessionID, QRCodeURL: qrCodeURL,
 		// 生成成功响应只暴露会话标识和二维码地址。
@@ -330,4 +359,30 @@ func qrStatus(result map[string]any) string {
 	// status 用于本次流程后续判断的状态
 	status, _ := result["status"].(string)
 	return status
+}
+
+// qrLoginGenerateRequest 是二维码生成的可选请求体。
+type qrLoginGenerateRequest struct {
+	// ProxyID 是扫码所在的代理标签页；0 表示直连，省略表示不改变账号现有代理绑定。
+	ProxyID *int64 `json:"proxy_id"`
+}
+
+// decodeQRLoginProxyChoice 读取可选请求体中的代理选择；空请求体返回 nil，负数视为非法。
+func decodeQRLoginProxyChoice(r *http.Request) (*int64, error) {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil, nil
+	}
+	// req 是 qrLoginGenerateRequest 类型的待填充变量，由后续流程写入。
+	var req qrLoginGenerateRequest
+	// err 保存其失败原因，非空表示 decodeJSON 调用失败。
+	if err := decodeJSON(r, &req); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if req.ProxyID != nil && *req.ProxyID < 0 {
+		return nil, errors.New("proxy_id 无效")
+	}
+	return req.ProxyID, nil
 }

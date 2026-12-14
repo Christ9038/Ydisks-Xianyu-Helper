@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -23,6 +24,13 @@ var ErrCredentialVerificationInvalid = errors.New("凭证验证输入无效")
 // 本方法不发起任何网络请求；验证任务沿用会话根 Context，由 Manager 统一取消和等待。
 // 返回的会话标识交给既有 /qr-login/status 与 /qr-login/complete-verification 接口继续使用。
 func (m *Manager) StartCredentialVerification(ctx context.Context, cookieHeader string, snapshot []cookierefresh.BrowserCookie, verificationURL string) (string, error) {
+	return m.StartCredentialVerificationVia(ctx, nil, cookieHeader, snapshot, verificationURL)
+}
+
+// StartCredentialVerificationVia 与 StartCredentialVerification 相同，但让验证会话的全部平台请求经 client 出站（账号绑定的代理）。
+//
+// client 为 nil 表示使用默认直连客户端；非 nil 时调用方负责其超时配置，创建后不得再修改。
+func (m *Manager) StartCredentialVerificationVia(ctx context.Context, client *http.Client, cookieHeader string, snapshot []cookierefresh.BrowserCookie, verificationURL string) (string, error) {
 	if m == nil {
 		return "", errors.New("二维码管理器未初始化")
 	}
@@ -57,6 +65,7 @@ func (m *Manager) StartCredentialVerification(ctx context.Context, cookieHeader 
 		createdTime: time.Now(),
 		expireTime:  5 * time.Minute,
 		params:      make(map[string]string),
+		httpc:       client,
 	}
 	if snapshot != nil {
 		sess.cookieSnapshot = cloneCookieSnapshot(snapshot)

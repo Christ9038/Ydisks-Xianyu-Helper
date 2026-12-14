@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mxschmitt/playwright-go"
@@ -198,6 +199,9 @@ type Manager struct {
 	initErr error
 	// installed 表示 Playwright 与运行时指纹均已完整发布。
 	installed bool
+
+	// accountProxies 是可选的账号代理解析器，启动阶段安装后只读；为空表示全部账号直连。
+	accountProxies atomic.Pointer[accountProxyHolder]
 
 	mu      sync.Mutex
 	pool    map[string]*poolEntry

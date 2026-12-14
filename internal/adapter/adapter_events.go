@@ -421,6 +421,7 @@ func (a *Adapter) fetchOrderDetailAttempt(ctx context.Context, cookieID, orderID
 	cookieStr := platformData.Value
 	// requestCtx 用于本次流程后续判断的请求Ctx
 	var requestCtx context.Context
+	ctx = mtop.WithAccountScope(ctx, cookieID) // 声明出站账号作用域，使该请求按账号绑定的代理出站
 	// cookieSession 用于本次流程后续判断的登录凭证会话
 	var cookieSession *mtop.CookieSession
 	if // snapshot、complete 用于本次流程后续判断的snapshot、complete
@@ -721,6 +722,7 @@ func (a *Adapter) tryProtocolCredentialRenew(ctx context.Context, d *db.CookiePl
 	if d == nil {
 		return false, nil
 	}
+	ctx = mtop.WithAccountScope(ctx, d.ID) // 声明出站账号作用域，使该请求按账号绑定的代理出站
 	// current 用于本次流程后续判断的current
 	current := d.Value
 	// api 用于本次流程后续判断的api

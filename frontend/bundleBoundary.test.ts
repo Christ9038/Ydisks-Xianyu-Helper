@@ -9,7 +9,7 @@ const indexHtml = readFileSync(resolve(staticRoot, 'index.html'), 'utf8');
 // PAGE_CHUNK_BUDGETS 定义每个业务页面动态分片允许的原始字节上限。
 const PAGE_CHUNK_BUDGETS: Record<string, number> = {
   Dashboard: 30 * 1024,
-  AccountList: 70 * 1024,
+  AccountList: 78 * 1024, // 含账号 IP 代理标签页、代理表单与转移弹窗的页面内逻辑（实测约 77.1 KiB）
   OrderList: 40 * 1024,
   // cURL 请求解析与安全导入能力随卡密页按路由加载，52 KiB 覆盖该完整交互而仍限制页面总下载量。
   // 卡密页新增库存记录弹窗（已售/未售记录、导出）与导出下载逻辑，实际约 59.3 KiB，60 KiB 预算容纳该功能并保留少量余量。

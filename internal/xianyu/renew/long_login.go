@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"xianyu-go/internal/xianyu/cookierefresh"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 // longLoginCookieState 用于本次流程后续判断的long登录登录凭证状态
@@ -154,7 +155,7 @@ func (s Service) longLoginRequest(ctx context.Context, cookieState *longLoginCoo
 	// hc 用于本次流程后续判断的hc
 	hc := s.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: longLoginRequestTimout}
+		hc = &http.Client{Timeout: longLoginRequestTimout, Transport: egress.NewRoutingTransport(http.DefaultTransport)}
 	}
 	// requestCtx、cancel 用于本次流程后续判断的请求Ctx、cancel
 	requestCtx, cancel := context.WithTimeout(req.Context(), longLoginRequestTimout)

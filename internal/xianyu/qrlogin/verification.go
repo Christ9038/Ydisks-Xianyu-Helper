@@ -47,7 +47,7 @@ func (m *Manager) CompleteVerification(ctx context.Context, sessionID string) (c
 		seedURL = targetURL
 	}
 	// jarClient、jar、err 用于本次流程后续判断的jarClient、jar、err
-	jarClient, jar, err := m.faceHTTPClient(state.cookies, state.cookieSnapshot, seedURL, targetURL)
+	jarClient, jar, err := m.faceHTTPClient(sess, state.cookies, state.cookieSnapshot, seedURL, targetURL)
 	if err != nil {
 		return "", "", fmt.Errorf("创建登录 Cookie Jar: %w", err)
 	}
@@ -124,7 +124,7 @@ func (m *Manager) getMH5TK(ctx context.Context, sess *Session) error {
 	m.setHeaders(req)
 
 	// resp、err 用于本次流程后续判断的resp、err
-	resp, err := m.httpc.Do(req)
+	resp, err := m.clientFor(sess).Do(req)
 	if err != nil {
 		return err
 	}
@@ -176,7 +176,7 @@ func (m *Manager) getMH5TK(ctx context.Context, sess *Session) error {
 	}
 
 	// resp2、err 用于本次流程后续判断的resp2、err
-	resp2, err := m.httpc.Do(req2)
+	resp2, err := m.clientFor(sess).Do(req2)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func (m *Manager) getLoginParams(ctx context.Context, sess *Session) (map[string
 	}
 
 	// resp、err 用于本次流程后续判断的resp、err
-	resp, err := m.httpc.Do(req)
+	resp, err := m.clientFor(sess).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +296,7 @@ func (m *Manager) pollQRCodeStatus(ctx context.Context, sess *Session) (*http.Re
 		req.Header.Set("Cookie", cookieStr)
 	}
 
-	return m.httpc.Do(req)
+	return m.clientFor(sess).Do(req)
 }
 
 // navigatorPlatform 封装navigatorPlatform业务协调。

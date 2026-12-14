@@ -44,7 +44,7 @@ func (m *Manager) runFaceVerification(ctx context.Context, sessionID, iframeURL 
 	}
 
 	// client、jar、err 用于本次流程后续判断的client、jar、err
-	client, jar, err := m.faceHTTPClient(initialCookies, state.cookieSnapshot, iframeURL)
+	client, jar, err := m.faceHTTPClient(sess, initialCookies, state.cookieSnapshot, iframeURL)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (m *Manager) runFaceVerification(ctx context.Context, sessionID, iframeURL 
 }
 
 // faceHTTPClient 封装faceHTTPClient业务协调。
-func (m *Manager) faceHTTPClient(cookies map[string]string, snapshot []cookierefresh.BrowserCookie, seedURLs ...string) (*http.Client, *faceCookieJar, error) {
+func (m *Manager) faceHTTPClient(sess *Session, cookies map[string]string, snapshot []cookierefresh.BrowserCookie, seedURLs ...string) (*http.Client, *faceCookieJar, error) {
 	// jar 用于本次流程后续判断的jar
 	jar := newFaceCookieJar(cookies, snapshot)
 	if snapshot == nil {
@@ -150,7 +150,7 @@ func (m *Manager) faceHTTPClient(cookies map[string]string, snapshot []cookieref
 		}
 	}
 	// hc 用于本次流程后续判断的hc
-	hc := *m.httpc
+	hc := *m.clientFor(sess)
 	hc.Jar = jar
 	return &hc, jar, nil
 }

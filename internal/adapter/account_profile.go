@@ -98,6 +98,8 @@ func (p *AccountProfilePort) RefreshProfile(ctx context.Context, input accountap
 
 // withProfileCookieSession 将平台凭证窄视图转换为带快照更新能力的请求会话。
 func withProfileCookieSession(ctx context.Context, detail *accountapp.CredentialDetail) (context.Context, *CookieSession) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, detail.ID)
 	// snapshot、ok 保存 metadata 中的完整 Cookie 快照及其有效标记。
 	if snapshot, ok := SnapshotFromMetadata(detail.MetadataJSON); ok {
 		return WithCookieSnapshot(ctx, snapshot)

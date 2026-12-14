@@ -13,6 +13,27 @@ When scheduled renewal is blocked by a security check, the account card shows a 
 
 For face or risk-control verification, use only the official Xianyu app or the official flow shown by the page. Do not forward verification URLs. If only the account ID is shown, click Refresh Nickname and Avatar; scan again if refresh fails.
 
+## IP proxy tabs (HTTP / SOCKS5)
+
+Account Management groups accounts by outbound IP. The first tab is always **直连（本机 IP）** (direct, this machine's IP); every proxy you add gets its own tab, and **新建代理** (New proxy) creates another.
+
+- **Create a proxy:** choose HTTP, HTTPS or SOCKS5, host, port, and an optional username and password. While creating it you can tick existing accounts to move them in at once. The password is encrypted at rest and is never shown again; leave it empty when editing to keep it, or tick "clear saved password".
+- **Add an account to a proxy:** open the proxy's tab, then click Add New Account by QR Code. The QR session, login, renewal, messaging and browser verification of that account all use that proxy. Re-authorizing an account uses the proxy of the tab it is shown in.
+- **Move accounts:** use the transfer button on an account card and pick another proxy or back to direct. The account is restarted immediately so the new IP takes effect; if a restart fails the account is disabled and the page lists it.
+- **Test connectivity:** the proxy tab has a test button that fetches your exit IP through the proxy (it never touches Xianyu).
+- **Edit / delete:** editing a proxy restarts its enabled accounts. A proxy can only be deleted when it has no accounts; move them first.
+
+**Fail closed.** When a proxy is unreachable, its accounts stop connecting and you get one "proxy unavailable" alert. The system never falls back to your own IP, and a proxy failure is not treated as an expired login (no renewal or re-scan is triggered). Accounts resume by themselves when the proxy recovers.
+
+- Every outbound request is routed by the account it belongs to. If a request cannot be attributed to an account while any proxy exists, it is rejected instead of being sent from your own IP.
+- If saving a proxy change succeeds but refreshing the outbound routes fails, the page says the routes are pending: the affected accounts are paused (never direct) and the server retries in the background until the routes are restored.
+- Editing a proxy restarts its accounts only when the connection parameters (scheme, host, port, username or password) actually change, one at a time with a short gap, at most 20 per change; three consecutive failures stop the batch. Accounts that were not restarted are listed so you can restart them later.
+- Re-scanning an account that is already bound to a proxy from the Direct tab keeps its binding; moving an account back to direct is always an explicit transfer.
+- A single account whose proxy binding cannot be used (for example an undecryptable proxy password) is paused on its own; other accounts keep working.
+- The proxy host is dialed through the server's outbound guard: link-local and cloud-metadata addresses are always refused, and when the operator enables public-only outbound mode, only public addresses are allowed. Loopback and LAN proxies (a local Clash, for example) are allowed otherwise. Connectivity-test failures show only a fixed category (refused, timeout, address not allowed, authentication failed, handshake failed), never raw network errors.
+
+Limits: proxy management is available only in the web UI (it is not exposed to API tokens or the CLI). Chromium's WebRTC can still reveal the local IP in browser-based verification; this feature routes browser traffic through the proxy but does not add WebRTC-specific flags.
+
 ## Daily account operations
 
 - **Enable/disable:** a disabled account does not process backend tasks; tasks resume when it is enabled.

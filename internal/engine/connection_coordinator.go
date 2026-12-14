@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"xianyu-go/internal/logging"
+	"xianyu-go/internal/xianyu/egress"
 	"xianyu-go/internal/xianyu/mtop"
 	"xianyu-go/internal/xianyu/ws"
 )
@@ -36,6 +37,7 @@ func (c *connectionCoordinator) run(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	// 账号标识挂到运行 ctx：Token 获取、续期等下游 MTOP/WS 日志无需逐处传参即可按账号检索。
 	ctx = logging.With(ctx, slog.String("account", a.CookieID))
+	ctx = mtop.WithAccountScope(ctx, a.CookieID) // 声明出站账号作用域：派生的 MTOP/续期请求按该账号绑定的代理出站
 	defer func() {
 		cancel()
 		// shutdownCtx、shutdownCancel 提供独立于 parent 取消状态的有限 Join 预算；
@@ -218,6 +220,12 @@ func (c *connectionCoordinator) handleWSOpenFailure(ctx context.Context, openErr
 		return a.handleWSConnectFailure(ctx, openErr)
 	}
 	a.clearConnectionToken(ctx)
+	if errors.Is(openErr, egress.ErrProxyUnavailable) && ctx.Err() == nil { // 账号被停止或重启时的取消不是代理故障，不发告警
+		// 账号绑定的代理不可用：不回落直连，也不当作凭证失效；立即发一次专用告警后按拨号退避重试。
+		a.setRuntimeState(RuntimeReconnecting, proxyUnavailableState)
+		a.notifyProxyUnavailable(ctx, openErr)
+		return sleepCtx(ctx, a.dialRetryDelay())
+	}
 	a.runtimeMu.Lock()
 	a.connFailures++
 	// failures 是含本次在内的连续失败次数，仅在第 3 次时发一次离线通知。
@@ -342,6 +350,16 @@ func (c *connectionCoordinator) handleTokenAcquisitionFailure(ctx context.Contex
 		a.setRuntimeState(RuntimeAuthExpired, reason)
 		a.notifyOffline(ctx, reason+"："+errString(tokenErr))
 		return false, tokenErr
+	}
+	if errors.Is(tokenErr, egress.ErrProxyUnavailable) && ctx.Err() == nil { // 账号被停止或重启时的取消不是代理故障，不发告警
+		// 代理故障与 Cookie 无关：保留凭证，不触发续期或重新扫码，等待代理恢复。
+		a.setRuntimeState(RuntimeReconnecting, proxyUnavailableState)
+		a.notifyProxyUnavailable(ctx, tokenErr)
+		// sleepErr 保存 sleepCtx 的返回值。
+		if sleepErr := sleepCtx(ctx, a.tokenRetryDelay()); sleepErr != nil {
+			return false, sleepErr
+		}
+		return true, nil
 	}
 	a.setRuntimeState(RuntimeReconnecting, "获取消息凭证失败，正在重试")
 	a.notifyDialRetrying(ctx, "获取消息凭证失败，正在自动重试："+errString(tokenErr))

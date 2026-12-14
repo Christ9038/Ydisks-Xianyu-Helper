@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -49,6 +50,11 @@ type QRLoginInput struct {
 	Cookies string
 	// Snapshot 是可选的完整浏览器 Cookie 快照；存在时由端口负责合并到加密 metadata。
 	Snapshot []CookieSnapshot
+	// ApplyProxy 为 true 表示二维码会话由某个代理标签页发起：账号必须在运行时启动前绑定到 ProxyID（nil 表示转回直连）。
+	// 为 false 表示不触碰账号现有的代理绑定（旧客户端、CLI）。
+	ApplyProxy bool
+	// ProxyID 是 ApplyProxy 为 true 时要绑定的代理标识；nil 表示直连。
+	ProxyID *int64
 }
 
 // QRLoginResult 是扫码登录持久化后返回的非敏感结果。
@@ -91,12 +97,37 @@ type QRLoginLifecycle interface {
 	ReportQRLoginCleanupFailure(context.Context, string, error)
 }
 
+// QRLoginProxyBinder 在账号运行时启动前把账号绑定到代理（或转回直连）并让出站路由生效。
+type QRLoginProxyBinder interface {
+	// BlockAccount 立即隔离账号出站：从此刻到 Bind 成功之间，该账号的全部平台请求失败而不是直连。
+	BlockAccount(accountID string)
+	// ProxyIDForAccount 返回账号当前绑定的代理；直连返回 nil。
+	ProxyIDForAccount(ctx context.Context, userID int64, accountID string) (*int64, error)
+	// ReleaseAccount 在凭证写入失败而放弃绑定时解除 BlockAccount 的隔离，让账号按原有绑定恢复出站。
+	ReleaseAccount(accountID string)
+	// Bind 绑定账号与代理并刷新出站路由，但不重启运行时（登录后续动作会启动或重启它）；失败时调用方必须放弃启动。
+	Bind(ctx context.Context, userID int64, accountID string, proxyID *int64) error
+}
+
 // QRLoginService 编排扫码结果校验、账号归属、凭证写入和登录后续动作。
 type QRLoginService struct {
 	// repository 提供不泄露凭证字段的账号持久化端口。
 	repository QRLoginRepository
 	// lifecycle 提供凭证写入后的审计、资料刷新和运行时适配。
 	lifecycle QRLoginLifecycle
+	// proxyBinder 是可选的账号代理绑定端口；只有二维码会话携带代理选择时才会调用。
+	proxyBinder QRLoginProxyBinder
+}
+
+// WithProxyBinder 返回装配了账号代理绑定端口的服务副本；binder 为空时返回原服务。
+func (s *QRLoginService) WithProxyBinder(binder QRLoginProxyBinder) *QRLoginService {
+	if s == nil || binder == nil {
+		return s
+	}
+	// clone 是服务的浅拷贝：只替换代理绑定端口，不修改原服务，保证并发使用的原实例不被改动。
+	clone := *s
+	clone.proxyBinder = binder
+	return &clone
 }
 
 // NewQRLoginService 构造扫码登录应用服务并校验必需端口。
@@ -130,6 +161,21 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 		}
 		accountID = targetAccountID
 	}
+	if input.ApplyProxy {
+		// 代理绑定必须先于凭证写入和运行时启动生效：缺少绑定能力时在写入前拒绝，写入前先隔离账号出站，绑定失败时它保持隔离。
+		if s.proxyBinder == nil {
+			return QRLoginResult{}, errors.New("扫码登录的代理绑定能力未装配，已放弃保存凭证")
+		}
+	}
+	// applyProxy 表示本次实际要绑定代理；默认取输入，已有账号从直连标签页重新扫码且已有绑定时会被降为 false。
+	applyProxy := input.ApplyProxy
+	// held 表示本次已隔离账号出站且尚未交给 Bind 处理；凭证写入失败而提前返回时必须解除，否则运行中的账号会一直断网。
+	held := false
+	defer func() {
+		if held {
+			s.proxyBinder.ReleaseAccount(accountID)
+		}
+	}()
 	// unlock 保护从归属查询到凭证写入的完整串行区间；生命周期动作在释放后执行。
 	unlock := s.repository.LockCredentials(accountID)
 	// account 保存不含凭证字段的账号归属查询结果。
@@ -143,6 +189,7 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 			return QRLoginResult{}, errors.New("待重新授权账号不存在")
 		}
 		isNew = true
+		held = s.blockForProxy(applyProxy, accountID)
 		// createErr 保存新账号凭证端口写入错误。
 		if createErr := s.repository.CreateCookieOwned(ctx, accountID, input.Cookies, input.UserID); createErr != nil {
 			unlock()
@@ -155,6 +202,13 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 		unlock()
 		return QRLoginResult{}, ErrForbidden
 	default:
+		if applyProxy && input.ProxyID == nil {
+			// 在“直连”标签页给已绑代理的账号重新扫码：保持原绑定，不静默改成本机直连；转回直连必须走显式转移。
+			if bound, boundErr := s.proxyBinder.ProxyIDForAccount(ctx, input.UserID, accountID); boundErr != nil || bound != nil {
+				applyProxy = false
+			}
+		}
+		held = s.blockForProxy(applyProxy, accountID)
 		// updateErr 保存已有账号 Cookie 更新错误。
 		if updateErr := s.updateExisting(ctx, accountID, input); updateErr != nil {
 			unlock()
@@ -174,8 +228,28 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 	if clearErr != nil {
 		s.lifecycle.ReportQRLoginCleanupFailure(ctx, accountID, clearErr)
 	}
+	if applyProxy {
+		held = false // Bind 接管隔离的解除（成功时 Release，失败时转为可自动恢复的隔离）
+		// bindErr 保存 s.proxyBinder.Bind 的返回值；失败时账号保持隔离，后台会自动重试恢复路由。
+		if bindErr := s.proxyBinder.Bind(ctx, input.UserID, accountID, input.ProxyID); bindErr != nil {
+			if !isNew {
+				// 已有账号凭证已更新：让运行时用新凭证重启，其出站因隔离而失败即停，路由恢复后自动上线，绝不直连。
+				s.lifecycle.AfterSuccessfulQRLogin(ctx, input.UserID, accountID)
+			}
+			return QRLoginResult{}, fmt.Errorf("账号凭证已保存，但代理绑定未能生效，账号出站已暂停并会自动重试；请稍后在账号管理中确认代理: %w", bindErr)
+		}
+	}
 	s.lifecycle.AfterSuccessfulQRLogin(ctx, input.UserID, accountID)
 	return QRLoginResult{AccountID: accountID, IsNew: isNew}, nil
+}
+
+// blockForProxy 在归属校验通过、凭证写入之前隔离账号出站；只有真正要写入该账号时才隔离，避免他人扫码误伤。
+func (s *QRLoginService) blockForProxy(applyProxy bool, accountID string) bool {
+	if applyProxy {
+		s.proxyBinder.BlockAccount(accountID)
+		return true
+	}
+	return false
 }
 
 // updateExisting 更新已存在且已通过归属校验的账号凭证。

@@ -314,6 +314,8 @@ func (r *ItemSyncRepository) syncItems(ctx context.Context, cookieID string, ite
 
 // withCookieSnapshot 创建带完整 Cookie Jar 或平面 Cookie 的平台上下文。
 func withCookieSnapshot(ctx context.Context, detail db.CookiePlatformRuntimeData) (context.Context, *mtop.CookieSession) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, detail.ID)
 	// snapshot、ok 保存 metadata 中的完整 Cookie Jar 快照及解析状态。
 	snapshot, ok := cookierefresh.SnapshotFromMetadataOK(detail.MetadataJSON)
 	if !ok {

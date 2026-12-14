@@ -48,6 +48,7 @@ type Config struct {
 	// ObserveOutgoing 在 sendByReceiverScope 的成功响应同时携带可核验消息正文时同步接收非敏感观察结果。
 	// 回调运行在发起发送的调用方 goroutine，接收方不得阻塞、执行外部 I/O 或记录凭证。
 	ObserveOutgoing func(OutgoingEcho)
+	HTTPClient      *http.Client // 握手客户端：账号绑定代理时为经代理隧道的客户端（失败不得回落直连、不得设整体 Timeout），为空表示直连
 }
 
 // Conn 包装一条已注册的 WebSocket 连接。
@@ -262,7 +263,7 @@ func openBatch(ctx context.Context, target string, cfg Config, logger *slog.Logg
 			dialCtx, dialCancel := context.WithTimeout(batchCtx, wsOpenTimeout)
 			defer dialCancel()
 			// conn、err 用于本次流程后续判断的conn、err
-			conn, _, err := websocket.Dial(dialCtx, target, &websocket.DialOptions{HTTPHeader: websocketHeaders()})
+			conn, _, err := websocket.Dial(dialCtx, target, &websocket.DialOptions{HTTPClient: cfg.HTTPClient, HTTPHeader: websocketHeaders()})
 			results <- dialResult{conn: conn, err: err}
 		}()
 	}

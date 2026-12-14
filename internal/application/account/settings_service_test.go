@@ -391,3 +391,52 @@ func TestSettingsServiceDelegatesLoginPauseAndConvenienceUpdates(t *testing.T) {
 		t.Fatal("empty account get pause should fail")
 	}
 }
+
+// TestSettingsServiceRestartEnabled 验证供代理变更使用的重启入口：启用账号会重启，停用账号不重启，
+// 重启失败会补偿为停用并返回 ErrRuntimeStartUnavailable，未装配运行时时是空操作。
+func TestSettingsServiceRestartEnabled(t *testing.T) {
+	// ctx 是各子场景共用的上下文。
+	ctx := context.Background()
+	// enabledRepo、runtime 描述启用账号与正常运行时。
+	enabledRepo, runtime := &fakeSettingsRepository{status: true}, &fakeSettingsRuntime{}
+	// service 保存 NewSettingsService 的返回值；err 保存其失败原因，非空表示 NewSettingsService 调用失败。
+	service, err := NewSettingsService(enabledRepo, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// err 保存其失败原因，非空表示 service.RestartEnabled 调用失败。
+	if err := service.RestartEnabled(ctx, 7, "a1"); err != nil || runtime.restartCalls != 1 {
+		t.Fatalf("启用账号应重启一次: err=%v calls=%d", err, runtime.restartCalls)
+	}
+	// disabledService 的账号处于停用状态，不应重启。
+	disabledRuntime := &fakeSettingsRuntime{}
+	// disabledService 保存 NewSettingsService 的返回值。
+	disabledService, _ := NewSettingsService(&fakeSettingsRepository{status: false}, disabledRuntime)
+	// err 保存其失败原因，非空表示 disabledService.RestartEnabled 调用失败。
+	if err := disabledService.RestartEnabled(ctx, 7, "a1"); err != nil || disabledRuntime.restartCalls != 0 {
+		t.Fatalf("停用账号不应重启: err=%v calls=%d", err, disabledRuntime.restartCalls)
+	}
+	// failingRepo、failingRuntime 模拟重启失败后的补偿。
+	failingRepo, failingRuntime := &fakeSettingsRepository{status: true}, &fakeSettingsRuntime{restartErr: errors.New("boom")}
+	// failingService 保存 NewSettingsService 的返回值。
+	failingService, _ := NewSettingsService(failingRepo, failingRuntime)
+	// err 保存其失败原因，非空表示 failingService.RestartEnabled 调用失败。
+	if err := failingService.RestartEnabled(ctx, 7, "a1"); !errors.Is(err, ErrRuntimeStartUnavailable) {
+		t.Fatalf("重启失败应返回 ErrRuntimeStartUnavailable: %v", err)
+	}
+	if failingRepo.statusWrites != 1 {
+		t.Fatalf("重启失败应补偿为停用: writes=%d", failingRepo.statusWrites)
+	}
+	// 未装配运行时是空操作；未初始化的服务返回错误。
+	noRuntime, _ := NewSettingsService(&fakeSettingsRepository{status: true}, nil)
+	// err 保存其失败原因，非空表示 noRuntime.RestartEnabled 调用失败。
+	if err := noRuntime.RestartEnabled(ctx, 7, "a1"); err != nil {
+		t.Fatalf("无运行时应为空操作: %v", err)
+	}
+	// nilService 是 *SettingsService 类型的待填充变量，由后续流程写入。
+	var nilService *SettingsService
+	// err 保存其失败原因，非空表示 nilService.RestartEnabled 调用失败。
+	if err := nilService.RestartEnabled(ctx, 7, "a1"); err == nil {
+		t.Fatal("未初始化服务应返回错误")
+	}
+}

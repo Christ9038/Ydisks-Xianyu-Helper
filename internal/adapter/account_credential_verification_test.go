@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	accountapp "xianyu-go/internal/application/account"
@@ -150,5 +151,54 @@ func TestCredentialVerificationAdapterErrors(t *testing.T) {
 	// err 是 adapter.StartCredentialVerification 返回的失败原因，用于断言成功或被拒绝的路径。
 	if _, err := adapter.StartCredentialVerification(context.Background(), "a1", "u"); !errors.Is(err, startErr) {
 		t.Fatalf("创建失败应透传: %v", err)
+	}
+}
+
+// viaStarterFake 在 verificationStarterFake 基础上支持经代理客户端出站，并记录收到的客户端。
+type viaStarterFake struct {
+	// verificationStarterFake 提供直连入口及参数记录。
+	verificationStarterFake
+	// gotClient 记录经代理入口收到的客户端。
+	gotClient *http.Client
+}
+
+// StartCredentialVerificationVia 记录代理客户端并返回预设会话。
+func (f *viaStarterFake) StartCredentialVerificationVia(_ context.Context, client *http.Client, _ string, _ []cookierefresh.BrowserCookie, _ string) (string, error) {
+	f.gotClient = client
+	return "via-session", nil
+}
+
+// TestCredentialVerificationAdapterRoutesBoundAccountViaProxy 验证绑定代理的账号走代理入口、未绑定走直连入口、服务不支持代理时拒绝而不直连。
+func TestCredentialVerificationAdapterRoutesBoundAccountViaProxy(t *testing.T) {
+	// repo 是返回固定凭证窄视图的仓储替身。
+	repo := &credentialRepositoryMinimalFake{detail: &accountapp.CredentialDetail{Value: "unb=1"}}
+	// proxied 是账号绑定代理时应被使用的客户端标记。
+	proxied := &http.Client{}
+	// resolver 只把账号 bound 解析为代理客户端，其余账号直连。
+	resolver := func(id string) (*http.Client, bool) { return proxied, id == "bound" }
+	// via 是支持经代理出站的验证服务替身。
+	via := &viaStarterFake{verificationStarterFake: verificationStarterFake{repository: repo, sessionID: "direct-session"}}
+	// base、err 是不带代理解析器的适配器及其构造错误。
+	base, err := NewCredentialVerificationAdapter(repo, via)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// adapterWithProxy 是装配了代理解析器的适配器副本。
+	adapterWithProxy := base.WithEgress(resolver)
+	// id、err 是验证会话标识及其错误；绑定账号应得到经代理入口的会话。
+	if id, err := adapterWithProxy.StartCredentialVerification(context.Background(), "bound", "https://x"); err != nil || id != "via-session" || via.gotClient != proxied {
+		t.Fatalf("绑定账号应经代理: %q %v", id, err)
+	}
+	// id、err 是验证会话标识及其错误；未绑定账号应得到直连入口的会话。
+	if id, err := adapterWithProxy.StartCredentialVerification(context.Background(), "free", "https://x"); err != nil || id != "direct-session" {
+		t.Fatalf("未绑定账号应直连: %q %v", id, err)
+	}
+	// plain 是不支持经代理出站的验证服务替身。
+	plain := &verificationStarterFake{repository: repo, sessionID: "s"}
+	// noVia 是装配 plain 的适配器。
+	noVia, _ := NewCredentialVerificationAdapter(repo, plain)
+	// err 是账号已绑定代理而服务不支持时的拒绝错误；此时不得调用直连入口。
+	if _, err := noVia.WithEgress(resolver).StartCredentialVerification(context.Background(), "bound", "https://x"); err == nil || plain.calls != 0 {
+		t.Fatalf("不支持代理的服务必须拒绝且不直连: err=%v calls=%d", err, plain.calls)
 	}
 }

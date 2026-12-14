@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	"xianyu-go/internal/adapter"
 	accountapp "xianyu-go/internal/application/account"
 	"xianyu-go/internal/xianyu/cookierefresh"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 // unsupportedCredentialVerificationStarter 在二维码服务不具备续期安全验证能力时占位。
@@ -34,7 +37,7 @@ func credentialVerificationStarterFrom(qr adapter.QRLoginService) adapter.Creden
 func buildCredentialVerification(accountRepository interface {
 	accountapp.ProfileSummaryRepository
 	accountapp.CredentialRepository
-}, registry *accountapp.PendingVerificationRegistry, qr adapter.QRLoginService) (*accountapp.CredentialVerificationService, error) {
+}, registry *accountapp.PendingVerificationRegistry, qr adapter.QRLoginService, egressRegistry *egress.Registry) (*accountapp.CredentialVerificationService, error) {
 	if registry == nil {
 		registry = accountapp.NewPendingVerificationRegistry()
 	}
@@ -42,6 +45,11 @@ func buildCredentialVerification(accountRepository interface {
 	platform, platformErr := adapter.NewCredentialVerificationAdapter(accountRepository, credentialVerificationStarterFrom(qr))
 	if platformErr != nil {
 		return nil, fmt.Errorf("构造凭证验证适配器失败: %w", platformErr)
+	}
+	if egressRegistry != nil {
+		platform = platform.WithEgress(func(accountID string) (*http.Client, bool) {
+			return egressRegistry.ClientForAccount(accountID, 30*time.Second)
+		})
 	}
 	// service 是账号归属校验、一次性取走验证地址和创建会话的应用服务。
 	service, serviceErr := accountapp.NewCredentialVerificationService(accountRepository, registry, platform)
@@ -65,7 +73,7 @@ func buildAccountLoginServices(accountRepository interface {
 		return nil, nil, fmt.Errorf("构造账号长登录服务失败: %w", longLoginErr)
 	}
 	// credentialVerification 承接续期被要求安全验证后的人工验证通道，复用账号归属与凭证读取端口。
-	credentialVerification, verificationErr := buildCredentialVerification(accountRepository, dependencies.PendingVerifications, dependencies.QRLogin)
+	credentialVerification, verificationErr := buildCredentialVerification(accountRepository, dependencies.PendingVerifications, dependencies.QRLogin, dependencies.Egress)
 	if verificationErr != nil {
 		return nil, nil, verificationErr
 	}

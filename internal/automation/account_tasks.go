@@ -394,6 +394,8 @@ func (c *accountTaskCoordinator) openAccountTaskCredentialSession(ctx context.Co
 	}
 	// requestContext 保存携带本轮 Cookie 会话的外部请求上下文。
 	var requestContext context.Context
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, accountID)
 	// session 保存本轮平台响应的 Cookie 更新；完整快照优先于扁平 Cookie。
 	var session *mtop.CookieSession
 	// snapshot、complete 保存 metadata 中的完整 Cookie 快照及其有效性。

@@ -549,6 +549,8 @@ func (r *OrderRuntime) IsSessionExpired(err error) bool {
 
 // withOrderCookieSnapshot 为订单平台请求挂载平面 Cookie 或完整 Cookie Jar。
 func withOrderCookieSnapshot(ctx context.Context, detail db.CookiePlatformRuntimeData) (context.Context, *mtop.CookieSession) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, detail.ID)
 	// snapshot、complete 保存账号 metadata 中的 Cookie Jar 及其完整性。
 	snapshot, complete := cookierefresh.SnapshotFromMetadataOK(detail.MetadataJSON)
 	if !complete {

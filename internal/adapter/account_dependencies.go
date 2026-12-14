@@ -5,6 +5,7 @@ import (
 
 	accountapp "xianyu-go/internal/application/account"
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 // AccountDependencies 封装账号登录、认证和扫码用例所需的窄适配器构造能力。
@@ -28,6 +29,22 @@ func (d *AccountDependencies) NewAccountLoginRepository() *AccountLoginRepositor
 		return nil
 	}
 	return NewAccountLoginRepository(d.store)
+}
+
+// NewAccountProxyRepository 创建账号代理仓储适配器。
+func (d *AccountDependencies) NewAccountProxyRepository() *AccountProxyRepository {
+	if d == nil {
+		return nil
+	}
+	return NewAccountProxyRepository(d.store)
+}
+
+// NewEgressRouteReloader 创建把代理绑定刷新到进程内路由表的适配器。
+func (d *AccountDependencies) NewEgressRouteReloader(registry *egress.Registry) (*EgressRouteReloader, error) {
+	if d == nil {
+		return nil, errors.New("账号依赖未初始化")
+	}
+	return NewEgressRouteReloader(d.store, registry, nil)
 }
 
 // NewAccountSettingsRepository 创建账号设置仓储。

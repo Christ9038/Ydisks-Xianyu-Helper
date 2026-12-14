@@ -386,3 +386,35 @@ func dialContextWithPolicy(ctx context.Context, network, address string, timeout
 	}
 	return nil, errors.New(deniedMessage)
 }
+
+// proxyAlwaysDeniedPrefixes 是代理主机始终不允许的网段：链路本地（含云元数据地址）、未指定、组播与保留段。
+// 回环与局域网不在其中，因为本机运行的代理客户端是常见用法；运营方开启公网限制时另行全部拒绝。
+var proxyAlwaysDeniedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff00::/8"),
+}
+
+// ProxyHostAllowed 报告代理主机解析出的 IP 是否允许连接：始终拒绝链路本地等网段，公网限制开启时仅允许公网地址。
+func ProxyHostAllowed(ip net.IP) bool {
+	// addr、ok 是 ip 的规范化地址及其是否有效。
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	// prefix 是遍历始终拒绝网段时的当前元素。
+	for _, prefix := range proxyAlwaysDeniedPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return !DefaultPublicOnly() || IsPublicIP(ip)
+}
+
+// DialProxyContext 连接用户配置的代理主机：只解析一次 DNS 并直接连接已校验的 IP，避免 DNS rebinding，
+// 且拒绝链路本地与云元数据地址；公网限制开启时只允许公网地址。
+func DialProxyContext(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
+	return dialContextWithPolicy(ctx, network, address, timeout, ProxyHostAllowed,
+		"代理地址不被允许", "连接代理失败")
+}

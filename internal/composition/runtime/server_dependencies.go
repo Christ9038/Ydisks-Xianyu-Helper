@@ -2,15 +2,19 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"xianyu-go/internal/adapter"
+	"xianyu-go/internal/application/accountproxy"
 	orderapp "xianyu-go/internal/application/orders"
 	"xianyu-go/internal/auth"
 	composition "xianyu-go/internal/composition"
 	"xianyu-go/internal/server"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 // accountLoginTransport 将组合层账号登录服务适配为 HTTP transport 消费的公开 Port。
@@ -44,6 +48,17 @@ func (transport accountLoginTransport) RegisterQRSession(sessionID string, userI
 	transport.service.RegisterQRSession(sessionID, userID, createdAt)
 }
 
+// RegisterQRSessionProxy 把扫码会话所在的代理标签页登记到组合层，使登录成功时在运行时启动前绑定账号。
+func (transport accountLoginTransport) RegisterQRSessionProxy(sessionID string, proxyID int64) bool {
+	// registrar、ok 分别是组合层服务的可选代理登记能力及其存在标记。
+	if registrar, ok := transport.service.(interface {
+		RegisterQRSessionProxy(string, int64) bool
+	}); ok {
+		return registrar.RegisterQRSessionProxy(sessionID, proxyID)
+	}
+	return false
+}
+
 // AuthorizeQRSession 验证二维码会话所有权。
 func (transport accountLoginTransport) AuthorizeQRSession(sessionID string, userID int64) error {
 	return transport.service.AuthorizeQRSession(sessionID, userID)
@@ -54,11 +69,45 @@ func (transport accountLoginTransport) CleanupQRSessions(now time.Time) []string
 	return transport.service.CleanupQRSessions(now)
 }
 
+// accountProxiesPort 仅在服务已装配时返回端口，避免把 nil 指针包进非空接口。
+func accountProxiesPort(service *accountproxy.Service) server.AccountProxiesPort {
+	if service == nil {
+		return nil
+	}
+	return service
+}
+
 // qrLoginTransport 以应用 Port 封装底层二维码会话协议和可选清理操作。
 type qrLoginTransport struct {
 	// service 是组合根创建的二维码平台能力，不进入 Server 状态。
 	service adapter.QRLoginService
+	// proxies 提供扫码会话代理端点（含密码，只在本结构内使用）；为空表示不支持代理扫码。
+	proxies *accountproxy.Service
+	// registry 按端点构造经代理出站的 HTTP 客户端。
+	registry *egress.Registry
 }
+
+// GenerateQRCodeViaProxy 让二维码会话的全部平台请求经指定代理出站；代理不可用时失败，不回落直连。
+func (transport qrLoginTransport) GenerateQRCodeViaProxy(ctx context.Context, userID, proxyID int64) (string, string, error) {
+	// via、supported 是二维码服务的可选“经指定客户端生成”能力及其是否存在；不支持时代理扫码必须失败而非直连。
+	via, supported := transport.service.(interface {
+		GenerateQRCodeVia(context.Context, *http.Client) (string, string, error)
+	})
+	if !supported || transport.proxies == nil || transport.registry == nil {
+		return "", "", errors.New("当前二维码服务不支持代理登录")
+	}
+	// endpoint 保存 transport.proxies.Endpoint 的返回值；err 保存其失败原因，非空表示 transport.proxies.Endpoint 调用失败。
+	endpoint, err := transport.proxies.Endpoint(ctx, userID, proxyID)
+	if err != nil {
+		return "", "", err
+	}
+	// client 保存 transport.registry.ClientForEndpoint 的返回值。
+	client := transport.registry.ClientForEndpoint(egress.Endpoint{ID: proxyID, Scheme: endpoint.Scheme, Host: endpoint.Host, Port: endpoint.Port, Username: endpoint.Username, Password: endpoint.Password}, qrProxyClientTimeout)
+	return via.GenerateQRCodeVia(ctx, client)
+}
+
+// qrProxyClientTimeout 是扫码会话经代理的单次请求超时。
+const qrProxyClientTimeout = 30 * time.Second
 
 // GenerateQRCode 创建二维码平台会话。
 func (transport qrLoginTransport) GenerateQRCode(ctx context.Context) (string, string, error) {
@@ -232,7 +281,8 @@ func ServerDependencies(services *composition.Services, base HTTPDependencies, s
 			ItemBatchPreviewPersistence: ports.ItemBatchPreviewPersistence, ItemBatchLocalPublish: ports.ItemBatchLocalPublish,
 			ItemSync: ports.ItemSync, ItemCatalog: ports.ItemCatalog, ItemCatalogMutation: ports.ItemCatalogMutation, ItemPlatformLifecycle: ports.ItemPlatformLifecycle, ItemStock: ports.ItemStock, ItemAISettings: ports.ItemAISettings,
 			AccountLogin:        accountLoginTransport{service: ports.AccountLogin},
-			QRLogin:             qrLoginTransport{service: ports.QRLogin},
+			QRLogin:             qrLoginTransport{service: ports.QRLogin, proxies: ports.AccountProxies, registry: services.EgressRegistry()},
+			AccountProxies:      accountProxiesPort(ports.AccountProxies),
 			SessionRecovery:     sessionRecoveryTransport{handler: sessionRecovery},
 			PlatformCredentials: ports.PlatformCredentials, Authentication: ports.Authentication, LoginAudit: ports.LoginAudit,
 			PasswordLogin: ports.PasswordLogin, AccountDelete: ports.AccountDelete, AccountProfile: ports.AccountProfile,

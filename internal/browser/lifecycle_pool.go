@@ -478,10 +478,15 @@ func (m *Manager) releaseEntry(cookieID string, entry *poolEntry) {
 
 // createEntry 封装createEntry业务协调。
 func (m *Manager) createEntry(cookieID, cookieStr string, headless bool) (*poolEntry, error) {
+	// launchArgs、argsErr 是账号专属启动参数；绑定代理却无法取得中继时放弃启动，不会直连。
+	launchArgs, argsErr := m.launchArgsFor(cookieID)
+	if argsErr != nil {
+		return nil, argsErr
+	}
 	// browser、err 用于本次流程后续判断的browser、err
 	browser, err := m.pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
 		Headless:       playwright.Bool(headless),
-		Args:           chromiumLaunchArgs(),
+		Args:           launchArgs,
 		ExecutablePath: chromiumExecutablePath(),
 	})
 	if err != nil {

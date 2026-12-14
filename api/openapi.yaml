@@ -1281,6 +1281,169 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/account-proxies":
+    get:
+      operationId: getApiV1AccountProxies
+      summary: getApiV1AccountProxies
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyListResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    post:
+      operationId: postApiV1AccountProxies
+      summary: postApiV1AccountProxies
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountProxyCreateRequest'}
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyMutationResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '404':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '409':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+  "/api/v1/account-proxies/{proxy_id}":
+    put:
+      operationId: putApiV1AccountProxiesByproxy_id
+      summary: putApiV1AccountProxiesByproxy_id
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      parameters:
+        - name: proxy_id
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountProxyRequest'}
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyMutationResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '404':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '409':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+    delete:
+      operationId: deleteApiV1AccountProxiesByproxy_id
+      summary: deleteApiV1AccountProxiesByproxy_id
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      parameters:
+        - name: proxy_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyDeleteResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '404':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '409':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+  "/api/v1/account-proxies/{proxy_id}/test":
+    post:
+      operationId: postApiV1AccountProxiesByproxy_idTest
+      summary: postApiV1AccountProxiesByproxy_idTest
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      parameters:
+        - name: proxy_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyTestResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '404':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+  "/api/v1/accounts/proxy-assignment":
+    put:
+      operationId: putApiV1AccountsProxyAssignment
+      summary: putApiV1AccountsProxyAssignment
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountProxyAssignmentRequest'}
+      responses:
+        '200':
+          description: 成功
+          content: {application/json: {schema: {$ref: '#/components/schemas/AccountProxyAssignmentResponse'}}}
+        '400':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '401':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '403':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '404':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
+        '500':
+          description: 统一错误响应
+          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
   "/api/v1/accounts/runtime-status":
     get:
       operationId: getApiV1AccountsRuntimeStatus
@@ -7602,6 +7765,11 @@ paths:
       operationId: postApiV1QrLoginGenerate
       summary: postApiV1QrLoginGenerate
       security: [{cookieAuth: []}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QRLoginGenerateRequest'}
       responses:
         '200':
           description: 成功
@@ -9794,6 +9962,97 @@ components:
       properties:
         success: {type: boolean}
         data: {type: array, items: {$ref: '#/components/schemas/DeliveryTemplate'}}
+    AccountProxyCheck:
+      type: object
+      required: [ok, ip, latency_ms, error, checked_at]
+      properties:
+        ok: {type: boolean}
+        ip: {type: string}
+        latency_ms: {type: integer}
+        error: {type: string}
+        checked_at: {type: integer, description: 最近一次检测的 Unix 秒；0 表示从未检测。}
+    AccountProxy:
+      type: object
+      description: 账号代理；永远不包含密码，只用 has_password 表示是否已保存。
+      required: [id, name, scheme, host, port, username, has_password, account_count, account_ids, last_check]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        scheme: {type: string, enum: [http, https, socks5]}
+        host: {type: string}
+        port: {type: integer}
+        username: {type: string}
+        has_password: {type: boolean}
+        account_count: {type: integer}
+        account_ids: {type: array, items: {type: string}}
+        last_check: {$ref: '#/components/schemas/AccountProxyCheck'}
+    AccountProxyRequest:
+      type: object
+      required: [name, scheme, host, port]
+      properties:
+        name: {type: string}
+        scheme: {type: string, enum: [http, https, socks5]}
+        host: {type: string}
+        port: {type: integer}
+        username: {type: string}
+        password: {type: string, description: 省略表示保持原密码不变。}
+        clear_password: {type: boolean, description: 为 true 时清空已保存的密码。}
+    AccountProxyCreateRequest:
+      allOf:
+        - $ref: '#/components/schemas/AccountProxyRequest'
+        - type: object
+          properties:
+            account_ids: {type: array, items: {type: string}, description: 创建后立即转入该代理的账号。}
+    AccountProxyRestartFailure:
+      type: object
+      required: [account_id, message]
+      properties:
+        account_id: {type: string}
+        message: {type: string}
+    AccountProxyListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data: {type: array, items: {$ref: '#/components/schemas/AccountProxy'}}
+    AccountProxyMutationResponse:
+      type: object
+      required: [success, data, affected_account_ids, restart_failures, routes_pending]
+      properties:
+        success: {type: boolean}
+        data: {$ref: '#/components/schemas/AccountProxy'}
+        affected_account_ids: {type: array, items: {type: string}}
+        restart_failures: {type: array, items: {$ref: '#/components/schemas/AccountProxyRestartFailure'}}
+        routes_pending: {type: boolean, description: 变更已保存但出站路由刷新失败；受影响账号已暂停出站，后台会自动重试。}
+    AccountProxyDeleteResponse:
+      type: object
+      required: [success]
+      properties:
+        success: {type: boolean}
+    AccountProxyTestResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data: {$ref: '#/components/schemas/AccountProxy'}
+    AccountProxyAssignmentRequest:
+      type: object
+      required: [account_ids]
+      properties:
+        account_ids: {type: array, items: {type: string}}
+        proxy_id: {type: integer, nullable: true, description: 目标代理；null 表示转回直连。}
+    AccountProxyAssignmentResponse:
+      type: object
+      required: [success, affected_account_ids, restart_failures, routes_pending]
+      properties:
+        success: {type: boolean}
+        affected_account_ids: {type: array, items: {type: string}}
+        restart_failures: {type: array, items: {$ref: '#/components/schemas/AccountProxyRestartFailure'}}
+        routes_pending: {type: boolean, description: 变更已保存但出站路由刷新失败；受影响账号已暂停出站，后台会自动重试。}
+    QRLoginGenerateRequest:
+      type: object
+      properties:
+        proxy_id: {type: integer, minimum: 0, description: 扫码所在的代理标签页；0 表示直连，省略表示不改变账号现有代理绑定。}
     DeliveryTemplateResponse:
       $ref: '#/components/schemas/DeliveryTemplate'
     DeliveryTemplateMutationResponse:

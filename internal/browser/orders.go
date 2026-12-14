@@ -43,6 +43,8 @@ var orderStatusMap = map[int]string{
 // 移植自 utils/order_fetcher_optimized.py fetch_order_complete。
 // FetchOrderDetail 封装Fetch订单Detail业务协调。
 func (m *Manager) FetchOrderDetail(ctx context.Context, orderID, cookieID, cookieValue string, requireSpec ...bool) (*OrderDetail, error) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, cookieID)
 	// needsSpec 用于本次流程后续判断的needsSpec
 	needsSpec := len(requireSpec) > 0 && requireSpec[0]
 	// 优先调用稳定的 MTop 详情接口；页面自动化只作为规格字段的兼容兜底。

@@ -17,7 +17,7 @@ func seedOwnershipRepair(t *testing.T, store *Store) (int64, OrderOwnership, Ord
 	// userID、buyerID 是种子账号的管理用户和虚构平台买家标识。
 	userID, buyerID := seedAccount(t, store)
 	// err 保存卖家账号创建错误。
-	if err := store.Cookies.CreateOwned(ctx, "repair-seller", "fixture", userID); err != nil {
+	if err := insertLegacyCookie(ctx, store, "repair-seller", "fixture", userID); err != nil {
 		t.Fatal(err)
 	}
 	// err 保存旧订单事实及账户上下文夹具写入错误。
@@ -434,4 +434,13 @@ func TestOrdersBatch3000Timing(t *testing.T) {
 	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders WHERE cookie_id=? AND is_bargain=1 AND order_status='completed' AND created_at='2024-01-01 00:00:00'`, cookieID).Scan(&count); err != nil || count != 3000 {
 		t.Fatalf("批量兼容行为发生退化: count=%d err=%v", count, err)
 	}
+}
+
+// insertLegacyCookie 用不依赖 platform_uid 列的原始 SQL 写入测试账号，供回退到旧迁移版本的夹具使用。
+//
+// ctx 为测试上下文；cookieID、value、userID 分别是账号主键、测试 Cookie 值和所属用户。
+func insertLegacyCookie(ctx context.Context, store *Store, cookieID, value string, userID int64) error {
+	// err 保存其失败原因，非空表示 store.DB.ExecContext 调用失败。
+	_, err := store.DB.ExecContext(ctx, `INSERT INTO cookies (id,value,user_id) VALUES (?,?,?)`, cookieID, value, userID)
+	return err
 }

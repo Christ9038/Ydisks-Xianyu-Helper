@@ -72,7 +72,7 @@ func TestPlatformFlowAutoFlowerPlatformRejection(t *testing.T) {
 		t.Fatal(cookieErr)
 	}
 	// 卖家已在闲鱼 App 手动求过花：先用接入模拟器的真实客户端直接求一次，使平台进入“已求过”状态。
-	if _, preErr := flow.gateway.Client().RequireFlower(flow.ctx, cookie, orderID); preErr != nil { // preErr 是预置手动求花的错误。
+	if _, preErr := flow.gateway.Client().RequireFlower(flow.scopedCtx(), cookie, orderID); preErr != nil { // preErr 是预置手动求花的错误。
 		t.Fatalf("预置手动求花失败: %v", preErr)
 	}
 	flow.gateway.ResetCalls()

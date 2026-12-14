@@ -86,13 +86,24 @@ func (m *Manager) newPersistentPasswordContext(ctx context.Context, cookieID, us
 		return nil, nil, err
 	}
 	cleanSingletonFiles(userDataDir)
+	// launchArgs、argsErr 是账号专属启动参数；绑定代理却无法取得中继时放弃启动，不会直连。
+	launchArgs, argsErr := m.launchArgsFor(cookieID)
+	if argsErr != nil {
+		releaseSlot()
+		unlock()
+		finishOperation()
+		return nil, nil, argsErr
+	}
 	// bctx 用于本次流程后续判断的bctx
 	var bctx playwright.BrowserContext
 	// lastErr 用于本次流程后续判断的lastErr
 	var lastErr error
 	// attempt 表示当前持久化 Chromium 的重试序号；启动失败时会先清理 profile 锁文件再重试一次。
 	for attempt := 1; attempt <= 2; attempt++ {
-		bctx, err = m.pw.Chromium.LaunchPersistentContext(userDataDir, passwordPersistentContextOptions(headless, m.headlessUserAgent()))
+		// persistentOptions 是本次启动的独立配置，Args 替换为账号专属参数。
+		persistentOptions := passwordPersistentContextOptions(headless, m.headlessUserAgent())
+		persistentOptions.Args = launchArgs
+		bctx, err = m.pw.Chromium.LaunchPersistentContext(userDataDir, persistentOptions)
 		if err == nil {
 			break
 		}
@@ -593,6 +604,14 @@ func (m *Manager) newPersistentRenewContext(ctx context.Context, cookieID, cooki
 	if len(captchaProfile) > 0 && captchaProfile[0] {
 		viewport = &playwright.Size{Width: 1980, Height: 1024}
 	}
+	// launchArgs、argsErr 是账号专属启动参数；绑定代理却无法取得中继时放弃启动，不会直连。
+	launchArgs, argsErr := m.launchArgsFor(cookieID)
+	if argsErr != nil {
+		releaseSlot()
+		unlock()
+		finishOperation()
+		return nil, nil, argsErr
+	}
 	// bctx 用于本次流程后续判断的bctx
 	var bctx playwright.BrowserContext
 	// lastErr 用于本次流程后续判断的lastErr
@@ -602,7 +621,7 @@ func (m *Manager) newPersistentRenewContext(ctx context.Context, cookieID, cooki
 		// options 保存本次启动的独立配置，避免重试时复用可能被 Playwright 修改的对象。
 		options := playwright.BrowserTypeLaunchPersistentContextOptions{
 			Headless:       playwright.Bool(headless),
-			Args:           chromiumLaunchArgs(),
+			Args:           launchArgs,
 			ExecutablePath: chromiumExecutablePath(),
 			Viewport:       viewport,
 			Locale:         playwright.String(defaultLang),

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"xianyu-go/internal/application/accountproxy"
+	"xianyu-go/internal/xianyu/egress"
 
 	"xianyu-go/internal/adapter"
 	"xianyu-go/internal/application/lifecycle"
@@ -31,6 +33,12 @@ type builtServices struct {
 // buildTestServices 以临时 SQLite 与禁用浏览器的运行时包装完整装配 Services，不启动任何后台 worker、不访问外部网络。
 // provideChat 为 true 时沿用运行时预先装配的聊天应用，为 false 时走组合根现场创建聊天应用的兼容分支。
 func buildTestServices(t *testing.T, provideChat bool) builtServices {
+	t.Helper()
+	return buildTestServicesWithEgress(t, provideChat, nil)
+}
+
+// buildTestServicesWithEgress 与 buildTestServices 相同，但可注入账号出站路由表以装配账号代理用例；registry 为 nil 时不装配代理。
+func buildTestServicesWithEgress(t *testing.T, provideChat bool, registry *egress.Registry) builtServices {
 	t.Helper()
 	// ctx 是装配期间使用的测试 Context。
 	ctx := context.Background()
@@ -97,6 +105,7 @@ func buildTestServices(t *testing.T, provideChat bool) builtServices {
 		MTopClient: platform.MTOPClient, LongLoginClient: platform.LongLoginClient, QRLogin: platform.QRLoginService(),
 		UpdateRunningCookie: func(context.Context, string, string) {}, LifecycleContext: coordinator.Context,
 	}
+	dependencies.Egress = registry
 	if provideChat {
 		dependencies.ChatApplication = bundle.ChatApplication
 	}
@@ -269,5 +278,74 @@ func TestDownloadImageURLWithLocalServer(t *testing.T) {
 	// err 保存下方被测调用返回的错误，用于断言该路径按预期成功或失败。
 	if _, _, err := downloadImageURL(ctx, server.URL+"/ok"); err == nil {
 		t.Fatal("公网限制下应拒绝本机地址")
+	}
+}
+
+// TestQRLoginProxyBindingEndToEnd 用真实仓储验证代理标签页发起的扫码：成功持久化后账号已绑定对应代理且会话选择被释放；直连标签页给已绑代理账号重新扫码保持原绑定。
+func TestQRLoginProxyBindingEndToEnd(t *testing.T) {
+	// registry 是被装配进代理用例的出站路由表。
+	registry := egress.NewRegistry()
+	t.Cleanup(registry.Close)
+	// built 是完整装配的测试服务集合。
+	built := buildTestServicesWithEgress(t, true, registry)
+	if built.services.AccountProxies() == nil {
+		t.Fatal("注入出站路由表后应装配账号代理用例")
+	}
+	// ctx 是本用例使用的请求上下文。
+	ctx := context.Background()
+	// userID 是直接插入的本地用户主键。
+	var userID int64
+	// err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
+	if err := built.store.DB.QueryRowContext(ctx, `INSERT INTO users (username,email,password_hash) VALUES (?,?,?) RETURNING id`, "qr-user", "qr@example.com", "hash").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	// proxy 是代理标签页对应的代理。
+	proxy, _, err := built.services.AccountProxies().Create(ctx, accountproxy.Input{UserID: userID, Name: "p", Scheme: "http", Host: "127.0.0.1", Port: 3128}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// login 是账号登录组合服务；result 是平台扫码结果（假凭证，不访问平台）。
+	login := built.services.accountLogin
+	// result 是被测调用的返回结果。
+	result := map[string]any{"cookies": "unb=qr-acc; _m_h5_tk=a_1;", "unb": "qr-acc"}
+	login.RegisterQRSession("s1", userID, time.Now())
+	// registered 表示代理选择是否登记成功。
+	if registered := login.RegisterQRSessionProxy("s1", proxy.ID); !registered {
+		t.Fatal("登记代理选择应成功")
+	}
+	if login.RegisterQRSessionProxy("s1", -1) {
+		t.Fatal("负数代理标识不应登记")
+	}
+	// err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
+	if _, err := login.PersistQRLoginSuccess(ctx, userID, "s1", result, ""); err != nil {
+		t.Fatalf("代理标签页扫码持久化失败: %v", err)
+	}
+	// bound 表示账号是否绑定了代理。 err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
+	if bound, err := built.services.AccountProxies().ProxyIDForAccount(ctx, userID, "qr-acc"); err != nil || bound == nil || *bound != proxy.ID {
+		t.Fatalf("新账号应绑定到所选代理: %v %v", bound, err)
+	}
+	// found 表示代理选择是否仍保留在登记表中。
+	if _, found := login.qrSessionProxy("s1"); found {
+		t.Fatal("持久化成功后应释放会话的代理选择")
+	}
+	// 直连标签页（proxyID=0）给已绑代理账号重新扫码：保持原绑定。
+	login.RegisterQRSession("s2", userID, time.Now())
+	login.RegisterQRSessionProxy("s2", 0)
+	// err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
+	if _, err := login.PersistQRLoginSuccess(ctx, userID, "s2", result, ""); err != nil {
+		t.Fatalf("直连标签页重新扫码失败: %v", err)
+	}
+	// bound 表示账号是否绑定了代理。
+	if bound, _ := built.services.AccountProxies().ProxyIDForAccount(ctx, userID, "qr-acc"); bound == nil || *bound != proxy.ID {
+		t.Fatalf("直连标签页重新扫码不应解绑代理: %v", bound)
+	}
+}
+
+// TestRegisterQRSessionProxyNilService 验证未初始化的登录服务拒绝登记代理选择。
+func TestRegisterQRSessionProxyNilService(t *testing.T) {
+	// service 是未初始化的登录服务。
+	var service *accountLoginService
+	if service.RegisterQRSessionProxy("s", 1) {
+		t.Fatal("未初始化服务不应登记成功")
 	}
 }

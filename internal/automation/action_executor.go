@@ -467,6 +467,8 @@ func (e *automationActionExecutor) openShipmentConsignSession(ctx context.Contex
 		cookieStr:             runtimeData.Value,
 		credentialFingerprint: credentialRuntimeFingerprint(runtimeData),
 	}
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, accountID)
 	if snapshotOK {
 		session.requestContext, session.cookieSession = mtop.WithCookieSnapshot(ctx, snapshot)
 	} else {

@@ -328,8 +328,8 @@ func seedAccount(t *testing.T, s *Store) (int64, string) {
 	}
 	// admin 用于本次流程后续判断的admin
 	admin, _ := s.Users.GetByUsername(ctx, "admin")
-	if // err 用于本次流程后续判断的err
-	err := s.Cookies.Save(ctx, "acc1", "cv=admin", admin.ID); err != nil {
+	// 该夹具会被回退到旧迁移版本的测试复用，因此用不依赖 platform_uid 列的原始 SQL 写入账号。
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO cookies (id,value,user_id) VALUES (?,?,?)`, "acc1", "cv=admin", admin.ID); err != nil {
 		t.Fatalf("save cookie: %v", err)
 	}
 	return admin.ID, "acc1"

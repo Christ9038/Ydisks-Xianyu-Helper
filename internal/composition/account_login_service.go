@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"xianyu-go/internal/adapter"
@@ -24,6 +25,34 @@ type accountLoginService struct {
 	qrApplication *accountapp.QRLoginService
 	// qrSessions 管理二维码会话的所有权、过期与幂等写入。
 	qrSessions *accountapp.QRLoginSessionRegistry
+	// qrProxyMu 保护 qrProxies；持锁期间只做 map 读写，不做 I/O。
+	qrProxyMu sync.Mutex
+	// qrProxies 记录二维码会话发起时选择的代理（0 表示明确选择直连），键为会话标识；会话清理时一并删除。
+	qrProxies map[string]int64
+}
+
+// RegisterQRSessionProxy 记录二维码会话发起时所在的代理标签页；proxyID 为 0 表示直连标签页。
+//
+// 登录成功持久化时据此在运行时启动前绑定账号；没有登记的会话（旧客户端、CLI）不触碰账号现有的代理绑定。
+func (service *accountLoginService) RegisterQRSessionProxy(sessionID string, proxyID int64) bool {
+	if service == nil || proxyID < 0 {
+		return false
+	}
+	service.qrProxyMu.Lock()
+	defer service.qrProxyMu.Unlock()
+	if service.qrProxies == nil {
+		service.qrProxies = map[string]int64{}
+	}
+	service.qrProxies[sessionID] = proxyID
+	return true
+}
+
+// qrSessionProxy 读取会话登记的代理选择；found 为 false 表示该会话没有代理选择。
+func (service *accountLoginService) qrSessionProxy(sessionID string) (proxyID int64, found bool) {
+	service.qrProxyMu.Lock()
+	defer service.qrProxyMu.Unlock()
+	proxyID, found = service.qrProxies[sessionID]
+	return proxyID, found
 }
 
 // CookieLoginResult 是扫码登录持久化后允许返回给 transport 的非敏感结果。
@@ -72,6 +101,13 @@ func (service *accountLoginService) PersistQRLoginSuccess(ctx context.Context, u
 		if snapshotComplete {
 			input.Snapshot = cookieSnapshot
 		}
+		// 二维码会话在代理标签页发起时，账号必须先绑定对应代理再启动运行时；0 表示直连标签页。
+		if proxyID, found := service.qrSessionProxy(sessionID); found {
+			input.ApplyProxy = true
+			if proxyID > 0 {
+				input.ProxyID = &proxyID
+			}
+		}
 		// resultValue、writeErr 分别是扫码成功持久化结果及其错误。
 		resultValue, writeErr := service.qrApplication.PersistSuccess(ctx, input)
 		if writeErr != nil {
@@ -79,6 +115,12 @@ func (service *accountLoginService) PersistQRLoginSuccess(ctx context.Context, u
 		}
 		return accountapp.QRLoginSessionPersistence{AccountID: resultValue.AccountID, IsNew: resultValue.IsNew, CreatedAt: time.Now().UTC()}, nil
 	})
+	if persistErr == nil {
+		// 仅在持久化成功后释放代理选择；失败重试时必须仍带着它，否则会以直连启动账号。
+		service.qrProxyMu.Lock()
+		delete(service.qrProxies, sessionID)
+		service.qrProxyMu.Unlock()
+	}
 	if persistErr != nil {
 		return CookieLoginResult{}, persistErr
 	}
@@ -105,7 +147,15 @@ func (service *accountLoginService) CleanupQRSessions(now time.Time) []string {
 	if service == nil || service.qrSessions == nil {
 		return nil
 	}
-	return service.qrSessions.Cleanup(now)
+	// expired 是已过期的会话标识；它们登记的代理选择同步删除，避免映射无限增长。
+	expired := service.qrSessions.Cleanup(now)
+	service.qrProxyMu.Lock()
+	// sessionID 是遍历 expired 时的当前元素，只在本次循环体内使用。
+	for _, sessionID := range expired {
+		delete(service.qrProxies, sessionID)
+	}
+	service.qrProxyMu.Unlock()
+	return expired
 }
 
 // CredentialSessionPort 返回平台 Cookie 会话写入所需的最小凭证端口。

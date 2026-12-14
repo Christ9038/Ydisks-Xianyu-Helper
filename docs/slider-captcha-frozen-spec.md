@@ -223,6 +223,11 @@ Playwright 主引擎
   Fake-IP 或 PAC 路径使 Alibaba 风控资源不能作为脚本加载时，可显式设置为无凭证的
   `http://`、`https://`、`socks4://` 或 `socks5://` 代理地址；主引擎与备用 Chromium 必须同时追加
   相同的 `--proxy-server`。该开关不得接受代理凭证、查询或片段，也不得记录其值或改变非浏览器 HTTP 客户端。
+- 账号级 IP 代理（2026-12-13 经用户在当次任务中明确授权，仅限本条）：账号绑定了 IP 代理时，主引擎（Playwright 池与持久化 Profile）
+  与备用 Chromium 的 `--proxy-server` 都必须改为该账号的本地无认证中继地址（`http://127.0.0.1:<端口>`，代理凭证只存在于中继进程内，
+  不得出现在启动参数、日志或页面里），并覆盖 `CAPTCHA_BROWSER_PROXY`；账号绑定了代理但中继无法启动时必须放弃启动，禁止回落直连。
+  账号未绑定代理时，所有参数、环境变量行为与上文完全一致。备用引擎对 `token_captcha_fallback.go` 的唯一改动是在
+  `fallbackChromiumArgs` 返回后追加这一参数，轨迹、选择器、时序、重试和成功判据均未改变；实现与测试见 `internal/browser/account_proxy.go`。
 - 初始化时必须从随包 Chromium 实测 UA 和 Client Hints。无头上下文只允许把 legacy UA 中的
   `HeadlessChrome/<实际版本>` 规范化为 `Chrome/<相同实际版本>`；不得伪造版本、操作系统或移动端
   状态。有头上下文不覆盖 Chromium 原生 UA。Playwright 主引擎必须同时使用 context `userAgent`

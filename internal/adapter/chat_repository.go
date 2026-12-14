@@ -245,6 +245,8 @@ func NewChatIdentityResolver(store *db.Store, clientProvider func() mtop.Client,
 
 // Resolve 查询聊天对端展示身份；Cookie 和平台客户端均不会离开适配器。
 func (r chatIdentityResolver) Resolve(ctx context.Context, accountID, chatID string) (chatapp.Identity, error) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, accountID)
 	if r.store == nil || r.store.Cookies == nil {
 		return chatapp.Identity{}, chatapp.ErrUnavailable
 	}

@@ -189,8 +189,9 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 	// cookieStr 用于本次流程后续判断的登录凭证Str
 	cookieStr := a.CookieStr
 	a.mu.Unlock()
-	// requestCtx 用于本次流程后续判断的请求Ctx
-	requestCtx := ctx
+	// requestCtx 用于本次流程后续判断的请求Ctx；声明出站账号作用域，使登录态检查按账号绑定的代理出站。
+	requestCtx := mtop.WithAccountScope(ctx, a.CookieID)
+	ctx = requestCtx
 	// cookieSession 用于本次流程后续判断的登录凭证会话
 	var cookieSession *mtop.CookieSession
 	// metadataJSON 用于本次流程后续判断的metadataJSON

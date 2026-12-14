@@ -8,6 +8,7 @@ import (
 
 	accountapp "xianyu-go/internal/application/account"
 	"xianyu-go/internal/xianyu/cookierefresh"
+	"xianyu-go/internal/xianyu/mtop"
 	xrenew "xianyu-go/internal/xianyu/renew"
 )
 
@@ -48,6 +49,8 @@ func (a *LongLoginAdapter) SetLongLogin(ctx context.Context, accountID string, e
 
 // execute 在凭证锁内读取最新平台视图并完成平台调用，锁只覆盖凭证一致性和写回。
 func (a *LongLoginAdapter) execute(ctx context.Context, accountID string, enabled *bool) (accountapp.LongLoginResult, error) {
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	ctx = mtop.WithAccountScope(ctx, accountID)
 	if a == nil || a.repository == nil || a.service == nil {
 		return accountapp.LongLoginResult{}, errors.New("长登录适配器未初始化")
 	}

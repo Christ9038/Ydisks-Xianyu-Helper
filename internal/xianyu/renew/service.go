@@ -17,6 +17,7 @@ import (
 
 	"xianyu-go/internal/xianyu"
 	"xianyu-go/internal/xianyu/cookierefresh"
+	"xianyu-go/internal/xianyu/egress"
 )
 
 // HasLoginURL 用于本次流程后续判断的Has登录URL
@@ -453,7 +454,8 @@ func (s Service) doRenewRequest(req *http.Request, name string, snapshots ...[]c
 	// hc 用于本次流程后续判断的hc
 	hc := s.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: backgroundFetchTimeout}
+		// 默认客户端按请求上下文声明的账号（egress.WithAccount）选择绑定的代理；未绑定账号直连。
+		hc = &http.Client{Timeout: backgroundFetchTimeout, Transport: egress.NewRoutingTransport(http.DefaultTransport)}
 	}
 	// snapshot 为可选的完整 Cookie Jar，仅传给本请求独占的传输状态。
 	var snapshot []cookierefresh.BrowserCookie

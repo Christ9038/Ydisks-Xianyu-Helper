@@ -59,6 +59,8 @@ var qrHeaders = map[string]string{
 
 // Session 一个扫码登录会话。
 type Session struct {
+	// httpc 是该会话专属的 HTTP 客户端（经账号绑定的代理）；为空表示使用 Manager 的默认直连客户端。创建后只读。
+	httpc          *http.Client
 	mu             sync.RWMutex
 	SessionID      string `json:"session_id"`
 	Status         string `json:"status"` // waiting/scanned/success/expired/cancelled/error/verification_required
@@ -225,6 +227,22 @@ func (m *Manager) sessionContextLocked(sessionID string) (context.Context, bool)
 
 // GenerateQRCode 生成扫码登录二维码。返回 session_id + qr_code_url（base64 data URL）。
 func (m *Manager) GenerateQRCode(ctx context.Context) (sessionID string, qrCodeURL string, err error) {
+	return m.GenerateQRCodeVia(ctx, nil)
+}
+
+// clientFor 返回会话应使用的 HTTP 客户端：会话专属（代理）客户端优先，否则使用 Manager 默认客户端。
+func (m *Manager) clientFor(sess *Session) *http.Client {
+	if sess != nil && sess.httpc != nil {
+		return sess.httpc
+	}
+	return m.httpc
+}
+
+// GenerateQRCodeVia 生成扫码登录二维码，并让该会话的全部平台请求经 client 出站（例如账号绑定的代理）。
+//
+// client 为 nil 时与 GenerateQRCode 相同；非 nil 时它必须已配置好超时，且不得被调用方继续修改。
+// 经代理的会话遇到代理故障会直接失败，不会回落直连。
+func (m *Manager) GenerateQRCodeVia(ctx context.Context, client *http.Client) (sessionID string, qrCodeURL string, err error) {
 	m.mu.Lock()
 	// closing 表示 Manager 已经进入关闭阶段，不能在执行任何平台请求前接受新二维码会话。
 	closing := m.closing
@@ -245,6 +263,7 @@ func (m *Manager) GenerateQRCode(ctx context.Context) (sessionID string, qrCodeU
 		createdTime:    time.Now(),
 		expireTime:     5 * time.Minute,
 		params:         make(map[string]string),
+		httpc:          client,
 	}
 
 	// 1. 获取 m_h5_tk。
@@ -274,7 +293,7 @@ func (m *Manager) GenerateQRCode(ctx context.Context) (sessionID string, qrCodeU
 	}
 
 	// resp、err 用于本次流程后续判断的resp、err
-	resp, err := m.httpc.Do(req)
+	resp, err := m.clientFor(sess).Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("请求二维码接口失败: %w", err)
 	}
@@ -413,11 +432,16 @@ func (m *Manager) DeleteSession(sessionID string) {
 	m.mu.Lock()
 	// sessionCancel 是当前会话全部后台任务的唯一取消入口；先从表中移除再锁外取消，避免新任务重新登记。
 	sessionCancel := m.sessionCancels[sessionID]
+	// removed 是被移除的会话；其专属（代理）客户端的空闲连接要在锁外释放，避免残留。
+	removed := m.sessions[sessionID]
 	delete(m.sessions, sessionID)
 	delete(m.sessionCancels, sessionID)
 	m.mu.Unlock()
 	if sessionCancel != nil {
 		sessionCancel()
+	}
+	if removed != nil && removed.httpc != nil {
+		removed.httpc.CloseIdleConnections()
 	}
 }
 
@@ -614,7 +638,7 @@ func (m *Manager) completeConfirmedLogin(ctx context.Context, sess *Session) err
 	// state 用于本次流程后续判断的状态
 	state := sess.snapshot()
 	// client、jar、err 用于本次流程后续判断的client、jar、err
-	client, jar, err := m.faceHTTPClient(state.cookies, state.cookieSnapshot, apiScanStatus, qrVerifyTargetURL)
+	client, jar, err := m.faceHTTPClient(sess, state.cookies, state.cookieSnapshot, apiScanStatus, qrVerifyTargetURL)
 	if err != nil {
 		return fmt.Errorf("创建扫码完成 Cookie Jar: %w", err)
 	}
@@ -669,7 +693,7 @@ func (m *Manager) enableConfirmedLongLogin(ctx context.Context, sess *Session) e
 	// state 用于本次流程后续判断的状态
 	state := sess.snapshot()
 	// service 用于本次流程后续判断的service
-	service := xrenew.Service{HTTPClient: m.httpc, DocumentReferer: qrVerifyTargetURL}
+	service := xrenew.Service{HTTPClient: m.clientFor(sess), DocumentReferer: qrVerifyTargetURL}
 	// settings 用于本次流程后续判断的设置
 	var settings *xrenew.LongLoginSettings
 	// err 用于本次流程后续判断的err

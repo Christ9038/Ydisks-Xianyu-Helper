@@ -115,7 +115,7 @@ func TestPlatformVerificationTimelineIssue116(t *testing.T) {
 		t.Fatal(err)
 	}
 	// status 是登录态探测结果。
-	status, err := client.CheckLoginStatusContext(ctx, detail.Value)
+	status, err := client.CheckLoginStatusContext(mtop.WithAccountScope(ctx, account.ID), detail.Value)
 	if err != nil && status == nil {
 		t.Fatalf("探测失败: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestPlatformVerificationTimelineIssue116(t *testing.T) {
 	// 用户完成人工验证并重新授权：平台签发新 Session，新 Cookie 下登录态应恢复。
 	fresh := gateway.Relogin(platformVerificationSellerID)
 	// recovered 是重新授权后的登录态探测结果。
-	recovered, recoverErr := client.CheckLoginStatusContext(ctx, fresh)
+	recovered, recoverErr := client.CheckLoginStatusContext(mtop.WithAccountScope(ctx, account.ID), fresh)
 	if recoverErr != nil || recovered == nil || (recovered.Status != mtop.LoginStatusSuccess && recovered.Status != mtop.LoginStatusTokenRefreshed) {
 		t.Fatalf("重新授权后登录态应恢复: %+v err=%v", recovered, recoverErr)
 	}

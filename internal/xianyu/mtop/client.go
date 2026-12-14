@@ -144,9 +144,9 @@ func (c *ClientImpl) httpClientWithTimeout(defaultTimeout time.Duration) *http.C
 	// transport 用于本次流程后续判断的transport
 	transport := hc.Transport
 	if transport == nil {
-		transport = http.DefaultTransport
+		transport = baseTransportFor(c.HTTPClient)
 	}
-	clone.Transport = c.pacedTransport(loggingTransport{base: transport, logger: c.Logger}, roundTripTimeout)
+	clone.Transport = c.pacedTransport(loggingTransport{base: scopeGuardTransport{base: transport}, logger: c.Logger}, roundTripTimeout)
 	return &clone
 }
 

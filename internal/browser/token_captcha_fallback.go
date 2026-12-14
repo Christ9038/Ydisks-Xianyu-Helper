@@ -60,6 +60,13 @@ func (m *Manager) tokenCaptchaCDPFallback(ctx context.Context, cookieID, cookieS
 		return "", fmt.Errorf("备用滑块引擎未找到 Chromium")
 	}
 	args := fallbackChromiumArgs(profileDir, headless, m.headlessUserAgent())
+	// 账号绑定了 IP 代理时，只把 --proxy-server 改为该账号的本地中继（唯一授权的冻结文件改动，见 docs/slider-captcha-frozen-spec.md）；
+	// 中继不可用则放弃启动，绝不回落直连。未绑定代理时参数与原先完全一致。
+	if relay, relayErr := m.accountProxyServer(cookieID); relayErr != nil {
+		return "", relayErr
+	} else if relay != "" {
+		args = withProxyServer(args, relay)
+	}
 	cmd := exec.Command(executable, args...)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard

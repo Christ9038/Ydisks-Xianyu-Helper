@@ -222,7 +222,7 @@ func TestOrderRuntimeSoldIdentityMatchesHTTP(t *testing.T) {
 	// runtime 的 Client 回调为本次同步返回固定的真实 MTOP 客户端。
 	runtime := NewOrderRuntime(nil, OrderRuntimeHooks{Client: func() mtop.Client { return client }}, nil, nil)
 	// result、err 保存请求前的卖家身份及返回状态；扁平值不包含 UID，禁止从 /im 视图补齐。
-	result, err := runtime.FetchSoldOrders(context.Background(), &orderapp.PlatformRuntimeData{Value: "sid=initial", MetadataJSON: cookierefresh.MetadataWithSnapshot("", snapshot)})
+	result, err := runtime.FetchSoldOrders(context.Background(), &orderapp.PlatformRuntimeData{ID: "sold-account", Value: "sid=initial", MetadataJSON: cookierefresh.MetadataWithSnapshot("", snapshot)})
 	if err != nil || calls != 1 || result.SellerID != "202" || !result.CookieUpdate.Changed || !result.CookieUpdate.Handled {
 		t.Fatal("实际 HTTP 身份、请求结果或响应 Cookie 收集异常")
 	}

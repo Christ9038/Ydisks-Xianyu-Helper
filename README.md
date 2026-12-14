@@ -70,7 +70,7 @@ links and view data.
 
 | Module | Capabilities |
 | --- | --- |
-| Account management | Multi-account start/stop, QR login, profile refresh, online status, login audit, and notes. |
+| Account management | Multi-account start/stop, QR login, profile refresh, online status, login audit, and notes. Per-account IP proxies (HTTP/SOCKS5) with one tab per proxy, account transfer, connectivity test, and fail-closed behavior (never falls back to the local IP). |
 | Credential renewal | Scheduled Cookie/token renewal, WebSocket credential updates, recovery, cooldowns, and failure disabling. |
 | Instant messaging | Account-isolated chat, history, Xianyu emoji, text/images, official system-message recognition, keyword replies (multiple expressions, contains or regular-expression matching, multi-product scope), default replies, and one-reply limits. Per-item first replies send one preset message (text and optional image) the first time a buyer asks about selected items. |
 | Automation center | Unpaid-order price changes, paid delivery, staged bargain free shipping, review gifts, review reminders, failure recovery, manual-intervention notifications, and idempotency checkpoints. |

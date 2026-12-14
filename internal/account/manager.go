@@ -31,6 +31,8 @@ type Manager struct {
 	logger  *slog.Logger
 	// replyDeliveryProvider 在每个账号运行实例构造时提供统一聊天应用发送端口。
 	replyDeliveryProvider func() engine.ReplyDelivery
+	// egress 是可选的账号级代理解析器；账号运行实例构造时读取并固定，代理变更通过重启账号生效。
+	egress engine.EgressResolver
 
 	mu       sync.Mutex
 	accounts map[string]*managedAccount
@@ -71,6 +73,15 @@ func NewManagerWithReplyDelivery(store *db.Store, handler engine.Handler, logger
 		accounts:              make(map[string]*managedAccount),
 		stopping:              make(map[string]struct{}),
 	}
+}
+
+// NewManagerWithEgress 构造同时支持聊天应用发送端口和账号级代理的账号管理器。
+// egress 为空表示全部账号直连；非空时每个账号的 WebSocket 与协议续期按其绑定的代理出站。
+func NewManagerWithEgress(store *db.Store, handler engine.Handler, logger *slog.Logger, provider func() engine.ReplyDelivery, egress engine.EgressResolver) *Manager {
+	// manager 保存 NewManagerWithReplyDelivery 的返回值。
+	manager := NewManagerWithReplyDelivery(store, handler, logger, provider)
+	manager.egress = egress
+	return manager
 }
 
 // StartAll 从 DB 加载所有启用的账号并启动。
@@ -151,6 +162,7 @@ func (m *Manager) Start(ctx context.Context, cookieID, cookieValue string) error
 		Handler:       m.handler,
 		Logger:        m.logger,
 		ReplyDelivery: replyDelivery,
+		Egress:        m.egress,
 	})
 	// accCtx、cancel 用于本次流程后续判断的accCtx、cancel
 	accCtx, cancel := context.WithCancel(ctx)

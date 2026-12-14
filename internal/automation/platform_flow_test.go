@@ -95,6 +95,8 @@ type platformOrderDetailFetcher struct {
 
 // FetchOrderDetail 读取账号当前 Cookie 并查询平台订单详情，把协议结果转换为自动化中心需要的订单事实。
 func (f platformOrderDetailFetcher) FetchOrderDetail(ctx context.Context, cookieID, orderID, _, _, _ string) (*OrderDetail, error) {
+	// 与生产订单详情获取器一致：声明请求所属账号，使出站路由按账号选择代理。
+	ctx = mtop.WithAccountScope(ctx, cookieID)
 	// cookie、cookieErr 是账号当前 Cookie 及读取错误。
 	cookie, cookieErr := f.store.Cookies.GetValue(ctx, cookieID)
 	if cookieErr != nil {
@@ -159,6 +161,12 @@ func newPlatformFlow(t *testing.T, customize ...func(*CenterDependencies, *db.St
 	// center 是注入了真实协议客户端的自动化中心。
 	center := NewWithDependencies(store, platformSenderProvider{sender: sender}, nil, dependencies)
 	return &platformFlow{t: t, ctx: ctx, gateway: gateway, store: store, center: center, sender: sender, adminID: admin.ID}
+}
+
+// scopedCtx 返回声明了本地账号作用域的上下文：测试直接用模拟器客户端制造平台前置状态（相当于卖家在 App 里操作）时使用，
+// 这些调用不是生产入口，但在严格出站解析器下同样需要声明账号。
+func (f *platformFlow) scopedCtx() context.Context {
+	return mtop.WithAccountScope(f.ctx, platformAccountID)
 }
 
 // exec 执行一条夹具 SQL，失败时终止用例。
@@ -568,7 +576,7 @@ func TestPlatformFlowTokenExpiryDuringDelivery(t *testing.T) {
 	// 写回的凭证必须可直接用于下一次平台请求，不再触发 Token 过期。
 	flow.gateway.ResetCalls()
 	// detailErr 是使用写回凭证查询订单详情的错误。
-	if _, detailErr := flow.gateway.Client().FetchOrderDetail(flow.ctx, savedCookie, orderID); detailErr != nil || flow.gateway.CallCount() != 1 {
+	if _, detailErr := flow.gateway.Client().FetchOrderDetail(flow.scopedCtx(), savedCookie, orderID); detailErr != nil || flow.gateway.CallCount() != 1 {
 		t.Fatalf("写回的凭证应一次请求成功: err=%v calls=%v", detailErr, flow.gateway.CallSequence())
 	}
 }

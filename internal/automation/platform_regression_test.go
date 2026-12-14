@@ -210,11 +210,11 @@ func TestPlatformRegressionClientClassifiesAlreadyDeliveredAsSystemError(t *test
 	// client、cookie 是连接模拟器的真实客户端和卖家当前 Cookie。
 	client, cookie := flow.gateway.Client(), flow.gateway.Cookie(platformSellerID)
 	// ok、firstErr 是第一次确认发货的结果。
-	if ok, _, _, firstErr := client.ConsignContext(flow.ctx, cookie, orderID); firstErr != nil || !ok {
+	if ok, _, _, firstErr := client.ConsignContext(flow.scopedCtx(), cookie, orderID); firstErr != nil || !ok {
 		t.Fatalf("第一次确认发货应成功: ok=%v err=%v", ok, firstErr)
 	}
 	// ok、ret、secondErr 是对已发货订单再次确认发货的结果。
-	ok, ret, _, secondErr := client.ConsignContext(flow.ctx, cookie, orderID)
+	ok, ret, _, secondErr := client.ConsignContext(flow.scopedCtx(), cookie, orderID)
 	if secondErr != nil {
 		// kind 是客户端对该返回码的分类。
 		kind, _ := mtop.MTopErrorKindOf(secondErr)
@@ -301,7 +301,7 @@ func TestPlatformRegressionRiskBlockLifecycle(t *testing.T) {
 	coordinator := &flow.center.taskRunner
 	flow.gateway.SetRiskControl(platformSellerID, true)
 	// riskErr 是平台风控验证错误，由真实客户端对模拟器的风控响应分类得到。
-	_, riskErr := flow.gateway.Client().FetchAllItems(flow.ctx, flow.gateway.Cookie(platformSellerID), 20, 1)
+	_, riskErr := flow.gateway.Client().FetchAllItems(flow.scopedCtx(), flow.gateway.Cookie(platformSellerID), 20, 1)
 	if !mtop.IsRiskVerificationErr(riskErr) {
 		t.Fatalf("预置条件：应得到风控错误，实际 %v", riskErr)
 	}
@@ -439,7 +439,7 @@ func TestPlatformRegressionRiskBlockWithoutReadableCredential(t *testing.T) {
 	coordinator := &flow.center.taskRunner
 	flow.gateway.SetRiskControl(platformSellerID, true)
 	// riskErr 是平台风控验证错误。
-	_, riskErr := flow.gateway.Client().FetchAllItems(flow.ctx, flow.gateway.Cookie(platformSellerID), 20, 1)
+	_, riskErr := flow.gateway.Client().FetchAllItems(flow.scopedCtx(), flow.gateway.Cookie(platformSellerID), 20, 1)
 	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, riskErr)
 	// stored 是登记的阻断事实；把阻断时间拨回到最短保持时长之前，使判断必须读取当前凭证指纹。
 	stored, _ := coordinator.riskBlocked.Load(platformAccountID)

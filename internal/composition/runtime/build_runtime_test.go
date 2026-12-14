@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 	"xianyu-go/internal/xianyu"
+	"xianyu-go/internal/xianyu/egress"
 
 	"xianyu-go/internal/db"
 )
@@ -32,6 +33,10 @@ func TestBuildRuntimeWiresCompleteRuntimeAndLifecycle(t *testing.T) {
 	}
 	if built.HTTPServer == nil || built.Lifecycle == nil {
 		t.Fatalf("runtime incomplete: %+v", built)
+	}
+	// 账号代理路由解析器必须在组合根安装，否则 MTOP 会静默直连（失败即停的前提）。
+	if !egress.ResolverInstalled() {
+		t.Fatal("组合根未安装账号代理路由解析器")
 	}
 	// startCtx 限制启动与关闭的最长等待，防止后台组件异常时测试挂起。
 	startCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

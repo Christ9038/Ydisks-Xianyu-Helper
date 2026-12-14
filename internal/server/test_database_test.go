@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"xianyu-go/internal/xianyu/egress/egresstest"
 
 	"xianyu-go/internal/db"
 )
@@ -27,6 +28,7 @@ var (
 
 // TestMain 在所有 server 测试结束后删除共享数据库模板目录。
 func TestMain(m *testing.M) {
+	egresstest.InstallStrict() // 严格出站解析器：服务端路径若漏标账号作用域，带 Cookie 的请求会失败
 	// exitCode 保存测试套件的最终退出状态。
 	exitCode := m.Run()
 	if serverTestTemplateDir != "" {

@@ -68,9 +68,14 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 	}
 	// browserManager 是可选 Chromium 生命周期拥有者；禁用浏览器时启用静态兜底 UA 指纹。
 	browserManager := newRuntimeBrowserManager(options.NoBrowser, infrastructure.Logger)
+	// egressRuntime 持有进程级账号代理路由表、路由刷新器和浏览器驱逐函数；解析器在此安装。
+	egressRuntime, egressErr := newEgressRuntime(infrastructure.Store, browserManager)
+	if egressErr != nil {
+		return Runtime{}, egressErr
+	}
 	// runtimeBundle、bundleErr 分别是账号运行时依赖集合及其构造失败原因；对外地址只影响通知链接生成。
 	runtimeBundle, bundleErr := adapter.NewRuntimeBundle(infrastructure.Store, browserManager, infrastructure.Logger, initialOrderSync,
-		adapter.RuntimeBundleOptions{PublicBaseURL: options.PublicBaseURL, SoldItemRelist: func(ctx context.Context, accountID, itemID, orderID string) {
+		adapter.RuntimeBundleOptions{Egress: egressRuntime.registry, PublicBaseURL: options.PublicBaseURL, SoldItemRelist: func(ctx context.Context, accountID, itemID, orderID string) {
 			services.RelistSoldItem(ctx, accountID, itemID, orderID) // services 为 nil（尚未装配）时方法直接返回
 		}})
 	if bundleErr != nil {
@@ -94,6 +99,8 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 	renewalScheduler.SetVerificationRegistry(pendingVerifications)
 	// component 是按依赖顺序登记的基础后台组件，协调器负责后续取消和等待。
 	for _, component := range []lifecycle.NamedComponent{
+		// egress 必须先于账号运行时启动：路由载入失败时整个启动失败，避免绑定了代理的账号以本机 IP 连接（失败即停）。
+		{Name: "egress", Component: lifecycle.FuncComponent{StartFunc: egressRuntime.reloader.Start, CloseFunc: egressRuntime.reloader.Close}},
 		{Name: "notifier", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { runtimeBundle.Notifier.Start(ctx); return nil }, CloseFunc: runtimeBundle.Notifier.WaitContext}},
 		{Name: "account-manager", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.Manager.StartAll, CloseFunc: runtimeBundle.Manager.StopAllContext}},
 		{Name: "automation-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go automationScheduler.Run(ctx); return nil }, CloseFunc: automationScheduler.WaitContext}},
@@ -196,6 +203,7 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 		MTopClient: platformDependencies.MTOPClient, LongLoginClient: platformDependencies.LongLoginClient, QRLogin: platformDependencies.QRLoginService(),
 		PendingVerifications: pendingVerifications,
 		UpdateRunningCookie:  updateRunningCookie, SessionRecovery: sessionRecovery, LifecycleContext: lifecycleCoordinator.Context,
+		Egress: egressRuntime.registry, EgressReloader: egressRuntime.reloader, BrowserEvict: egressRuntime.browserEvict,
 	})
 	if buildErr != nil {
 		return Runtime{}, fmt.Errorf("构造应用服务集合失败: %w", buildErr)

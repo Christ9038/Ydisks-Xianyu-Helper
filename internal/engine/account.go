@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -289,11 +290,17 @@ type WSDialer interface {
 	Dial(ctx context.Context, cfg ws.Config, logger *slog.Logger) (WSConn, error)
 }
 
-// defaultDialer 用于本次流程后续判断的defaultDialer
-type defaultDialer struct{}
+// defaultDialer 是生产 WebSocket 拨号器；httpClient 非空时握手经账号绑定的代理。
+type defaultDialer struct {
+	// httpClient 是账号绑定代理的握手客户端；为空表示直连。
+	httpClient *http.Client
+}
 
-// Dial 封装Dial业务协调。
-func (defaultDialer) Dial(ctx context.Context, cfg ws.Config, logger *slog.Logger) (WSConn, error) {
+// Dial 打开 WebSocket；账号绑定代理时把代理客户端注入握手配置。
+func (d defaultDialer) Dial(ctx context.Context, cfg ws.Config, logger *slog.Logger) (WSConn, error) {
+	if d.httpClient != nil {
+		cfg.HTTPClient = d.httpClient
+	}
 	return ws.Open(ctx, cfg, logger)
 }
 
@@ -336,6 +343,9 @@ type Config struct {
 	WSDialer WSDialer
 	// ReplyDelivery 可选：生产自动回复使用的聊天应用完整发送端口；为空时不装配自动回复发送副作用。
 	ReplyDelivery ReplyDelivery
+	// Egress 可选：账号级代理解析器。账号在构造时已绑定代理则 WebSocket 与协议续期都经代理；
+	// 代理变更通过重启账号运行时生效。为空表示全部直连。
+	Egress EgressResolver
 }
 
 // New 构造单账号运行时（未启动）。
@@ -354,8 +364,10 @@ func New(cfg Config) *Account {
 	}
 	// renewer 用于本次流程后续判断的renewer
 	renewer := cfg.Renewer
+	// wsEgress、renewEgress 是账号绑定代理的 WebSocket 与续期客户端，未绑定时为空（直连）。
+	wsEgress, renewEgress := accountEgressClients(cfg.Egress, cfg.CookieID)
 	if renewer == nil && mtopWasNil {
-		renewer = renew.Service{}
+		renewer = renew.Service{HTTPClient: renewEgress}
 	}
 	// cookies 用于本次流程后续判断的cookies
 	cookies := protocol.TransCookies(cfg.CookieStr)
@@ -364,7 +376,7 @@ func New(cfg Config) *Account {
 	// wsDialer 用于本次流程后续判断的wsDialer
 	wsDialer := cfg.WSDialer
 	if wsDialer == nil {
-		wsDialer = defaultDialer{}
+		wsDialer = defaultDialer{httpClient: wsEgress}
 	}
 	// a 保存已经完成依赖快照和状态组件装配的账号 facade。
 	a := &Account{

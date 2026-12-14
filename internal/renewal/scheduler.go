@@ -329,6 +329,8 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	defer cancel()
 	// mtopCtx 用于本次流程后续判断的mtopCtx
 	var mtopCtx context.Context
+	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
+	runCtx = mtop.WithAccountScope(runCtx, account.ID)
 	// cookieSession 用于本次流程后续判断的登录凭证会话
 	var cookieSession *mtop.CookieSession
 	if // snapshot、ok 用于本次流程后续判断的snapshot、ok
@@ -493,7 +495,7 @@ func (s *Scheduler) apiCookieRenewOne(ctx context.Context, batchID string, accou
 	credentialUnlock()
 	credentialLocked = false
 	// res、callErr 用于本次流程后续判断的res、callErr
-	res, callErr := s.renewAPI(ctx, account.Value, cookierefresh.SnapshotFromMetadata(account.MetadataJSON))
+	res, callErr := s.renewAPI(mtop.WithAccountScope(ctx, account.ID), account.Value, cookierefresh.SnapshotFromMetadata(account.MetadataJSON))
 	// credentialUnlock 保存外部请求完成后重新进入提交临界区的释放函数。
 	credentialUnlock = s.store.LockAccountCredentials(account.ID)
 	credentialLocked = true

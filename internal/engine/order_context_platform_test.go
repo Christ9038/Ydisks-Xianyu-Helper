@@ -65,6 +65,8 @@ type orderFlowDetailFetcher struct {
 
 // FetchOrderDetail 读取账号当前 Cookie 并查询平台订单详情。
 func (f orderFlowDetailFetcher) FetchOrderDetail(ctx context.Context, cookieID, orderID, _, _, _ string) (*automation.OrderDetail, error) {
+	// 与生产订单详情获取器一致：声明请求所属账号，使出站路由按账号选择代理。
+	ctx = mtop.WithAccountScope(ctx, cookieID)
 	// cookie、cookieErr 是账号当前 Cookie 及读取错误。
 	cookie, cookieErr := f.store.Cookies.GetValue(ctx, cookieID)
 	if cookieErr != nil {
