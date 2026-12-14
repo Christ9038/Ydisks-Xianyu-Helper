@@ -395,6 +395,24 @@ var proxyAlwaysDeniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff00::/8"),
 }
 
+// ProxyHostAlwaysDenied 报告 IP 是否落在代理主机始终不允许的网段（链路本地含云元数据、未指定、组播、保留段）。
+// 它与是否开启“仅公网出站”无关，可用于保存配置时对 IP 字面量做早期拒绝；域名仍由拨号时的解析结果校验。
+func ProxyHostAlwaysDenied(ip net.IP) bool {
+	// addr、ok 是 ip 的规范化地址及其是否有效；无效地址按拒绝处理。
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	// prefix 是遍历始终拒绝网段时的当前元素。
+	for _, prefix := range proxyAlwaysDeniedPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 // ProxyHostAllowed 报告代理主机解析出的 IP 是否允许连接：始终拒绝链路本地等网段，公网限制开启时仅允许公网地址。
 func ProxyHostAllowed(ip net.IP) bool {
 	// addr、ok 是 ip 的规范化地址及其是否有效。

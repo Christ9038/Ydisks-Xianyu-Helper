@@ -97,3 +97,22 @@ func TestDialProxyContext(t *testing.T) {
 		t.Fatalf("链路本地地址必须始终被拒绝: %v", err)
 	}
 }
+
+// TestProxyHostAlwaysDenied 验证始终拒绝网段与是否开启“仅公网”无关，且回环、局域网、公网地址不在其中。
+func TestProxyHostAlwaysDenied(t *testing.T) {
+	// cases 是地址及其是否应被始终拒绝。
+	cases := map[string]bool{
+		"169.254.169.254": true, "fe80::1": true, "0.0.0.0": true, "224.0.0.1": true, "240.0.0.1": true, "::ffff:169.254.169.254": true,
+		"127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false, "8.8.8.8": false, "2001:db8::1": false,
+	}
+	// ip、want 是遍历 cases 时的地址与期望结果。
+	for ip, want := range cases {
+		// got 是被测函数对该地址的判定结果。
+		if got := ProxyHostAlwaysDenied(net.ParseIP(ip)); got != want {
+			t.Errorf("%s: 期望 %v，得到 %v", ip, want, got)
+		}
+	}
+	if !ProxyHostAlwaysDenied(nil) {
+		t.Error("无效地址应按拒绝处理")
+	}
+}

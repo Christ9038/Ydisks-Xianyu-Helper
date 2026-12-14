@@ -457,6 +457,10 @@ func TestValidateInput(t *testing.T) {
 		"密码过长":    func(i *Input) { i.Password = &long },
 		"同时设置并清空": func(i *Input) { i.Password = &pw; i.ClearPassword = true; i.Username = "u" },
 		"密码无用户":   func(i *Input) { i.Password = &pw },
+		"云元数据地址":  func(i *Input) { i.Host = "169.254.169.254" },
+		"链路本地 v6": func(i *Input) { i.Host = "fe80::1" },
+		"未指定地址":   func(i *Input) { i.Host = "0.0.0.0" },
+		"组播地址":    func(i *Input) { i.Host = "224.0.0.1" },
 	}
 	// mutate、name 是遍历 cases 时的当前元素，只在本次循环体内使用。
 	for name, mutate := range cases {
@@ -474,6 +478,16 @@ func TestValidateInput(t *testing.T) {
 	// err 保存其失败原因，非空表示 validateInput 调用失败。
 	if err := validateInput(ok, true); err != nil {
 		t.Errorf("IPv6 字面量应合法: %v", err)
+	}
+	// 回环与局域网字面量在保存时仍合法（本机 Clash 等常见用法），是否允许由拨号时的“仅公网”开关决定。
+	for _, host := range []string{"127.0.0.1", "192.168.1.10", "10.0.0.2"} {
+		// lan 是主机替换为回环或局域网字面量的合法输入。
+		lan := validInput()
+		lan.Host = host
+		// err 是校验该局域网主机输入的结果，应为空。
+		if err := validateInput(lan, true); err != nil {
+			t.Errorf("%s 应合法: %v", host, err)
+		}
 	}
 	// 更新时允许“只改密码、不带用户名”的组合由仓储层按已有用户名判断。
 	update := validInput()

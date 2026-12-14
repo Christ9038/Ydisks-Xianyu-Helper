@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"xianyu-go/internal/netguard"
 )
 
 var (
@@ -442,6 +444,10 @@ func validateInput(input Input, create bool) error {
 	}
 	if input.Password != nil && *input.Password != "" && input.Username == "" && create {
 		return fmt.Errorf("%w: 设置密码时必须同时设置用户名", ErrInvalid)
+	}
+	// literalIP 是主机为 IP 字面量时的解析结果；链路本地、云元数据等始终被拒绝的地址在保存时就拒绝，拨号时仍会再次校验。
+	if literalIP := net.ParseIP(input.Host); literalIP != nil && netguard.ProxyHostAlwaysDenied(literalIP) {
+		return fmt.Errorf("%w: 代理地址不被允许（链路本地、云元数据、未指定、组播或保留地址）", ErrInvalid)
 	}
 	if net.ParseIP(input.Host) == nil && strings.Contains(input.Host, ":") {
 		return fmt.Errorf("%w: 主机地址不应包含端口，请在端口栏填写", ErrInvalid)
