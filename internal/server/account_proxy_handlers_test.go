@@ -346,3 +346,61 @@ func TestAccountProxyHandlersErrorPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestAccountProxyRejectsForbiddenHostsOnSave 回归：真实容器验证中发现，链路本地等始终被禁止的 IP 字面量曾能保存成功；
+// 现在创建与更新都必须在保存时返回 400 且不落库，回环与局域网字面量仍可保存，账号代理转移接口只接受 PUT。
+func TestAccountProxyRejectsForbiddenHostsOnSave(t *testing.T) {
+	// srv 是带临时库的测试服务器；store 是其仓储聚合；cleanup 释放临时库。
+	srv, store, cleanup := newTestServer(t)
+	defer cleanup()
+	srv.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// service 是被测的账号代理应用服务；err 保存构造失败原因。
+	service, err := accountproxy.NewService(adapter.NewAccountProxyRepository(store), &proxyContractReloader{}, nil, nil, proxyContractChecker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.applications.accountProxies = service
+	// handler 是挂载了全部路由的 HTTP 处理器；session 是已登录管理员会话。
+	handler := srv.Router()
+	// session 是已登录管理员会话，用于携带 Cookie 发请求。
+	session := loginHelper(t, handler)
+
+	// forbidden 是应在创建时被拒绝的主机字面量。
+	for _, host := range []string{"169.254.169.254", "fe80::1", "0.0.0.0", "224.0.0.1"} {
+		// rec 是创建请求的响应，必须是 400 且提示地址不被允许。
+		rec := greetingRequest(t, handler, session, http.MethodPost, "/api/v1/account-proxies",
+			`{"name":"bad-`+host+`","scheme":"http","host":"`+host+`","port":8080}`)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "代理地址不被允许") {
+			t.Errorf("创建 %s: 状态 %d，期望 400：%s", host, rec.Code, rec.Body.String())
+		}
+	}
+	// listed 是被拒绝后的代理列表，必须仍为空（不落库）。
+	if listed := greetingRequest(t, handler, session, http.MethodGet, "/api/v1/account-proxies", ""); !strings.Contains(listed.Body.String(), `"data":[]`) {
+		t.Fatalf("被拒绝的代理不应落库: %s", listed.Body.String())
+	}
+	// ok 是回环字面量的创建响应，必须成功。
+	ok := greetingRequest(t, handler, session, http.MethodPost, "/api/v1/account-proxies", `{"name":"lan","scheme":"http","host":"127.0.0.1","port":8080}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("回环代理应可保存: %d %s", ok.Code, ok.Body.String())
+	}
+	// created 解析创建结果以取得代理 ID。
+	var created accountProxyMutationResponse
+	// err 保存解析创建结果的失败原因。
+	if err := json.Unmarshal(ok.Body.Bytes(), &created); err != nil || created.Data.ID == 0 {
+		t.Fatalf("解析创建结果: %v", err)
+	}
+	// upd 是把主机改成云元数据地址的更新响应，必须 400 且原记录不变。
+	upd := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/account-proxies/"+jsonNumber(created.Data.ID),
+		`{"name":"lan","scheme":"http","host":"169.254.169.254","port":8080}`)
+	if upd.Code != http.StatusBadRequest {
+		t.Fatalf("更新为云元数据地址应 400: %d %s", upd.Code, upd.Body.String())
+	}
+	// after 是更新被拒绝后的列表响应，用于确认原记录未被改动。
+	if after := greetingRequest(t, handler, session, http.MethodGet, "/api/v1/account-proxies", ""); !strings.Contains(after.Body.String(), `"host":"127.0.0.1"`) {
+		t.Fatalf("更新被拒绝后原主机应保持不变: %s", after.Body.String())
+	}
+	// 转移接口只接受 PUT：其余方法应为 405（真实容器验证时误用 POST 得到的结果）。
+	if rec := greetingRequest(t, handler, session, http.MethodPost, "/api/v1/accounts/proxy-assignment", `{"account_ids":[],"proxy_id":null}`); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST 转移接口应 405: %d", rec.Code)
+	}
+}
