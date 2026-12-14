@@ -67,6 +67,12 @@ func (d *tunnelDialer) dial(ctx context.Context, target string) (net.Conn, error
 		// ctxErr 保存 ctx.Err 的返回值。
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
+		} else if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) { // deadline 是调用方 ctx 的截止时间；ok 表示 ctx 设置了截止时间
+			// 套接字读写截止时间与 ctx 截止时间相同，可能先于 ctx 定时器触发：此时同样按 ctx 超时归类，保证错误语义稳定。
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				err = context.DeadlineExceeded
+			}
 		}
 		return nil, newProxyError(d.endpoint, stage, err)
 	}
