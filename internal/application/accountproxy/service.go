@@ -230,6 +230,9 @@ func (s *Service) Create(ctx context.Context, input Input, accountIDs []string) 
 	if len(accountIDs) > maxBatchAccounts {
 		return Proxy{}, ChangeResult{}, fmt.Errorf("%w: 一次最多转入 %d 个账号", ErrInvalid, maxBatchAccounts)
 	}
+	if hasBlankID(accountIDs) {
+		return Proxy{}, ChangeResult{}, fmt.Errorf("%w: 账号标识不能为空", ErrInvalid)
+	}
 	s.mu.Lock()
 	// proxy 保存 s.repository.Create 的返回值；err 保存其失败原因，非空表示 s.repository.Create 调用失败。
 	proxy, err := s.repository.Create(ctx, input, accountIDs)
@@ -287,6 +290,17 @@ func (s *Service) Delete(ctx context.Context, userID, proxyID int64) error {
 	return nil
 }
 
+// hasBlankID 报告列表里是否有空白账号标识；空标识若被静默跳过，调用方会误以为转移成功。
+func hasBlankID(ids []string) bool {
+	// id 是遍历列表时的当前账号标识。
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Assign 把账号批量转入代理（proxyID 为 nil 表示转回直连）；实际变化的账号会被重启。
 func (s *Service) Assign(ctx context.Context, userID int64, accountIDs []string, proxyID *int64) (ChangeResult, error) {
 	if len(accountIDs) == 0 {
@@ -294,6 +308,9 @@ func (s *Service) Assign(ctx context.Context, userID int64, accountIDs []string,
 	}
 	if len(accountIDs) > maxBatchAccounts {
 		return ChangeResult{}, fmt.Errorf("%w: 一次最多转移 %d 个账号", ErrInvalid, maxBatchAccounts)
+	}
+	if hasBlankID(accountIDs) {
+		return ChangeResult{}, fmt.Errorf("%w: 账号标识不能为空", ErrInvalid)
 	}
 	s.mu.Lock()
 	// changed 保存 s.repository.AssignAccounts 的返回值；err 保存其失败原因，非空表示其调用失败。

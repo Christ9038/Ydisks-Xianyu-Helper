@@ -65,7 +65,7 @@ func TestAccountProxyLifecycle(t *testing.T) {
 		t.Fatalf("重名应返回 ErrAccountProxyNameTaken: %v", err)
 	}
 	// 创建时转入他人账号必须整体失败，且不留下代理。
-	if _, err := store.AccountProxies.Create(ctx, AccountProxyInput{UserID: owner, Name: "越权", Scheme: "http", Host: "h", Port: 1}, []string{"x1"}); !errors.Is(err, ErrForbidden) {
+	if _, err := store.AccountProxies.Create(ctx, AccountProxyInput{UserID: owner, Name: "越权", Scheme: "http", Host: "h", Port: 1}, []string{"x1"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("转入他人账号应被拒绝: %v", err)
 	}
 	// list 保存 store.AccountProxies.List 的返回值。
@@ -108,7 +108,7 @@ func TestAccountProxyLifecycle(t *testing.T) {
 		t.Fatalf("只有 a2 应发生变化: %v %v", changed, err)
 	}
 	// err 保存其失败原因，非空表示 store.AccountProxies.AssignAccounts 调用失败。
-	if _, err := store.AccountProxies.AssignAccounts(ctx, owner, []string{"a1", "x1"}, nil); !errors.Is(err, ErrForbidden) {
+	if _, err := store.AccountProxies.AssignAccounts(ctx, owner, []string{"a1", "x1"}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("含他人账号应整体失败: %v", err)
 	}
 	// id 保存 store.AccountProxies.ProxyIDForAccount 的返回值；err 保存其失败原因，非空表示 store.AccountProxies.ProxyIDForAccount 调用失败。
@@ -346,8 +346,8 @@ func TestAccountProxyUpdateAndLookupEdgeCases(t *testing.T) {
 		t.Fatalf("转入不存在的代理应报 ErrNotFound: %v", err)
 	}
 	// err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
-	if _, err := store.AccountProxies.AssignAccounts(ctx, owner, []string{"theirs"}, &first.ID); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("转入他人账号应报 ErrForbidden: %v", err)
+	if _, err := store.AccountProxies.AssignAccounts(ctx, owner, []string{"theirs"}, &first.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("转入他人账号应与不存在的账号一样报 ErrNotFound: %v", err)
 	}
 	// err 保存本语句调用的失败原因；测试按预期成功或失败对它断言。
 	if _, err := store.AccountProxies.AssignAccounts(ctx, owner, []string{"ghost"}, &first.ID); !errors.Is(err, ErrNotFound) {

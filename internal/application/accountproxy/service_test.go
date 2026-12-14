@@ -678,3 +678,26 @@ func TestValidateInputRejectsLongHost(t *testing.T) {
 		t.Fatalf("过长主机名应被拒绝: %v", err)
 	}
 }
+
+// TestBlankAccountIDsRejected 回归：空白账号标识不能被静默跳过，否则调用方会看到“转移成功”而账号实际没有变化；
+// 创建与转移都必须返回 ErrInvalid，且不触达仓储、不刷新路由。
+func TestBlankAccountIDsRejected(t *testing.T) {
+	// svc 是被测服务；events 记录路由刷新等副作用的发生顺序。
+	svc, _, _, _, _, _, events := newTestService(t)
+	// cases 是含空白标识的账号列表。
+	cases := [][]string{{""}, {"a1", "  "}, {"\t"}}
+	// ids 是遍历用例时的当前账号列表。
+	for _, ids := range cases {
+		// assignErr 是转移含空白标识列表时返回的错误。
+		if _, assignErr := svc.Assign(context.Background(), 1, ids, nil); !errors.Is(assignErr, ErrInvalid) {
+			t.Errorf("转移 %q 应为 ErrInvalid: %v", ids, assignErr)
+		}
+		// createErr 是创建时附带含空白标识列表返回的错误。
+		if _, _, createErr := svc.Create(context.Background(), validInput(), ids); !errors.Is(createErr, ErrInvalid) {
+			t.Errorf("创建附带 %q 应为 ErrInvalid: %v", ids, createErr)
+		}
+	}
+	if len(*events) != 0 {
+		t.Fatalf("被拒绝的请求不应触达仓储或刷新路由: events=%v", *events)
+	}
+}

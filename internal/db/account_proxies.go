@@ -352,7 +352,7 @@ func (a *AccountProxies) Delete(ctx context.Context, userID, proxyID int64) erro
 
 // AssignAccounts 把账号批量绑定到代理（proxyID 为 nil 表示转回直连），返回真正发生变化的账号 ID。
 //
-// 账号和代理必须都属于 userID，否则整体回滚并返回 ErrNotFound / ErrForbidden。
+// 账号和代理必须都属于 userID，否则整体回滚并返回 ErrNotFound（他人的账号与不存在的账号不作区分）。
 func (a *AccountProxies) AssignAccounts(ctx context.Context, userID int64, accountIDs []string, proxyID *int64) ([]string, error) {
 	// tx、err 是转移事务，保证批量转移的原子性。
 	tx, err := a.DB.BeginTx(ctx, nil)
@@ -382,7 +382,7 @@ func (a *AccountProxies) assign(ctx context.Context, tx DBTX, userID int64, acco
 	seen := make(map[string]struct{}, len(accountIDs))
 	// id 是遍历 accountIDs 时的当前元素，只在本次循环体内使用。
 	for _, id := range accountIDs {
-		// dup 表示该账号 ID 是否已出现过；重复或空 ID 视为非法输入。
+		// dup 表示该账号 ID 是否已出现过；重复 ID 只处理一次。空 ID 由应用层按非法输入拒绝，这里作为防御直接跳过。
 		if _, dup := seen[id]; dup || id == "" {
 			continue
 		}
@@ -406,7 +406,8 @@ func (a *AccountProxies) assign(ctx context.Context, tx DBTX, userID int64, acco
 			return nil, err
 		}
 		if owner != userID {
-			return nil, ErrForbidden
+			// 他人的账号与不存在的账号对调用方不可区分，避免借返回值探测其他管理员名下的账号标识。
+			return nil, ErrNotFound
 		}
 		if (proxyID == nil && !current.Valid) || (proxyID != nil && current.Valid && current.Int64 == *proxyID) {
 			continue
