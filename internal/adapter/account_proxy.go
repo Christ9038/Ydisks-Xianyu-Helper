@@ -46,8 +46,6 @@ func mapAccountProxyError(err error) error {
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		return accountproxy.ErrNotFound
-	case errors.Is(err, db.ErrForbidden):
-		return accountproxy.ErrForbidden
 	case errors.Is(err, db.ErrAccountProxyInUse):
 		return accountproxy.ErrInUse
 	case errors.Is(err, db.ErrAccountProxyNameTaken):

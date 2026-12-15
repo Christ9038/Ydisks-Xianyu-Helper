@@ -400,3 +400,34 @@ func TestIsNameConflict(t *testing.T) {
 		}
 	}
 }
+
+// TestAssignAccountsRejectsBlankIDs 回归：空白账号标识不能被静默跳过后返回成功；
+// 仓储层必须报错且整个批次回滚，已出现在同一批次里的合法账号也不能被改动。
+func TestAssignAccountsRejectsBlankIDs(t *testing.T) {
+	t.Setenv("XIANYU_DATA_KEY", "proxy-test-key")
+	// store、cleanup 是临时库与释放函数。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是夹具与调用共用的上下文；owner 是测试管理员。
+	ctx, owner := context.Background(), proxyTestUser(t, store, "blank-owner")
+	// err 是创建夹具账号时的失败原因，非空说明前置条件无法建立。
+	if err := store.Cookies.CreateOwned(ctx, "blank-a1", "unb=blank-a1; _m_h5_tk=secret", owner); err != nil {
+		t.Fatal(err)
+	}
+	// proxy 是用来转入账号的代理。
+	proxy, err := store.AccountProxies.Create(ctx, AccountProxyInput{UserID: owner, Name: "blank", Scheme: "http", Host: "h", Port: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ids 是各种含空白标识的列表，合法账号在前，验证整批回滚。
+	for _, ids := range [][]string{{""}, {"blank-a1", ""}, {"blank-a1", "  \t"}} {
+		// assignErr 是转移含空白标识的批次时的错误，必须是 ErrNotFound。
+		if _, assignErr := store.AccountProxies.AssignAccounts(ctx, owner, ids, &proxy.ID); !errors.Is(assignErr, ErrNotFound) {
+			t.Errorf("%q 应返回 ErrNotFound: %v", ids, assignErr)
+		}
+	}
+	// bound 是回滚后 blank-a1 的代理绑定，必须仍是直连。
+	if bound, lookupErr := store.AccountProxies.ProxyIDForAccount(ctx, owner, "blank-a1"); lookupErr != nil || bound != nil {
+		t.Fatalf("被拒绝的批次不应改动合法账号: %v %v", bound, lookupErr)
+	}
+}

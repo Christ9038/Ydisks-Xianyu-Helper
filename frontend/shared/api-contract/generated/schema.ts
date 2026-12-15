@@ -6994,15 +6994,6 @@ export interface operations {
                 };
             };
             /** @description 统一错误响应 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
             404: {
                 headers: {
                     [name: string]: unknown;

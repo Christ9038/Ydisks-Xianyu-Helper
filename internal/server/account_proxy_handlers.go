@@ -174,8 +174,6 @@ func writeAccountProxyError(w http.ResponseWriter, r *http.Request, err error, f
 	switch {
 	case errors.Is(err, accountproxy.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "代理或账号不存在")
-	case errors.Is(err, accountproxy.ErrForbidden):
-		writeErr(w, http.StatusForbidden, "无权操作该账号")
 	case errors.Is(err, accountproxy.ErrInUse):
 		writeErr(w, http.StatusConflict, "代理下仍有账号，请先转移")
 	case errors.Is(err, accountproxy.ErrNameTaken):

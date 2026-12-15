@@ -1435,9 +1435,6 @@ paths:
         '401':
           description: 统一错误响应
           content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
-        '403':
-          description: 统一错误响应
-          content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}
         '404':
           description: 统一错误响应
           content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}

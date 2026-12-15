@@ -177,7 +177,6 @@ func TestMapAccountProxyError(t *testing.T) {
 		in, want error
 	}{
 		{db.ErrNotFound, accountproxy.ErrNotFound},
-		{db.ErrForbidden, accountproxy.ErrForbidden},
 		{db.ErrAccountProxyInUse, accountproxy.ErrInUse},
 		{db.ErrAccountProxyNameTaken, accountproxy.ErrNameTaken},
 		{other, other},

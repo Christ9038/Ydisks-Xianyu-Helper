@@ -19,8 +19,6 @@ import (
 var (
 	// ErrNotFound 表示代理或账号不存在，或不属于当前用户（两者对调用方不可区分）。
 	ErrNotFound = errors.New("代理或账号不存在")
-	// ErrForbidden 表示账号属于其他用户。
-	ErrForbidden = errors.New("无权操作该账号")
 	// ErrInUse 表示代理下仍有账号，需要先转移。
 	ErrInUse = errors.New("代理下仍有账号，请先转移")
 	// ErrNameTaken 表示代理名称重复。
@@ -343,6 +341,10 @@ func (s *Service) ReleaseAccount(accountID string) {
 // 供扫码登录在启动运行时之前调用：账号随后由登录后续动作启动或重启，届时已使用新路由；
 // 路由刷新失败时返回错误并保持账号被隔离，调用方必须放弃启动，避免账号以本机 IP 连接。
 func (s *Service) Bind(ctx context.Context, userID int64, accountID string, proxyID *int64) error {
+	if strings.TrimSpace(accountID) == "" {
+		// 空标识不对应任何账号：仓储不会绑定任何东西，却会返回成功，调用方会误以为绑定生效。
+		return fmt.Errorf("%w: 账号标识不能为空", ErrInvalid)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// changed 保存 s.repository.AssignAccounts 的返回值；err 保存其失败原因，非空表示其调用失败。

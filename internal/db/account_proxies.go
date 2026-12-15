@@ -382,8 +382,12 @@ func (a *AccountProxies) assign(ctx context.Context, tx DBTX, userID int64, acco
 	seen := make(map[string]struct{}, len(accountIDs))
 	// id 是遍历 accountIDs 时的当前元素，只在本次循环体内使用。
 	for _, id := range accountIDs {
-		// dup 表示该账号 ID 是否已出现过；重复 ID 只处理一次。空 ID 由应用层按非法输入拒绝，这里作为防御直接跳过。
-		if _, dup := seen[id]; dup || id == "" {
+		// 空白标识不对应任何账号：静默跳过会让调用方看到“成功”而什么都没发生，按账号不存在处理（应用层会先返回 400）。
+		if strings.TrimSpace(id) == "" {
+			return nil, ErrNotFound
+		}
+		// dup 表示该账号 ID 是否已出现过；重复 ID 只处理一次。
+		if _, dup := seen[id]; dup {
 			continue
 		}
 		seen[id] = struct{}{}

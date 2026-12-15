@@ -274,7 +274,6 @@ func TestWriteAccountProxyErrorMapping(t *testing.T) {
 		status int
 	}{
 		{accountproxy.ErrNotFound, http.StatusNotFound},
-		{accountproxy.ErrForbidden, http.StatusForbidden},
 		{accountproxy.ErrInUse, http.StatusConflict},
 		{accountproxy.ErrNameTaken, http.StatusConflict},
 		{fmt.Errorf("%w: 端口", accountproxy.ErrInvalid), http.StatusBadRequest},
@@ -402,5 +401,67 @@ func TestAccountProxyRejectsForbiddenHostsOnSave(t *testing.T) {
 	// 转移接口只接受 PUT：其余方法应为 405（真实容器验证时误用 POST 得到的结果）。
 	if rec := greetingRequest(t, handler, session, http.MethodPost, "/api/v1/accounts/proxy-assignment", `{"account_ids":[],"proxy_id":null}`); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST 转移接口应 405: %d", rec.Code)
+	}
+}
+
+// TestAccountProxyAssignmentForeignAndBlankAccounts 验证转移接口的账号边界：
+// 他人名下的账号与不存在的账号对调用方不可区分（都是 404，不暴露其他管理员的账号标识），
+// 空白账号标识返回 400 而不是被静默跳过后报告成功，且被拒绝的请求不会改动任何账号的绑定。
+func TestAccountProxyAssignmentForeignAndBlankAccounts(t *testing.T) {
+	// srv 是带临时库的测试服务器；store 是其仓储聚合；cleanup 释放临时库。
+	srv, store, cleanup := newTestServer(t)
+	defer cleanup()
+	srv.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// ctx 是建夹具数据用的上下文。
+	ctx := context.Background()
+	// service 是被测的账号代理应用服务；err 保存构造失败原因。
+	service, err := accountproxy.NewService(adapter.NewAccountProxyRepository(store), &proxyContractReloader{}, nil, nil, proxyContractChecker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.applications.accountProxies = service
+	// handler 是挂载了全部路由的 HTTP 处理器；session 是管理员（用户 1）的登录会话。
+	handler := srv.Router()
+	// session 是管理员（用户 1）的登录会话，用于携带 Cookie 发请求。
+	session := loginHelper(t, handler)
+	// 另一个管理员（用户 2）名下的账号，当前登录者不应能转移它。
+	if _, execErr := store.DB.ExecContext(ctx, `INSERT INTO users (username,email,password_hash) VALUES (?,?,?)`, "other-admin", "o@example.com", "hash"); execErr != nil {
+		t.Fatal(execErr)
+	}
+	// otherID 是另一个管理员的主键。
+	var otherID int64
+	// scanErr 是读取另一个管理员主键时的失败原因。
+	if scanErr := store.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE username=?`, "other-admin").Scan(&otherID); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	// createErr 是创建他人账号夹具时的失败原因。
+	if createErr := store.Cookies.CreateOwned(ctx, "foreign-acc", "unb=foreign-uid; _m_h5_tk=secret", otherID); createErr != nil {
+		t.Fatal(createErr)
+	}
+
+	// cases 是转移请求及其期望状态：账号列表来自不同类型的非法输入。
+	cases := []struct {
+		name, body string
+		status     int
+	}{
+		{"他人账号", `{"account_ids":["foreign-acc"],"proxy_id":null}`, http.StatusNotFound},
+		{"不存在的账号", `{"account_ids":["no-such-acc"],"proxy_id":null}`, http.StatusNotFound},
+		{"空标识", `{"account_ids":[""],"proxy_id":null}`, http.StatusBadRequest},
+		{"空白标识混入合法账号", `{"account_ids":["acc1","  "],"proxy_id":null}`, http.StatusBadRequest},
+	}
+	// c 是遍历用例时的当前条目。
+	for _, c := range cases {
+		// rec 是转移请求的响应；他人账号与不存在的账号必须给出完全相同的响应体。
+		rec := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/accounts/proxy-assignment", c.body)
+		if rec.Code != c.status {
+			t.Errorf("%s: 状态 %d，期望 %d：%s", c.name, rec.Code, c.status, rec.Body.String())
+		}
+	}
+	// foreign、missing 分别是他人账号与不存在账号的响应体，必须一致，否则可借差异探测账号标识。
+	foreign := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/accounts/proxy-assignment", cases[0].body).Body.String()
+	// missing 是转移不存在账号时的响应体，用来与他人账号的响应逐字比较。
+	missing := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/accounts/proxy-assignment", cases[1].body).Body.String()
+	if foreign != missing {
+		t.Fatalf("他人账号与不存在账号的响应不一致，会暴露账号标识是否存在: %q vs %q", foreign, missing)
 	}
 }

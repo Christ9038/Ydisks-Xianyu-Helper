@@ -316,6 +316,9 @@ func TestRestartRunsOutsideLock(t *testing.T) {
 	<-done
 }
 
+// errRepoWrite 是测试用的任意仓储写入错误，用于验证仓储错误被原样透传。
+var errRepoWrite = errors.New("仓储写入失败")
+
 // TestAssignValidationAndRepositoryErrors 验证空列表、超量与仓储错误透传。
 func TestAssignValidationAndRepositoryErrors(t *testing.T) {
 	// events、repo、svc 保存 newTestService 的返回值。
@@ -330,9 +333,9 @@ func TestAssignValidationAndRepositoryErrors(t *testing.T) {
 	if _, err := svc.Assign(context.Background(), 1, many, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("超量应无效: %v", err)
 	}
-	repo.err = ErrForbidden
+	repo.err = errRepoWrite
 	// err 保存其失败原因，非空表示 svc.Assign 调用失败。
-	if _, err := svc.Assign(context.Background(), 1, []string{"x"}, nil); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Assign(context.Background(), 1, []string{"x"}, nil); !errors.Is(err, errRepoWrite) {
 		t.Fatalf("仓储错误应透传: %v", err)
 	}
 	if strings.Contains(strings.Join(*events, ","), "reload") {
@@ -524,9 +527,9 @@ func TestBindDoesNotRestart(t *testing.T) {
 	if err := svc.Bind(context.Background(), 1, "a1", nil); err == nil {
 		t.Fatal("路由刷新失败应返回错误")
 	}
-	repo.err = ErrForbidden
+	repo.err = errRepoWrite
 	// err 保存其失败原因，非空表示 svc.Bind 调用失败。
-	if err := svc.Bind(context.Background(), 1, "a1", nil); !errors.Is(err, ErrForbidden) {
+	if err := svc.Bind(context.Background(), 1, "a1", nil); !errors.Is(err, errRepoWrite) {
 		t.Fatalf("仓储错误应透传: %v", err)
 	}
 }
@@ -696,6 +699,10 @@ func TestBlankAccountIDsRejected(t *testing.T) {
 		if _, _, createErr := svc.Create(context.Background(), validInput(), ids); !errors.Is(createErr, ErrInvalid) {
 			t.Errorf("创建附带 %q 应为 ErrInvalid: %v", ids, createErr)
 		}
+	}
+	// bindErr 是绑定空白账号标识时返回的错误：同样必须拒绝，且不能解除隔离或刷新路由。
+	if bindErr := svc.Bind(context.Background(), 1, " ", nil); !errors.Is(bindErr, ErrInvalid) {
+		t.Errorf("Bind 空白标识应为 ErrInvalid: %v", bindErr)
 	}
 	if len(*events) != 0 {
 		t.Fatalf("被拒绝的请求不应触达仓储或刷新路由: events=%v", *events)
