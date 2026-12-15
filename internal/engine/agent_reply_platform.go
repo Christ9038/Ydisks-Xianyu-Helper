@@ -72,7 +72,9 @@ func (a *AgentReplier) replyViaPlatform(ctx context.Context, m ChatMessage, cfg 
 		}
 		result, err = call("")
 	}
-	if errors.Is(err, agentplatform.ErrEmptyReply) {
+	if errors.Is(err, agentplatform.ErrEmptyReply) && ctx.Err() == nil {
+		// 空回复且本轮仍有效：交给后续 AI 与默认回复。本轮已被新消息顶替或账号停止时，
+		// 空响应可能只是取消先于连接中断到达，必须走 failTurn 抑制，否则旧消息会被 AI 或默认回复重复回复。
 		return nil, nil
 	}
 	if err != nil {
