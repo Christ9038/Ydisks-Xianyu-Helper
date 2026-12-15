@@ -11,6 +11,7 @@ const AGENT_REPLY_TOAST_MS = 2500;
 const AGENT_PROTOCOL_EXAMPLE = `请求（POST JSON，可选 Authorization: Bearer <令牌>）：
 {"version":1,"event":"message","turn_id":"a1b2","sequence":1,
  "account_id":"账号","chat_id":"会话","item_id":"商品",
+ "item":{"id":"商品","title":"标题","price":"标价"}, // 可选，来自本地商品记录
  "buyer":{"user_id":"买家","name":"昵称"},
  "message":{"id":"消息","type":"text","text":"在吗","image_url":""}}
 // 买家发图片时 type 为 "image"，image_url 为公网地址；仍在处理时助手会用 event:"poll" 继续查询（不带 message）。
@@ -154,7 +155,7 @@ const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
               <div>
                 <label htmlFor="agent-system-prompt" className="block text-sm font-bold text-gray-700 mb-2">系统提示词（可选）</label>
                 <textarea id="agent-system-prompt" rows={4} value={form.systemPrompt} maxLength={AGENT_PROMPT_MAX_LENGTH} disabled={agent.loading} onChange={/* 当前回调更新系统提示词。 */ event => agent.updateForm({ systemPrompt: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder="留空使用内置客服提示词（简短友好，不承诺价格、退款或赔偿）" />
-                <p className="mt-2 text-xs text-gray-400">模型看不到商品资料；需要时请把店铺规则写进提示词。最多 {AGENT_PROMPT_MAX_LENGTH} 个字符。</p>
+                <p className="mt-2 text-xs text-gray-400">当前商品的 ID、标题和标价会作为参考资料自动追加到提示词；店铺规则请写进提示词。最多 {AGENT_PROMPT_MAX_LENGTH} 个字符。</p>
               </div>
             </>
           )}

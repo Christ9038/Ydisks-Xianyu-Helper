@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"xianyu-go/internal/agentplatform"
 	"xianyu-go/internal/db"
 )
 
@@ -88,7 +89,7 @@ func TestAgentReplyViaDifyKeepsConversation(t *testing.T) {
 		t.Fatalf("首轮请求: %+v", first)
 	}
 	// saved 是数据库里已保存的平台会话标识，没有记录时为空。
-	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", "chat-secret"); saved != "conv-1" {
+	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", testDifyChat("chat-secret")); saved != "conv-1" {
 		t.Fatalf("应保存会话标识: %q", saved)
 	}
 	// 第二轮续用已保存的会话。
@@ -116,7 +117,7 @@ func TestAgentReplyViaDifyRecoversFromStaleSession(t *testing.T) {
 	// delivery 记录实际发给买家的回复；replier 是被测 Agent 回复器；store 是临时测试数据库。
 	replier, delivery, store := newModelAgentFixture(t, platform.server.URL+"/v1", db.AgentProtocolDify, "", "", false)
 	// err 是该步骤的错误，期望为空或为被测的特定错误。
-	if err := store.AgentRemoteSessions.Put(context.Background(), "cid", "chat-1", "stale"); err != nil {
+	if err := store.AgentRemoteSessions.Put(context.Background(), "cid", testDifyChat("chat-1"), "stale"); err != nil {
 		t.Fatal(err)
 	}
 	// err 是该步骤的错误，期望为空或为被测的特定错误。
@@ -127,7 +128,7 @@ func TestAgentReplyViaDifyRecoversFromStaleSession(t *testing.T) {
 		t.Fatalf("应先用 stale 再用新会话重试: %d", platform.count())
 	}
 	// saved 是数据库里已保存的平台会话标识，没有记录时为空。
-	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", "chat-1"); saved != "conv-1" {
+	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", testDifyChat("chat-1")); saved != "conv-1" {
 		t.Fatalf("应保存新的会话标识: %q", saved)
 	}
 }
@@ -209,7 +210,7 @@ func TestAgentReplyViaDifyDeleteFailureStillRetries(t *testing.T) {
 	// delivery 记录实际发给买家的回复；replier 是被测 Agent 回复器；store 是临时测试数据库。
 	replier, delivery, store := newModelAgentFixture(t, platform.server.URL, db.AgentProtocolDify, "", "", false)
 	// err 是该步骤的错误，期望为空或为被测的特定错误。
-	if err := store.AgentRemoteSessions.Put(context.Background(), "cid", "c", "stale"); err != nil {
+	if err := store.AgentRemoteSessions.Put(context.Background(), "cid", testDifyChat("c"), "stale"); err != nil {
 		t.Fatal(err)
 	}
 	// 读取成功后把表改名使 Delete 与 Put 失败：先让 Get 读到 stale，再破坏表。
@@ -254,7 +255,7 @@ func TestAgentReplyViaFastGPTUsesStableChatID(t *testing.T) {
 		}
 	}
 	// saved 是数据库里已保存的平台会话标识，没有记录时为空。
-	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", "chat-9"); saved != "" {
+	if saved, _ := store.AgentRemoteSessions.Get(context.Background(), "cid", testDifyChat("chat-9")); saved != "" {
 		t.Fatalf("FastGPT 不应写会话映射: %q", saved)
 	}
 	// 买家图片被平台以 400 拒绝：降级为纯文字重试。
@@ -300,7 +301,12 @@ func TestAgentReplyViaDifySupersededSendsNothing(t *testing.T) {
 		t.Fatalf("被顶替的轮次不应发送: result=%+v err=%v sent=%d", result, err, delivery.count())
 	}
 	// saved 是数据库里已保存的平台会话标识，没有记录时为空。
-	if saved, _ := store.AgentRemoteSessions.Get(ctx, "cid", "chat-s"); saved != "" {
+	if saved, _ := store.AgentRemoteSessions.Get(ctx, "cid", testDifyChat("chat-s")); saved != "" {
 		t.Fatalf("被取消的请求不应保存会话标识: %q", saved)
 	}
+}
+
+// testDifyChat 返回测试里商品标识为 "item" 的会话对应的 Dify 会话映射键。
+func testDifyChat(chatID string) string {
+	return difySessionChat(chatID, &agentplatform.Item{ID: "item"})
 }

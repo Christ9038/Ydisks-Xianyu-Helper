@@ -114,7 +114,8 @@ func (a *AgentReplier) replyViaModel(ctx context.Context, m ChatMessage, cfg db.
 		return nil, nil
 	}
 	// client、clientErr 是按用户配置地址构造的受限 HTTP 客户端；地址被出站策略拒绝时不接手。
-	client, clientErr := netguard.ConfiguredEndpointHTTPClient(cfg.EndpointURL, cfg.RequestTimeout)
+	// 非流式模型要等整段回复生成完才返回响应头，所以响应头超时与单次请求超时一致，避免被默认的 10 秒先掐断。
+	client, clientErr := netguard.ConfiguredEndpointHTTPClientWithTimeouts(cfg.EndpointURL, cfg.RequestTimeout, cfg.RequestTimeout)
 	if clientErr != nil {
 		return nil, fmt.Errorf("模型地址无效（Agent）: %w", clientErr)
 	}
@@ -131,6 +132,7 @@ func (a *AgentReplier) replyViaModel(ctx context.Context, m ChatMessage, cfg db.
 		}
 		prompt = appendOrderContext(prompt, stages, available)
 	}
+	prompt = appendAgentItemContext(prompt, a.itemContext(ctx, m))
 	// userText、images 是本轮买家输入（合并批次时是合并后的文字与最近的图片）：图片随请求发送，文字部分不再只是占位符。
 	userText, images := modelUserInput(m)
 	// completion、err 保存模型结果及调用错误。
@@ -194,6 +196,10 @@ func (a *AgentReplier) runTurn(ctx context.Context, m ChatMessage, cfg db.AgentR
 	request := a.messageRequest(m)
 	if cfg.OrderContextEnabled {
 		request.OrderContext = a.orderContext(ctx, m)
+	}
+	// item 是会话关联的本地商品摘要；没有商品标识时为空，不携带 item 字段。
+	if item := a.itemContext(ctx, m); item != nil {
+		request.Item = &agentclient.Item{ID: item.ID, Title: item.Title, Price: item.Price}
 	}
 	// started 是对话开始时刻，用于输出耗时摘要。
 	started := time.Now()
@@ -325,7 +331,7 @@ func agentMessages(m ChatMessage) []agentclient.Message {
 
 // pollRequest 由上一个请求派生 poll 事件：保留标识，不再携带买家、消息与订单阶段。
 func (a *AgentReplier) pollRequest(previous agentclient.Request) agentclient.Request {
-	previous.Event, previous.Buyer, previous.Message, previous.OrderContext = agentclient.EventPoll, nil, nil, nil
+	previous.Event, previous.Buyer, previous.Message, previous.OrderContext, previous.Item = agentclient.EventPoll, nil, nil, nil, nil
 	previous.Messages, previous.ReplacesTurnID = nil, ""
 	return previous
 }

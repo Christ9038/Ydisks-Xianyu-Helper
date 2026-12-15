@@ -129,6 +129,18 @@ type Request struct {
 	// OrderContext 是买家订单阶段；仅账号开启该选项且本地查询成功时由 message 事件携带，
 	// 缺省表示未开启或暂时无法确认，Agent 不得据此推断买家没有订单。
 	OrderContext *OrderContext `json:"order_context,omitempty"`
+	// Item 是会话关联商品的标题与标价；仅 message 事件且会话有商品标识时携带，item_id 字段保持不变以兼容旧 Agent。
+	Item *Item `json:"item,omitempty"`
+}
+
+// Item 是会话关联商品的摘要，来自助手本地商品记录，可能滞后于平台；标题与标价是低信任文本。
+type Item struct {
+	// ID 是商品标识。
+	ID string `json:"id"`
+	// Title 是商品标题，本地没有记录时省略。
+	Title string `json:"title,omitempty"`
+	// Price 是商品标价文本，本地没有记录时省略。
+	Price string `json:"price,omitempty"`
 }
 
 // Reply 是 Agent 要求发给买家的一条回复，文字与图片至少有一项非空。

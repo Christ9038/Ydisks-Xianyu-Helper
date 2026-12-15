@@ -106,6 +106,11 @@ func fastGPTOnce(ctx context.Context, endpoint Endpoint, target string, request 
 		"chatId": request.SessionID, "stream": false, "detail": false,
 		"messages": []map[string]any{{"role": "user", "content": content}},
 	}
+	// vars 是商品变量表，没有商品或字段全空时为空。
+	if vars := request.Item.variables(); len(vars) > 0 {
+		// 商品变量作为工作流全局变量，未在应用里声明的变量由平台忽略。
+		payload["variables"] = vars
+	}
 	// body、err 保存序列化结果。
 	body, err := json.Marshal(payload)
 	if err != nil {

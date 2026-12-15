@@ -90,6 +90,36 @@ type Request struct {
 	User string
 	// SessionID 是平台会话标识：Dify 的 conversation_id（空表示新会话）、FastGPT 的 chatId。
 	SessionID string
+	// Item 是会话关联的商品；为空表示会话没有商品标识。Dify 通过 inputs、FastGPT 通过 variables 转发
+	// item_id、item_title、item_price（值为空的字段不发送），平台应用中未声明的变量会被平台忽略。
+	Item *Item
+}
+
+// Item 是转发给 Dify / FastGPT 的商品信息，来自本地商品记录，标题与标价是低信任文本。
+type Item struct {
+	// ID 是商品标识，非空。
+	ID string
+	// Title 是商品标题，本地没有记录时为空。
+	Title string
+	// Price 是商品标价文本（不做浮点转换），本地没有记录时为空。
+	Price string
+}
+
+// variables 返回非空商品字段组成的变量表，没有商品时返回空表。
+func (i *Item) variables() map[string]any {
+	// vars 保存要转发的变量，值为空的字段不放入。
+	vars := map[string]any{}
+	if i == nil {
+		return vars
+	}
+	// pairs 依次是变量名与取值。
+	// name、value 是当前遍历的变量名与取值。
+	for name, value := range map[string]string{"item_id": i.ID, "item_title": i.Title, "item_price": i.Price} {
+		if value != "" {
+			vars[name] = value
+		}
+	}
+	return vars
 }
 
 // Result 是一次对话的结果。
