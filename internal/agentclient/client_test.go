@@ -174,3 +174,17 @@ func TestRequestOrderContextSerialization(t *testing.T) {
 		t.Fatalf("阶段取值异常: %v", stages)
 	}
 }
+
+// TestRequestItemJSONShape 验证 item 字段缺省时整体省略，标题与标价为空时各自省略。
+func TestRequestItemJSONShape(t *testing.T) {
+	// raw、err 是不带商品的请求序列化结果。
+	raw, err := json.Marshal(Request{Version: ProtocolVersion})
+	if err != nil || strings.Contains(string(raw), `"item"`) {
+		t.Fatalf("无商品不应出现 item: %s %v", raw, err)
+	}
+	// withItem 是只有商品标识的请求序列化结果。
+	withItem, err := json.Marshal(Request{Version: ProtocolVersion, Item: &Item{ID: "1"}})
+	if err != nil || !strings.Contains(string(withItem), `"item":{"id":"1"}`) {
+		t.Fatalf("只有标识: %s %v", withItem, err)
+	}
+}

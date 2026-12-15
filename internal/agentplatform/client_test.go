@@ -438,3 +438,22 @@ func TestStatusErrorAndLimits(t *testing.T) {
 		t.Fatalf("sleep: %v", err)
 	}
 }
+
+// TestItemVariablesOmitsEmptyFields 验证商品变量表：nil、全空返回空表，部分字段为空时只包含有值的字段。
+func TestItemVariablesOmitsEmptyFields(t *testing.T) {
+	// nilItem 是没有商品的情形。
+	var nilItem *Item
+	// got 是 nil 商品的变量表，应为空。
+	if got := nilItem.variables(); len(got) != 0 {
+		t.Fatalf("nil: %v", got)
+	}
+	// got 是全空商品的变量表，应为空。
+	if got := (&Item{}).variables(); len(got) != 0 {
+		t.Fatalf("全空: %v", got)
+	}
+	// got 是只有标识与标题的变量表。
+	got := (&Item{ID: "1", Title: "标题"}).variables()
+	if len(got) != 2 || got["item_id"] != "1" || got["item_title"] != "标题" {
+		t.Fatalf("部分字段: %v", got)
+	}
+}

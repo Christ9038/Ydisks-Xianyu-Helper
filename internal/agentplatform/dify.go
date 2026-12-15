@@ -33,7 +33,8 @@ type difyErrorBody struct {
 // Dify 向 Dify 应用发送一次聊天消息，使用流式模式收集完整回复。
 //
 // 选择流式是因为 Dify 的 Agent 类应用只支持流式，Chatbot 与 Chatflow 两种模式也都支持，一个实现覆盖全部应用类型。
-// inputs 固定为空对象，所以应用里“必填的开始节点变量”会让平台拒绝请求，需要在 Dify 中改成可选或给默认值。
+// inputs 只携带商品变量 item_id、item_title、item_price（有商品时），没有商品时为空对象，
+// 所以应用里其他“必填的开始节点变量”会让平台拒绝请求，需要在 Dify 中改成可选或给默认值。
 func Dify(ctx context.Context, endpoint Endpoint, request Request) (Result, error) {
 	// target、err 是补全后的接口地址及地址错误；云端为 https://api.dify.ai/v1，自建为 https://主机/v1。
 	target, err := resolveURL(endpoint.BaseURL, "/chat-messages", "/v1/chat-messages", pathRule{"/v1", "/chat-messages"})
@@ -63,7 +64,7 @@ func difyOnce(ctx context.Context, endpoint Endpoint, target string, request Req
 	}
 	// payload 是请求体；conversation_id 为空串表示开启新会话。
 	payload := map[string]any{
-		"inputs": map[string]any{}, "query": request.Text, "response_mode": "streaming",
+		"inputs": request.Item.variables(), "query": request.Text, "response_mode": "streaming",
 		"user": request.User, "conversation_id": request.SessionID, "auto_generate_name": false,
 	}
 	if len(files) > 0 {
