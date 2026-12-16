@@ -600,3 +600,37 @@ func TestEmailRecipientPatchRejectsAmbiguousUpdates(t *testing.T) {
 		t.Fatal("空收件地址必须拒绝")
 	}
 }
+
+// TestUpdateChannelTypeChangeRequiresConfig 验证更换渠道类型必须同时提交新配置，而同类型或省略类型的部分更新保留原配置。
+func TestUpdateChannelTypeChangeRequiresConfig(t *testing.T) {
+	// webhookType、barkType 是更新请求使用的目标类型；newName 用于验证同类型更新仍可合并名称。
+	webhookType, barkType, newName := "webhook", "bark", "新名"
+	// newConfig 是更换类型时提交的虚构新配置。
+	newConfig := `{"server_url":"https://bark.example.invalid","device_key":"fixture-key"}`
+	// oldConfig 是被保留或被拒绝覆盖的虚构原配置。
+	oldConfig := `{"webhook_url":"https://old.example.invalid"}`
+
+	// 类型变化且未提交配置：拒绝并且不写入存储。
+	rejected := &channelRepositoryStub{record: &ChannelRecord{Name: "旧名", Type: "webhook", Config: oldConfig, Enabled: true}}
+	// rejectErr 保存缺少配置的类型变更的处理结果。
+	rejectErr := NewChannelService(rejected, nil).UpdateChannel(context.Background(), 7, 1, ChannelPatch{Type: &barkType})
+	if !errors.Is(rejectErr, ErrChannelInvalidInput) || rejected.updatedRecord != nil {
+		t.Fatalf("类型变更但缺少配置必须被拒绝: err=%v record=%+v", rejectErr, rejected.updatedRecord)
+	}
+
+	// 类型变化且提交配置：允许，并保存新配置。
+	replaced := &channelRepositoryStub{record: &ChannelRecord{Name: "旧名", Type: "webhook", Config: oldConfig, Enabled: true}}
+	// replaceErr 保存类型与配置一并更新的处理结果。
+	replaceErr := NewChannelService(replaced, nil).UpdateChannel(context.Background(), 7, 1, ChannelPatch{Type: &barkType, Config: &newConfig})
+	if replaceErr != nil || replaced.updatedRecord == nil || replaced.updatedRecord.Type != "bark" || replaced.updatedRecord.Config != newConfig {
+		t.Fatalf("类型与配置同时更新应成功: err=%v record=%+v", replaceErr, replaced.updatedRecord)
+	}
+
+	// 类型不变且未提交配置：允许，原配置原样保留（前端“沿用原配置”提交的正是这种请求）。
+	kept := &channelRepositoryStub{record: &ChannelRecord{Name: "旧名", Type: "webhook", Config: oldConfig, Enabled: true}}
+	// keepErr 保存同类型部分更新的处理结果。
+	keepErr := NewChannelService(kept, nil).UpdateChannel(context.Background(), 7, 1, ChannelPatch{Type: &webhookType, Name: &newName})
+	if keepErr != nil || kept.updatedRecord == nil || kept.updatedRecord.Config != oldConfig || kept.updatedRecord.Name != newName {
+		t.Fatalf("同类型部分更新应保留原配置: err=%v record=%+v", keepErr, kept.updatedRecord)
+	}
+}
