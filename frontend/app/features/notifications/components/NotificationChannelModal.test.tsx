@@ -3,7 +3,7 @@ import { cleanup,fireEvent,render,screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach,describe,expect,test,vi } from 'vitest';
 import type { SystemSettings } from '../api';
-import { buildNotificationPayload,emptyNotificationForm } from '../state';
+import { buildNotificationPayload,channelPreservesConfig,emptyNotificationForm } from '../state';
 import type { NotificationForm } from '../types';
 import { NotificationChannelModal } from './NotificationChannelModal';
 import type { FeishuBindingPanelProps } from './FeishuBindingPanel';
@@ -52,9 +52,33 @@ interface HarnessProps {
 // Harness 以真实 useState 驱动 form，使类型切换与弹窗联动与页面一致。
 const Harness: React.FC<HarnessProps> = ({ editing = false, withPanel = true, onBound, onSave = vi.fn(), initialType = 'feishu', showModal = true, accountsStatus = 'ready', onRetryAccounts, initialAccountIds = [] }) => {
   // form 是弹窗表单值，初始类型由用例指定。
-  const [form, setForm] = React.useState<NotificationForm>({ ...emptyNotificationForm(), type: initialType, account_ids: initialAccountIds });
-  return <NotificationChannelModal showModal={showModal} editing={editing ? { id: 1 } as never : null} form={form} setForm={setForm} smtp={{} as SystemSettings} showChannelSmtpPassword={false} setShowChannelSmtpPassword={vi.fn()} saving={false} onClose={vi.fn()} onSave={onSave} feishuBindingPanel={withPanel ? StubPanel : undefined} onFeishuBound={onBound} accountOptions={[{ id: 'a', label: '账号A' }, { id: 'b', label: '账号B' }]} accountsStatus={accountsStatus} onRetryAccounts={onRetryAccounts} />;
+  const [form, setForm] = React.useState<NotificationForm>({ ...emptyNotificationForm(), type: initialType, account_ids: initialAccountIds, preserveConfig: editing && channelPreservesConfig(initialType) });
+  return <NotificationChannelModal showModal={showModal} editing={editing ? { id: '1', type: initialType, name: '测试渠道', config: {}, enabled: true } : null} form={form} setForm={setForm} smtp={{} as SystemSettings} showChannelSmtpPassword={false} setShowChannelSmtpPassword={vi.fn()} saving={false} onClose={vi.fn()} onSave={onSave} feishuBindingPanel={withPanel ? StubPanel : undefined} onFeishuBound={onBound} accountOptions={[{ id: 'a', label: '账号A' }, { id: 'b', label: '账号B' }]} accountsStatus={accountsStatus} onRetryAccounts={onRetryAccounts} />;
 };
+
+test.each([
+  ['bark', 'Bark', '你的 Bark 设备 Key'],
+  ['webhook', '自定义 Webhook', 'https://your-server/notify'],
+])('已有 %s 渠道默认隐藏配置，显式重新配置后可恢复原配置', /* 验证编辑弹窗里的配置替换开关对所有凭据由服务端保管的渠道通用。 */ (type, label, placeholder) => {
+  render(<Harness editing initialType={type as NotificationForm['type']} />);
+  expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+  expect(screen.getByRole('button', { name: '保存' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: `重新配置 ${label}` }));
+  fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value: 'fixture-value' } });
+  fireEvent.click(screen.getByRole('button', { name: '沿用原配置' }));
+  expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: `重新配置 ${label}` }));
+  expect((screen.getByPlaceholderText(placeholder) as HTMLInputElement).value).toBe('');
+  // 切到别的类型必须重新填写配置并隐藏沿用开关；切回原类型恢复沿用。
+  fireEvent.click(screen.getByRole('button', { name: 'Telegram' }));
+  expect(screen.queryByRole('button', { name: '沿用原配置' })).toBeNull();
+  expect(screen.getByPlaceholderText('123456:ABC-DEF...')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+  cleanup();
+});
 
 describe('NotificationChannelModal 飞书连接方式', /* 当前测试组验证飞书机器人在新建渠道弹窗内以链接为基本盘、扫码授权为可选连接方式。 */ () => {
   afterEach(/* 当前回调清理渲染并重置替身状态。 */ () => {
@@ -126,9 +150,11 @@ describe('NotificationChannelModal 飞书连接方式', /* 当前测试组验证
   });
 
   test('编辑已有渠道和非飞书类型不出现连接方式切换', /* 当前回调验证切换只属于新建飞书渠道。 */ () => {
-    // first 渲染编辑态，旧飞书 Webhook 渠道只能走原表单。
+    // first 渲染编辑态，旧飞书 Webhook 渠道默认沿用服务端配置，重新配置后才显示原表单。
     const first = render(<Harness editing />);
     expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByPlaceholderText(/open\.feishu\.cn/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新配置 飞书机器人' }));
     expect(screen.getByPlaceholderText(/open\.feishu\.cn/)).not.toBeNull();
     first.unmount();
     render(<Harness initialType="bark" />);
