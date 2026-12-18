@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 
 	itemapp "xianyu-go/internal/application/items"
 	libraryapp "xianyu-go/internal/application/library"
+	"xianyu-go/internal/auth"
 )
 
 const (
@@ -274,6 +277,10 @@ func (s *Server) saveLibraryTemplate(w http.ResponseWriter, r *http.Request, upd
 			return
 		}
 	}
+	if auth.APIKeyFromContext(r.Context()) != nil && !hasCompleteTemplateAutomation(r) {
+		writeErrRequest(w, r, http.StatusBadRequest, "缺少 automation：模板写入是整体覆盖，请提交包含 paid_delivery、review_gift、review_request 的完整配置")
+		return
+	}
 	// req 是请求体 DTO。
 	var req libraryTemplateRequest
 	// decodeErr 保存 decodeJSON 调用的失败原因。
@@ -304,6 +311,30 @@ func (s *Server) saveLibraryTemplate(w http.ResponseWriter, r *http.Request, upd
 		return
 	}
 	writeJSON(w, status, newLibraryTemplateResponse(saved))
+}
+
+// hasCompleteTemplateAutomation 判断请求是否显式提交了三类自动化配置；访问令牌省略任一项都会静默关闭对应功能。
+// 读取后把请求体放回 r，供后续常规解码；读取或解析失败时返回 true，由常规解码给出格式错误。
+func hasCompleteTemplateAutomation(r *http.Request) bool {
+	// body、readErr 保存请求体及读取错误。
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, maxJSONRequestBytes+1))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	// presence 只记录各配置项是否出现，null 与省略同样视为缺失。
+	var presence struct {
+		// Automation 是自动化配置对象。
+		Automation *struct {
+			// PaidDelivery、ReviewGift、ReviewRequest 分别是付款发货、评价赠品和求评价配置。
+			PaidDelivery  *struct{} `json:"paid_delivery"`
+			ReviewGift    *struct{} `json:"review_gift"`
+			ReviewRequest *struct{} `json:"review_request"`
+		} `json:"automation"`
+	}
+	if readErr != nil || json.Unmarshal(body, &presence) != nil {
+		return true
+	}
+	// automation 是请求提交的自动化配置。
+	automation := presence.Automation
+	return automation != nil && automation.PaidDelivery != nil && automation.ReviewGift != nil && automation.ReviewRequest != nil
 }
 
 // deleteLibraryTemplate 删除商品模板。

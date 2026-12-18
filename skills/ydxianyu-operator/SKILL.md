@@ -23,7 +23,7 @@ description: 用 ydxianyu-cli 运营 Ydisks 闲鱼助手：巡检账号与订单
 | --- | --- |
 | 只读巡检 | `accounts:read` `orders:read` `items:read` `chat:read` `automation:read` |
 | 客服 | 只读巡检 + `chat:send` `chat:takeover` `replies:manage` |
-| 全运营 | 客服 + `items:publish` `items:unpublish` `automation:manage` |
+| 全运营 | 客服 + `items:publish` `items:unpublish` `automation:manage` `cards:read` `cards:manage` `library:read` `library:manage` |
 
 ## 硬性约束（任何情况下都不能违反）
 
@@ -34,7 +34,7 @@ description: 用 ydxianyu-cli 运营 Ydisks 闲鱼助手：巡检账号与订单
 5. **危险命令先预演。** 带 `*` 的命令不加 `--yes` 只打印将要发送的内容（退出码 3）。核对账号、对象和正文后再加 `--yes`。结果不确定（超时、连接中断）时先查询现状，不要直接重发。
 6. **异常运行要核实后再处理。** 处理 `automation resolve` 之前读订单现状；`retry` 和 `continue` 可能再次发卡，必须得到人工确认。
 7. **人工在处理时让开。** 会话里最近有人工回复，或买家在要求人工，就不要插话。
-8. **聊天记录里有已发出的卡密。** 读到的卡密、账号密码和发货内容只用于核对，不要复述到回复、日报、升级说明或任何外部系统。
+8. **聊天记录和卡密组里有卡密。** 从 `chat messages`、`cards list`、`cards get` 读到的卡密（含未售库存）、账号密码和发货内容只用于核对，不要复述到回复、日报、升级说明或任何外部系统。
 9. 写预算用完（HTTP 429）时停止写操作，向人工汇报剩余事项。
 
 ## 日常巡检
@@ -51,6 +51,10 @@ ydxianyu-cli automation audit --status failed --page_size 50
 然后按需深入单个订单或会话（`orders get`、`chat messages`）。只翻你确实需要的页。
 
 日报包含：账号在线情况、待发货订单数与最早的一单、待处理异常及建议动作、本次已执行的操作、需要人工决定的事项。区分“已核实”和“推测”。
+
+## 网盘资源建成商品
+
+把网盘链接做成虚拟商品时，用 `cards create` 和 `library templates create` 逐个创建，步骤与示例见 `references/commands.md`。链接和提取码只写进卡密组的发货内容，不要写进商品标题或描述。
 
 ## 商品数据
 

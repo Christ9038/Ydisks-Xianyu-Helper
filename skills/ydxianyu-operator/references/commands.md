@@ -80,6 +80,32 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
       读取默认回复 [replies:manage]
   replies default set <cid> --file F
       保存默认回复 [replies:manage]
+  cards list
+      卡密组列表 [cards:read]
+  cards get <card_id>
+      卡密组详情 [cards:read]
+  cards create --file F
+      新建卡密组（text、data、image 类型） [cards:manage]
+  cards update <card_id> --file F
+      修改卡密组（整体覆盖：先 cards get 再提交；data 卡不改库存时省略 data_content） [cards:manage]
+* cards delete <card_id>
+      删除卡密组 [cards:manage]
+  library images list
+      资源库图片列表 [library:read]
+  library images upload
+      上传资源库图片（--attach files=图片） [library:manage]
+  library templates list
+      商品模板列表 [library:read]
+  library templates get <template_id>
+      商品模板详情 [library:read]
+  library templates create --file F
+      新建商品模板 [library:manage]
+  library templates update <template_id> --file F
+      修改商品模板（整体覆盖：先 get，改动后提交完整对象） [library:manage]
+* library templates delete <template_id>
+      删除商品模板 [library:manage]
+  library publish-preview --file F
+      按模板和账号生成发布预检（不发布） [library:manage]
   automation issues
       待处理的自动化异常 [automation:read]
   automation audit [--cookie_id] [--status] [--trigger_type] [--run_id] [--search] [--page] [--page_size]
@@ -217,6 +243,62 @@ echo '{"resolution":"dismiss"}' | ydxianyu-cli automation resolve task <task_id>
 ```
 
 `resolve task` 只适用于进入死信（`dead_letter`）的待定任务。
+
+## 网盘资源逐个建成商品
+
+每个资源依次执行：建文本卡密组 → 建资源库模板（付款发货引用该卡密组）。需要发布时再做预检并启动批次。不走表格导入。
+
+1. 新建文本卡密组，记下返回的 `id`：
+
+<!-- example:text-card -->
+```json
+{"name":"资源名称","type":"text","text_content":"链接：https://pan.example.com/s/xxxx\n提取码：abcd","enabled":true}
+```
+
+```bash
+ydxianyu-cli cards create --file card.json
+```
+
+2. 上传商品图片，记下 `results[].image.id`。多个资源用同一张图时只传一次，复用这个 ID；`library images list` 可查已有图片。
+
+```bash
+ydxianyu-cli library images upload --attach files=./cover.jpg
+```
+
+3. 新建模板。`image_ids` 换成上一步的图片 ID，`card_id` 换成第 1 步的卡密组 ID；价格单位为元，图片至少 1 张；`category` 全部留空表示发布时自动识别：
+
+<!-- example:library-template -->
+```json
+{"name":"资源名称","title":"资源名称","description":"付款后自动发送网盘链接","price":"9.90","original_price":"","quantity":99,"postage_mode":"none","postage":"0","category":{"cat_id":"","cat_name":"","channel_cat_id":"","tb_cat_id":""},"image_ids":[1],"specs":{"specs":[],"skus":[],"spec_image_ids":[]},"automation":{"paid_delivery":{"enabled":true,"actions":[{"card_id":1,"delivery_count":1,"delay_seconds":0}]},"review_gift":{"enabled":false,"actions":[]},"review_request":{"enabled":false,"after_shipped_hours":72,"message":"","max_attempts":1,"delay_seconds":0}}}
+```
+
+```bash
+ydxianyu-cli library templates create --file template.json
+```
+
+4. 需要发布时，用模板和账号生成预检（不访问闲鱼），经人工确认后启动批次。`location` 可以整个省略（虚拟商品沿用平台默认）；一旦填写就必须完整（省、市、区划代码和经纬度），不要自行编造坐标：
+
+```bash
+ydxianyu-cli library publish-preview --file preview.json
+echo '{"preview_id":"<预览返回的 ID>"}' | ydxianyu-cli items batch start --file - --yes
+```
+
+`preview.json` 形如 `{"template_ids":[1],"cookie_ids":["账号ID"],"publish_interval_seconds":30}`。
+
+### 修改已有卡密组或模板
+
+`cards update` 与 `library templates update` 是**整体覆盖**：先 `get`，在原对象上改动后提交全部字段。令牌写模板必须带完整的 `automation`（`paid_delivery`、`review_gift`、`review_request` 三项），缺一项返回 400。令牌写卡密组必须带 `enabled`，不能提交 `api_config`；更新时省略 `description`、`delay_seconds` 沿用原值。
+
+```bash
+ydxianyu-cli cards get 1
+echo '{"name":"资源名称","type":"text","text_content":"新链接","description":"","enabled":true,"delay_seconds":0}' | ydxianyu-cli cards update 1 --file -
+```
+
+修改 `data` 类型的库存时，还必须带 `expected_data_content`，值为刚读到的库存原文；返回 409 表示库存已被发货消费，重新读取后再改，避免已发出的卡密回到库存。只改 `data` 卡的名称、说明或启停时，要从请求里**删掉** `data_content` 和 `expected_data_content`（售空的卡原样回传空库存会返回 400）。令牌不能改变 `data` 卡的类型。
+
+`cards list` 与 `cards get` 会返回发货内容和未售卡密，查重时只看 `id` 和 `name`，见 `SKILL.md` 的保密约束。
+
+每个资源至少 2 次写请求（卡密组、模板），数量多时先看 `auth status` 里的 `write_limit_per_hour`，遇到 429 停下并汇报进度。中途失败时先用 `cards list`、`library templates list` 查现状，不要直接重建，避免出现重复的卡密组和模板。
 
 ## 没有专用命令的接口
 

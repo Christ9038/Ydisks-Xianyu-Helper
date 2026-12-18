@@ -32,6 +32,10 @@ const scopeOptions: APIAccessScopeOption[] = [
   { value: 'replies:manage', label: '客服规则管理', description: '管理 AI、关键词、默认回复、商品首次回复和 Agent 配置' },
   { value: 'automation:read', label: '自动化审计读取', description: '读取自动化规则、发货模板、运行问题、审计和账号任务记录' },
   { value: 'automation:manage', label: '自动化管理', description: '修改自动化规则与发货模板，更新并执行现有账号任务，处理待处理任务；可借此间接触发发卡、确认发货和改价' },
+  { value: 'cards:read', label: '卡密读取', description: '读取卡密组列表和详情（包含发货文本与库存卡密），不返回 API 卡的请求配置' },
+  { value: 'cards:manage', label: '卡密管理', description: '创建、修改和删除卡密组；修改内容会影响后续自动发货，API 类型卡密组仍只能在网页中创建、修改和删除' },
+  { value: 'library:read', label: '资源库读取', description: '读取资源库图片列表和商品模板' },
+  { value: 'library:manage', label: '资源库管理', description: '上传资源库图片、维护商品模板并生成发布预检；模板里的自动发货、确认发货、赠品和求评价消息设置会在发布后生效（会给买家发消息）' },
 ];
 
 // formatUnixTime 将 Unix 秒数转换为本地可读时间；0 表示没有对应记录。

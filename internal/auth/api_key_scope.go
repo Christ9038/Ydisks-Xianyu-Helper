@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"xianyu-go/internal/application/apikey"
@@ -15,7 +16,7 @@ func requiredAPIKeyScope(method, path string) (string, bool) {
 	path = strings.TrimSpace(path)
 	// resolvers 是按业务域拆分的权限解析器，任一返回放行即采用其权限。
 	resolvers := []func(method, path string) (string, bool){
-		accountScope, itemScope, orderScope, chatScope, replyScope, automationScope,
+		accountScope, itemScope, orderScope, chatScope, replyScope, automationScope, cardScope, libraryScope,
 	}
 	// resolve 是当前业务域的权限解析器。
 	for _, resolve := range resolvers {
@@ -104,6 +105,48 @@ func automationScope(method, path string) (string, bool) {
 		return apikey.ScopeAutomationManage, true
 	}
 	return "", false
+}
+
+// cardScope 解析卡密组接口：只开放列表、详情与增删改。
+// API 请求编辑器、外部请求测试、批量导入、库存追加、导出和售出记录一律不对令牌开放。
+func cardScope(method, path string) (string, bool) {
+	// isItem 表示路径指向单个卡密组；要求数字主键，避免 batch、test-api 等动作名被当成标识放行。
+	isItem := isNumericResource(path, "/api/v1/cards/", "")
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/cards" || isItem || isNumericResource(path, "/api/v1/cards/", "/details")):
+		return apikey.ScopeCardsRead, true
+	case method == http.MethodPost && path == "/api/v1/cards", (method == http.MethodPut || method == http.MethodDelete) && isItem:
+		return apikey.ScopeCardsManage, true
+	}
+	return "", false
+}
+
+// libraryScope 解析资源库接口：开放图片列表与上传、商品模板维护和发布预检。
+// 图片原图、图片删除和表格导入接口不对令牌开放。
+func libraryScope(method, path string) (string, bool) {
+	// isTemplate 表示路径指向单个商品模板。
+	isTemplate := isNumericResource(path, "/api/v1/library/product-templates/", "")
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/library/images" || path == "/api/v1/library/product-templates" || isTemplate):
+		return apikey.ScopeLibraryRead, true
+	case method == http.MethodPost && (path == "/api/v1/library/images" || path == "/api/v1/library/product-templates" || path == "/api/v1/library/product-templates/publish-preview"):
+		return apikey.ScopeLibraryManage, true
+	case (method == http.MethodPut || method == http.MethodDelete) && isTemplate:
+		return apikey.ScopeLibraryManage, true
+	}
+	return "", false
+}
+
+// isNumericResource 判断路径是否恰好为 prefix + 正整数主键 + suffix。
+func isNumericResource(path, prefix, suffix string) bool {
+	// rest、found 是去掉固定前缀后的部分及前缀是否匹配。
+	rest, found := strings.CutPrefix(path, prefix)
+	if !found || !strings.HasSuffix(rest, suffix) {
+		return false
+	}
+	// id、err 是主键段的解析结果。
+	id, err := strconv.ParseInt(strings.TrimSuffix(rest, suffix), 10, 64)
+	return err == nil && id > 0
 }
 
 // isReplyManagementRoute 仅匹配当前已注册的回复配置读写方法；按资源族拆分以控制复杂度。

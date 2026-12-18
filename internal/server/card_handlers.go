@@ -31,12 +31,12 @@ type cardMutationRequest struct {
 	ImageURL string `json:"image_url"`
 	// LibraryImageID 是 image 类型引用的图片库图片主键；与 image_url 互斥，0 或省略表示未使用图片库。
 	LibraryImageID int64 `json:"library_image_id,omitempty"`
-	// Description 是用户维护的卡券组说明。
-	Description string `json:"description"`
-	// Enabled 表示保存后是否允许自动化规则使用该卡券组。
-	Enabled bool `json:"enabled"`
-	// DelaySeconds 是自动发货前的延迟秒数。
-	DelaySeconds int `json:"delay_seconds"`
+	// Description 是用户维护的卡券组说明；指针用于区分省略和显式清空。
+	Description *string `json:"description"`
+	// Enabled 表示保存后是否允许自动化规则使用该卡券组；指针用于区分省略和显式停用。
+	Enabled *bool `json:"enabled"`
+	// DelaySeconds 是自动发货前的延迟秒数；指针用于区分省略和显式 0。
+	DelaySeconds *int `json:"delay_seconds"`
 	// IsMultiSpec 表示卡券组是否只匹配指定商品规格；指针用于区分省略和显式 false。
 	IsMultiSpec *bool `json:"is_multi_spec"`
 	// SpecName 是多规格匹配使用的规格名称；指针用于区分省略和显式空字符串。
@@ -143,7 +143,13 @@ func (s *Server) listCards(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "查询失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, newCardResponses(cards))
+	// responses 是待返回的卡密组 DTO。
+	responses := newCardResponses(cards)
+	// index 是当前待裁剪的下标。
+	for index := range responses {
+		redactAPIConfigForToken(r, &responses[index])
+	}
+	writeJSON(w, http.StatusOK, responses)
 }
 
 // getCard 解析路径标识并由应用服务统一校验资源存在性和用户归属。
@@ -162,7 +168,10 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request) {
 		writeCardReadError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newCardResponse(card))
+	// response 是待返回的卡密组 DTO。
+	response := newCardResponse(card)
+	redactAPIConfigForToken(r, &response)
+	writeJSON(w, http.StatusOK, response)
 }
 
 // createCard 解码 HTTP 请求，并由应用服务完成输入校验、类型限制和所有者写入。
@@ -175,12 +184,17 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request) {
 	}
 	// session 是认证中间件注入的当前用户会话。
 	session := auth.SessionFromContext(r.Context())
+	draft.Restricted = auth.APIKeyFromContext(r.Context()) != nil
 	// cardID、err 保存创建后的卡券标识及业务或持久化错误。
 	cardID, err := s.cardsApplication().Create(r.Context(), session.UserID, draft)
 	if err != nil {
 		// validationError 用于识别可直接返回客户端的稳定业务校验提示。
 		var validationError *cardsapp.ValidationError
+		// restrictedError 用于识别受限身份的拒绝原因。
+		var restrictedError *cardsapp.RestrictedError
 		switch {
+		case errors.As(err, &restrictedError):
+			writeErr(w, http.StatusForbidden, restrictedError.Error())
 		case errors.As(err, &validationError):
 			writeErr(w, http.StatusBadRequest, validationError.Error())
 		default:
@@ -189,6 +203,14 @@ func (s *Server) createCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, mutationIDResponse{Success: true, ID: cardID})
+}
+
+// redactAPIConfigForToken 对访问令牌请求移除 API 卡配置摘要：请求地址的查询串可能携带第三方密钥。
+// response 是待返回的 DTO，浏览器会话保持原样。
+func redactAPIConfigForToken(r *http.Request, response *cardResponse) {
+	if auth.APIKeyFromContext(r.Context()) != nil {
+		response.APIConfig = nil
+	}
 }
 
 // updateCard 解码路径和请求体，并由应用服务完成输入校验、归属校验及更新。
@@ -207,12 +229,17 @@ func (s *Server) updateCard(w http.ResponseWriter, r *http.Request) {
 	}
 	// session 是认证中间件注入的当前用户会话。
 	session := auth.SessionFromContext(r.Context())
+	draft.Restricted = auth.APIKeyFromContext(r.Context()) != nil
 	// err 是应用服务返回的业务校验、所有权或持久化错误。
 	err := s.cardsApplication().Update(r.Context(), session.UserID, cardID, draft)
 	if err != nil {
 		// validationError 用于识别可直接返回客户端的稳定业务校验提示。
 		var validationError *cardsapp.ValidationError
+		// restrictedError 用于识别受限身份的拒绝原因。
+		var restrictedError *cardsapp.RestrictedError
 		switch {
+		case errors.As(err, &restrictedError):
+			writeErr(w, http.StatusForbidden, restrictedError.Error())
 		case errors.As(err, &validationError):
 			writeErr(w, http.StatusBadRequest, validationError.Error())
 		case errors.Is(err, cardsapp.ErrNotFound) || errors.Is(err, cardsapp.ErrInvalidCardID):
@@ -239,12 +266,21 @@ func (s *Server) deleteCard(w http.ResponseWriter, r *http.Request) {
 	}
 	// session 是认证中间件注入的当前用户会话。
 	session := auth.SessionFromContext(r.Context())
+	// remove 是按调用者身份选择的删除用例。
+	remove := s.cardsApplication().Delete
+	if auth.APIKeyFromContext(r.Context()) != nil {
+		remove = s.cardsApplication().DeleteRestricted
+	}
 	// err 是应用服务返回的资源、所有权或删除持久化错误。
-	err := s.cardsApplication().Delete(r.Context(), session.UserID, cardID)
+	err := remove(r.Context(), session.UserID, cardID)
 	if err != nil {
 		// inUseError 用于识别可直接返回客户端的引用冲突提示。
 		var inUseError *cardsapp.InUseError
+		// restrictedError 用于识别受限身份的拒绝原因。
+		var restrictedError *cardsapp.RestrictedError
 		switch {
+		case errors.As(err, &restrictedError):
+			writeErr(w, http.StatusForbidden, restrictedError.Error())
 		case errors.As(err, &inUseError):
 			writeErr(w, http.StatusConflict, inUseError.Error())
 		case errors.Is(err, cardsapp.ErrNotFound) || errors.Is(err, cardsapp.ErrInvalidCardID):
@@ -297,6 +333,14 @@ func decodeCardDraft(r *http.Request) (cardsapp.Draft, error) {
 	if request.SpecValue != nil {
 		specValue = *request.SpecValue
 	}
+	// description、delaySeconds 保存说明与延迟秒数，省略时为零值并由 Set 标记区分。
+	description, delaySeconds := "", 0
+	if request.Description != nil {
+		description = *request.Description
+	}
+	if request.DelaySeconds != nil {
+		delaySeconds = *request.DelaySeconds
+	}
 	// unitCost 是请求提交的单位成本文本，省略时为空并由 UnitCostSet 区分。
 	unitCost := ""
 	if request.UnitCost != nil {
@@ -306,7 +350,7 @@ func decodeCardDraft(r *http.Request) (cardsapp.Draft, error) {
 		Name: request.Name, Type: request.Type, APIConfig: apiConfig,
 		TextContent: request.TextContent, DataContent: dataContent, DataContentSet: dataContentSet, ImageURL: request.ImageURL, LibraryImageID: request.LibraryImageID,
 		ExpectedDataContent: expectedData, ExpectedDataContentSet: expectedDataSet,
-		Description: request.Description, Enabled: request.Enabled, DelaySeconds: request.DelaySeconds,
+		Description: description, DescriptionSet: request.Description != nil, Enabled: request.Enabled != nil && *request.Enabled, EnabledSet: request.Enabled != nil, DelaySeconds: delaySeconds, DelaySecondsSet: request.DelaySeconds != nil,
 		IsMultiSpec: isMultiSpec, IsMultiSpecSet: isMultiSpecSet,
 		SpecName: specName, SpecNameSet: specNameSet,
 		SpecValue: specValue, SpecValueSet: specValueSet,
