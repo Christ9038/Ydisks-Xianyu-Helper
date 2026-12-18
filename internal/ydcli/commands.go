@@ -106,6 +106,21 @@ var commands = []command{
 	{name: "replies default get", method: http.MethodGet, path: "/api/v1/default-replies/{cid}", scope: "replies:manage", help: "读取默认回复"},
 	{name: "replies default set", method: http.MethodPut, path: "/api/v1/default-replies/{cid}", body: bodyFile, scope: "replies:manage", help: "保存默认回复"},
 
+	{name: "cards list", method: http.MethodGet, path: "/api/v1/cards", scope: "cards:read", help: "卡密组列表"},
+	{name: "cards get", method: http.MethodGet, path: "/api/v1/cards/{card_id}", scope: "cards:read", help: "卡密组详情"},
+	{name: "cards create", method: http.MethodPost, path: "/api/v1/cards", body: bodyFile, scope: "cards:manage", help: "新建卡密组（text、data、image 类型）"},
+	{name: "cards update", method: http.MethodPut, path: "/api/v1/cards/{card_id}", body: bodyFile, scope: "cards:manage", help: "修改卡密组（整体覆盖：先 cards get 再提交；data 卡不改库存时省略 data_content）"},
+	{name: "cards delete", method: http.MethodDelete, path: "/api/v1/cards/{card_id}", dangerous: true, scope: "cards:manage", help: "删除卡密组"},
+
+	{name: "library images list", method: http.MethodGet, path: "/api/v1/library/images", scope: "library:read", help: "资源库图片列表"},
+	{name: "library images upload", method: http.MethodPost, path: "/api/v1/library/images", body: bodyMultipart, scope: "library:manage", help: "上传资源库图片（--attach files=图片）"},
+	{name: "library templates list", method: http.MethodGet, path: "/api/v1/library/product-templates", scope: "library:read", help: "商品模板列表"},
+	{name: "library templates get", method: http.MethodGet, path: "/api/v1/library/product-templates/{template_id}", scope: "library:read", help: "商品模板详情"},
+	{name: "library templates create", method: http.MethodPost, path: "/api/v1/library/product-templates", body: bodyFile, scope: "library:manage", help: "新建商品模板"},
+	{name: "library templates update", method: http.MethodPut, path: "/api/v1/library/product-templates/{template_id}", body: bodyFile, scope: "library:manage", help: "修改商品模板（整体覆盖：先 get，改动后提交完整对象）"},
+	{name: "library templates delete", method: http.MethodDelete, path: "/api/v1/library/product-templates/{template_id}", dangerous: true, scope: "library:manage", help: "删除商品模板"},
+	{name: "library publish-preview", method: http.MethodPost, path: "/api/v1/library/product-templates/publish-preview", body: bodyFile, scope: "library:manage", help: "按模板和账号生成发布预检（不发布）"},
+
 	{name: "automation issues", method: http.MethodGet, path: "/api/v1/automation-issues", scope: "automation:read", help: "待处理的自动化异常"},
 	{name: "automation audit", method: http.MethodGet, path: "/api/v1/automation-audit-events", query: []string{"cookie_id", "status", "trigger_type", "run_id", "search", "page", "page_size"}, scope: "automation:read", help: "自动化审计记录"},
 	{name: "automation resolve run", method: http.MethodPost, path: "/api/v1/automation-runs/{run_id}/resolve", body: bodyOptionalFile, dangerous: true, scope: "automation:manage", help: "处理一条异常运行"},

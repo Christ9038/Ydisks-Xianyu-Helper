@@ -103,6 +103,12 @@ func TestRequests(t *testing.T) {
 		{[]string{"automation", "rules", "create", "--file", payload}, "POST", "/api/v1/automation-rules", `{"name":"a"}`},
 		{[]string{"automation", "resolve", "run", "7", "--yes"}, "POST", "/api/v1/automation-runs/7/resolve", `{}`},
 		{[]string{"items", "publish", "--field", "title=t", "--attach", "images=" + payload, "--yes"}, "POST", "/api/v1/items/publish", `filename="rule.json"`},
+		{[]string{"cards", "create", "--file", payload}, "POST", "/api/v1/cards", `{"name":"a"}`},
+		{[]string{"cards", "delete", "7", "--yes"}, "DELETE", "/api/v1/cards/7", ""},
+		{[]string{"library", "images", "upload", "--attach", "files=" + payload}, "POST", "/api/v1/library/images", `name="files"; filename="rule.json"`},
+		{[]string{"library", "templates", "create", "--file", payload}, "POST", "/api/v1/library/product-templates", `{"name":"a"}`},
+		{[]string{"library", "templates", "update", "7", "--file", payload}, "PUT", "/api/v1/library/product-templates/7", `{"name":"a"}`},
+		{[]string{"library", "publish-preview", "--file", payload}, "POST", "/api/v1/library/product-templates/publish-preview", `{"name":"a"}`},
 		{[]string{"api", "get", "/api/v1/items?cookie_id=a"}, "GET", "/api/v1/items?cookie_id=a", ""},
 		{[]string{"api", "POST", "/api/v1/automation-rules", "--file", "-", "--yes"}, "POST", "/api/v1/automation-rules", `{"x":1}`},
 	}

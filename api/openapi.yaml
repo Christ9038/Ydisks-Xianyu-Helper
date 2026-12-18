@@ -2590,7 +2590,7 @@ paths:
     get:
       operationId: getApiV1Cards
       summary: getApiV1Cards
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -2633,7 +2633,7 @@ paths:
     post:
       operationId: postApiV1Cards
       summary: postApiV1Cards
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -2742,7 +2742,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -2795,7 +2795,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -2842,7 +2842,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -3137,7 +3137,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -5000,7 +5000,7 @@ paths:
     get:
       operationId: getApiV1LibraryImages
       summary: 列出图片库图片
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -5031,7 +5031,7 @@ paths:
     post:
       operationId: postApiV1LibraryImages
       summary: 上传图片到图片库
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -5162,7 +5162,7 @@ paths:
     get:
       operationId: getApiV1LibraryProductTemplates
       summary: 列出商品模板
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -5193,7 +5193,7 @@ paths:
     post:
       operationId: postApiV1LibraryProductTemplates
       summary: 创建商品模板
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -5235,7 +5235,7 @@ paths:
     post:
       operationId: postApiV1LibraryProductTemplatesPublishPreview
       summary: 按模板与账号生成批量铺货预检
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -5284,7 +5284,7 @@ paths:
             schema:
               type: integer
               format: int64
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -5326,7 +5326,7 @@ paths:
             schema:
               type: integer
               format: int64
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -5374,7 +5374,7 @@ paths:
             schema:
               type: integer
               format: int64
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -12591,7 +12591,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
         write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
     APIAccessTokenAuditEntry:
@@ -12633,7 +12633,7 @@ components:
           type: array
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
         created_at: {type: integer, format: int64}
         expires_at: {type: integer, format: int64}
         last_used_at: {type: integer, format: int64}

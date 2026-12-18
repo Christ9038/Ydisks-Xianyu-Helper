@@ -331,6 +331,8 @@ type CardsPort interface {
 	Create(context.Context, int64, cardsapp.Draft) (int64, error)
 	Update(context.Context, int64, int64, cardsapp.Draft) error
 	Delete(context.Context, int64, int64) error
+	// DeleteRestricted 供访问令牌删除卡券组，拒绝 API 卡。
+	DeleteRestricted(context.Context, int64, int64) error
 	AppendData(context.Context, int64, int64, string) (int, error)
 	// ListSaleRecords 分页读取所属卡密组的售出记录。
 	ListSaleRecords(context.Context, int64, int64, cardsapp.SaleListInput) (cardsapp.SalePage, error)

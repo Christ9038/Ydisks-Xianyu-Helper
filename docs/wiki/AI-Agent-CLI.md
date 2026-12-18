@@ -58,6 +58,10 @@ You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOK
 
 Exit code 4 corresponds to the error codes `platform_risk_verification`, `platform_session_expired` and `auth_expired`. The first two are returned by the management API itself, so the web page shows the same fixed guidance instead of the raw platform error.
 
+## Creating cloud-drive products one by one
+
+Without spreadsheet import, run `cards create` (a text card group holding the link and access code) and then `library templates create` (paid delivery referencing that card group) for each resource; upload an image once with `library images upload` and reuse it. To publish, run `library publish-preview`, confirm, then `items batch start --yes`. This needs `cards:manage` and `library:manage`; checking for duplicates and reading before editing also need `cards:read` and `library:read`, and publishing needs `items:publish`. See the Skill's `references/commands.md` for request bodies. Each resource takes at least 2 write requests, limited by the hourly write budget.
+
 ## Write budget and audit
 
 - Newly issued tokens allow 60 write requests per hour by default (GET is not counted); you can set 1–3600 when issuing. Beyond that the server returns 429 with `Retry-After`.
@@ -86,7 +90,9 @@ See [Notification Events](Notification-Events) for how event types map to notifi
 
 ## Security boundaries
 
-- Tokens cannot reach account credentials, QR login, system settings, the card inventory and delivered-card endpoints, notification secrets or token management.
+- Tokens cannot reach account credentials, QR login, system settings, delivered-card endpoints, notification secrets or token management.
+- **`cards:read` can read delivery text and card stock**; decide whether that is acceptable before granting it. `cards:manage` changes affect later automated delivery; it cannot create, change or delete card groups of type `api`, and cannot read API request settings. Card writes must include `enabled`, and stock changes also need `expected_data_content`; the type of a `data` card group cannot be changed, and `api_config` is rejected.
+- **`library:manage` together with `items:publish` can indirectly affect delivery and message buyers**: the delivery, confirm-shipment, gift and review-request settings in a template become automation rules once published.
 - **`chat:read` can read card secrets that were already sent.** Card contents and delivery messages sent by automated delivery are stored in the chat history and returned as they are by the message endpoint, so they also reach the model service your agent uses. Both the read-only and customer-service profiles include `chat:read`; decide whether that is acceptable before granting it.
 - Tokens have no direct endpoint to ship, confirm shipment or change order prices. However, `automation:manage` can create or edit automation rules with confirm-shipment, price-change or card-sending actions, and can retry or continue a stuck run; the built-in automation then carries them out. Grant it only to an agent that may affect delivery and prices.
 - `orders:read` includes recipient name, phone and address; that data reaches the model service your agent uses, so decide whether that is acceptable.

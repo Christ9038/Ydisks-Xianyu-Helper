@@ -30,6 +30,7 @@ func skillExample(t *testing.T, name string) string {
 
 // TestSkillTemplateAndRuleExamplesAreAccepted 验证 Skill 的模板与规则示例能被真实接口接受。
 func TestSkillTemplateAndRuleExamplesAreAccepted(t *testing.T) {
+	t.Setenv("XIANYU_UPLOAD_DIR", t.TempDir())
 	// srv、store、cleanup 是测试服务器。
 	srv, store, cleanup := newTestServer(t)
 	defer cleanup()
@@ -57,4 +58,12 @@ func TestSkillTemplateAndRuleExamplesAreAccepted(t *testing.T) {
 		t.Fatalf("示例假定首个卡密组 ID 为 1，实际 %d", cardID)
 	}
 	post("/api/v1/automation-rules", strings.ReplaceAll(skillExample(t, "rule"), "ACCOUNT", "acc1"))
+	post("/api/v1/cards", skillExample(t, "text-card"))
+	// imageBody、imageType 是模板示例引用的首张资源库图片上传请求。
+	imageBody, imageType := libraryUploadBody(t, map[string][]byte{"a.png": libraryPNG})
+	// uploaded 是上传响应；空库首张图片对应示例中的数字 1。
+	if uploaded := libraryRequest(t, handler, api.cookie, http.MethodPost, "/api/v1/library/images", imageType, imageBody); uploaded.Code != http.StatusOK {
+		t.Fatalf("上传示例图片失败: %d %s", uploaded.Code, uploaded.Body.String())
+	}
+	post("/api/v1/library/product-templates", skillExample(t, "library-template"))
 }

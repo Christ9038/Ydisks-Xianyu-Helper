@@ -58,6 +58,10 @@ ydxianyu-cli auth status
 
 退出码 4 对应错误码 `platform_risk_verification`、`platform_session_expired` 和 `auth_expired`。前两个由管理 API 直接返回，因此网页端看到的也是同样的固定提示，而不是平台原始错误。
 
+## 逐个创建网盘资源商品
+
+不走表格导入时，每个资源依次执行 `cards create`（文本卡密组，内容是链接和提取码）和 `library templates create`（付款发货引用该卡密组）；图片用 `library images upload` 上传一次后可复用。发布时执行 `library publish-preview`，确认后 `items batch start --yes`。需要 `cards:manage`、`library:manage`；查重和先读后改另需 `cards:read`、`library:read`，发布另需 `items:publish`。请求体示例见 Skill 的 `references/commands.md`。每个资源至少 2 次写请求，受每小时写预算限制。
+
 ## 写预算与审计
 
 - 新签发的令牌默认每小时最多 60 次写请求（GET 不计），签发时可设 1–3600。超出返回 429，响应带 `Retry-After`。
@@ -86,7 +90,9 @@ python3 scripts/event_receiver.py --listen 127.0.0.1:8787
 
 ## 安全边界
 
-- 令牌不能访问账号凭证、扫码登录、系统设置、卡密库存与订单已发卡密接口、通知密钥和令牌管理接口。
+- 令牌不能访问账号凭证、扫码登录、系统设置、订单已发卡密接口、通知密钥和令牌管理接口。
+- **`cards:read` 能读到发货文本和库存卡密**，授权前请确认可接受。`cards:manage` 修改卡密内容会影响之后的自动发货；它不能创建、修改或删除 `api` 类型卡密组，也读不到 API 请求配置。写卡密组必须带 `enabled`，改库存还须带 `expected_data_content`；不能改变 `data` 卡的类型，不能提交 `api_config`。
+- **`library:manage` 加 `items:publish` 可以间接影响发货和给买家发消息**：模板里的发货、确认发货、赠品和求评价文案在发布后会生成对应的自动化规则。
 - **`chat:read` 能读到已发出的卡密。** 自动发货发出的卡密和发货消息会保存在聊天记录里，会话消息接口原样返回，因而也会进入 Agent 使用的模型服务。只读巡检和客服档位都包含 `chat:read`，授权前请确认可接受。
 - 令牌没有直接的订单发货、确认发货和改价接口。但 `automation:manage` 可以新建或修改含确认发货、改价、发卡动作的自动化规则，也可以对异常运行执行重试或继续，之后由系统自动化实际执行。只把它授给允许影响发货和价格的 Agent。
 - `orders:read` 包含收件人姓名、电话和地址；这些内容会进入 Agent 使用的模型服务，授权前请确认可接受。

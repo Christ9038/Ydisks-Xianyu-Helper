@@ -58,6 +58,14 @@ const (
 	ScopeAutomationRead = "automation:read"
 	// ScopeAutomationManage 允许创建、修改、删除和处理自动化规则。
 	ScopeAutomationManage = "automation:manage"
+	// ScopeCardsRead 允许读取当前用户的卡密组，详情包含发货文本与库存卡密，但不含 API 卡请求模板。
+	ScopeCardsRead = "cards:read"
+	// ScopeCardsManage 允许创建、修改和删除当前用户的卡密组；API 类型卡密组仍只能在网页会话中创建和修改。
+	ScopeCardsManage = "cards:manage"
+	// ScopeLibraryRead 允许读取资源库的图片列表与商品模板。
+	ScopeLibraryRead = "library:read"
+	// ScopeLibraryManage 允许上传资源库图片、维护商品模板并生成发布预检；模板中的自动化配置会在发布后生效。
+	ScopeLibraryManage = "library:manage"
 )
 
 var (
@@ -82,6 +90,10 @@ var supportedScopes = []string{
 	ScopeRepliesManage,
 	ScopeAutomationRead,
 	ScopeAutomationManage,
+	ScopeCardsRead,
+	ScopeCardsManage,
+	ScopeLibraryRead,
+	ScopeLibraryManage,
 }
 
 // Record 是访问令牌的非明文持久化记录；TokenHash 是摘要而不是可用令牌。

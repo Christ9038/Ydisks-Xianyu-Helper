@@ -117,7 +117,11 @@ export type APIAccessScope =
   | 'chat:takeover'
   | 'replies:manage'
   | 'automation:read'
-  | 'automation:manage';
+  | 'automation:manage'
+  | 'cards:read'
+  | 'cards:manage'
+  | 'library:read'
+  | 'library:manage';
 
 /** 外部 API 访问令牌的非敏感管理摘要。 */
 export interface APIAccessTokenSummary {
