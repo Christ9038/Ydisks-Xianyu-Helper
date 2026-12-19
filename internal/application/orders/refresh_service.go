@@ -41,6 +41,8 @@ type RefreshSoldOrder struct {
 	BuyerID string
 	// CreatedAt 是平台记录的买家下单时间。
 	CreatedAt string
+	// CompletedAt 是平台记录的订单确认收货时间（RFC3339 UTC）。
+	CompletedAt string
 	// OrderStatus 是归一化后的订单状态。
 	OrderStatus string
 	// Quantity 是购买数量。
@@ -75,6 +77,8 @@ type RefreshSoldFetchResult struct {
 	Orders []RefreshSoldOrder
 	// CookieUpdate 是请求期间观察到的 Cookie 会话变化。
 	CookieUpdate RefreshCookieUpdate
+	// SkipMissingCleanup 表示本次同步来自非全量历史回退列表（如个人号 standard 接口），必须跳过缺失订单软删除。
+	SkipMissingCleanup bool
 }
 
 // RefreshCookieUpdate 描述平台请求观察到的 Cookie Jar 更新。
@@ -526,9 +530,9 @@ func (s *RefreshService) discoverAccount(ctx context.Context, userID int64, cook
 		}
 		return state.discovered, state.updated, result, discoveryErr
 	}
-	// writeErr 保存已隔离归属冲突；存在冲突时不得清理缺失订单。
+	// writeErr 保存已隔离归属冲突；存在冲突或本次同步走非全量回退路径时不得清理缺失订单。
 	writeErr := state.blockedErr
-	if writeErr == nil {
+	if writeErr == nil && !fetchResult.SkipMissingCleanup {
 		// deleted、deleteErr 保存完整快照成功处理后的缺失清理结果，有冲突或写入失败时不清理。
 		deleted, deleteErr := s.repository.SoftDeleteMissingOrders(ctx, cookieID, state.activeIDs)
 		result.SoftDeleted = deleted

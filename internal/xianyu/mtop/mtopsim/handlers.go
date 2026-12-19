@@ -16,27 +16,28 @@ type handlerFunc func(acct *account, data map[string]any) ([]string, any)
 // handlers 返回接口名到业务状态机的映射；调用方必须持有 mu。
 func (g *Gateway) handlers() map[string]handlerFunc {
 	return map[string]handlerFunc{
-		APIToken:             g.handleToken,
-		APILoginUser:         g.handleLoginUser,
-		APIUserNav:           g.handleUserNav,
-		APIItemList:          g.handleItemList,
-		APIOrderDetail:       g.handleOrderDetail,
-		APISoldOrders:        g.handleSoldOrders,
-		APIConsign:           g.handleConsign,
-		APIFreeShipping:      g.handleFreeShipping,
-		APIAdjustPrice:       g.handleAdjustPrice,
-		APIRateList:          g.handleRateList,
-		APIRateCreate:        g.handleRateCreate,
-		APIRequireFlower:     g.handleRequireFlower,
-		APIPolish:            g.handlePolish,
-		APIPolishBackup:      g.handlePolish,
-		APIDownShelf:         g.handleDownShelf,
-		APIChatUser:          g.handleChatUser,
-		APIChatItemSearch:    g.handleChatItemSearch,
-		APICategoryRecommend: g.handleCategoryRecommend,
-		APIPublish:           g.handlePublish,
-		APIItemEditDetail:    g.handleItemEditDetail,
-		APIItemEdit:          g.handleItemEdit,
+		APIToken:              g.handleToken,
+		APILoginUser:          g.handleLoginUser,
+		APIUserNav:            g.handleUserNav,
+		APIItemList:           g.handleItemList,
+		APIOrderDetail:        g.handleOrderDetail,
+		APISoldOrders:         g.handleSoldOrders,
+		APISoldOrdersStandard: g.handleSoldOrdersStandard,
+		APIConsign:            g.handleConsign,
+		APIFreeShipping:       g.handleFreeShipping,
+		APIAdjustPrice:        g.handleAdjustPrice,
+		APIRateList:           g.handleRateList,
+		APIRateCreate:         g.handleRateCreate,
+		APIRequireFlower:      g.handleRequireFlower,
+		APIPolish:             g.handlePolish,
+		APIPolishBackup:       g.handlePolish,
+		APIDownShelf:          g.handleDownShelf,
+		APIChatUser:           g.handleChatUser,
+		APIChatItemSearch:     g.handleChatItemSearch,
+		APICategoryRecommend:  g.handleCategoryRecommend,
+		APIPublish:            g.handlePublish,
+		APIItemEditDetail:     g.handleItemEditDetail,
+		APIItemEdit:           g.handleItemEdit,
 	}
 }
 
@@ -201,6 +202,9 @@ func (g *Gateway) handleOrderDetail(acct *account, data map[string]any) ([]strin
 // handleSoldOrders 分页返回当前卖家的已售订单，最新订单在前。
 // 砍价且尚未刀成的待发货订单带有 SKIP_PIN 按钮，客户端据此识别砍价订单。
 func (g *Gateway) handleSoldOrders(acct *account, data map[string]any) ([]string, any) {
+	if acct.merchantSoldDenied {
+		return failure(RetPermissionDenied)
+	}
 	// sold 保存当前卖家的全部订单，按创建时间倒序。
 	var sold []*Order
 	// index 从最新订单向最早订单遍历。

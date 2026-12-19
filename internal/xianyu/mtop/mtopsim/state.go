@@ -151,6 +151,10 @@ type Order struct {
 	BuyerRated bool
 	// CreatedAt 是下单时间。
 	CreatedAt time.Time
+	// CompletedAt 是买家确认收货时间；未完成订单为零值。
+	CompletedAt time.Time
+	// InRefund 表示订单是否处于退款中。
+	InRefund bool
 }
 
 // account 是模拟器内部的平台账号，保存登录态和签名 Token。
@@ -167,6 +171,8 @@ type account struct {
 	tokenExpireAt time.Time
 	// riskLocked 表示账号处于风控状态，全部接口都返回风控标记。
 	riskLocked bool
+	// merchantSoldDenied 表示该账号未开通卖家工作台权限，merchant 已售订单接口返回无权限错误。
+	merchantSoldDenied bool
 	// accessTokens 是 Token 接口已签发的 accessToken 数量。
 	accessTokens int
 }
@@ -256,6 +262,36 @@ func (g *Gateway) SetRiskControl(userID string, locked bool) {
 	// acct、exists 是账号及其是否已注册。
 	if acct, exists := g.accounts[userID]; exists {
 		acct.riskLocked = locked
+	}
+}
+
+// SetMerchantSoldDenied 设置账号是否拒绝访问卖家工作台（merchant）已售订单接口，用于模拟个人号触发回退。
+func (g *Gateway) SetMerchantSoldDenied(userID string, denied bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// acct、exists 是账号及其是否已注册。
+	if acct, exists := g.accounts[userID]; exists {
+		acct.merchantSoldDenied = denied
+	}
+}
+
+// SetOrderCompletedAt 设置指定订单的确认收货时间，用于验证 standard 接口 endTime 到 completed_at 的映射。
+func (g *Gateway) SetOrderCompletedAt(orderID string, completedAt time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// order、exists 是目标订单及其是否存在。
+	if order, exists := g.orders[orderID]; exists {
+		order.CompletedAt = completedAt
+	}
+}
+
+// SetOrderInRefund 设置指定订单的退款中标记，用于模拟 standard 接口 fastRefund 映射。
+func (g *Gateway) SetOrderInRefund(orderID string, inRefund bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// order、exists 是目标订单及其是否存在。
+	if order, exists := g.orders[orderID]; exists {
+		order.InRefund = inRefund
 	}
 }
 
@@ -476,11 +512,16 @@ func (g *Gateway) FormBargain(orderID string) {
 	g.mustOrder(orderID).BargainFormed = true
 }
 
-// ConfirmReceipt 模拟买家确认收货，订单进入交易成功。
+// ConfirmReceipt 模拟买家确认收货，订单进入交易成功并记录确认收货时间。
 func (g *Gateway) ConfirmReceipt(orderID string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.mustOrder(orderID).Status = OrderCompleted
+	// order 是确认收货的目标订单。
+	order := g.mustOrder(orderID)
+	order.Status = OrderCompleted
+	if order.CompletedAt.IsZero() {
+		order.CompletedAt = g.now()
+	}
 }
 
 // BuyerRate 模拟买家评价卖家。
