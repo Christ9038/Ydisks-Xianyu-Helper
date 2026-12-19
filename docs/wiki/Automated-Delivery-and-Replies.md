@@ -50,6 +50,15 @@ To configure review reminders:
 4. Enable and fill in the messages to send: lead-in, review text for the buyer to copy, and copy hint (at least one; see [Chat and Account Automation](Chat-and-Account-Automation)), then save and enable the rule.
 5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
 
+### Once per buyer per day
+
+Review Gift and timed review-reminder rules each have a **同一买家每天只发一次（北京时间）** (once per buyer per day, Beijing time) switch, off by default. It is counted per account, buyer, rule type and Beijing calendar day; gifts and reminders are counted separately.
+
+- Review gift: the first order reviewed that day gets the gift. Reviews of the same buyer's other orders that day are logged as skipped and are not sent later. **补发评价赠品** (resend review gift) in order details is not limited.
+- Review reminder: the buyer's other due orders wait until the next day without counting as an attempt; orders that fall outside the lookback window are never reminded. Widen the window if one buyer places many orders in a day.
+- The slot is taken when the rule starts for an order, so a delayed action that crosses midnight still counts for the day it started. If that order fails to send, it retries itself; the slot does not move to another order.
+- If an event has no buyer ID, the limit cannot be applied and it is sent as usual.
+
 ## Exceptions and manual delivery
 
 The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using the matching action ("已执行，继续下一步" continue, "未执行，安全重试" safe retry, "终止" cancel; delayed tasks: "重新入队" requeue, "忽略" dismiss). If delivery status is uncertain, do not retry immediately; duplicate cards may be sent.

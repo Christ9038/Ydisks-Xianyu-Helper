@@ -72,3 +72,13 @@ SELECT r.id,r.user_id,r.cookie_id,r.item_id,COALESCE(i.item_title,''),r.name,r.t
 	}
 	return out, total, nil
 }
+
+// CountEnabledRulesByTrigger 返回账号 cookieID 下启用且未删除的 triggerType 规则数，仅用于解释“为何没有匹配到规则”。
+func (a *AutomationRules) CountEnabledRulesByTrigger(ctx context.Context, cookieID, triggerType string) (int, error) {
+	// count 是符合条件的规则数量。
+	var count int
+	// err 是统计查询错误。
+	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_rules
+		WHERE cookie_id=? AND trigger_type=? AND enabled=1 AND deleted_at IS NULL`, cookieID, triggerType).Scan(&count)
+	return count, err
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"xianyu-go/internal/db"
 )
@@ -77,6 +78,7 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			s.notifyDeferredTaskNeedsReview(ctx, pending, task, reason)
 			continue
 		}
+		logDeferredReviewGiftLag(ctx, s.center.logger, task, time.Now().UTC().Unix()-pending.DueAt, pending.ClaimVersion)
 		if task.Raw == nil {
 			task.Raw = map[string]any{}
 		}

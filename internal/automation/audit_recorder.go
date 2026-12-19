@@ -168,6 +168,8 @@ func (s *Scheduler) pruneAuditEvents(ctx context.Context) {
 		return
 	}
 	s.auditPrunedAt.Store(now.Unix())
+	// 买家每日占位与审计事件共用清理周期。
+	s.pruneBuyerDailyClaims(ctx)
 	// removed、pruneErr 保存本次删除的记录数及错误。
 	removed, pruneErr := s.center.store.Automation.PruneAuditEvents(ctx, now.Add(-auditRetention).Unix())
 	if pruneErr != nil {
