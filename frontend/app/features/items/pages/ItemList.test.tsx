@@ -64,7 +64,13 @@ vi.mock('../components/BatchPhaseIndicator', /* batchIndicatorMockFactory 隐藏
 vi.mock('../components/ManualLocationPicker', /* locationPickerMockFactory 隐藏本用例无关的地点弹窗。 */ () => ({ ManualLocationPicker: /* ManualLocationPickerMock 不渲染地点弹窗。 */ () => null }));
 
 import ItemList from './ItemList';
+import AddToGroupDialog from '../components/AddToGroupDialog';
+import ItemGroupToolbar from '../components/ItemGroupToolbar';
+import ItemTable from '../components/ItemTable';
 import { ItemAISettingsModal } from '../components/ItemAISettingsModal';
+
+// injected 是应用壳按需注入的列表表格与分组界面，测试中直接使用真实组件。
+const injected = { itemTable: ItemTable, itemGroupToolbar: ItemGroupToolbar, addToGroupDialog: AddToGroupDialog };
 
 // itemFixture 是列表 DTO 直接提供 AI 摘要状态的商品样本。
 const itemFixture: Item = { id: 'item-1', cookie_id: 'account-1', item_id: 'item-1', item_title: '测试商品', item_price: '99', ai_override: 'enabled' };
@@ -89,7 +95,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
   afterEach(/* itemListCleanup 清理页面 DOM。 */ () => cleanup());
 
   test('列表不逐商品读取，点击 Bot 入口后才加载并更新卡片状态', /* lazyItemAISettingsCase 验证按需请求边界。 */ async () => {
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await waitFor(/* listLoadedAssertion 等待列表 DTO 状态展示。 */ () => expect(screen.getByText('已启用')).toBeTruthy());
     expect(itemListMocks.getItemAISettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '配置商品 AI 客服：测试商品' }));
@@ -102,7 +108,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
   });
 
   test('卡片显示所属分组，改选后按账号调用改组并同步展示', /* itemGroupCase 验证分组加载、改组请求与本地成员同步。 */ async () => {
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     // select 是商品卡片的分组下拉，加载后应显示所属的服饰组。
     const select = await screen.findByLabelText('商品分组：测试商品') as HTMLSelectElement;
     await waitFor(/* groupLoadedAssertion 等待分组加载后回填当前值。 */ () => expect(select.value).toBe('g2'));
@@ -116,7 +122,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
       itemFixture,
       { ...itemFixture, id: 'item-2', item_id: 'item-2', item_title: '未分组商品' },
     ]);
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     // ungroupedTab 是未分组标签，件数只算未加入任何分组的商品。
     const ungroupedTab = await screen.findByRole('button', { name: '未分组（1）' });
     expect(screen.getByRole('button', { name: /服饰组（1）/ })).toBeTruthy();
@@ -134,7 +140,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     expect(screen.getByRole('button', { name: /数码组（1）/ })).toBeTruthy();
   });
 
-  test('跨账号勾选可直接批量加入全局分组，标签全局一份不带账号名', /* crossAccountBatchCase 验证批量改组可跨账号。 */ async () => {
+  test('跨账号勾选可直接批量加入分组，标签通用、不带账号名', /* crossAccountBatchCase 验证批量改组可跨账号。 */ async () => {
     itemListMocks.getAccountDetails.mockResolvedValue([
       { id: 'account-1', enabled: true, auto_confirm: false, remark: '账号一' },
       { id: 'account-2', enabled: true, auto_confirm: false, remark: '账号二' },
@@ -144,9 +150,9 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
       { ...itemFixture, id: 'item-9', cookie_id: 'account-2', item_id: 'item-9', item_title: '二号商品' },
     ]);
     itemListMocks.getItemGroups.mockResolvedValue([{ id: 'g1', name: '数码组', enabled: true, members: [] }]);
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await screen.findByText('二号商品');
-    // 全局分组只读一份，标签只显示组名，不带账号昵称。
+    // 分组只读一份，标签只显示组名，不带账号昵称。
     expect(itemListMocks.getItemGroups).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('button', { name: /数码组（0）/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /账号二 ·/ })).toBeNull();
@@ -172,7 +178,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
       .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '新组', enabled: false, members: [] }])
       .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '改名组', enabled: false, members: [] }])
       .mockResolvedValueOnce(baseGroups);
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await screen.findByRole('button', { name: /数码组（0）/ });
     fireEvent.click(screen.getByRole('button', { name: /新建分组/ }));
     // 新建只填组名不选账号，占位文案通用，回车直接创建。
@@ -209,7 +215,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
       { ...itemFixture, id: 'item-2', cookie_id: 'account-2', item_id: 'item-2', item_title: '数码配件', item_image: 'https://example.com/a.jpg' },
       { ...itemFixture, id: 'item-3', item_id: 'item-3', item_title: '其他商品' },
     ]);
-    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    render(<ItemList {...injected} onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     // 切到数码组标签后点添加商品，弹窗列出全部账号尚未在本组的商品。
     fireEvent.click(await screen.findByRole('button', { name: /数码组（0）/ }));
     fireEvent.click(screen.getAllByRole('button', { name: /添加商品/ })[1]);

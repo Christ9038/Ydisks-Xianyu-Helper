@@ -4717,7 +4717,7 @@ paths:
       parameters:
         - {name: cookie_id, in: path, required: true, schema: {type: string}}
         - {name: item_id, in: path, required: true, schema: {type: string}}
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      security: [{cookieAuth: []}]
       requestBody:
         required: true
         content:
@@ -4741,8 +4741,8 @@ paths:
   "/api/v1/items/group/batch":
     put:
       operationId: putApiV1ItemsGroupBatch
-      summary: 把多个商品（可跨账号）批量移入指定全局分组，group_id 为空表示批量移出全部分组
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      summary: 把多个商品（可跨账号）批量移入指定分组，group_id 为空表示批量移出全部分组
+      security: [{cookieAuth: []}]
       requestBody:
         required: true
         content:
@@ -8492,8 +8492,8 @@ paths:
   "/api/v1/item-groups":
     get:
       operationId: getApiV1ItemGroups
-      summary: 列出全部全局商品分组（含跨账号成员）
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      summary: 列出当前用户的全部商品分组（含跨账号成员）
+      security: [{cookieAuth: []}]
       responses:
         '200':
           description: 成功
@@ -8511,8 +8511,8 @@ paths:
         '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
     post:
       operationId: postApiV1ItemGroups
-      summary: 新建全局商品分组
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      summary: 新建商品分组
+      security: [{cookieAuth: []}]
       requestBody:
         required: true
         content:
@@ -8536,10 +8536,10 @@ paths:
   "/api/v1/item-groups/{group_id}":
     put:
       operationId: putApiV1ItemGroupsBygroup_id
-      summary: 全量更新全局商品分组的 Agent 配置
+      summary: 全量更新商品分组的 Agent 配置
       parameters:
         - {name: group_id, in: path, required: true, schema: {type: string}}
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      security: [{cookieAuth: []}]
       requestBody:
         required: true
         content:
@@ -8562,10 +8562,10 @@ paths:
         '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
     delete:
       operationId: deleteApiV1ItemGroupsBygroup_id
-      summary: 删除全局商品分组及其成员关系
+      summary: 删除商品分组及其成员关系
       parameters:
         - {name: group_id, in: path, required: true, schema: {type: string}}
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      security: [{cookieAuth: []}]
       responses:
         '200':
           description: 成功
@@ -8584,7 +8584,7 @@ paths:
       summary: 只修改分组名称，不触碰该组 Agent 配置与成员
       parameters:
         - {name: group_id, in: path, required: true, schema: {type: string}}
-      security: [{cookieAuth: []}, {bearerAuth: []}]
+      security: [{cookieAuth: []}]
       requestBody:
         required: true
         content:
@@ -10624,7 +10624,7 @@ components:
         reply_count: {type: integer}
     ItemGroupRequest:
       type: object
-      description: 创建或全量更新全局商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。
+      description: 创建或全量更新商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。
       required: [name, enabled, endpoint_url]
       properties:
         name: {type: string, maxLength: 64, description: 分组展示名称。}
@@ -10680,7 +10680,7 @@ components:
       items: {$ref: '#/components/schemas/ItemGroupResponse'}
     ItemGroupAssignRequest:
       type: object
-      description: 单商品改组；每个账号的每个商品至多属于一个全局分组，移入新分组会自动离开原分组。
+      description: 单商品改组；每个账号的每个商品至多属于一个分组，移入新分组会自动离开原分组。
       properties:
         group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。}
     ItemGroupAssignResponse:
@@ -10691,7 +10691,7 @@ components:
         group_id: {type: string, description: 商品改组后所属的分组标识，未分组时为空串。}
     ItemGroupBatchAssignRequest:
       type: object
-      description: 批量改组；成员可跨账号，全部商品原子移入目标全局分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。
+      description: 批量改组；成员可跨账号，全部商品原子移入目标分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。
       required: [items]
       properties:
         group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。}

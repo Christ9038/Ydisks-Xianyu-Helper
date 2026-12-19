@@ -17,7 +17,7 @@ export interface ItemTableProps {
   formatPrice: (price?: string) => string;
   /** aiStatusText 是商品级 AI 三态对应的展示文本。 */
   aiStatusText: Record<ItemAIOverride, string>;
-  /** groups 是全部全局商品分组，行内下拉直接列出。 */
+  /** groups 是全部商品分组，行内下拉直接列出。 */
   groups: ItemGroupSummary[];
   /** assigningItemKey 是正在改组的商品键（账号-商品），该行下拉禁用防重复提交。 */
   assigningItemKey: string;

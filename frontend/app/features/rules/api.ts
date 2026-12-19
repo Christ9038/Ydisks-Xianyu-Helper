@@ -824,7 +824,7 @@ const normalizeItemGroupMembers = (dto: Record<string, unknown>): ItemGroupMembe
   return members;
 };
 
-// normalizeItemGroup 把服务端全局分组 DTO 归一为 UI 模型，缺失字段使用与全局 Agent 配置一致的默认值。
+// normalizeItemGroup 把服务端分组 DTO 归一为 UI 模型，缺失字段使用与全局 Agent 配置一致的默认值。
 const normalizeItemGroup = (raw: unknown): ItemGroup => {
   // dto 是待归一的原始分组对象；写入接口可能以 data/group 包裹返回，先解开一层。
   const dto = (objectFrom<Record<string, unknown>>(raw, ['data', 'group', 'result']) || {}) as Record<string, unknown>;
@@ -860,28 +860,28 @@ const itemGroupWriteBody = (payload: ItemGroupPayload) => ({
   token: payload.token_action === 'replace' ? payload.token_value : '',
 });
 
-// getItemGroups 读取全局商品分组列表；服务端直接返回数组，{groups:[...]} 等包裹形状一并兼容。
+// getItemGroups 读取商品分组列表；服务端直接返回数组，{groups:[...]} 等包裹形状一并兼容。
 export const getItemGroups = async (options?: RequestControlOptions): Promise<ItemGroup[]> => {
   // response 保存分组列表接口的成功响应。
   const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups', { signal }), options) as unknown;
   return collectionFrom<unknown>(response, ['groups', 'data', 'items']).map(normalizeItemGroup);
 };
 
-// createItemGroup 新建全局商品分组，返回服务端确认的分组（含新分组标识）。
+// createItemGroup 新建商品分组，返回服务端确认的分组（含新分组标识）。
 export const createItemGroup = async (payload: ItemGroupPayload): Promise<ItemGroup> => {
   // response 保存新建接口返回的分组摘要。
   const response = await runContractRequest(/* signal 控制商品分组创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/item-groups', { body: itemGroupWriteBody(payload), signal })) as unknown;
   return normalizeItemGroup(response);
 };
 
-// updateItemGroup 更新已有全局商品分组的配置，返回服务端确认的分组。
+// updateItemGroup 更新已有商品分组的配置，返回服务端确认的分组。
 export const updateItemGroup = async (groupID: string, payload: ItemGroupPayload): Promise<ItemGroup> => {
   // response 保存更新接口返回的分组摘要。
   const response = await runContractRequest(/* signal 控制商品分组更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{group_id}', { params: { path: { group_id: groupID } }, body: itemGroupWriteBody(payload), signal })) as unknown;
   return normalizeItemGroup(response);
 };
 
-// deleteItemGroup 删除全局商品分组；组内商品删除后回到未分组状态，走账号全局 Agent。
+// deleteItemGroup 删除商品分组；组内商品删除后回到未分组状态，走账号全局 Agent。
 export const deleteItemGroup = async (groupID: string): Promise<void> => {
   await runContractRequest(/* signal 控制商品分组删除请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/item-groups/{group_id}', { params: { path: { group_id: groupID } }, signal }));
 };

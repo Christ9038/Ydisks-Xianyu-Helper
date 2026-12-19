@@ -1351,7 +1351,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 把多个商品（可跨账号）批量移入指定全局分组，group_id 为空表示批量移出全部分组 */
+        /** 把多个商品（可跨账号）批量移入指定分组，group_id 为空表示批量移出全部分组 */
         put: operations["putApiV1ItemsGroupBatch"];
         post?: never;
         delete?: never;
@@ -2409,10 +2409,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 列出全部全局商品分组（含跨账号成员） */
+        /** 列出当前用户的全部商品分组（含跨账号成员） */
         get: operations["getApiV1ItemGroups"];
         put?: never;
-        /** 新建全局商品分组 */
+        /** 新建商品分组 */
         post: operations["postApiV1ItemGroups"];
         delete?: never;
         options?: never;
@@ -2428,10 +2428,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 全量更新全局商品分组的 Agent 配置 */
+        /** 全量更新商品分组的 Agent 配置 */
         put: operations["putApiV1ItemGroupsBygroup_id"];
         post?: never;
-        /** 删除全局商品分组及其成员关系 */
+        /** 删除商品分组及其成员关系 */
         delete: operations["deleteApiV1ItemGroupsBygroup_id"];
         options?: never;
         head?: never;
@@ -3314,7 +3314,7 @@ export interface components {
             working: boolean;
             reply_count: number;
         };
-        /** @description 创建或全量更新全局商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。 */
+        /** @description 创建或全量更新商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。 */
         ItemGroupRequest: {
             /** @description 分组展示名称。 */
             name: string;
@@ -3365,7 +3365,7 @@ export interface components {
             item_id: string;
         };
         ItemGroupListResponse: components["schemas"]["ItemGroupResponse"][] | null;
-        /** @description 单商品改组；每个账号的每个商品至多属于一个全局分组，移入新分组会自动离开原分组。 */
+        /** @description 单商品改组；每个账号的每个商品至多属于一个分组，移入新分组会自动离开原分组。 */
         ItemGroupAssignRequest: {
             /** @description 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。 */
             group_id?: string;
@@ -3375,7 +3375,7 @@ export interface components {
             /** @description 商品改组后所属的分组标识，未分组时为空串。 */
             group_id: string;
         };
-        /** @description 批量改组；成员可跨账号，全部商品原子移入目标全局分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。 */
+        /** @description 批量改组；成员可跨账号，全部商品原子移入目标分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。 */
         ItemGroupBatchAssignRequest: {
             /** @description 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。 */
             group_id?: string;

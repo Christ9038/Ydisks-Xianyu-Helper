@@ -372,7 +372,7 @@ const normalizeItemGroupMembers = (dto: Record<string, unknown>): ItemGroupMembe
   return members;
 };
 
-// normalizeItemGroupSummary 把服务端全局分组 DTO 归一为列表摘要，只保留展示与成员字段。
+// normalizeItemGroupSummary 把服务端分组 DTO 归一为列表摘要，只保留展示与成员字段。
 const normalizeItemGroupSummary = (raw: unknown): ItemGroupSummary => {
   // dto 是待归一的分组对象，写入接口可能以 data/group 包裹返回，先解开一层。
   const dto = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
@@ -387,14 +387,14 @@ const normalizeItemGroupSummary = (raw: unknown): ItemGroupSummary => {
   };
 };
 
-// getItemGroups 读取全局商品分组摘要（含跨账号成员），供商品列表展示与改组；只读本地数据，不请求平台。
+// getItemGroups 读取商品分组摘要（含跨账号成员），供商品列表展示与改组；只读本地数据，不请求平台。
 export const getItemGroups = async (options?: RequestControlOptions): Promise<ItemGroupSummary[]> => {
-    // response 是全局分组列表的原始响应，裸数组与包裹形状一并兼容。
+    // response 是分组列表的原始响应，裸数组与包裹形状一并兼容。
     const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups', { signal }), options) as unknown;
     return collectionFrom<unknown>(response, ['groups', 'data', 'items']).map(normalizeItemGroupSummary);
 }
 
-// assignItemGroup 把单个商品移入指定全局分组，groupId 为空表示移出全部分组；返回改组后的分组标识。
+// assignItemGroup 把单个商品移入指定分组，groupId 为空表示移出全部分组；返回改组后的分组标识。
 export const assignItemGroup = async (cookieId: string, itemId: string, groupId: string, options?: RequestControlOptions): Promise<string> => {
     // response 是生成契约约束的改组结果传输对象。
     const response = await runContractRequest(/* signal 控制单商品改组请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/items/{cookie_id}/{item_id}/group', {
@@ -405,7 +405,7 @@ export const assignItemGroup = async (cookieId: string, itemId: string, groupId:
     return response.group_id;
 }
 
-// createItemGroup 只新建一个全局分组标签：默认停用且不带 Agent 地址，
+// createItemGroup 只新建一个分组标签：默认停用且不带 Agent 地址，
 // 其余 Agent 字段补零值，启用与地址留到 Agent 页配置；返回新建分组摘要。
 export const createItemGroup = async (name: string, options?: RequestControlOptions): Promise<ItemGroupSummary> => {
     // response 是服务端确认的新建分组原始响应。
@@ -428,7 +428,7 @@ export const createItemGroup = async (name: string, options?: RequestControlOpti
     return normalizeItemGroupSummary(response);
 }
 
-// renameItemGroup 只修改全局分组名称，不触碰该组 Agent 配置与成员。
+// renameItemGroup 只修改分组名称，不触碰该组 Agent 配置与成员。
 export const renameItemGroup = async (groupId: string, name: string, options?: RequestControlOptions): Promise<void> => {
     await runContractRequest(/* signal 控制分组改名请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{group_id}/name', {
       params: { path: { group_id: groupId } },
@@ -437,7 +437,7 @@ export const renameItemGroup = async (groupId: string, name: string, options?: R
     }), options);
 }
 
-// deleteItemGroup 删除全局分组；组内商品回到未分组，该组 Agent 配置一并删除。
+// deleteItemGroup 删除分组；组内商品回到未分组，该组 Agent 配置一并删除。
 export const deleteItemGroup = async (groupId: string, options?: RequestControlOptions): Promise<void> => {
     await runContractRequest(/* signal 控制删除分组请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/item-groups/{group_id}', {
       params: { path: { group_id: groupId } },
@@ -445,7 +445,7 @@ export const deleteItemGroup = async (groupId: string, options?: RequestControlO
     }), options);
 }
 
-// assignItemsGroupBatch 把多个商品批量移入指定全局分组，商品可跨账号，
+// assignItemsGroupBatch 把多个商品批量移入指定分组，商品可跨账号，
 // groupId 为空表示批量移出全部分组；返回服务端确认的改组结果。
 export const assignItemsGroupBatch = async (items: ItemGroupMember[], groupId: string, options?: RequestControlOptions): Promise<ItemGroupBatchAssignResult> => {
     // response 是批量改组结果的原始响应，字段缺失时按入参兜底。

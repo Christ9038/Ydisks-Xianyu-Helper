@@ -271,12 +271,12 @@ func TestTemplatePublishPreviewHasNoRowLimit(t *testing.T) {
 }
 
 // TestTemplatePublishPreviewItemGroupExistence 验证模板绑定分组随行展开，
-// 分组全局共享：存在时任意目标账号行都可发布；分组不存在时各行写入预检错误；
+// 分组属于当前用户时任意目标账号行都可发布；分组不存在时各行写入预检错误；
 // 校验故障则整批失败并回收目录。
 func TestTemplatePublishPreviewItemGroupExistence(t *testing.T) {
 	// f 保存 newPublishFixture 的返回结果。
 	f := newPublishFixture(t)
-	// template 是绑定了全局分组的模板 1。
+	// template 是绑定了分组的模板 1。
 	template := f.templates.templates[1]
 	template.ItemGroupID = "group-a"
 	f.templates.templates[1] = template
@@ -288,6 +288,9 @@ func TestTemplatePublishPreviewItemGroupExistence(t *testing.T) {
 	}
 	if result.Total != 2 || result.Valid != 2 || result.Invalid != 0 {
 		t.Fatalf("预检计数异常: %+v", result)
+	}
+	if f.groups.userID != 1 {
+		t.Fatalf("分组归属应按发起预检的用户校验: %d", f.groups.userID)
 	}
 	// rows 是落库前的展开行，两行都携带分组且无错误。
 	rows := f.persister.rows

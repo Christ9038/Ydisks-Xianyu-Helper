@@ -8,7 +8,7 @@ const groups: ItemGroupSummary[] = [
   { id: 'g2', name: '服饰组', enabled: false, members: [] },
 ];
 
-describe('itemGroups', /* 覆盖商品所属全局分组查询与本地改组同步。 */ () => {
+describe('itemGroups', /* 覆盖商品所属分组查询与本地改组同步。 */ () => {
   test('查询所属分组，未分组返回空串，同标识商品按账号区分', /* 成员命中返回组标识，未命中为空。 */ () => {
     expect(itemGroupIdForItem(groups, 'acc1', 'item-1')).toBe('g1');
     expect(itemGroupIdForItem(groups, 'acc2', 'item-2')).toBe('g1');
@@ -50,7 +50,7 @@ describe('itemGroups', /* 覆盖商品所属全局分组查询与本地改组同
     expect(cleared.every(/* group 是批量移出后的一个分组。 */ group => group.members.length === 0)).toBe(true);
   });
 
-  test('标签筛选区分全部、未分组与具体全局分组，不按账号过滤', /* 跨账号成员都命中同一分组标签。 */ () => {
+  test('标签筛选区分全部、未分组与具体分组，不按账号过滤', /* 跨账号成员都命中同一分组标签。 */ () => {
     // groupedItem 是 acc1 在数码组内的商品。
     const groupedItem = { cookie_id: 'acc1', item_id: 'item-1' };
     // otherAccountItem 是 acc2 在同一数码组内的商品。

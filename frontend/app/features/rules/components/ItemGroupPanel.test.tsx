@@ -55,7 +55,7 @@ describe('ItemGroupPanel', /* 当前回调验证 Agent 页只配置分组调用�
     expect(screen.getByText('1 件商品')).toBeTruthy();
     expect(screen.getByText(/分组与成员在商品页管理，这里只配置每个分组调用的 Agent/)).toBeTruthy();
     expect(screen.getByText(/未分组商品走上方按账号配置的全局 Agent/)).toBeTruthy();
-    expect(screen.getByText(/分组禁用时，该组商品不走 Agent/)).toBeTruthy();
+    expect(screen.getByText(/分组禁用或未填地址时，该组商品按未分组处理/)).toBeTruthy();
     // Agent 页不再提供新建分组入口，也不读取商品候选。
     expect(screen.queryByRole('button', { name: /新建分组/ })).toBeNull();
     expect(itemsMock).not.toHaveBeenCalled();

@@ -337,8 +337,8 @@ func (r *LibraryTemplateRepository) Delete(ctx context.Context, userID, id int64
 }
 
 // ItemGroupExists 判断模板绑定的分组是否存在，供发布预检逐行校验；
-// 分组全局共享，只查存在性，不读取分组的 Agent 配置与令牌。
-func (r *LibraryTemplateRepository) ItemGroupExists(ctx context.Context, groupID string) (bool, error) {
+// 只认该用户自己的分组，不读取分组的 Agent 配置与令牌。
+func (r *LibraryTemplateRepository) ItemGroupExists(ctx context.Context, userID int64, groupID string) (bool, error) {
 	// err 保存 validate 调用的失败原因。
 	if err := r.validate(); err != nil {
 		return false, err
@@ -346,7 +346,7 @@ func (r *LibraryTemplateRepository) ItemGroupExists(ctx context.Context, groupID
 	if r.store.ItemGroups == nil {
 		return false, errors.New("商品分组数据库适配器未初始化")
 	}
-	return r.store.ItemGroups.GroupExists(ctx, groupID)
+	return r.store.ItemGroups.GroupExists(ctx, userID, groupID)
 }
 
 // 编译期确认适配器满足应用层端口。

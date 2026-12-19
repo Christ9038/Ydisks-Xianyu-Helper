@@ -7,12 +7,12 @@ import type { Item, ItemGroupMember, ItemGroupSummary } from './models';
 const isGroupMember = (member: ItemGroupMember, cookieId: string, itemId: string): boolean =>
   member.itemId === itemId && (member.cookieId === '' || member.cookieId === cookieId);
 
-/** itemGroupIdForItem 返回商品当前所属全局分组标识，未分组时为空串；一件商品至多属于一个分组。 */
+/** itemGroupIdForItem 返回商品当前所属分组标识，未分组时为空串；一件商品至多属于一个分组。 */
 export const itemGroupIdForItem = (groups: ItemGroupSummary[], cookieId: string, itemId: string): string =>
   groups.find(/* group 是候选分组，成员包含该商品时即为所属分组。 */ group => group.members.some(/* member 是该组的一条成员记录。 */ member => isGroupMember(member, cookieId, itemId)))?.id ?? '';
 
 /**
- * applyItemGroupAssignment 在本地全局分组列表上应用一次改组结果：先把商品从全部分组移除，
+ * applyItemGroupAssignment 在本地分组列表上应用一次改组结果：先把商品从全部分组移除，
  * 再按目标分组加入；groupId 为空表示移出全部分组。返回新数组，不改动入参，
  * 供改组请求成功后同步列表展示，避免重新拉取分组。
  */
@@ -25,7 +25,7 @@ export const applyItemGroupAssignment = (groups: ItemGroupSummary[], cookieId: s
   });
 
 /**
- * applyItemGroupBatchAssignment 在本地全局分组列表上应用一次批量改组结果：先把这批商品从
+ * applyItemGroupBatchAssignment 在本地分组列表上应用一次批量改组结果：先把这批商品从
  * 全部分组移除，再按目标分组加入；groupId 为空表示批量移出全部分组。这批商品可跨账号，
  * 重复的账号-商品组合只保留一份。返回新数组，不改动入参，供批量改组请求成功后
  * 同步标签件数与行内分组展示。
@@ -53,20 +53,20 @@ export const applyItemGroupBatchAssignment = (groups: ItemGroupSummary[], moving
 
 /**
  * ItemGroupTabFilter 是商品页分组标签栏的当前筛选：全部商品、未分组，
- * 或一个具体的全局分组（分组不归属账号，标签全局只有一份）。
+ * 或一个具体的分组（分组不归属单个账号，标签对所有账号通用）。
  */
 export type ItemGroupTabFilter =
   | { /** kind 表示不按分组筛选，展示全部商品。 */ kind: 'all' }
   | { /** kind 表示只展示未加入任何分组的商品。 */ kind: 'ungrouped' }
   | {
-      /** kind 表示只展示指定全局分组内的商品。 */
+      /** kind 表示只展示指定分组内的商品。 */
       kind: 'group';
       /** groupId 是该分组标识。 */
       groupId: string;
     };
 
 /**
- * matchesItemGroupFilter 判断商品是否命中分组标签筛选；分组全局一份，
+ * matchesItemGroupFilter 判断商品是否命中分组标签筛选；分组对所有账号通用，
  * 商品所属账号不影响判断，成员记录决定归属。
  */
 export const matchesItemGroupFilter = (
@@ -75,7 +75,7 @@ export const matchesItemGroupFilter = (
   filter: ItemGroupTabFilter,
 ): boolean => {
   if (filter.kind === 'all') return true;
-  // ownerGroupId 是该商品当前所在的全局分组，未分组时为空串。
+  // ownerGroupId 是该商品当前所在的分组，未分组时为空串。
   const ownerGroupId = itemGroupIdForItem(groups, item.cookie_id, item.item_id);
   if (filter.kind === 'ungrouped') return ownerGroupId === '';
   return ownerGroupId === filter.groupId;

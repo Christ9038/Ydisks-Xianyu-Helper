@@ -29,8 +29,8 @@ describe('商品分组 API 适配器', /* itemGroupAPIAdapterSuite 验证分组�
     apiMocks.del.mockResolvedValue({ data: { success: true } });
   });
 
-  test('读取全局分组并归一跨账号成员字段', /* getGroupsCase 验证 GET 路径与 items 映射。 */ async () => {
-    // groups 是归一后的全局分组摘要。
+  test('读取分组并归一跨账号成员字段', /* getGroupsCase 验证 GET 路径与 items 映射。 */ async () => {
+    // groups 是归一后的分组摘要。
     const groups = await getItemGroups();
     expect(apiMocks.get).toHaveBeenCalledWith('/api/v1/item-groups', expect.objectContaining({
       signal: expect.any(AbortSignal),

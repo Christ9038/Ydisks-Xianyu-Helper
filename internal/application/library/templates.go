@@ -62,8 +62,7 @@ type Template struct {
 	// Automation 是发布后的自动发货等自动化配置。
 	Automation itemapp.BatchPreviewAutomation
 	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组。
-	// 模板按用户隔离、分组按账号隔离：保存时只校验格式并存标识，
-	// 发布预检时按每个目标账号校验分组归属，不属于目标账号的行报错且不发布。
+	// 保存时只校验格式并存标识；发布预检时校验分组存在且属于当前用户，否则该行报错且不发布。
 	ItemGroupID string
 	// CreatedAt 是创建时间文本。
 	CreatedAt string

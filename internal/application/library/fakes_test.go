@@ -288,10 +288,13 @@ type fakeItemGroupChecker struct {
 	existing map[string]bool
 	// err 非空时校验返回该错误。
 	err error
+	// userID 记录最近一次校验使用的用户标识。
+	userID int64
 }
 
 // ItemGroupExists 返回预置存在性结果。
-func (f *fakeItemGroupChecker) ItemGroupExists(_ context.Context, groupID string) (bool, error) {
+func (f *fakeItemGroupChecker) ItemGroupExists(_ context.Context, userID int64, groupID string) (bool, error) {
+	f.userID = userID
 	if f.err != nil {
 		return false, f.err
 	}

@@ -77,7 +77,7 @@ describe('itemGroup API adapter', /* 当前回调验证商品分组适配器的�
     expect(putMock.mock.calls[1][1].body).toMatchObject({ token_action: 'clear', token: '' });
   });
 
-  test('删除分组使用全局分组路径', /* 当前回调执行该行为用例。 */ async () => {
+  test('删除分组使用分组路径', /* 当前回调执行该行为用例。 */ async () => {
     deleteMock.mockResolvedValueOnce({ data: { success: true } });
     await deleteItemGroup('9');
     expect(deleteMock.mock.calls[0][0]).toBe('/api/v1/item-groups/{group_id}');

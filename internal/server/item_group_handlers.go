@@ -36,7 +36,7 @@ type itemGroupRequest struct {
 }
 
 // itemGroupMemberDTO 是分组成员商品的具名 DTO：所属账号与商品标识。
-// 分组全局化后成员可跨账号，批量归组请求与分组响应共用这一形态。
+// 成员可跨同一用户的多个账号，批量归组请求与分组响应共用这一形态。
 type itemGroupMemberDTO struct {
 	// CookieID 是成员商品所属账号。
 	CookieID string `json:"cookie_id"`

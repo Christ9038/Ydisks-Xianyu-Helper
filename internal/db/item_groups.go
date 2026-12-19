@@ -12,7 +12,7 @@ import (
 )
 
 // ItemGroupMember 是分组成员商品的完整标识：商品属于哪个账号、商品标识是什么。
-// 分组全局化后成员可跨账号，只用商品标识无法区分不同账号的同名商品。
+// 分组可跨同一用户的多个账号，只用商品标识无法区分不同账号的同名商品。
 type ItemGroupMember struct {
 	// CookieID 是成员商品所属账号。
 	CookieID string
@@ -21,8 +21,8 @@ type ItemGroupMember struct {
 }
 
 // ItemGroup 是商品分组的非敏感摘要：分组共用的外部 Agent 配置与成员商品，不包含访问令牌。
-// 分组是全局的，不属于任何账号；买家消息带商品标识且该商品属于某分组时，
-// 引擎使用分组配置而不是账号级 Agent 配置。
+// 分组归属于创建它的用户，可跨该用户的多个账号，其他用户不可见也不可改；
+// 买家消息带商品标识且该商品属于已配置 Agent 的分组时，引擎使用分组配置而不是账号级配置。
 type ItemGroup struct {
 	// ID 是分组主键，由仓储在创建时生成。
 	ID string
@@ -60,7 +60,7 @@ type ItemGroupWrite struct {
 
 // ItemGroups 读写 item_groups 与 item_group_items；令牌字段使用 secretCodec 加密落库，
 // 加密用途域与账号级 Agent 令牌相同（agentTokenScope），owner 固定为分组标识——
-// 分组全局化后不再有所属账号，用分组自身标识绑定密文，跨账号成员都能解密同一份配置。
+// 分组可跨账号，因此用分组自身标识绑定密文，各账号成员都能解密同一份配置。
 type ItemGroups struct {
 	// DB 是底层数据库连接。
 	DB *sql.DB
@@ -94,9 +94,9 @@ func scanItemGroup(scanner func(dest ...any) error) (ItemGroup, error) {
 	return group, nil
 }
 
-// attachItems 读取全部分组成员关系并填入各分组的 Items；groups 为空时不查询。
+// attachItems 读取该用户分组的成员关系并填入各分组的 Items；groups 为空时不查询。
 // 成员可跨账号，按账号与商品标识排序保证列表稳定。
-func (g *ItemGroups) attachItems(ctx context.Context, groups []ItemGroup) error {
+func (g *ItemGroups) attachItems(ctx context.Context, userID int64, groups []ItemGroup) error {
 	if len(groups) == 0 {
 		return nil
 	}
@@ -108,7 +108,11 @@ func (g *ItemGroups) attachItems(ctx context.Context, groups []ItemGroup) error 
 	}
 	// rows、err 保存成员关系游标及查询错误。
 	rows, err := g.DB.QueryContext(ctx,
-		`SELECT group_id, cookie_id, item_id FROM item_group_items ORDER BY cookie_id, item_id`)
+		`SELECT member.group_id, member.cookie_id, member.item_id
+		   FROM item_group_items AS member
+		   JOIN item_groups AS grp ON grp.id = member.group_id
+		  WHERE grp.user_id = ?
+		  ORDER BY member.cookie_id, member.item_id`, userID)
 	if err != nil {
 		return err
 	}
@@ -130,11 +134,11 @@ func (g *ItemGroups) attachItems(ctx context.Context, groups []ItemGroup) error 
 	return rows.Err()
 }
 
-// List 返回全部商品分组（含跨账号成员），按创建时间排序；没有分组时返回空切片。
-func (g *ItemGroups) List(ctx context.Context) ([]ItemGroup, error) {
+// List 返回该用户的全部商品分组（含跨账号成员），按创建时间排序；没有分组时返回空切片。
+func (g *ItemGroups) List(ctx context.Context, userID int64) ([]ItemGroup, error) {
 	// rows、err 保存分组摘要游标及查询错误。
 	rows, err := g.DB.QueryContext(ctx,
-		`SELECT `+itemGroupColumns+` FROM item_groups ORDER BY created_at, id`)
+		`SELECT `+itemGroupColumns+` FROM item_groups WHERE user_id = ? ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -154,17 +158,17 @@ func (g *ItemGroups) List(ctx context.Context) ([]ItemGroup, error) {
 		return nil, err
 	}
 	// err 表示读取成员关系并填入各分组时的错误。
-	if err := g.attachItems(ctx, groups); err != nil {
+	if err := g.attachItems(ctx, userID, groups); err != nil {
 		return nil, err
 	}
 	return groups, nil
 }
 
-// Get 读取单个分组的摘要（含跨账号成员）；分组不存在时返回 ErrNotFound。
-func (g *ItemGroups) Get(ctx context.Context, groupID string) (ItemGroup, error) {
-	// row 是按分组标识限定的单行查询。
+// Get 读取该用户单个分组的摘要（含跨账号成员）；分组不存在或属于其他用户时返回 ErrNotFound。
+func (g *ItemGroups) Get(ctx context.Context, userID int64, groupID string) (ItemGroup, error) {
+	// row 是按分组标识与所属用户限定的单行查询。
 	row := g.DB.QueryRowContext(ctx,
-		`SELECT `+itemGroupColumns+` FROM item_groups WHERE id = ?`, groupID)
+		`SELECT `+itemGroupColumns+` FROM item_groups WHERE id = ? AND user_id = ?`, groupID, userID)
 	// group、err 保存扫描出的分组摘要及错误；无行时转换为 ErrNotFound。
 	group, err := scanItemGroup(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -176,7 +180,7 @@ func (g *ItemGroups) Get(ctx context.Context, groupID string) (ItemGroup, error)
 	// groups 是只含目标分组的切片，复用 attachItems 填充成员后取回。
 	groups := []ItemGroup{group}
 	// err 表示读取成员关系时的错误。
-	if err := g.attachItems(ctx, groups); err != nil {
+	if err := g.attachItems(ctx, userID, groups); err != nil {
 		return ItemGroup{}, err
 	}
 	return groups[0], nil
@@ -223,9 +227,9 @@ func newItemGroupID() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// Create 新建商品分组并返回摘要（成员为空）；令牌 retain/clear 时不保存令牌，replace 时加密落库。
+// Create 为该用户新建商品分组并返回摘要（成员为空）；令牌 retain/clear 时不保存令牌，replace 时加密落库。
 // 先生成分组标识再加密令牌，密文 owner 绑定分组自身。
-func (g *ItemGroups) Create(ctx context.Context, write ItemGroupWrite) (ItemGroup, error) {
+func (g *ItemGroups) Create(ctx context.Context, userID int64, write ItemGroupWrite) (ItemGroup, error) {
 	// groupID、err 保存新生成的主键及随机源错误。
 	groupID, err := newItemGroupID()
 	if err != nil {
@@ -239,23 +243,23 @@ func (g *ItemGroups) Create(ctx context.Context, write ItemGroupWrite) (ItemGrou
 	// err 表示插入分组行时的数据库错误。
 	if _, err := g.DB.ExecContext(ctx,
 		`INSERT INTO item_groups
-		 (id, name, enabled, endpoint_url, auth_token, request_timeout_seconds, max_session_seconds,
+		 (id, user_id, name, enabled, endpoint_url, auth_token, request_timeout_seconds, max_session_seconds,
 		  order_context_enabled, protocol, model, system_prompt, created_at, updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
-		groupID, strings.TrimSpace(write.Name), boolToInt(write.Enabled), strings.TrimSpace(write.EndpointURL), token,
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`,
+		groupID, userID, strings.TrimSpace(write.Name), boolToInt(write.Enabled), strings.TrimSpace(write.EndpointURL), token,
 		write.RequestTimeoutSeconds, write.MaxSessionSeconds, boolToInt(write.OrderContextEnabled),
 		normalizeGroupProtocol(write.Protocol), strings.TrimSpace(write.Model), strings.TrimSpace(write.SystemPrompt)); err != nil {
 		return ItemGroup{}, err
 	}
-	return g.Get(ctx, groupID)
+	return g.Get(ctx, userID, groupID)
 }
 
 // Update 全量更新分组的 Agent 配置并返回摘要；令牌 retain 时不触碰已有密文。
-// 分组不存在时返回 ErrNotFound。
-func (g *ItemGroups) Update(ctx context.Context, groupID string, write ItemGroupWrite) (ItemGroup, error) {
+// 分组不存在或属于其他用户时返回 ErrNotFound。
+func (g *ItemGroups) Update(ctx context.Context, userID int64, groupID string, write ItemGroupWrite) (ItemGroup, error) {
 	// err 表示分组不存在（ErrNotFound）或存在性查询错误；先查存在性是因为 MySQL 更新同值时 RowsAffected 为 0，
 	// 不能用它区分“不存在”与“无变化”。
-	if _, err := g.Get(ctx, groupID); err != nil {
+	if _, err := g.Get(ctx, userID, groupID); err != nil {
 		return ItemGroup{}, err
 	}
 	// token、setToken、err 保存按三态命令计算的令牌文本、是否更新令牌列及加密错误。
@@ -275,20 +279,20 @@ func (g *ItemGroups) Update(ctx context.Context, groupID string, write ItemGroup
 		query += `, auth_token = ?`
 		args = append(args, token)
 	}
-	query += ` WHERE id = ?`
-	args = append(args, groupID)
+	query += ` WHERE id = ? AND user_id = ?`
+	args = append(args, groupID, userID)
 	// err 表示执行更新时的数据库错误。
 	if _, err := g.DB.ExecContext(ctx, query, args...); err != nil {
 		return ItemGroup{}, err
 	}
-	return g.Get(ctx, groupID)
+	return g.Get(ctx, userID, groupID)
 }
 
-// Delete 删除分组及其全部成员关系；分组不存在时返回 ErrNotFound。
+// Delete 删除该用户的分组及其全部成员关系；分组不存在或属于其他用户时返回 ErrNotFound。
 // 成员行由外键级联删除，这里只删分组行本身。
-func (g *ItemGroups) Delete(ctx context.Context, groupID string) error {
+func (g *ItemGroups) Delete(ctx context.Context, userID int64, groupID string) error {
 	// result、err 保存删除结果及数据库错误。
-	result, err := g.DB.ExecContext(ctx, `DELETE FROM item_groups WHERE id = ?`, groupID)
+	result, err := g.DB.ExecContext(ctx, `DELETE FROM item_groups WHERE id = ? AND user_id = ?`, groupID, userID)
 	if err != nil {
 		return err
 	}
@@ -303,36 +307,52 @@ func (g *ItemGroups) Delete(ctx context.Context, groupID string) error {
 	return nil
 }
 
-// AssignItem 把单个商品移入指定分组，groupID 为空表示移出全部分组（未分组）。
+// AssignItem 把单个商品移入指定分组，groupID 为空表示移出分组（未分组）。
 // 商品当前属于其他分组时会被移走（主键保证每账号每商品至多一个分组）；
-// 分组不存在时返回 ErrNotFound 且不改变原有成员关系。分组全局化后任意账号的商品都可进组，
-// 不再校验分组归属。商品列表改组与模板发布成功后的自动归组共用这一入口。
-func (g *ItemGroups) AssignItem(ctx context.Context, cookieID, itemID, groupID string) error {
-	return g.AssignItems(ctx, []ItemGroupMember{{CookieID: cookieID, ItemID: itemID}}, groupID)
+// 商品列表改组与模板发布成功后的自动归组共用这一入口，归属规则见 AssignItems。
+func (g *ItemGroups) AssignItem(ctx context.Context, userID int64, cookieID, itemID, groupID string) error {
+	return g.AssignItems(ctx, userID, []ItemGroupMember{{CookieID: cookieID, ItemID: itemID}}, groupID)
 }
 
-// AssignItems 在一个事务内把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组。
-// 成员可跨账号；分组不存在时返回 ErrNotFound 且不改变任何成员关系，
+// AssignItems 在一个事务内把多个商品批量移入指定分组，groupID 为空表示批量移出分组。
+// 成员可跨账号，但每个账号与目标分组都必须属于该用户，否则返回 ErrNotFound 且不改变任何成员关系；
 // 全部商品要么一起改组成功、要么保持原状，不会出现改一半的状态。
-func (g *ItemGroups) AssignItems(ctx context.Context, members []ItemGroupMember, groupID string) error {
-	// tx、err 保存批量成员变更事务及开启错误；校验分组与改写全部成员必须原子完成，
+func (g *ItemGroups) AssignItems(ctx context.Context, userID int64, members []ItemGroupMember, groupID string) error {
+	// tx、err 保存批量成员变更事务及开启错误；归属校验与改写全部成员必须原子完成，
 	// 避免校验通过后分组被删留下指向不存在分组的成员行。
 	tx, err := g.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// exists 保存归属查询结果，1 表示记录存在且属于该用户。
+	var exists int
 	if groupID != "" {
-		// exists 保存分组是否存在的查询结果，1 表示存在。
-		var exists int
-		// err 表示分组存在性查询错误；无行说明分组不存在。
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE id = ?`, groupID).Scan(&exists)
+		// err 表示分组归属查询错误；无行说明分组不存在或属于其他用户。
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE id = ? AND user_id = ?`, groupID, userID).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
+	}
+	// checked 记录已确认归属的账号，避免同一账号重复查询。
+	checked := make(map[string]bool)
+	// member 表示当前待校验账号归属的一件商品。
+	for _, member := range members {
+		if checked[member.CookieID] {
+			continue
+		}
+		// err 表示账号归属查询错误；无行说明账号不存在或属于其他用户。
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM cookies WHERE id = ? AND user_id = ?`, member.CookieID, userID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		checked[member.CookieID] = true
 	}
 	// member 表示当前待批量改组的一件商品（账号与商品标识）。
 	for _, member := range members {
@@ -354,10 +374,10 @@ func (g *ItemGroups) AssignItems(ctx context.Context, members []ItemGroupMember,
 
 // Rename 只修改分组名称，不触碰该组的 Agent 配置、令牌与成员关系；
 // 商品页标签式管理重命名使用，避免全量更新把 Agent 配置清掉。
-// 分组不存在时返回 ErrNotFound。
-func (g *ItemGroups) Rename(ctx context.Context, groupID, name string) error {
+// 分组不存在或属于其他用户时返回 ErrNotFound。
+func (g *ItemGroups) Rename(ctx context.Context, userID int64, groupID, name string) error {
 	// result、err 保存改名更新结果及数据库错误。
-	result, err := g.DB.ExecContext(ctx, `UPDATE item_groups SET name = ? WHERE id = ?`, name, groupID)
+	result, err := g.DB.ExecContext(ctx, `UPDATE item_groups SET name = ? WHERE id = ? AND user_id = ?`, name, groupID, userID)
 	if err != nil {
 		return err
 	}
@@ -372,17 +392,17 @@ func (g *ItemGroups) Rename(ctx context.Context, groupID, name string) error {
 	return nil
 }
 
-// GroupExists 判断分组是否存在；模板发布预检用它校验模板绑定的分组，
+// GroupExists 判断该用户是否拥有此分组；模板发布预检用它校验模板绑定的分组，
 // 不读取分组的 Agent 配置与令牌。groupID 为空表示未绑定分组，直接返回 false。
-// 分组全局化后任意账号发布都可进组，预检只查存在性、不查归属。
-func (g *ItemGroups) GroupExists(ctx context.Context, groupID string) (bool, error) {
+// 其他用户的分组按不存在处理。
+func (g *ItemGroups) GroupExists(ctx context.Context, userID int64, groupID string) (bool, error) {
 	if strings.TrimSpace(groupID) == "" {
 		return false, nil
 	}
 	// exists 保存分组是否存在的查询结果，1 表示存在。
 	var exists int
-	// err 表示分组存在性查询错误；无行说明分组不存在，按不存在处理而非报错。
-	err := g.DB.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE id = ?`, groupID).Scan(&exists)
+	// err 表示分组存在性查询错误；无行按不存在处理而非报错。
+	err := g.DB.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE id = ? AND user_id = ?`, groupID, userID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -413,6 +433,7 @@ func (g *ItemGroups) RuntimeConfigForItem(ctx context.Context, cookieID, itemID 
 		        COALESCE(grp.order_context_enabled, 0), grp.protocol, grp.model, grp.system_prompt
 		   FROM item_group_items AS member
 		   JOIN item_groups AS grp ON grp.id = member.group_id
+		   JOIN cookies AS account ON account.id = member.cookie_id AND account.user_id = grp.user_id
 		  WHERE member.cookie_id = ? AND member.item_id = ?`, cookieID, itemID).
 		Scan(&groupID, &enabled, &endpoint, &rawToken, &timeout, &session, &orderContextEnabled, &protocol, &model, &systemPrompt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -422,16 +443,9 @@ func (g *ItemGroups) RuntimeConfigForItem(ctx context.Context, cookieID, itemID 
 		return AgentReplyRuntime{}, false, err
 	}
 	// token、err 保存解密后的令牌及解密错误；错误不包含密文。
-	// 全局化前的密文 owner 是原所属账号，启动期迁移会重加密为分组标识；
-	// 这里再按成员账号兜底一次，覆盖迁移未跑到（如令牌行在升级后才被外部写入）的情形。
 	token, err := g.codec.decrypt(agentTokenScope, groupID, rawToken)
 	if err != nil {
-		// legacyToken、legacyErr 保存按旧 owner（成员账号）解密的结果及错误。
-		legacyToken, legacyErr := g.codec.decrypt(agentTokenScope, cookieID, rawToken)
-		if legacyErr != nil {
-			return AgentReplyRuntime{}, true, fmt.Errorf("读取分组 Agent 令牌: %w", err)
-		}
-		token = legacyToken
+		return AgentReplyRuntime{}, true, fmt.Errorf("读取分组 Agent 令牌: %w", err)
 	}
 	return AgentReplyRuntime{
 		Enabled: enabled != 0, EndpointURL: endpoint, Token: token,
@@ -441,10 +455,7 @@ func (g *ItemGroups) RuntimeConfigForItem(ctx context.Context, cookieID, itemID 
 	}, true, nil
 }
 
-// migrateLegacyItemGroupTokens 把分组令牌统一升级为以分组标识为 owner 的密文，并校验已加密行的密钥。
-// 全局化前密文 owner 是分组原所属账号，迁移 00084 已删掉该列，无法直接得知原账号；
-// 因此解密时依次尝试分组标识与现存每个账号标识，命中后重加密为分组标识 owner。
-// 明文令牌（未启用数据密钥时写入）直接按分组标识加密。全部尝试失败说明密钥错误，按既有约定报错停启动。
+// migrateLegacyItemGroupTokens 把未启用数据密钥时写入的明文分组令牌升级为密文，并校验已加密行的密钥。
 func migrateLegacyItemGroupTokens(ctx context.Context, tx *sql.Tx, codec *secretCodec) error {
 	// rows、err 保存带令牌的分组行游标及查询错误。
 	rows, err := tx.QueryContext(ctx, `SELECT id, auth_token FROM item_groups WHERE auth_token <> ''`)
@@ -452,99 +463,34 @@ func migrateLegacyItemGroupTokens(ctx context.Context, tx *sql.Tx, codec *secret
 		return err
 	}
 	defer rows.Close()
-	// legacyGroupToken 是待迁移的分组令牌行：分组标识与库中当前的令牌文本。
-	type legacyGroupToken struct{ id, token string }
-	// pending 保存需要加密或校验的分组令牌行。
-	var pending []legacyGroupToken
+	// pending 按分组标识保存库中当前的令牌文本。
+	pending := make(map[string]string)
 	for rows.Next() {
-		// row 保存当前扫描出的分组令牌行。
-		var row legacyGroupToken
+		// groupID、token 是当前分组标识与令牌文本。
+		var groupID, token string
 		// err 表示当前令牌行的扫描错误。
-		if err := rows.Scan(&row.id, &row.token); err != nil {
+		if err := rows.Scan(&groupID, &token); err != nil {
 			return err
 		}
-		pending = append(pending, row)
+		pending[groupID] = token
 	}
 	// err 表示游标遍历过程中的错误。
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if len(pending) == 0 {
-		return nil
-	}
-	// cookieIDs 保存现存全部账号标识，作为全局化前密文 owner 的候选；分组原所属账号
-	// 在升级同一启动内必然仍存在（删除账号需要服务先跑起来），因此候选集足够覆盖。
-	cookieIDs, err := legacyGroupTokenOwnerCandidates(ctx, tx)
-	if err != nil {
-		return err
-	}
-	// row 表示当前待迁移的分组令牌行。
-	for _, row := range pending {
-		// plain、err 保存解密出的令牌明文及全部候选 owner 都失败时的错误。
-		plain, err := decryptLegacyGroupToken(codec, row.id, cookieIDs, row.token)
+	// groupID、token 表示当前待校验或加密的分组令牌。
+	for groupID, token := range pending {
+		// encrypted、err 保存密文及加密或密钥校验错误。
+		encrypted, err := codec.encrypt(agentTokenScope, groupID, token)
 		if err != nil {
-			return fmt.Errorf("校验分组 %s 的 Agent 令牌: %w", row.id, err)
+			return fmt.Errorf("校验分组 %s 的 Agent 令牌: %w", groupID, err)
 		}
-		// encrypted、err 保存以分组标识为 owner 的密文及加密错误；
-		// 未配置数据密钥时 encrypt 返回明文，与库中一致则不回写。
-		encrypted, err := codec.encrypt(agentTokenScope, row.id, plain)
-		if err != nil {
-			return fmt.Errorf("校验分组 %s 的 Agent 令牌: %w", row.id, err)
-		}
-		if encrypted != row.token {
+		if encrypted != token {
 			// err 表示回写令牌密文时的数据库错误。
-			if _, err := tx.ExecContext(ctx, `UPDATE item_groups SET auth_token=? WHERE id=?`, encrypted, row.id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE item_groups SET auth_token=? WHERE id=?`, encrypted, groupID); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// legacyGroupTokenOwnerCandidates 读取现存全部账号标识，供旧分组令牌密文逐个尝试解密。
-func legacyGroupTokenOwnerCandidates(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	// rows、err 保存账号标识游标及查询错误。
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM cookies`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	// cookieIDs 保存全部账号标识。
-	var cookieIDs []string
-	for rows.Next() {
-		// cookieID 是当前账号标识。
-		var cookieID string
-		// err 表示当前账号标识的扫描错误。
-		if err := rows.Scan(&cookieID); err != nil {
-			return nil, err
-		}
-		cookieIDs = append(cookieIDs, cookieID)
-	}
-	// err 表示游标遍历过程中的错误。
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return cookieIDs, nil
-}
-
-// decryptLegacyGroupToken 解密一条分组令牌：明文原样返回；密文先按分组标识 owner 尝试，
-// 失败再逐个按候选账号标识（全局化前 owner）尝试，全部失败返回最后一次错误。
-func decryptLegacyGroupToken(codec *secretCodec, groupID string, cookieIDs []string, token string) (string, error) {
-	if !strings.HasPrefix(token, encryptedValuePrefix) {
-		return token, nil
-	}
-	// plain、err 保存按分组标识 owner 解密的结果及错误；成功说明已是新格式。
-	plain, err := codec.decrypt(agentTokenScope, groupID, token)
-	if err == nil {
-		return plain, nil
-	}
-	// cookieID 表示当前尝试的候选旧 owner 账号标识。
-	for _, cookieID := range cookieIDs {
-		// plain、legacyErr 保存按候选账号 owner 解密的结果及错误。
-		plain, legacyErr := codec.decrypt(agentTokenScope, cookieID, token)
-		if legacyErr == nil {
-			return plain, nil
-		}
-	}
-	return "", err
 }

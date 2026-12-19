@@ -5,7 +5,7 @@ import type { AutomationOptions } from '../hooks';
 import type { ProductTemplate } from '../types';
 import { TemplateEditorDialog } from './TemplateEditorDialog';
 
-// options 是含两个全局分组的编辑器可选项，分组不标注账号。
+// options 是含两个分组的编辑器可选项，分组不标注账号。
 const options: AutomationOptions = {
   cards: [], deliveryTemplates: [], accounts: [{ id: 'a1', label: '店铺1' }, { id: 'a2', label: '店铺2' }],
   itemGroups: [

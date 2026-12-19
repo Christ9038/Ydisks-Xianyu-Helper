@@ -44,8 +44,8 @@ type BatchPublishedItem struct {
 
 // BatchItemGroupAssigner 把发布成功的新商品写入模板绑定的商品分组。
 type BatchItemGroupAssigner interface {
-	// AssignItemGroup 把商品移入指定分组；分组不存在或不属于该账号时返回错误。
-	AssignItemGroup(context.Context, string, string, string) error
+	// AssignItemGroup 把该用户的商品移入其分组；分组不存在或不属于该用户时返回错误。
+	AssignItemGroup(context.Context, int64, string, string, string) error
 }
 
 // BatchPublishedItemRepository 保存远端发布成功后的本地商品记录。
@@ -129,7 +129,7 @@ func (service *BatchLocalPublishService) Complete(ctx context.Context, userID in
 	// 按后置错误提示人工核对（商品已在平台创建，可在商品列表手动改组），不静默跳过。
 	if row.ItemGroupID != "" {
 		// groupErr 保存把新商品写入绑定分组的错误，非空时按后置错误处理。
-		if groupErr := service.groupAssigner.AssignItemGroup(ctx, row.CookieID, result.ItemID, row.ItemGroupID); groupErr != nil {
+		if groupErr := service.groupAssigner.AssignItemGroup(ctx, userID, row.CookieID, result.ItemID, row.ItemGroupID); groupErr != nil {
 			return &PostPublishError{Err: fmt.Errorf("把发布商品加入绑定分组失败，商品已发布，请在商品列表手动改组: %w", groupErr)}
 		}
 	}

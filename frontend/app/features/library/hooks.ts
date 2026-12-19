@@ -290,7 +290,7 @@ export interface AutomationOptions {
   deliveryTemplates: LibraryDeliveryTemplateOption[];
   /** accounts 是可发布账号。 */
   accounts: LibraryAccountOption[];
-  /** itemGroups 是全局商品分组选项，供模板绑定分组。 */
+  /** itemGroups 是商品分组选项，供模板绑定分组。 */
   itemGroups: LibraryItemGroupOption[];
   /** error 是读取选项失败的原因。 */
   error: string;
@@ -313,7 +313,7 @@ export const useAutomationOptions = (enabled: boolean): AutomationOptionsState =
     // controller 控制三条并行请求的取消。
     const controller = new AbortController();
     void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal }), listItemGroupOptions({ signal: controller.signal })])
-      .then(/* 四类选项并行读取，全部成功后一次写入；分组全局一份，不依赖账号列表。 */ ([cards, deliveryTemplates, accounts, itemGroups]) => {
+      .then(/* 四类选项并行读取，全部成功后一次写入；分组对所有账号通用，不依赖账号列表。 */ ([cards, deliveryTemplates, accounts, itemGroups]) => {
         if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, itemGroups, error: '' });
       })
       .catch(/* 失败时展示原因，取消不提示。 */ (failure /* failure 是读取选项失败原因。 */) => { if (!controller.signal.aborted && !isAbort(failure)) setOptions(/* previous 是失败前的选项状态。 */ previous => ({ ...previous, error: libraryErrorMessage(failure, '读取发货选项失败') })); });

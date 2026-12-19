@@ -76,6 +76,8 @@ type batchItemGroupAssignerFake struct {
 	cookieID string
 	itemID   string
 	groupID  string
+	// userID 保存最近一次归组使用的用户标识。
+	userID int64
 	// calls 保存归组调用次数。
 	calls int
 	// err 模拟归组失败，例如分组在预检后被删除。
@@ -83,7 +85,8 @@ type batchItemGroupAssignerFake struct {
 }
 
 // AssignItemGroup 记录归组目标并返回预置错误。
-func (assigner *batchItemGroupAssignerFake) AssignItemGroup(_ context.Context, cookieID, itemID, groupID string) error {
+func (assigner *batchItemGroupAssignerFake) AssignItemGroup(_ context.Context, userID int64, cookieID, itemID, groupID string) error {
+	assigner.userID = userID
 	assigner.cookieID, assigner.itemID, assigner.groupID = cookieID, itemID, groupID
 	assigner.calls++
 	return assigner.err
@@ -181,7 +184,7 @@ func TestBatchLocalPublishAssignsTemplateItemGroup(t *testing.T) {
 	if completeErr := service.Complete(context.Background(), 1, row, "worker", result); completeErr != nil {
 		t.Fatalf("绑定分组行收口应成功: %v", completeErr)
 	}
-	if assigner.calls != 1 || assigner.cookieID != "cookie-1" || assigner.itemID != "item-9" || assigner.groupID != "group-1" {
+	if assigner.userID != 1 || assigner.calls != 1 || assigner.cookieID != "cookie-1" || assigner.itemID != "item-9" || assigner.groupID != "group-1" {
 		t.Fatalf("归组目标异常: %+v", assigner)
 	}
 	if completionRepository.marked != 1 {

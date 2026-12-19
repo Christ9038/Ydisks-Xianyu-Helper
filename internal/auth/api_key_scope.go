@@ -51,8 +51,7 @@ func itemScope(method, path string) (string, bool) {
 	// exactSegments 复用严格路径分段校验，拒绝空段、重复斜杠和尾随斜杠。
 	exactSegments := func(prefix string, count int) bool { return exactPathSegments(path, prefix, count) }
 	switch {
-	case (method == http.MethodGet || method == http.MethodPut) && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/ai-settings"),
-		method == http.MethodPut && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/group"):
+	case (method == http.MethodGet || method == http.MethodPut) && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/ai-settings"):
 		return apikey.ScopeRepliesManage, true
 	case method == http.MethodGet && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/stock"):
 		return apikey.ScopeItemsRead, true

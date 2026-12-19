@@ -235,9 +235,9 @@ export const discardTemplateImport = async (importId: string, options?: RequestC
   await runContractRequest(/* signal 控制取消导入请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/library/product-template-imports/{import_id}', { params: { path: { import_id: importId } }, signal }), options);
 };
 
-/** listItemGroupOptions 读取全局商品分组供模板绑定分组下拉使用；只读本地数据，不按账号区分。 */
+/** listItemGroupOptions 读取商品分组供模板绑定分组下拉使用；只读本地数据，不按账号区分。 */
 export const listItemGroupOptions = async (options?: RequestControlOptions): Promise<LibraryItemGroupOption[]> => {
-  // response 是全局分组列表的原始响应，裸数组与包裹形状一并兼容。
+  // response 是分组列表的原始响应，裸数组与包裹形状一并兼容。
   const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups', { signal }), options) as unknown;
   // rawGroups 是从响应中提取的分组记录集合。
   const rawGroups = Array.isArray(response) ? response

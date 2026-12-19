@@ -29,7 +29,7 @@ const updateMock = vi.mocked(updateItemGroup);
 // deleteMock 是分组删除接口的可控替身。
 const deleteMock = vi.mocked(deleteItemGroup);
 
-// groupFixture 是已启用且组内有 item-1 的全局分组。
+// groupFixture 是已启用且组内有 item-1 的分组。
 const groupFixture: ItemGroup = {
   id: 'g1', name: '数码组', enabled: true, endpoint_url: 'https://agent.example.com/api',
   token_configured: true, request_timeout_seconds: 15, max_session_seconds: 120,
@@ -67,7 +67,7 @@ describe('itemGroup draft helpers', /* 当前回调验证 Agent 配置草稿映�
   });
 });
 
-describe('useItemGroups', /* 当前回调覆盖全局分组 Agent 配置 Hook 的加载、保存、删除与过期响应。 */ () => {
+describe('useItemGroups', /* 当前回调覆盖分组 Agent 配置 Hook 的加载、保存、删除与过期响应。 */ () => {
   beforeEach(/* 当前回调重置替身为成功默认值。 */ () => {
     vi.clearAllMocks();
     groupsMock.mockResolvedValue([groupFixture]);

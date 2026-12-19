@@ -67,7 +67,7 @@ func TestItemGroupHandlersContract(t *testing.T) {
 	}
 	// groupPath 是该分组的资源路径。
 	groupPath := "/api/v1/item-groups/" + group.ID
-	// 跨账号批量归组：acc1 与 acc2 的商品进同一全局分组，重复成员去重计数。
+	// 跨账号批量归组：acc1 与 acc2 的商品进同一分组，重复成员去重计数。
 	// withItems 保存批量归组响应。
 	withItems := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/group/batch",
 		`{"group_id":"`+group.ID+`","items":[{"cookie_id":"acc1","item_id":"item-2"},{"cookie_id":"acc1","item_id":"item-1"},{"cookie_id":"acc1","item_id":"item-1"},{"cookie_id":"acc2","item_id":"item-1"}]}`)

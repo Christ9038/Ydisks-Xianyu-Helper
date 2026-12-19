@@ -203,7 +203,7 @@ export interface LibraryAccountOption {
   label: string;
 }
 
-/** LibraryItemGroupOption 是模板可绑定的全局商品分组选项，分组不归属账号。 */
+/** LibraryItemGroupOption 是模板可绑定的商品分组选项，分组不归属单个账号。 */
 export interface LibraryItemGroupOption {
   /** id 是分组标识。 */
   id: string;

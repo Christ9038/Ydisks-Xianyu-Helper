@@ -6,7 +6,7 @@ import { itemGroupIdForItem } from '../itemGroups';
 export interface ItemGroupSelectProps {
   /** item 是要改组的商品，账号取自 item.cookie_id。 */
   item: Item;
-  /** groups 是全部全局商品分组；为空时只显示未分组。 */
+  /** groups 是全部商品分组；为空时只显示未分组。 */
   groups: ItemGroupSummary[];
   /** disabled 表示该商品改组请求进行中，禁止重复提交。 */
   disabled?: boolean;
@@ -16,7 +16,7 @@ export interface ItemGroupSelectProps {
 
 /**
  * ItemGroupSelect 以下拉框展示商品当前分组（组名或未分组）并允许改组；
- * 选项是全部全局分组，分组只是标签，不展示 Agent 配置状态。
+ * 选项是全部分组，分组只是标签，不展示 Agent 配置状态。
  */
 const ItemGroupSelect: React.FC<ItemGroupSelectProps> = ({ item, groups, disabled, onAssign }) => (
   <select

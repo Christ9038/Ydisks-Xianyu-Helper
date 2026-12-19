@@ -132,12 +132,12 @@ export const TemplateEditorDialog = ({ template, busy, options, categoryField: C
                   {draft.itemGroupId && !options.itemGroups.some(/* group 判断已绑定分组是否仍在可选列表中。 */ group => group.id === draft.itemGroupId) && (
                     <option value={draft.itemGroupId}>已绑定的分组（不存在，发布时该行会报错）</option>
                   )}
-                  {options.itemGroups.map(/* group 是一个可选的全局分组。 */ group => (
+                  {options.itemGroups.map(/* group 是一个可选的分组。 */ group => (
                     <option key={group.id} value={group.id}>{group.name || '未命名分组'}</option>
                   ))}
                 </select>
               </label>
-              <p className="text-xs text-gray-500">发布成功后新商品自动加入该分组并使用分组的 AI 客服配置。分组全局一份，发布到任一账号都可加入。</p>
+              <p className="text-xs text-gray-500">发布成功后新商品自动加入该分组并使用分组的 AI 客服配置。分组对你的所有账号通用，发布到任一账号都可加入。</p>
             </div>
           </section>
 

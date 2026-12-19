@@ -17,10 +17,10 @@ const (
 	MaxItemIDRunes = 255
 )
 
-// ErrGroupNotFound 表示目标分组不存在。
+// ErrGroupNotFound 表示目标分组不存在或不属于当前用户。
 var ErrGroupNotFound = errors.New("商品分组不存在")
 
-// GroupItem 是分组成员商品的完整标识：所属账号与商品标识。分组全局化后成员可跨账号。
+// GroupItem 是分组成员商品的完整标识：所属账号与商品标识。成员可跨同一用户的多个账号。
 type GroupItem struct {
 	// CookieID 是成员商品所属账号。
 	CookieID string
@@ -29,7 +29,7 @@ type GroupItem struct {
 }
 
 // Group 是商品分组的应用层摘要：分组共用的 Agent 配置与成员商品，不包含访问令牌。
-// 分组是全局的，不属于任何账号，一组配置可被任意账号的商品共用。
+// 分组归属于创建它的用户，可跨该用户的多个账号，其他用户不可见也不可改。
 type Group struct {
 	// ID 是分组主键。
 	ID string
@@ -86,26 +86,26 @@ type GroupDraft struct {
 type GroupRepository interface {
 	// CheckOwnership 查询账号所有者，不读取或解密任何凭证字段；改组时校验商品所属账号归当前用户。
 	CheckOwnership(ctx context.Context, userID int64, cookieID string) (AccountOwnership, error)
-	// ListGroups 返回全部商品分组（含跨账号成员）。
-	ListGroups(ctx context.Context) ([]Group, error)
+	// ListGroups 返回该用户的全部商品分组（含跨账号成员）。
+	ListGroups(ctx context.Context, userID int64) ([]Group, error)
 	// GetGroup 读取单个分组摘要（含成员）；不存在返回 ErrGroupNotFound。
-	GetGroup(ctx context.Context, groupID string) (Group, error)
+	GetGroup(ctx context.Context, userID int64, groupID string) (Group, error)
 	// CreateGroup 新建分组并返回摘要；令牌按 draft.TokenAction 处理。
-	CreateGroup(ctx context.Context, draft GroupDraft) (Group, error)
+	CreateGroup(ctx context.Context, userID int64, draft GroupDraft) (Group, error)
 	// UpdateGroup 全量更新分组并返回摘要；不存在返回 ErrGroupNotFound。
-	UpdateGroup(ctx context.Context, groupID string, draft GroupDraft) (Group, error)
+	UpdateGroup(ctx context.Context, userID int64, groupID string, draft GroupDraft) (Group, error)
 	// DeleteGroup 删除分组及其成员关系；不存在返回 ErrGroupNotFound。
-	DeleteGroup(ctx context.Context, groupID string) error
+	DeleteGroup(ctx context.Context, userID int64, groupID string) error
 	// AssignGroupItem 把单个商品移入指定分组，groupID 为空表示移出全部分组；分组不存在返回 ErrGroupNotFound。
-	AssignGroupItem(ctx context.Context, cookieID, itemID, groupID string) error
+	AssignGroupItem(ctx context.Context, userID int64, cookieID, itemID, groupID string) error
 	// AssignGroupItems 把多个商品（可跨账号）批量移入指定分组，groupID 为空表示批量移出；分组不存在返回 ErrGroupNotFound 且不改任何成员。
-	AssignGroupItems(ctx context.Context, items []GroupItem, groupID string) error
+	AssignGroupItems(ctx context.Context, userID int64, items []GroupItem, groupID string) error
 	// RenameGroup 只修改分组名称，不触碰 Agent 配置与成员；不存在返回 ErrGroupNotFound。
-	RenameGroup(ctx context.Context, groupID, name string) error
+	RenameGroup(ctx context.Context, userID int64, groupID, name string) error
 }
 
-// GroupService 编排商品分组的输入校验与增删改；分组本身全局共享、不做账号归属校验，
-// 只有把商品改组时校验商品所属账号归当前用户。Agent 配置校验与账号级配置共用同一套规则。
+// GroupService 编排商品分组的输入校验与增删改；分组按用户隔离（由 Port 按 userID 过滤），
+// 改组时另外校验商品所属账号归当前用户。Agent 配置校验与账号级配置共用同一套规则。
 type GroupService struct {
 	// repository 保存调用方注入的持久化 Port。
 	repository GroupRepository
@@ -116,13 +116,13 @@ func NewGroupService(repository GroupRepository) *GroupService {
 	return &GroupService{repository: repository}
 }
 
-// List 返回全部商品分组（含跨账号成员）；没有分组时返回空切片。
+// List 返回当前用户的全部商品分组（含跨账号成员）；没有分组时返回空切片。
 func (s *GroupService) List(ctx context.Context, userID int64) ([]Group, error) {
 	// err 表示服务未装配或用户标识无效的错误。
 	if err := s.ensureUser(userID); err != nil {
 		return nil, err
 	}
-	return s.repository.ListGroups(ctx)
+	return s.repository.ListGroups(ctx, userID)
 }
 
 // Create 校验输入后新建分组，并返回摘要。
@@ -136,7 +136,7 @@ func (s *GroupService) Create(ctx context.Context, userID int64, draft GroupDraf
 	if err != nil {
 		return Group{}, err
 	}
-	return s.repository.CreateGroup(ctx, normalized)
+	return s.repository.CreateGroup(ctx, userID, normalized)
 }
 
 // Update 校验输入后全量更新分组，并返回摘要。
@@ -154,7 +154,7 @@ func (s *GroupService) Update(ctx context.Context, userID int64, groupID string,
 	}
 	if normalized.TokenAction == TokenRetain && normalized.EndpointURL != "" {
 		// stored、err 保存分组已保存的非敏感摘要；不存在时直接返回 ErrGroupNotFound。
-		stored, err := s.repository.GetGroup(ctx, groupID)
+		stored, err := s.repository.GetGroup(ctx, userID, groupID)
 		if err != nil {
 			return Group{}, err
 		}
@@ -162,7 +162,7 @@ func (s *GroupService) Update(ctx context.Context, userID int64, groupID string,
 			return Group{}, &InvalidInputError{Reason: "更换 Agent 地址的协议、域名或端口后，需要重新输入访问令牌（或选择清除令牌）"}
 		}
 	}
-	return s.repository.UpdateGroup(ctx, groupID, normalized)
+	return s.repository.UpdateGroup(ctx, userID, groupID, normalized)
 }
 
 // Delete 删除分组及其成员关系。
@@ -171,11 +171,11 @@ func (s *GroupService) Delete(ctx context.Context, userID int64, groupID string)
 	if err := s.ensureUser(userID); err != nil {
 		return err
 	}
-	return s.repository.DeleteGroup(ctx, groupID)
+	return s.repository.DeleteGroup(ctx, userID, groupID)
 }
 
 // AssignItem 把单个商品移入指定分组，groupID 为空表示移出全部分组（未分组）。
-// 供商品列表逐行改组使用；商品所属账号须归当前用户，分组本身全局共享、不校验归属，
+// 供商品列表逐行改组使用；商品所属账号与目标分组都须归当前用户，
 // 分组不存在时返回 ErrGroupNotFound，原成员关系不变。
 func (s *GroupService) AssignItem(ctx context.Context, userID int64, cookieID, itemID, groupID string) error {
 	// err 表示账号标识无效、不存在或不属于当前用户的错误。
@@ -191,7 +191,7 @@ func (s *GroupService) AssignItem(ctx context.Context, userID int64, cookieID, i
 	if utf8.RuneCountInString(groupID) > MaxItemIDRunes {
 		return &InvalidInputError{Reason: "分组标识过长"}
 	}
-	return s.repository.AssignGroupItem(ctx, normalized[0].CookieID, normalized[0].ItemID, groupID)
+	return s.repository.AssignGroupItem(ctx, userID, normalized[0].CookieID, normalized[0].ItemID, groupID)
 }
 
 // AssignItems 把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组（未分组）。
@@ -228,7 +228,7 @@ func (s *GroupService) AssignItems(ctx context.Context, userID int64, items []Gr
 			return err
 		}
 	}
-	return s.repository.AssignGroupItems(ctx, normalized, groupID)
+	return s.repository.AssignGroupItems(ctx, userID, normalized, groupID)
 }
 
 // Rename 只修改分组名称，不触碰该组 Agent 配置与成员；供商品页标签式管理重命名使用。
@@ -244,10 +244,10 @@ func (s *GroupService) Rename(ctx context.Context, userID int64, groupID, name s
 	case utf8.RuneCountInString(name) > MaxGroupNameRunes:
 		return &InvalidInputError{Reason: "分组名称过长"}
 	}
-	return s.repository.RenameGroup(ctx, strings.TrimSpace(groupID), name)
+	return s.repository.RenameGroup(ctx, userID, strings.TrimSpace(groupID), name)
 }
 
-// ensureUser 校验服务已装配且用户标识有效；分组全局共享，增删改查不做账号归属校验。
+// ensureUser 校验服务已装配且用户标识有效；分组归属过滤由持久化 Port 按 userID 执行。
 func (s *GroupService) ensureUser(userID int64) error {
 	if s == nil || s.repository == nil {
 		return errors.New("商品分组 repository 未初始化")

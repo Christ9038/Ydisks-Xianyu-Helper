@@ -31,44 +31,44 @@ func (f *fakeGroupRepository) CheckOwnership(context.Context, int64, string) (Ac
 }
 
 // ListGroups 返回只含预设分组的列表。
-func (f *fakeGroupRepository) ListGroups(context.Context) ([]Group, error) {
+func (f *fakeGroupRepository) ListGroups(context.Context, int64) ([]Group, error) {
 	return []Group{f.group}, nil
 }
 
 // GetGroup 返回预设分组或预设错误。
-func (f *fakeGroupRepository) GetGroup(context.Context, string) (Group, error) {
+func (f *fakeGroupRepository) GetGroup(context.Context, int64, string) (Group, error) {
 	return f.group, f.groupErr
 }
 
 // CreateGroup 记录草稿并返回带固定标识的分组。
-func (f *fakeGroupRepository) CreateGroup(_ context.Context, draft GroupDraft) (Group, error) {
+func (f *fakeGroupRepository) CreateGroup(_ context.Context, _ int64, draft GroupDraft) (Group, error) {
 	f.created = &draft
 	return Group{ID: "g1", Name: draft.Name, Items: []GroupItem{}}, nil
 }
 
 // UpdateGroup 记录草稿并返回预设分组。
-func (f *fakeGroupRepository) UpdateGroup(_ context.Context, _ string, draft GroupDraft) (Group, error) {
+func (f *fakeGroupRepository) UpdateGroup(_ context.Context, _ int64, _ string, draft GroupDraft) (Group, error) {
 	f.updated = &draft
 	return f.group, nil
 }
 
 // DeleteGroup 直接成功，删除语义由仓储层测试覆盖。
-func (f *fakeGroupRepository) DeleteGroup(context.Context, string) error { return nil }
+func (f *fakeGroupRepository) DeleteGroup(context.Context, int64, string) error { return nil }
 
 // AssignGroupItem 记录单商品改组目标并直接成功，分组存在性由仓储层测试覆盖。
-func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _, itemID, groupID string) error {
+func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _ int64, _, itemID, groupID string) error {
 	f.assignedItem, f.assignedGroup = itemID, groupID
 	return nil
 }
 
 // AssignGroupItems 记录批量改组目标并直接成功，原子性由仓储层测试覆盖。
-func (f *fakeGroupRepository) AssignGroupItems(_ context.Context, items []GroupItem, groupID string) error {
+func (f *fakeGroupRepository) AssignGroupItems(_ context.Context, _ int64, items []GroupItem, groupID string) error {
 	f.assignedItems, f.assignedGroup = items, groupID
 	return nil
 }
 
 // RenameGroup 记录新名称并直接成功，配置保留由仓储层测试覆盖。
-func (f *fakeGroupRepository) RenameGroup(_ context.Context, _, name string) error {
+func (f *fakeGroupRepository) RenameGroup(_ context.Context, _ int64, _, name string) error {
 	f.renamedName = name
 	return nil
 }
@@ -98,7 +98,7 @@ func TestItemGroupServiceValidation(t *testing.T) {
 	if _, err := service.Create(ctx, 7, GroupDraft{Name: "组", Protocol: "bogus"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("未知协议应为参数错误: %v", err)
 	}
-	// 分组全局共享：其他登录用户同样可创建，不做账号归属校验；无效用户标识仍被拒绝。
+	// 任何登录用户都可创建自己的分组，创建不涉及账号归属校验；无效用户标识仍被拒绝。
 	// err 保存无效用户创建的错误，期望为 ErrInvalidUser。
 	if _, err := service.Create(ctx, 0, GroupDraft{Name: "组"}); !errors.Is(err, ErrInvalidUser) {
 		t.Fatalf("无效用户应为 ErrInvalidUser: %v", err)

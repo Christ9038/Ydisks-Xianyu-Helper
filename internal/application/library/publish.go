@@ -30,11 +30,11 @@ type PreviewRowsValidator interface {
 }
 
 // ItemGroupExistenceChecker 校验模板绑定的商品分组是否仍然存在。
-// 分组全局共享，任意账号发布都可进组，预检只查存在性、不查归属；
+// 分组按用户隔离，其他用户的分组按不存在处理；
 // 模板保存时不校验，分组可能在保存后被删除，因此存在性只能在发布预检时确认。
 type ItemGroupExistenceChecker interface {
-	// ItemGroupExists 判断分组是否存在；不读取分组的 Agent 配置与令牌。
-	ItemGroupExists(ctx context.Context, groupID string) (bool, error)
+	// ItemGroupExists 判断该用户是否拥有此分组；不读取分组的 Agent 配置与令牌。
+	ItemGroupExists(ctx context.Context, userID int64, groupID string) (bool, error)
 }
 
 // PreviewPersister 复用批量预检的批次落库。
@@ -144,7 +144,7 @@ func (s *TemplatePublishService) buildAndPersist(ctx context.Context, input Publ
 	}
 	// err 表示模板绑定分组存在性校验失败；分组不存在的行写入行级错误，
 	// 该行在预检中标为不可发布、不会进入 worker，其余行不受影响。
-	if err := s.checkRowItemGroups(ctx, rows); err != nil {
+	if err := s.checkRowItemGroups(ctx, input.UserID, rows); err != nil {
 		return itemapp.BatchPreviewPersistenceResult{}, err
 	}
 	// validated、validateErr 保存逐行校验结果。
@@ -196,8 +196,8 @@ func (s *TemplatePublishService) copyImages(ctx context.Context, userID int64, u
 // checkRowItemGroups 逐行校验模板绑定分组是否仍然存在。
 // 分组已删除时给该行追加预检错误（不发布、不静默跳过归组），
 // 让用户在预检结果里看到原因后改模板分组；校验本身出错则整批失败，避免带着未校验的归组发布。
-// 分组全局共享，任意目标账号都可进组，不再按账号校验归属。
-func (s *TemplatePublishService) checkRowItemGroups(ctx context.Context, rows []itemapp.BatchPreviewRow) error {
+// 同一用户的任意目标账号都可进组；他人的分组与已删除分组同样报错。
+func (s *TemplatePublishService) checkRowItemGroups(ctx context.Context, userID int64, rows []itemapp.BatchPreviewRow) error {
 	// index 是当前校验行的下标。
 	for index := range rows {
 		// row 指向当前行，分组不存在时错误直接追加到该行。
@@ -206,7 +206,7 @@ func (s *TemplatePublishService) checkRowItemGroups(ctx context.Context, rows []
 			continue
 		}
 		// exists、err 保存分组是否存在及校验错误。
-		exists, err := s.groups.ItemGroupExists(ctx, row.ItemGroupID)
+		exists, err := s.groups.ItemGroupExists(ctx, userID, row.ItemGroupID)
 		if err != nil {
 			return err
 		}

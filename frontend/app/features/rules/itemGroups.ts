@@ -81,11 +81,11 @@ export const itemGroupProtocolLabel = (protocol: AgentReplyProtocol): string => 
   { dify: 'Dify', fastgpt: 'FastGPT', v1: '自建 Agent（v1）', openai: 'OpenAI 兼容', anthropic: 'Anthropic' }[protocol]
 );
 
-// useItemGroups 管理全局商品分组的列表、Agent 配置草稿和写操作；分组与成员在商品页管理，
-// 这里只配置每个分组调用的 Agent，保存配置不触碰成员。分组不归属账号，挂载即加载全部
+// useItemGroups 管理商品分组的列表、Agent 配置草稿和写操作；分组与成员在商品页管理，
+// 这里只配置每个分组调用的 Agent，保存配置不触碰成员。分组不归属单个账号，挂载即加载全部
 // 分组，不依赖页面当前选择的账号；读取带最新代次和取消信号，卸载后到达的响应不会覆盖状态。
 export const useItemGroups = () => {
-  // groups 是服务端最近一次确认的全局分组列表，含每组商品数所需的成员记录。
+  // groups 是服务端最近一次确认的分组列表，含每组商品数所需的成员记录。
   const [groups, setGroups] = useState<ItemGroup[]>([]);
   // loading 表示分组读取是否在途，setLoading 只由最新一代读取收口。
   const [loading, setLoading] = useState(false);
@@ -104,7 +104,7 @@ export const useItemGroups = () => {
   // busyRef 同步记录是否有写操作在途，用于即时拒绝重复提交，不依赖异步的 React 状态。
   const busyRef = useRef(false);
 
-  // reload 读取全局分组列表；过期响应不覆盖当前状态。
+  // reload 读取分组列表；过期响应不覆盖当前状态。
   const reload = useCallback(/* 当前回调按最新代次加载分组列表。 */ async () => {
     // generation 标识本次读取的代次。
     const generation = nextRequestGeneration(loadGeneration.current);
@@ -115,7 +115,7 @@ export const useItemGroups = () => {
     loadAbort.current = controller;
     setLoading(true);
     try {
-      // loadedGroups 是服务端确认的全局分组列表。
+      // loadedGroups 是服务端确认的分组列表。
       const loadedGroups = await getItemGroups({ signal: controller.signal });
       if (generation !== loadGeneration.current) return;
       setGroups(loadedGroups);
@@ -204,7 +204,7 @@ export const useItemGroups = () => {
     }
   }, [draft, reload]);
 
-  // remove 删除一个全局分组；组内商品删除后回到未分组状态，走账号全局 Agent，该组 Agent 配置一并删除。
+  // remove 删除一个分组；组内商品删除后回到未分组状态，走账号全局 Agent，该组 Agent 配置一并删除。
   const remove = useCallback(/* 当前回调删除分组并刷新列表。 */ async (group: ItemGroup): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;

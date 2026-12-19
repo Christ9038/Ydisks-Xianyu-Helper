@@ -453,7 +453,7 @@ export interface AgentReplyTestResult {
   reply_count: number;
 }
 
-/** 全局商品分组的 UI 模型：分组不归属账号，组内商品走该组自己的 Agent 配置，未分组商品走账号全局 Agent；令牌明文永远不会出现在其中。 */
+/** 商品分组的 UI 模型：分组不归属单个账号，组内商品走该组自己的 Agent 配置，未分组商品走账号全局 Agent；令牌明文永远不会出现在其中。 */
 export interface ItemGroup {
   /** 分组稳定标识；服务端返回数值或字符串主键时统一归一为字符串，用于路径参数和列表键。 */
   id: string;
@@ -481,7 +481,7 @@ export interface ItemGroup {
   items: ItemGroupMember[];
 }
 
-/** 全局分组中的一件成员商品，账号与商品标识共同定位。 */
+/** 分组中的一件成员商品，账号与商品标识共同定位。 */
 export interface ItemGroupMember {
   /** 成员商品所属账号标识；服务端未回传账号时为空串。 */
   cookie_id: string;

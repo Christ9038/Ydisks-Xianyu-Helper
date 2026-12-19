@@ -9,8 +9,8 @@ import Toast from './Toast';
 const ITEM_GROUP_TOAST_MS = 2500;
 
 /**
- * ItemGroupPanel 只配置每个全局商品分组调用的 Agent；分组与成员在商品页以标签方式管理。
- * 分组不归属账号，本区独立渲染、不要求先选账号；未分组商品走上方按账号配置的全局 Agent。
+ * ItemGroupPanel 只配置每个商品分组调用的 Agent；分组与成员在商品页以标签方式管理。
+ * 分组不归属单个账号，本区独立渲染、不要求先选账号；未分组商品走上方按账号配置的全局 Agent。
  */
 const ItemGroupPanel: React.FC = () => {
   // panel 汇总分组列表、Agent 配置草稿和异步动作；请求取消与过期丢弃由 Hook 负责。
@@ -41,8 +41,8 @@ const ItemGroupPanel: React.FC = () => {
       <div className="flex items-start gap-2 text-sm text-blue-700 bg-blue-50 px-4 py-2 rounded-xl">
         <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
         <span>
-          分组与成员在商品页管理，这里只配置每个分组调用的 Agent。分组全局一份，不按账号区分；未分组商品走上方按账号配置的全局 Agent；
-          分组禁用时，该组商品不走 Agent（也不会回退到全局 Agent）。
+          分组与成员在商品页管理，这里只配置每个分组调用的 Agent。分组对你的所有账号通用，其他用户看不到；未分组商品走上方按账号配置的全局 Agent；
+          分组禁用或未填地址时，该组商品按未分组处理，回退到账号配置的 Agent。
         </span>
       </div>
 

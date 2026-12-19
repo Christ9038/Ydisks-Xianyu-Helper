@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-// getMock 是全局分组列表读取的契约客户端替身。
+// getMock 是分组列表读取的契约客户端替身。
 const { getMock } = vi.hoisted(/* clientMockFactory 创建契约客户端 GET 替身。 */ () => ({ getMock: vi.fn() }));
 
 vi.mock('../../../shared/api-contract/client', /* contractClientModuleMockFactory 提供分组选项 API 测试所需的契约依赖。 */ () => ({
@@ -14,16 +14,16 @@ vi.mock('../../../shared/api-contract/client', /* contractClientModuleMockFactor
 
 import { listItemGroupOptions } from './api';
 
-describe('listItemGroupOptions', /* 验证模板分组选项只读全局分组一份。 */ () => {
+describe('listItemGroupOptions', /* 验证模板分组选项只读分组一份。 */ () => {
   beforeEach(/* 重置契约客户端替身。 */ () => { vi.clearAllMocks(); });
 
-  test('一次读取全局分组并归一为下拉选项，不带账号标注', /* 全局路径与字段映射。 */ async () => {
+  test('一次读取分组并归一为下拉选项，不带账号标注', /* 全局路径与字段映射。 */ async () => {
     getMock.mockResolvedValue({ data: [
       { id: 'g1', name: '数码组', enabled: true, items: [{ cookie_id: 'a1', item_id: 'item-1' }] },
       { id: 2, name: '服饰组', enabled: false, items: [] },
       { name: '无标识组', enabled: true },
     ] });
-    // options 是归一后的全局分组下拉选项。
+    // options 是归一后的分组下拉选项。
     const options = await listItemGroupOptions();
     expect(getMock).toHaveBeenCalledTimes(1);
     expect(getMock).toHaveBeenCalledWith('/api/v1/item-groups', expect.objectContaining({ signal: expect.any(AbortSignal) }));
