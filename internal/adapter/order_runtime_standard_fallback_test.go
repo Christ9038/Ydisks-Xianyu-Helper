@@ -166,6 +166,32 @@ func TestOrderRuntimeStandardFallbackStopsOnRiskAndPageLimit(t *testing.T) {
 		}
 	})
 
+	t.Run("merchant_stops_at_age_cutoff", func(t *testing.T) {
+		// calls 记录 merchant 分页调用次数。
+		calls := 0
+		// fake 返回一笔近期订单与一笔超出同步范围的订单，并声明还有下一页。
+		fake := &standardFallbackTestClient{
+			orderRuntimeMTopFake: &orderRuntimeMTopFake{},
+			merchantFn: func(context.Context, string, int, int) (*mtop.SoldOrdersPage, error) {
+				calls++
+				return &mtop.SoldOrdersPage{NextPage: true, Items: []mtop.SoldOrder{
+					{OrderID: "recent", CreatedAt: time.Now().UTC().Format(time.DateTime)},
+					{OrderID: "older", CreatedAt: time.Now().UTC().Add(-61 * 24 * time.Hour).Format(time.DateTime)},
+				}}, nil
+			},
+		}
+		// runtime 是订单运行时。
+		runtime := NewOrderRuntime(nil, OrderRuntimeHooks{
+			Client:          func() mtop.Client { return fake },
+			ClientAvailable: func() bool { return true },
+		}, nil, nil)
+		// res、err 保存截断后的结果与错误。
+		res, err := runtime.FetchSoldOrders(context.Background(), &orderapp.PlatformRuntimeData{ID: "acc-merchant-age", Value: "unb=50005"})
+		if err != nil || calls != 1 || len(res.Orders) != 1 || res.Orders[0].OrderID != "recent" || res.SkipMissingCleanup {
+			t.Fatalf("应只保留近期订单、停止翻页且仍做范围内清理: calls=%d res=%+v err=%v", calls, res, err)
+		}
+	})
+
 	t.Run("standard_stops_at_age_cutoff", func(t *testing.T) {
 		// calls 记录回退分页调用次数。
 		calls := 0

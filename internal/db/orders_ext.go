@@ -439,18 +439,18 @@ func scanOrderRows(rows *sql.Rows, cookieID string) ([]OrderRow, error) {
 	return out, rows.Err()
 }
 
-// SoftDeleteMissingForCookie 将本次完整卖家订单同步中未出现的本地订单逻辑删除。
+// SoftDeleteMissingForCookie 将本次完整卖家订单同步中未出现、且下单时间不早于 createdSince 的本地订单逻辑删除。
 // activeIDs 为空表示线上已确认没有任何卖家订单；调用方必须确保同步完整成功后再调用。
 // SoftDeleteMissingForCookie 封装SoftDeleteMissingFor登录凭证业务协调。
-func (o *Orders) SoftDeleteMissingForCookie(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
+func (o *Orders) SoftDeleteMissingForCookie(ctx context.Context, cookieID string, activeIDs map[string]struct{}, createdSince time.Time) (int, error) {
 	if strings.TrimSpace(cookieID) == "" {
 		return 0, errors.New("cookie_id 不能为空")
 	}
-	// args 保存批量 UPDATE 的参数，首个参数是账号 ID。
-	args := []any{cookieID}
+	// args 保存批量 UPDATE 的参数：账号 ID 与清理范围的最早下单时间（UTC 数据库文本）。
+	args := []any{cookieID, createdSince.UTC().Format(time.DateTime)}
 	// query 保存批量逻辑删除 SQL。
 	query := `UPDATE orders SET deleted_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
-		WHERE cookie_id=? AND deleted_at IS NULL`
+		WHERE cookie_id=? AND deleted_at IS NULL AND created_at>=?`
 	if len(activeIDs) > 0 {
 		// activeOrderIDs 按稳定顺序保存线上仍存在的订单 ID，便于日志和测试复现。
 		activeOrderIDs := make([]string, 0, len(activeIDs))

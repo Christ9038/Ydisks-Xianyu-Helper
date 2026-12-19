@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // refreshRepositoryFake 是订单刷新应用服务使用的内存持久化 Port。
@@ -257,7 +258,7 @@ func (f *refreshRepositoryFake) BatchUpsertOrders(ctx context.Context, rows []Re
 }
 
 // SoftDeleteMissingOrders 返回测试软删除数量。
-func (f *refreshRepositoryFake) SoftDeleteMissingOrders(context.Context, string, map[string]struct{}) (int, error) {
+func (f *refreshRepositoryFake) SoftDeleteMissingOrders(context.Context, string, map[string]struct{}, time.Time) (int, error) {
 	if f.deleteErr != nil {
 		return 0, f.deleteErr
 	}

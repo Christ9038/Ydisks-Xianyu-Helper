@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	analyticsapp "xianyu-go/internal/application/analytics"
 	automationapp "xianyu-go/internal/application/automation"
@@ -53,7 +54,7 @@ func TestOrderRepositoryPropagatesDatabaseFailures(t *testing.T) {
 	errs["BatchUpsertOrders"] = repository.BatchUpsertOrders(ctx, []orderapp.RefreshOrderWrite{{OrderID: "o"}})
 	_, errs["LoadCookiePlatformDetail"] = repository.LoadCookiePlatformDetail(ctx, "cid")
 	errs["UpdateRenewalCookie"] = repository.UpdateRenewalCookie(ctx, "cid", "v", "{}", 1)
-	_, errs["SoftDeleteMissingOrders"] = repository.SoftDeleteMissingOrders(ctx, "cid", map[string]struct{}{"o": {}})
+	_, errs["SoftDeleteMissingOrders"] = repository.SoftDeleteMissingOrders(ctx, "cid", map[string]struct{}{"o": {}}, time.Now().Add(-24*time.Hour))
 	_, errs["ListOrdersByCookieCursor"] = repository.ListOrdersByCookieCursor(ctx, "cid", 10, "", "")
 	errs["Create"] = repository.Create(ctx, &orderapp.RefreshJob{ID: "j", UserID: 1, CookieID: "cid"})
 	_, errs["Get"] = repository.Get(ctx, 1, "j")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // pagedRepository 在通用刷新替身上记录缺失订单清理收到的完整快照集合。
@@ -16,10 +17,10 @@ type pagedRepository struct {
 }
 
 // SoftDeleteMissingOrders 记录清理调用及其收到的完整快照集合。
-func (r *pagedRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
+func (r *pagedRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, createdSince time.Time) (int, error) {
 	r.deleteCalls++
 	r.deletedActive = activeIDs
-	return r.refreshRepositoryFake.SoftDeleteMissingOrders(ctx, cookieID, activeIDs)
+	return r.refreshRepositoryFake.SoftDeleteMissingOrders(ctx, cookieID, activeIDs, createdSince)
 }
 
 // pagedRuntime 在通用运行时替身上提供脚本化的分页读取能力。
