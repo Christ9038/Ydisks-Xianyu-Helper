@@ -17,6 +17,7 @@ func requiredAPIKeyScope(method, path string) (string, bool) {
 	// resolvers 是按业务域拆分的权限解析器，任一返回放行即采用其权限。
 	resolvers := []func(method, path string) (string, bool){
 		accountScope, itemScope, orderScope, chatScope, replyScope, automationScope, cardScope, libraryScope,
+		analyticsScope, notificationScope,
 	}
 	// resolve 是当前业务域的权限解析器。
 	for _, resolve := range resolvers {
@@ -28,21 +29,34 @@ func requiredAPIKeyScope(method, path string) (string, bool) {
 	return "", false
 }
 
-// accountScope 解析账号只读接口：单账号详情不包含 Cookie 或登录密码；账号设置、凭据、状态写接口不对外部令牌开放。
+// accountScope 解析账号接口：只读摘要，以及不含凭据的开关、暂停、备注与启停。
+// PUT /accounts/{cid}/settings 的请求体可携带 Cookie 与登录密码，长登录开关直接操作平台会话，两者都不对外部令牌开放。
 func accountScope(method, path string) (string, bool) {
-	if method == http.MethodGet && (path == "/api/v1/accounts" || path == "/api/v1/accounts/details" || path == "/api/v1/accounts/runtime-status" || exactPathSegments(path, "/api/v1/accounts/", 1)) {
+	// isSwitch 判断路径是否为单账号下的指定开关资源。
+	isSwitch := func(name string) bool {
+		return exactPathSegments(path, "/api/v1/accounts/", 2) && strings.HasSuffix(path, "/"+name)
+	}
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/accounts" || path == "/api/v1/accounts/details" || path == "/api/v1/accounts/runtime-status" || exactPathSegments(path, "/api/v1/accounts/", 1)):
 		return apikey.ScopeAccountsRead, true
+	case (method == http.MethodGet || method == http.MethodPut) && (isSwitch("auto-confirm") || isSwitch("pause-duration")),
+		method == http.MethodPut && (isSwitch("remark") || isSwitch("status")):
+		return apikey.ScopeAccountsManage, true
 	}
 	return "", false
 }
 
-// itemScope 解析商品读取、发布、平台下架与批次生命周期接口；本地 DELETE 不等于平台下架，保持拒绝。
+// itemScope 解析商品读取、库存与发货开关、发布、平台下架与批次生命周期接口；本地商品 PUT/DELETE 保持拒绝。
 func itemScope(method, path string) (string, bool) {
 	// exactSegments 复用严格路径分段校验，拒绝空段、重复斜杠和尾随斜杠。
 	exactSegments := func(prefix string, count int) bool { return exactPathSegments(path, prefix, count) }
 	switch {
 	case (method == http.MethodGet || method == http.MethodPut) && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/ai-settings"):
 		return apikey.ScopeRepliesManage, true
+	case method == http.MethodGet && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/stock"):
+		return apikey.ScopeItemsRead, true
+	case method == http.MethodPut && exactSegments("/api/v1/items/", 3) && (strings.HasSuffix(path, "/stock") || strings.HasSuffix(path, "/multi-spec") || strings.HasSuffix(path, "/multi-quantity-delivery")):
+		return apikey.ScopeItemsManage, true
 	case method == http.MethodGet && (path == "/api/v1/items" || path == "/api/v1/items/publish-batches" || exactSegments("/api/v1/items/publish-batches/", 1) || (exactSegments("/api/v1/items/publish-batches/", 2) && strings.HasSuffix(path, "/result.csv")) || exactSegments("/api/v1/items/", 2)):
 		return apikey.ScopeItemsRead, true
 	case method == http.MethodPost && (path == "/api/v1/items/get-all-from-account" || path == "/api/v1/items/get-by-page" || path == "/api/v1/items/publish-categories/recommend"):
@@ -57,15 +71,20 @@ func itemScope(method, path string) (string, bool) {
 	return "", false
 }
 
-// orderScope 解析订单只读接口：只暴露订单集合和单条详情，不暴露发货卡密等其他方法。
+// orderScope 解析订单只读接口；已发卡密含明文，归入卡密读取权限。
+// 刷新、手动发货、改价、补发赠品与归属审批等写操作一律不对外部令牌开放。
 func orderScope(method, path string) (string, bool) {
-	if method == http.MethodGet && (path == "/api/v1/orders" || exactPathSegments(path, "/api/v1/orders/", 1)) {
+	switch {
+	case method == http.MethodGet && (path == "/api/v1/orders" || exactPathSegments(path, "/api/v1/orders/", 1)):
 		return apikey.ScopeOrdersRead, true
+	case method == http.MethodGet && exactPathSegments(path, "/api/v1/orders/", 2) && strings.HasSuffix(path, "/delivered-cards"):
+		return apikey.ScopeCardsRead, true
 	}
 	return "", false
 }
 
-// chatScope 解析聊天读取、发送与人工介入配置接口，三类能力分开授权；不开放 WebSocket 与图片发送。
+// chatScope 解析聊天读取、发送、人工介入配置以及备注与快捷回复维护接口，四类能力分开授权；
+// 不开放 WebSocket、图片与商品卡片发送、已读回执和会话删除。
 func chatScope(method, path string) (string, bool) {
 	switch {
 	case method == http.MethodGet && (path == "/api/v1/chat/sessions" || path == "/api/v1/chat/messages" || path == "/api/v1/chat/items" || path == "/api/v1/chat/quick-replies" || exactPathSegments(path, "/api/v1/chat/buyer-notes/", 1)):
@@ -74,6 +93,10 @@ func chatScope(method, path string) (string, bool) {
 		return apikey.ScopeChatSend, true
 	case method == http.MethodPut && exactPathSegments(path, "/api/v1/chat/manual-takeover/", 1):
 		return apikey.ScopeChatTakeover, true
+	case method == http.MethodPut && exactPathSegments(path, "/api/v1/chat/buyer-notes/", 1),
+		method == http.MethodPost && path == "/api/v1/chat/quick-replies",
+		method == http.MethodDelete && isNumericResource(path, "/api/v1/chat/quick-replies/", ""):
+		return apikey.ScopeChatManage, true
 	}
 	return "", false
 }
@@ -107,15 +130,15 @@ func automationScope(method, path string) (string, bool) {
 	return "", false
 }
 
-// cardScope 解析卡密组接口：只开放列表、详情与增删改。
-// API 请求编辑器、外部请求测试、批量导入、库存追加、导出和售出记录一律不对令牌开放。
+// cardScope 解析卡密组接口：开放列表、详情、增删改、库存追加与售出记录。
+// API 请求编辑器、外部请求测试、批量导入和导出一律不对令牌开放。
 func cardScope(method, path string) (string, bool) {
 	// isItem 表示路径指向单个卡密组；要求数字主键，避免 batch、test-api 等动作名被当成标识放行。
 	isItem := isNumericResource(path, "/api/v1/cards/", "")
 	switch {
-	case method == http.MethodGet && (path == "/api/v1/cards" || isItem || isNumericResource(path, "/api/v1/cards/", "/details")):
+	case method == http.MethodGet && (path == "/api/v1/cards" || isItem || isNumericResource(path, "/api/v1/cards/", "/details") || isNumericResource(path, "/api/v1/cards/", "/sale-records")):
 		return apikey.ScopeCardsRead, true
-	case method == http.MethodPost && path == "/api/v1/cards", (method == http.MethodPut || method == http.MethodDelete) && isItem:
+	case method == http.MethodPost && (path == "/api/v1/cards" || isNumericResource(path, "/api/v1/cards/", "/append-data")), (method == http.MethodPut || method == http.MethodDelete) && isItem:
 		return apikey.ScopeCardsManage, true
 	}
 	return "", false
@@ -133,6 +156,26 @@ func libraryScope(method, path string) (string, bool) {
 		return apikey.ScopeLibraryManage, true
 	case (method == http.MethodPut || method == http.MethodDelete) && isTemplate:
 		return apikey.ScopeLibraryManage, true
+	}
+	return "", false
+}
+
+// analyticsScope 解析订单与销售统计只读接口。
+func analyticsScope(method, path string) (string, bool) {
+	if method != http.MethodGet {
+		return "", false
+	}
+	switch path {
+	case "/api/v1/analytics/dashboard", "/api/v1/analytics/sales", "/api/v1/analytics/orders", "/api/v1/analytics/orders/valid":
+		return apikey.ScopeAnalyticsRead, true
+	}
+	return "", false
+}
+
+// notificationScope 只开放账号通知绑定摘要；渠道配置包含地址与密钥，绑定增删也保持拒绝。
+func notificationScope(method, path string) (string, bool) {
+	if method == http.MethodGet && path == "/api/v1/notifications/messages" {
+		return apikey.ScopeNotificationsRead, true
 	}
 	return "", false
 }
