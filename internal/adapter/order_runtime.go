@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	accountmanager "xianyu-go/internal/account"
@@ -107,6 +108,8 @@ type OrderRuntime struct {
 	logger *slog.Logger
 	// orderDetails 统一限制管理端订单刷新对同一账号发出的详情请求，并与自动发货复用在途请求。
 	orderDetails *OrderDetailCoordinator
+	// standardSoldFallback 仅在内存中记录已确认无商家权限的账号，后续同步直接走 standard 接口避免重复撞权限错误。
+	standardSoldFallback sync.Map
 }
 
 // NewOrderRuntime 构造订单平台与运行时适配器。
@@ -405,6 +408,13 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 	}
 	// requestCtx、session 保存带 Cookie 快照的平台上下文及响应会话；分页读取属于后台批量访问，使用更长的账号级请求间隔。
 	requestCtx, session := withOrderCookieSnapshot(mtop.WithBackgroundPacing(ctx), platformRuntimeDataForOrder(detail))
+	// standardFetcher、hasStandard 保存可选的个人号通用已售订单回退能力。
+	standardFetcher, hasStandard := client.(mtop.StandardSoldOrderFetcher)
+	// useStandard 表示当前账号此前已确认无商家工作台权限，直接走通用已售接口。
+	_, useStandard := r.standardSoldFallback.Load(detail.ID)
+	if useStandard && hasStandard {
+		return r.fetchStandardSoldOrders(ctx, requestCtx, client, standardFetcher, detail, session, onPage)
+	}
 	// orders 保存跨分页累积的平台订单；逐页提交模式下保持为空。
 	orders := make([]orderapp.RefreshSoldOrder, 0)
 	// sellerID 保存已观察到的请求 UID，identityComplete 要求每一页都具备可验证的相同身份。
@@ -412,7 +422,7 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 	// pageNumber 是当前请求的订单列表页码。
 	for pageNumber := 1; pageNumber <= orderRuntimeMaxSoldOrderPages; pageNumber++ {
 		// requestSellerID、identityErr 根据当前请求 URL 的 Cookie 作用域校验身份，响应更新不反推本页身份。
-		requestSellerID, identityErr := soldOrderRequestSellerID(client, detail.Value, session)
+		requestSellerID, identityErr := soldOrderRequestSellerID(client, detail.Value, session, false)
 		if identityErr != nil {
 			return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, identityErr
 		}
@@ -427,6 +437,10 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 		// page、callErr 保存当前订单列表页及错误。
 		page, callErr := fetcher.FetchSoldOrdersPage(requestCtx, detail.Value, pageNumber, 30)
 		if callErr != nil {
+			if pageNumber == 1 && hasStandard && mtop.IsMerchantPermissionDeniedErr(callErr) {
+				r.standardSoldFallback.Store(detail.ID, true)
+				return r.fetchStandardSoldOrders(ctx, requestCtx, client, standardFetcher, detail, session, onPage)
+			}
 			return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, callErr
 		}
 		if page == nil {
@@ -439,7 +453,7 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 			if strings.TrimSpace(remote.OrderID) == "" {
 				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, fmt.Errorf("订单列表第 %d 页存在缺失订单号的条目，分页不完整", pageNumber)
 			}
-			pageOrders = append(pageOrders, orderapp.RefreshSoldOrder{OrderID: remote.OrderID, ItemID: remote.ItemID, BuyerID: remote.BuyerID, CreatedAt: remote.CreatedAt, OrderStatus: orderapp.NormalizeOrderStatus(remote.OrderStatus), Quantity: remote.Quantity, Amount: remote.Amount, ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddr: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity, IsBargain: remote.IsBargain})
+			pageOrders = append(pageOrders, orderapp.RefreshSoldOrder{OrderID: remote.OrderID, ItemID: remote.ItemID, BuyerID: remote.BuyerID, CreatedAt: remote.CreatedAt, CompletedAt: remote.CompletedAt, OrderStatus: orderapp.NormalizeOrderStatus(remote.OrderStatus), Quantity: remote.Quantity, Amount: remote.Amount, ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddr: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity, IsBargain: remote.IsBargain})
 		}
 		if page.NextPage && len(page.Items) == 0 {
 			return orderapp.RefreshSoldFetchResult{Orders: append(orders, pageOrders...), CookieUpdate: orderCookieUpdate(detail, session)}, fmt.Errorf("订单列表第 %d 页为空页但 nextPage 为真，分页不完整", pageNumber)
@@ -464,6 +478,68 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 	return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, fmt.Errorf("订单列表达到 %d 页上限但 nextPage 为真，分页不完整", orderRuntimeMaxSoldOrderPages)
 }
 
+// fetchStandardSoldOrders 通过个人号通用已售接口分页拉取订单；单次同步受页数上限约束且跳过缺失订单清理。
+// 遇到风控、会话过期或任何结构/网络错误立即终止本批次，不继续请求后续页。
+func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, client mtop.Client, fetcher mtop.StandardSoldOrderFetcher, detail *orderapp.PlatformRuntimeData, session *mtop.CookieSession, onPage orderapp.RefreshSoldPageHandler) (orderapp.RefreshSoldFetchResult, error) {
+	// orders 保存一次性读取模式下跨页累积的订单；逐页提交模式下保持为空。
+	orders := make([]orderapp.RefreshSoldOrder, 0)
+	// sellerID 保存已验证的卖家 UID，identityComplete 要求每一页都具备一致身份。
+	sellerID, identityComplete := "", true
+	// pageNumber 是当前请求的通用已售订单页码。
+	for pageNumber := 1; pageNumber <= orderRuntimeMaxStandardSoldOrderPages; pageNumber++ {
+		// requestSellerID、identityErr 按通用接口端点检查实际请求 Cookie 作用域身份。
+		requestSellerID, identityErr := soldOrderRequestSellerID(client, detail.Value, session, true)
+		if identityErr != nil {
+			return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, identityErr
+		}
+		if requestSellerID == "" {
+			identityComplete = false
+		} else {
+			if sellerID != "" && requestSellerID != sellerID {
+				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, errors.New("订单列表分页请求身份发生变化")
+			}
+			sellerID = requestSellerID
+		}
+		// page、callErr 保存当前页通用已售订单及错误。
+		page, callErr := fetcher.FetchStandardSoldOrdersPage(requestCtx, detail.Value, pageNumber, 10)
+		if callErr != nil {
+			return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, callErr
+		}
+		if page == nil {
+			return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, errors.New("通用订单列表接口未返回结果")
+		}
+		// pageOrders 保存本页结构校验通过后的订单。
+		pageOrders := make([]orderapp.RefreshSoldOrder, 0, len(page.Items))
+		// remote 是当前通用已售订单条目。
+		for _, remote := range page.Items {
+			if strings.TrimSpace(remote.OrderID) == "" {
+				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表第 %d 页存在缺失订单号的条目，分页不完整", pageNumber)
+			}
+			pageOrders = append(pageOrders, orderapp.RefreshSoldOrder{OrderID: remote.OrderID, ItemID: remote.ItemID, BuyerID: remote.BuyerID, CreatedAt: remote.CreatedAt, CompletedAt: remote.CompletedAt, OrderStatus: orderapp.NormalizeOrderStatus(remote.OrderStatus), Quantity: remote.Quantity, Amount: remote.Amount, ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddr: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity, IsBargain: remote.IsBargain})
+		}
+		if page.NextPage && len(page.Items) == 0 {
+			return orderapp.RefreshSoldFetchResult{Orders: append(orders, pageOrders...), CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表第 %d 页为空页但 nextPage 为真，分页不完整", pageNumber)
+		}
+		// pageSellerID 只在每页身份完整一致时声明。
+		pageSellerID := sellerID
+		if !identityComplete {
+			pageSellerID = ""
+		}
+		if onPage != nil {
+			// handlerErr 是调用方提交本页的错误，非空时立即终止后续分页。
+			if handlerErr := onPage(ctx, orderapp.RefreshSoldPage{SellerID: pageSellerID, Orders: pageOrders, CookieUpdate: orderCookieUpdate(detail, session)}); handlerErr != nil {
+				return orderapp.RefreshSoldFetchResult{SellerID: pageSellerID, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, handlerErr
+			}
+		} else {
+			orders = append(orders, pageOrders...)
+		}
+		if !page.NextPage {
+			return orderapp.RefreshSoldFetchResult{SellerID: pageSellerID, Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, nil
+		}
+	}
+	return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表达到 %d 页上限但 nextPage 为真，分页不完整", orderRuntimeMaxStandardSoldOrderPages)
+}
+
 // RefreshChatConversations 按需刷新订单同步所需的聊天联系人缓存。
 func (r *OrderRuntime) RefreshChatConversations(ctx context.Context, cookieID string) error {
 	if r == nil || r.hooks.RefreshChatConversations == nil {
@@ -474,12 +550,19 @@ func (r *OrderRuntime) RefreshChatConversations(ctx context.Context, cookieID st
 
 // soldOrderRequestSellerID 从 client 本次已售请求对应的 session 读取非敏感 unb，fallback 仅用于检查旧扁平凭证冲突。
 // 完整 Jar 必须按实际端点筛选，不能以 State 的 /im 视图或 fallback 冒充实际请求身份；错误不含 UID 或凭证。
-func soldOrderRequestSellerID(client mtop.Client, fallback string, session *mtop.CookieSession) (string, error) {
-	// endpoint 与标准已售客户端采用相同默认值，替身遵循同一平台请求契约。
+func soldOrderRequestSellerID(client mtop.Client, fallback string, session *mtop.CookieSession, standard bool) (string, error) {
+	// endpoint 与实际请求的已售客户端采用相同默认值，替身遵循同一平台请求契约。
 	endpoint := mtop.SoldOrdersAPI
+	if standard {
+		endpoint = mtop.SoldOrdersStandardAPI
+	}
 	// configured、ok 识别实际客户端的可配置端点，确保本地或代理地址使用自身 Cookie 作用域。
-	if configured, ok := client.(*mtop.ClientImpl); ok && configured != nil && configured.SoldOrdersURL != "" {
-		endpoint = configured.SoldOrdersURL
+	if configured, ok := client.(*mtop.ClientImpl); ok && configured != nil {
+		if standard && configured.SoldOrdersStandardURL != "" {
+			endpoint = configured.SoldOrdersStandardURL
+		} else if !standard && configured.SoldOrdersURL != "" {
+			endpoint = configured.SoldOrdersURL
+		}
 	}
 	// requestCookies、snapshot 保存会话平面值及完整 Jar；凭证只在当前函数内用于身份提取，禁止输出。
 	requestCookies, snapshot, _ := session.State()
@@ -651,6 +734,9 @@ func (r *OrderRuntime) persistCurrentOrderCookieSession(ctx context.Context, det
 
 // orderRuntimeMaxSoldOrderPages 限制一次订单发现最多请求的平台页数。
 const orderRuntimeMaxSoldOrderPages = 100
+
+// orderRuntimeMaxStandardSoldOrderPages 限制个人号通用已售订单回退路径单次同步最多请求的平台页数。
+const orderRuntimeMaxStandardSoldOrderPages = 10
 
 // 确保订单运行时覆盖手动发货和订单刷新应用层端口。
 var _ orderapp.ManualShipRuntime = (*OrderRuntime)(nil)

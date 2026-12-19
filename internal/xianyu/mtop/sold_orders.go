@@ -36,7 +36,9 @@ type SoldOrder struct {
 	ItemID  string
 	BuyerID string
 	// CreatedAt 是平台记录的买家下单时间，缺失时保持空值让本地数据库沿用默认时间。
-	CreatedAt      string
+	CreatedAt string
+	// CompletedAt 是平台记录的订单确认收货时间（RFC3339 UTC），缺失时为空。
+	CompletedAt    string
 	OrderStatus    string
 	Quantity       string
 	Amount         string

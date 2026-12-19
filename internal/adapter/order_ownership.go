@@ -92,7 +92,7 @@ func dbOwnership(expected orderapp.RefreshOwnership) db.OrderOwnership {
 
 // dbSoldUpsertOptions 把应用层已售事实转换为写入 cookieID 的数据库选项，不携带会话或发货状态。
 func dbSoldUpsertOptions(cookieID string, options orderapp.UpsertOptions) db.OrderUpsertOpts {
-	return db.OrderUpsertOpts{CookieID: cookieID, ItemID: options.ItemID, BuyerID: options.BuyerID, CreatedAt: options.CreatedAt,
+	return db.OrderUpsertOpts{CookieID: cookieID, ItemID: options.ItemID, BuyerID: options.BuyerID, CreatedAt: options.CreatedAt, CompletedAt: options.CompletedAt,
 		OrderStatus: options.OrderStatus, Quantity: options.Quantity, Amount: options.Amount, ReceiverName: options.ReceiverName,
 		ReceiverPhone: options.ReceiverPhone, ReceiverAddr: options.ReceiverAddress, ReceiverCity: options.ReceiverCity, IsBargain: options.IsBargain,
 		PlatformSnapshot: options.PlatformSnapshot}

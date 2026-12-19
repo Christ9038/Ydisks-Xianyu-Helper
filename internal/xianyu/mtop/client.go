@@ -100,11 +100,12 @@ type ClientImpl struct {
 	// AdjustPriceURL 覆盖订单改价端点，仅供测试注入本地 HTTP 服务。
 	AdjustPriceURL string
 	OrderDetailURL string
-	SoldOrdersURL  string
-	LoginUserURL   string
-	RateCreateURL  string
-	RateListURL    string
-	PolishItemURL  string
+	// SoldOrdersURL 与 SoldOrdersStandardURL 分别覆盖商家工作台与个人号通用已售订单端点，仅供测试注入。
+	SoldOrdersURL, SoldOrdersStandardURL string
+	LoginUserURL                         string
+	RateCreateURL                        string
+	RateListURL                          string
+	PolishItemURL                        string
 	// RequireFlowerURL 允许测试将求小红花请求指向本地 HTTP 服务；生产空值使用闲鱼官方端点。
 	RequireFlowerURL string
 	// DownShelfItemURL 允许测试将商品下架请求指向本地 HTTP 服务；生产空值使用闲鱼 PC 下架端点。

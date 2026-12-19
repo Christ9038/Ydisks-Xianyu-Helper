@@ -65,12 +65,12 @@ func (s *RefreshService) fetchSoldPaged(ctx context.Context, detail *PlatformRun
 	// fetched、err 保存一次性读取的全部订单及错误。
 	fetched, err := s.runtime.FetchSoldOrders(ctx, detail)
 	// final 是不再携带订单的最终身份与 Cookie 状态，订单已通过 handler 提交。
-	final := RefreshSoldFetchResult{SellerID: fetched.SellerID, CookieUpdate: fetched.CookieUpdate}
+	final := RefreshSoldFetchResult{SellerID: fetched.SellerID, CookieUpdate: fetched.CookieUpdate, SkipMissingCleanup: fetched.SkipMissingCleanup}
 	if err != nil {
 		return final, err
 	}
 	// handlerErr 是单页提交错误，非空时放弃本次发现但保留最终 Cookie 状态。
-	if handlerErr := handler(ctx, RefreshSoldPage(fetched)); handlerErr != nil {
+	if handlerErr := handler(ctx, RefreshSoldPage{SellerID: fetched.SellerID, Orders: fetched.Orders, CookieUpdate: fetched.CookieUpdate}); handlerErr != nil {
 		return final, handlerErr
 	}
 	return final, nil
