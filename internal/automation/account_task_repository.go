@@ -27,6 +27,8 @@ type AccountTaskRepository interface {
 	DueAutoRateOrderIDs(ctx context.Context, cookieID string, limit int) ([]string, error)
 	// DueAutoFlowerOrderIDs 返回本地买家确认收货事件确认、在求花窗口内且可消费的订单号；now 是窗口计算的当前时间。
 	DueAutoFlowerOrderIDs(ctx context.Context, cookieID string, limit int, now time.Time) ([]string, error)
+	// OrderBuyerReviewed 返回本地订单是否已记录买家评价时间，仅用于诊断日志。
+	OrderBuyerReviewed(ctx context.Context, orderID string) (bool, error)
 	// ClaimRun 抢占可重复执行的任务运行记录。
 	ClaimRun(ctx context.Context, run db.AccountTaskRun, now int64) (bool, error)
 	// ClaimRunImmediately 抢占人工立即执行的任务运行记录。
@@ -110,6 +112,16 @@ func (r storeAccountTaskRepository) DueAutoRateOrderIDs(ctx context.Context, coo
 // DueAutoFlowerOrderIDs 委托读取本地近期确认收货、可自动求小红花的候选订单。
 func (r storeAccountTaskRepository) DueAutoFlowerOrderIDs(ctx context.Context, cookieID string, limit int, now time.Time) ([]string, error) {
 	return r.store.AccountTasks.DueAutoFlowerOrderIDs(ctx, cookieID, limit, now)
+}
+
+// OrderBuyerReviewed 读取本地订单的买家评价时间是否已写入。
+func (r storeAccountTaskRepository) OrderBuyerReviewed(ctx context.Context, orderID string) (bool, error) {
+	// order、err 是本地订单事实及读取错误。
+	order, err := r.store.Orders.Get(ctx, orderID)
+	if err != nil {
+		return false, err
+	}
+	return order.BuyerReviewedAt != "", nil
 }
 
 // ClaimRun 委托任务运行抢占。

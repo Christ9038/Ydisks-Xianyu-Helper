@@ -43,8 +43,15 @@ If you are unsure whether a card was already sent, inspect chat history, invento
 Review gifts are sent when the seller account receives Xianyu's "有新交易评价" (new review) system card. If the buyer has reviewed but the rule log has no Buyer Review entry and the gift was not sent, the card was not received or not recognized (for example the account was offline when the buyer reviewed). Check the runtime log first:
 
 - "收到买家评价系统事件" (review system event received) means the card arrived; look at the rule log for why it was skipped.
-- "收到疑似评价卡片但未识别为买家评价" (suspected review card not recognized) means a card arrived but did not match the known protocol. The line includes `reason` (`missing_review_key` or `not_system_message`) and `update_key_shape` with chat and order numbers removed; include them when reporting an issue.
+- "收到疑似评价卡片但未识别为买家评价" (suspected review card not recognized) means a card arrived but did not match the known protocol. The line includes `reason` (`missing_review_key`: no review marker, `other_rate_key`: a different rating marker, `not_system_message`: flagged as ordinary chat, `buyer_role_copy`: this account is the buyer, `role_conflict`: contradictory roles) and `update_key_shape` with chat and order numbers removed; include them when reporting an issue.
 - Neither line means the card never reached the account.
+
+When reporting a missing or very late gift, include these log lines around the order number:
+
+- "评价赠品未执行" (gift not executed): `stage` and `reason` show where it was skipped (no matching rule, event already handled, account paused, and so on).
+- "评价赠品开始执行", "评价赠品动作已延期", "评价赠品动作执行完成": the gift actually running (started, delayed, action done).
+- "评价赠品延迟动作开始执行": `lag_seconds` is how late the delayed action ran; more than 60 seconds is logged as a warning.
+- "自动评价本轮开始/结束" and "自动评价订单处理完成": compare auto-rating timing with the gift.
 
 To send the gift anyway, open the order's details. Completed and shipped orders have a **评价赠品** (review gift) section; click **补发评价赠品** (resend review gift) and confirm. It runs the account's enabled Review Gift rules once for the order and records the review time, so timed review reminders stop for that order. It shares duplicate protection with the review card: the same rule never sends twice for the same order, even if the review card arrives later. If the last attempt failed because it was definitely not sent, the system retries it automatically and the button reports that instead of sending again.
 

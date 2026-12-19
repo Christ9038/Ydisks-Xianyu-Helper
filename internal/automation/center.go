@@ -313,6 +313,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 		return false, roleErr
 	}
 	if !sellerVerified {
+		logReviewGiftBlocked(ctx, c.logger, task, "seller_role", rejectReason)
 		if roleVerificationRetryable(rejectReason) {
 			if isDeferredReplay(task) {
 				// 未知角色延期任务再次没有本地证据时交给统一退避；达到上限后由调度器发送人工处理通知。
@@ -344,8 +345,10 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 		if errors.Is(err, db.ErrForbidden) {
 			// 同一平台交易卡片可能同时送到卖家和买家登录账号；订单已归属其他账号时，绝不能覆盖或执行该副本。
 			c.logger.Debug("跨账号重复订单事件，忽略", "account", task.AccountID, "trigger", task.TriggerType, "order_id", task.OrderID)
+			logReviewGiftBlocked(ctx, c.logger, task, "order_facts", "order_owned_by_other_account")
 			return false, nil
 		}
+		logReviewGiftBlocked(ctx, c.logger, task, "order_facts", "record_failed")
 		return false, err
 	}
 	if task.OrderID != "" {
@@ -353,6 +356,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 		order, orderErr := c.store.Orders.Get(ctx, task.OrderID); orderErr == nil && order != nil {
 			task = mergeOrderIntoTask(task, order)
 		} else if orderErr != nil && !errors.Is(orderErr, db.ErrNotFound) {
+			logReviewGiftBlocked(ctx, c.logger, task, "order_facts", "read_failed")
 			return false, fmt.Errorf("读取自动化事件订单事实: %w", orderErr)
 		}
 	}
@@ -367,6 +371,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 			return false, err
 		}
 		c.logger.Info("账号已暂停，自动化事件已持久化等待恢复", "account", task.AccountID, "trigger", task.TriggerType, "due_at", until)
+		logReviewGiftBlocked(ctx, c.logger, task, "account", "account_paused")
 		c.audit.queued(ctx, task, 0, 0, "账号已暂停，恢复后继续执行")
 		return true, nil
 	}
@@ -377,6 +382,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	}
 	if !enabled {
 		c.logger.Info("账号已停用，记录事件事实但不执行自动化", "account", task.AccountID, "trigger", task.TriggerType)
+		logReviewGiftBlocked(ctx, c.logger, task, "account", "account_disabled")
 		c.audit.skipped(ctx, task, "账号已停用")
 		return false, nil
 	}
@@ -410,6 +416,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	}
 	if len(rules) == 0 {
 		c.logger.Warn("未匹配商品规则或已确认的账号通用规则，未执行自动化", "trigger", task.TriggerType, "order_id", task.OrderID, "item_id", task.ItemID)
+		c.logReviewGiftNoRule(ctx, task)
 		c.audit.skipped(ctx, task, "未匹配到启用的商品规则或已确认的账号通用规则")
 		return false, nil
 	}
