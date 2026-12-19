@@ -97,6 +97,7 @@ func (r automationRunCoordinator) executeRuleReporting(ctx context.Context, task
 	// runStarted 是本次运行开始执行动作的时刻，用于输出运行耗时。
 	runStarted := time.Now()
 	r.audit.record(ctx, task, auditEvent{eventType: auditEventRunStarted, status: db.AuditStatusRunning, ruleID: rule.ID, runID: run.ID, summary: fmt.Sprintf("开始执行，共 %d 个动作", len(task.ActionPlan))})
+	logReviewGift(ctx, r.logger, task, "评价赠品开始执行", "rule_id", rule.ID, "run_id", run.ID, "actions", len(task.ActionPlan), "action_cursor", run.ActionCursor)
 	// status 是运行完成时写入数据库的结果状态。
 	status := "success"
 	// errMsg 是运行完成时记录的可重试或人工核对原因。
@@ -279,6 +280,7 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	// triggerKey 是用于幂等创建运行的稳定事件键，缺失时安全跳过外部动作。
 	triggerKey := buildTriggerKey(preparedTask)
 	if triggerKey == "" {
+		logReviewGiftBlocked(ctx, r.logger, preparedTask, "claim_run", "missing_trigger_key")
 		return preparedTask, nil, true, nil
 	}
 	if len(preparedTask.ActionPlan) == 0 {
@@ -292,6 +294,7 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 			return Task{}, nil, false, getErr
 		}
 		if existingRun.Status != "running" || existingRun.RuleID != rule.ID {
+			logReviewGiftBlocked(ctx, r.logger, preparedTask, "resume_run", "run_no_longer_active")
 			return preparedTask, nil, true, nil
 		}
 		if amountBlocked && existingRun.SentCount == 0 && existingRun.ActionCursor == 0 && !existingRun.ActionStarted {
@@ -359,6 +362,14 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 		}
 		return preparedTask, existingRun, false, nil
 	}
+	// allowedToday、claimErr 表示买家每日名额是否可用及占位错误；占位必须先于运行创建。
+	allowedToday, claimErr := r.claimBuyerDaily(ctx, preparedTask, rule, triggerKey)
+	if claimErr != nil {
+		return Task{}, nil, false, &preparationError{err: claimErr}
+	}
+	if !allowedToday {
+		return preparedTask, nil, true, nil
+	}
 	// retryTask 是去除敏感 Cookie 后写入运行快照的任务副本。
 	retryTask := preparedTask
 	retryTask.CookieStr = ""
@@ -378,6 +389,7 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	}
 	if !started {
 		// 同一规则的同一事件已由其他投递处理或已完成，不能把空运行记录交给执行阶段。
+		r.logReviewGiftDuplicate(ctx, preparedTask, rule.ID, triggerKey)
 		r.audit.skipped(ctx, preparedTask, "同一规则的同一事件已处理，重复事件已忽略")
 		return preparedTask, nil, true, nil
 	}
@@ -476,7 +488,7 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 				if deferErr := r.deferTask(ctx, task, dueAt.Unix()); deferErr != nil {
 					return sent, false, deferErr
 				}
-				r.audit.queued(ctx, task, run.ID, ruleID, fmt.Sprintf("动作延迟 %d 秒后执行：%s", delaySeconds, summarizeAction(action, actionExecutionResult{})))
+				r.recordActionDelayed(ctx, task, run.ID, ruleID, cursor, delaySeconds, dueAt, action)
 				return sent, true, nil
 			}
 		}
@@ -608,7 +620,7 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 			}
 			return sent + n, false, fmt.Errorf("%w: %v", errAutomationNeedsReview, err)
 		}
-		r.audit.record(ctx, task, auditEvent{eventType: auditEventActionSucceeded, status: db.AuditStatusSuccess, ruleID: ruleID, runID: run.ID, actionType: action.ActionType, summary: summarizeAction(action, actionResult)})
+		r.recordActionSucceeded(ctx, task, run.ID, ruleID, cursor, action, actionResult)
 		sent += n
 		if proofChanged {
 			deliveryProof = nextProof

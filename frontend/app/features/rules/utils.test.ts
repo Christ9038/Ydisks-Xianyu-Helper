@@ -17,7 +17,7 @@ hasCompleteTemplateBindings,
 isValidAdjustPrice,needsAllItemsConfirmation,
 parseJSONObject,
 shouldReplaceGeneratedName,
-statusPill,withAllItemsConfirmation,
+statusPill,withAllItemsConfirmation,withBuyerDailyOnce,
 } from './utils';
 
 // rule 是规则工具测试使用的最小规则对象。
@@ -42,6 +42,15 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
     expect(parseJSONObject('{"max_attempts": 3}')).toEqual({ max_attempts: 3 });
     expect(buildReviewConfig('{"after_shipped_hours": 48}')).toBe('{"after_shipped_hours":48,"repeat_interval_hours":24,"max_attempts":1}');
     expect(buildReviewConfig(undefined, { max_attempts: 4 })).toBe('{"after_shipped_hours":72,"repeat_interval_hours":24,"max_attempts":4}');
+  });
+
+  test('同一买家每日限制默认关闭，开启后随其他字段编辑保留', /* 当前回调验证每日限制开关的往返。 */ () => {
+    expect(buildReviewConfig()).not.toContain('buyer_daily_once');
+    // enabled 是开启开关后的配置。
+    const enabled = withBuyerDailyOnce('{"max_attempts":2}', true);
+    expect(parseJSONObject(enabled)).toEqual({ max_attempts: 2, buyer_daily_once: true });
+    expect(parseJSONObject(buildReviewConfig(enabled, { max_attempts: 3 })).buyer_daily_once).toBe(true);
+    expect(withBuyerDailyOnce(enabled, false)).toBe('{"max_attempts":2}');
   });
 
   test('求评价回溯窗口：默认推导、显式值保留与下限', /* 当前回调处理规则配置和展示状态。 */ () => {

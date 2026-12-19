@@ -33,7 +33,7 @@ func TestDetectUnrecognizedReviewNotice(t *testing.T) {
 			name:   "像评价卡片但业务键不同",
 			raw:    `{"1":{"2":"62904549781@goofish","10":{"redReminder":"有新交易评价","reminderContent":"[对方完成了评价]","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:RATE_NEW_KEY:26\",\"contentType\":\"26\"}"}}}`,
 			want:   true,
-			reason: "missing_review_key",
+			reason: "other_rate_key",
 			shape:  "{chat}:{order}:10:RATE_NEW_KEY:26",
 		},
 		{
@@ -47,8 +47,29 @@ func TestDetectUnrecognizedReviewNotice(t *testing.T) {
 			raw:  `{"1":{"2":"62904549781@goofish","7":2,"10":{"reminderContent":"我稍后给你交易评价","reminderTitle":"买家昵称"}}}`,
 		},
 		{
-			name: "明确买家副本不输出诊断",
-			raw:  `{"1":{"2":"62904549781@goofish","10":{"redReminder":"有新交易评价","reminderContent":"[我完成了评价]","bizTag":"{\"taskName\":\"交易评价_买家\"}","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:OTHER:26\",\"contentType\":\"26\"}"}}}`,
+			name:   "明确买家副本单独标记",
+			raw:    `{"1":{"2":"62904549781@goofish","10":{"redReminder":"有新交易评价","reminderContent":"[我完成了评价]","bizTag":"{\"taskName\":\"交易评价_买家\"}","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:OTHER:26\",\"contentType\":\"26\"}"}}}`,
+			want:   true,
+			reason: "buyer_role_copy",
+			shape:  "{chat}:{order}:10:OTHER:26",
+		},
+		{
+			name:   "卖家评价类业务键",
+			raw:    `{"1":{"2":"62904549781@goofish","10":{"reminderContent":"系统通知","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:SELLER_RATE_BUYER:6\",\"contentType\":\"6\"}"}}}`,
+			want:   true,
+			reason: "other_rate_key",
+			shape:  "{chat}:{order}:10:SELLER_RATE_BUYER:6",
+		},
+		{
+			name:   "双方互评提示词",
+			raw:    `{"1":{"2":"62904549781@goofish","10":{"redReminder":"双方已完成互评","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:DONE:6\",\"contentType\":\"6\"}"}}}`,
+			want:   true,
+			reason: "missing_review_key",
+			shape:  "{chat}:{order}:10:DONE:6",
+		},
+		{
+			name: "OPERATE 类业务键不误判为评价",
+			raw:  `{"1":{"2":"62904549781@goofish","10":{"reminderContent":"系统通知","extJson":"{\"updateKey\":\"62904549781:3310145690545023994:10:OPERATE_DONE:6\",\"contentType\":\"6\"}"}}}`,
 		},
 		{
 			name: "服务评价邀请等无关卡片不输出诊断",

@@ -569,7 +569,7 @@ func (s *Service) ensureOwned(ctx context.Context, userID int64, cookieID string
 
 // validateValues 校验批量普通设置键值，阻止敏感值进入普通参数。
 func (s *Service) validateValues(values map[string]string) error {
-	// err 表示批量普通设置的业务值校验错误。
+	// key 是待校验的普通设置键名。
 	for key := range values {
 		key = strings.TrimSpace(key)
 		if key == "" || len(key) > 100 {
@@ -632,7 +632,7 @@ func validateAITemperatureForProtocol(protocol, rawTemperature string) error {
 	// parsed、parseErr 保存解析后的采样温度数值与格式错误。
 	parsed, parseErr := strconv.ParseFloat(trimmed, 64)
 	if parseErr == nil && parsed > 1 {
-		return errors.New("Anthropic 协议下 ai_temperature 必须在 0 到 1 之间")
+		return errors.New("ai_temperature 在 Anthropic 协议下必须在 0 到 1 之间")
 	}
 	return nil
 }
