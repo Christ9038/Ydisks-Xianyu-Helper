@@ -621,7 +621,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -668,7 +668,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -877,7 +877,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -924,7 +924,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1087,7 +1087,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1195,7 +1195,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1798,7 +1798,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsDashboard
       summary: getApiV1AnalyticsDashboard
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -1840,7 +1840,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsOrders
       summary: getApiV1AnalyticsOrders
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -1895,7 +1895,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsOrdersValid
       summary: getApiV1AnalyticsOrdersValid
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -1958,7 +1958,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsSales
       summary: getApiV1AnalyticsSales
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -2902,7 +2902,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -3022,7 +3022,7 @@ paths:
           in: query
           required: false
           schema: {type: integer, minimum: 1, maximum: 100}
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -3422,7 +3422,7 @@ paths:
     post:
       operationId: postApiV1ChatQuickReplies
       summary: postApiV1ChatQuickReplies
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -3445,7 +3445,7 @@ paths:
     delete:
       operationId: deleteApiV1ChatQuickRepliesByquick_reply_id
       summary: deleteApiV1ChatQuickRepliesByquick_reply_id
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: quick_reply_id
           in: path
@@ -3495,7 +3495,7 @@ paths:
     put:
       operationId: putApiV1ChatBuyerNotesBybuyer_id
       summary: putApiV1ChatBuyerNotesBybuyer_id
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: buyer_id
           in: path
@@ -4380,7 +4380,7 @@ paths:
     get:
       operationId: getApiV1ItemsBycookie_idByitem_idStock
       summary: 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求）
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
           in: path
@@ -4446,7 +4446,7 @@ paths:
         单规格提交 quantity（1 到 999999）与 expected_quantity；多规格提交全部规格行 skus
         （每行 key、quantity 0 到 999999、expected_quantity，且至少一行大于 0）。
         expected_quantity 与平台当前库存不一致时返回 409 item_stock_changed 且不提交。
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
           in: path
@@ -4778,7 +4778,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -4831,7 +4831,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -6623,7 +6623,7 @@ paths:
     get:
       operationId: getApiV1NotificationsMessages
       summary: getApiV1NotificationsMessages
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -7021,7 +7021,7 @@ paths:
           required: true
           schema:
             type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -12850,7 +12850,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
         write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
     APIAccessTokenAuditEntry:
@@ -12892,7 +12892,7 @@ components:
           type: array
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
         created_at: {type: integer, format: int64}
         expires_at: {type: integer, format: int64}
         last_used_at: {type: integer, format: int64}

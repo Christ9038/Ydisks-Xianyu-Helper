@@ -170,6 +170,10 @@ func (s *Server) writeChatItemError(w http.ResponseWriter, r *http.Request, acco
 		// recovered 表示现有凭证恢复协调器已接管平台会话错误。
 		recovered := s.recoverExpiredSession(r.Context(), strings.TrimSpace(accountID), err)
 		_ = recovered
+		// 风控与登录失效必须带停止类错误码，令牌调用方据此终止本批次。
+		if writePlatformBlock(w, http.StatusBadGateway, "", err) {
+			return
+		}
 		writeErrCode(w, http.StatusBadGateway, "chat_item_list_failed", "获取闲鱼商品失败，请稍后重试", "")
 	}
 }

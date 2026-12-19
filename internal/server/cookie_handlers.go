@@ -527,9 +527,7 @@ func (s *Server) setCookieStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// req 用于本次流程后续判断的req
 	var req cookieStatusRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "enabled") {
 		return
 	}
 	// result、err 保存应用层启停结果和持久化错误。
@@ -616,9 +614,7 @@ func (s *Server) setCookieAutoConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	// req 用于本次流程后续判断的req
 	var req cookieAutoConfirmRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "auto_confirm") {
 		return
 	}
 	// sess 是当前请求的认证会话，用于让应用服务再次确认账号归属。
@@ -660,9 +656,7 @@ func (s *Server) setCookieRemark(w http.ResponseWriter, r *http.Request) {
 	}
 	// req 用于本次流程后续判断的req
 	var req cookieRemarkRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "remark") {
 		return
 	}
 	// sess 是当前请求的认证会话，用于让应用服务再次确认账号归属。
@@ -688,9 +682,7 @@ func (s *Server) setCookiePauseDuration(w http.ResponseWriter, r *http.Request) 
 	}
 	// req 用于本次流程后续判断的req
 	var req cookiePauseDurationRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "pause_duration") {
 		return
 	}
 	if req.PauseDuration < 0 || req.PauseDuration > 1440 {
