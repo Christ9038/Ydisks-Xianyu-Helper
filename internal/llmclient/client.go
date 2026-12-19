@@ -93,6 +93,10 @@ type Request struct {
 	MaxTokens int
 	// User 是不含个人信息的不透明会话标识，用于上游关联同一会话；为空则不发送。
 	User string
+	// Temperature 是可选采样温度；为空时 OpenAI 协议沿用 0.7，Anthropic 协议不发送采样参数。
+	Temperature *float64
+	// DisableThinking 表示是否按厂商协议显式关闭思考模式；默认关闭，未知 OpenAI 兼容模型不附加额外字段。
+	DisableThinking bool
 }
 
 // Result 是一次对话的结果。
@@ -126,6 +130,10 @@ func Complete(ctx context.Context, endpoint Endpoint, request Request) (Result, 
 	protocol, err := NormalizeProtocol(endpoint.Protocol)
 	if err != nil {
 		return Result{}, err
+	}
+	// tempErr 是显式采样温度超出当前协议范围时的校验错误。
+	if tempErr := validateTemperature(protocol, request.Temperature); tempErr != nil {
+		return Result{}, tempErr
 	}
 	// baseURL 是去掉首尾空白与末尾斜杠的服务地址。
 	baseURL := strings.TrimRight(strings.TrimSpace(endpoint.BaseURL), "/")
@@ -195,7 +203,21 @@ func upstreamStatus(err error) int {
 func completeOpenAI(ctx context.Context, endpoint Endpoint, request Request) (Result, error) {
 	// cfg 是 OpenAI 兼容客户端配置，地址与 HTTP 客户端均来自用户配置。
 	cfg := openai.DefaultConfig(endpoint.APIKey)
-	cfg.BaseURL, cfg.HTTPClient = endpoint.BaseURL, endpoint.HTTPClient
+	// patches 保存需要覆盖到 OpenAI 请求体顶层的可选参数（如 0 温度和按厂商适配的关闭思考字段）。
+	patches := map[string]any{}
+	// temperature 是通过 SDK 结构体发送的采样温度；自定义温度同时写入 patches 确保 0 值不被 omitempty 省略。
+	temperature := float32(openAITemperature)
+	if request.Temperature != nil {
+		temperature = float32(*request.Temperature)
+		patches["temperature"] = *request.Temperature
+	}
+	if request.DisableThinking {
+		// fieldKey、fieldValue、matched 表示当前模型是否命中已知厂商的关闭思考字段。
+		if fieldKey, fieldValue, matched := openAIDisableThinkingField(endpoint.Model); matched {
+			patches[fieldKey] = fieldValue
+		}
+	}
+	cfg.BaseURL, cfg.HTTPClient = endpoint.BaseURL, clientWithOpenAIBodyPatches(endpoint.HTTPClient, patches)
 	// messages 依次是系统提示词、历史对话与本轮买家输入。
 	var messages []openai.ChatCompletionMessage
 	if strings.TrimSpace(request.System) != "" {
@@ -224,7 +246,7 @@ func completeOpenAI(ctx context.Context, endpoint Endpoint, request Request) (Re
 	messages = append(messages, current)
 	// response、err 保存模型响应及调用错误。
 	response, err := openai.NewClientWithConfig(cfg).CreateChatCompletion(ctx, openai.ChatCompletionRequest{
-		Model: endpoint.Model, Messages: messages, Temperature: openAITemperature,
+		Model: endpoint.Model, Messages: messages, Temperature: temperature,
 		MaxTokens: request.MaxTokens, User: request.User,
 	})
 	if err != nil {
@@ -303,9 +325,14 @@ func completeAnthropic(ctx context.Context, endpoint Endpoint, request Request) 
 	if maxTokens <= 0 {
 		maxTokens = anthropicDefaultMaxTokens
 	}
-	// params 是请求参数；不发送 temperature 等采样参数，新模型会拒绝它们。
+	// params 是请求参数；默认不发送 temperature 等采样参数，避免新模型拒绝。
 	params := anthropic.MessageNewParams{
 		Model: anthropic.Model(model), MaxTokens: int64(maxTokens), Messages: anthropicMessages(request),
+	}
+	if request.DisableThinking {
+		params.Thinking = anthropic.ThinkingConfigParamUnion{
+			OfDisabled: &anthropic.ThinkingConfigDisabledParam{},
+		}
 	}
 	if strings.TrimSpace(request.System) != "" {
 		params.System = []anthropic.TextBlockParam{{Text: request.System}}
@@ -313,8 +340,13 @@ func completeAnthropic(ctx context.Context, endpoint Endpoint, request Request) 
 	if request.User != "" {
 		params.Metadata = anthropic.MetadataParam{UserID: anthropic.String(request.User)}
 	}
+	// reqOpts 保存仅在用户显式配置时才附加的 Anthropic 请求体选项。
+	var reqOpts []option.RequestOption
+	if request.Temperature != nil {
+		reqOpts = append(reqOpts, option.WithJSONSet("temperature", *request.Temperature))
+	}
 	// response、err 保存模型响应及调用错误。
-	response, err := client.Messages.New(ctx, params)
+	response, err := client.Messages.New(ctx, params, reqOpts...)
 	if err != nil {
 		return Result{}, fmt.Errorf("AI 调用失败: %w", err)
 	}
