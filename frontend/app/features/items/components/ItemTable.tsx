@@ -17,8 +17,8 @@ export interface ItemTableProps {
   formatPrice: (price?: string) => string;
   /** aiStatusText 是商品级 AI 三态对应的展示文本。 */
   aiStatusText: Record<ItemAIOverride, string>;
-  /** groupsByAccount 按账号标识保存各账号的商品分组，行内只展示该商品所属账号的分组。 */
-  groupsByAccount: Record<string, ItemGroupSummary[]>;
+  /** groups 是全部全局商品分组，行内下拉直接列出。 */
+  groups: ItemGroupSummary[];
   /** assigningItemKey 是正在改组的商品键（账号-商品），该行下拉禁用防重复提交。 */
   assigningItemKey: string;
   /** onAssignGroup 把商品移入目标分组，groupId 为空表示移出全部分组。 */
@@ -44,7 +44,7 @@ export interface ItemTableProps {
 }
 
 /** ItemTable 以表格形式展示商品，并逐列标出四类交易自动化规则的配置数量。 */
-const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groupsByAccount, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText, selectedItemKeys, onToggleItemSelection, onToggleSelectAll }) => {
+const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groups, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText, selectedItemKeys, onToggleItemSelection, onToggleSelectAll }) => {
   // selectionEnabled 表示父级传入了勾选状态与回调，此时才渲染勾选列。
   const selectionEnabled = selectedItemKeys !== undefined && onToggleItemSelection !== undefined;
   // allRowsSelected 表示当前页商品行已全部勾选，用于表头全选框状态。
@@ -101,7 +101,7 @@ const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, fo
                 </button>
               </td>
               <td className="px-4 py-3">
-                <ItemGroupSelect item={item} groups={groupsByAccount[item.cookie_id] ?? []} disabled={assigningItemKey === `${item.cookie_id}-${item.item_id}`} onAssign={onAssignGroup} />
+                <ItemGroupSelect item={item} groups={groups} disabled={assigningItemKey === `${item.cookie_id}-${item.item_id}`} onAssign={onAssignGroup} />
               </td>
               <td className="px-4 py-3">
                 <div className="flex justify-end gap-1.5">

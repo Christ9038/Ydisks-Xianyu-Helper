@@ -203,16 +203,12 @@ export interface LibraryAccountOption {
   label: string;
 }
 
-/** LibraryItemGroupOption 是模板可绑定的商品分组选项，标注所属账号。 */
+/** LibraryItemGroupOption 是模板可绑定的全局商品分组选项，分组不归属账号。 */
 export interface LibraryItemGroupOption {
   /** id 是分组标识。 */
   id: string;
   /** name 是分组展示名称。 */
   name: string;
-  /** cookieId 是分组所属账号标识。 */
-  cookieId: string;
-  /** accountLabel 是分组所属账号的展示名称。 */
-  accountLabel: string;
   /** enabled 表示该分组是否启用 Agent 回复。 */
   enabled: boolean;
 }

@@ -18,7 +18,7 @@ func newItemGroupAgent(t *testing.T, f *agentFixture, enabled bool, itemIDs ...s
 	// ctx 是创建分组与成员关系共用的上下文。
 	ctx := context.Background()
 	// group、err 保存新建分组摘要及创建错误。
-	group, err := f.store.ItemGroups.Create(ctx, "cid", db.ItemGroupWrite{
+	group, err := f.store.ItemGroups.Create(ctx, db.ItemGroupWrite{
 		Name: "测试分组",
 		AgentReplyWrite: db.AgentReplyWrite{Enabled: enabled, EndpointURL: groupURL, RequestTimeoutSeconds: 5,
 			MaxSessionSeconds: 30, TokenAction: db.AgentTokenReplace, Token: "group-token"},
@@ -26,8 +26,14 @@ func newItemGroupAgent(t *testing.T, f *agentFixture, enabled bool, itemIDs ...s
 	if err != nil {
 		t.Fatal(err)
 	}
+	// members 是夹具账号下待放入分组的成员列表。
+	members := make([]db.ItemGroupMember, 0, len(itemIDs))
+	// itemID 表示当前待放入分组的商品标识。
+	for _, itemID := range itemIDs {
+		members = append(members, db.ItemGroupMember{CookieID: "cid", ItemID: itemID})
+	}
 	// err 保存把商品放入分组时的错误。
-	if _, err := f.store.ItemGroups.SetItems(ctx, "cid", group.ID, itemIDs); err != nil {
+	if err := f.store.ItemGroups.AssignItems(ctx, members, group.ID); err != nil {
 		t.Fatal(err)
 	}
 	return groupAgent, group.ID
@@ -89,7 +95,7 @@ func TestAgentReplyItemGroupDisabledNoFallback(t *testing.T) {
 	}
 	// 把分组改为启用但清空地址，仍应回退账号级配置。
 	// err 保存把分组更新为启用无地址时的错误。
-	if _, err := f.store.ItemGroups.Update(ctx, "cid", groupID, db.ItemGroupWrite{
+	if _, err := f.store.ItemGroups.Update(ctx, groupID, db.ItemGroupWrite{
 		Name:            "测试分组",
 		AgentReplyWrite: db.AgentReplyWrite{Enabled: true, EndpointURL: "", RequestTimeoutSeconds: 5, MaxSessionSeconds: 30},
 	}); err != nil {

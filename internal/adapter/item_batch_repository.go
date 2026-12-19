@@ -399,7 +399,7 @@ func (r *ItemBatchRepository) DeleteUpload(ctx context.Context, batchID, uploadD
 	return clearErr
 }
 
-// AssignItemGroup 把发布成功的新商品写入目标分组；分组已被删除或不属于该账号时返回错误，
+// AssignItemGroup 把发布成功的新商品写入目标分组；分组已被删除时返回错误，
 // 由本地收口按后置错误处理并提示人工核对，不静默跳过归组。
 func (r *ItemBatchRepository) AssignItemGroup(ctx context.Context, cookieID, itemID, groupID string) error {
 	// err 表示适配器依赖校验错误。

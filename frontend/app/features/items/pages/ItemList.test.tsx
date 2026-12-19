@@ -78,9 +78,9 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     itemListMocks.getItemPublishBatches.mockResolvedValue([]);
     itemListMocks.getItemAISettings.mockResolvedValue({ ai_override: 'enabled', item_context: '材质：全新' });
     itemListMocks.updateItemAISettings.mockResolvedValue({ ai_override: 'disabled', item_context: '材质：全新' });
-    itemListMocks.getItemGroups.mockResolvedValue([{ id: 'g1', name: '领克组', enabled: true, itemIds: [] }, { id: 'g2', name: '代部署组', enabled: true, itemIds: ['item-1'] }]);
+    itemListMocks.getItemGroups.mockResolvedValue([{ id: 'g1', name: '数码组', enabled: true, members: [] }, { id: 'g2', name: '服饰组', enabled: true, members: [{ cookieId: 'account-1', itemId: 'item-1' }] }]);
     itemListMocks.assignItemGroup.mockResolvedValue('g1');
-    itemListMocks.createItemGroup.mockResolvedValue({ id: 'g3', name: '新组', enabled: false, itemIds: [] });
+    itemListMocks.createItemGroup.mockResolvedValue({ id: 'g3', name: '新组', enabled: false, members: [] });
     itemListMocks.renameItemGroup.mockResolvedValue(undefined);
     itemListMocks.deleteItemGroup.mockResolvedValue(undefined);
     itemListMocks.assignItemsGroupBatch.mockResolvedValue({ groupId: 'g1', itemCount: 1 });
@@ -103,13 +103,13 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
 
   test('卡片显示所属分组，改选后按账号调用改组并同步展示', /* itemGroupCase 验证分组加载、改组请求与本地成员同步。 */ async () => {
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
-    // select 是商品卡片的分组下拉，加载后应显示所属的代部署组。
+    // select 是商品卡片的分组下拉，加载后应显示所属的服饰组。
     const select = await screen.findByLabelText('商品分组：测试商品') as HTMLSelectElement;
     await waitFor(/* groupLoadedAssertion 等待分组加载后回填当前值。 */ () => expect(select.value).toBe('g2'));
-    expect(itemListMocks.getItemGroups).toHaveBeenCalledWith('account-1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(itemListMocks.getItemGroups).toHaveBeenCalledWith(expect.objectContaining({ signal: expect.any(AbortSignal) }));
     fireEvent.change(select, { target: { value: 'g1' } });
     await waitFor(/* assignAssertion 等待改组请求发出。 */ () => expect(itemListMocks.assignItemGroup).toHaveBeenCalledWith('account-1', 'item-1', 'g1'));
-    await waitFor(/* assignedAssertion 等待本地展示同步为领克组。 */ () => expect(select.value).toBe('g1'));
+    await waitFor(/* assignedAssertion 等待本地展示同步为数码组。 */ () => expect(select.value).toBe('g1'));
   });
   test('分组标签筛选商品，勾选后批量加入分组并清空选择', /* groupTabBatchCase 验证标签栏件数、未分组筛选与批量改组。 */ async () => {
     itemListMocks.getItems.mockResolvedValue([
@@ -119,7 +119,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     // ungroupedTab 是未分组标签，件数只算未加入任何分组的商品。
     const ungroupedTab = await screen.findByRole('button', { name: '未分组（1）' });
-    expect(screen.getByRole('button', { name: /代部署组（1）/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /服饰组（1）/ })).toBeTruthy();
     fireEvent.click(ungroupedTab);
     expect(screen.getByText('未分组商品')).toBeTruthy();
     expect(screen.queryByText('测试商品')).toBeNull();
@@ -128,13 +128,13 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     expect(screen.getByText('已选 1 件')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('批量目标分组'), { target: { value: 'g1' } });
     fireEvent.click(screen.getByRole('button', { name: '加入分组' }));
-    await waitFor(/* batchAssignAssertion 等待批量改组请求发出。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith('account-1', ['item-2'], 'g1'));
+    await waitFor(/* batchAssignAssertion 等待批量改组请求发出。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith([{ cookieId: 'account-1', itemId: 'item-2' }], 'g1'));
     await waitFor(/* selectionClearedAssertion 等待成功后清空选择。 */ () => expect(screen.queryByText('已选 1 件')).toBeNull());
-    // 本地成员同步后领克组标签件数变为 1。
-    expect(screen.getByRole('button', { name: /领克组（1）/ })).toBeTruthy();
+    // 本地成员同步后数码组标签件数变为 1。
+    expect(screen.getByRole('button', { name: /数码组（1）/ })).toBeTruthy();
   });
 
-  test('跨账号勾选时提示先按账号筛选并禁用加入分组', /* crossAccountBatchCase 验证批量改组的账号边界。 */ async () => {
+  test('跨账号勾选可直接批量加入全局分组，标签全局一份不带账号名', /* crossAccountBatchCase 验证批量改组可跨账号。 */ async () => {
     itemListMocks.getAccountDetails.mockResolvedValue([
       { id: 'account-1', enabled: true, auto_confirm: false, remark: '账号一' },
       { id: 'account-2', enabled: true, auto_confirm: false, remark: '账号二' },
@@ -143,39 +143,44 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
       itemFixture,
       { ...itemFixture, id: 'item-9', cookie_id: 'account-2', item_id: 'item-9', item_title: '二号商品' },
     ]);
-    itemListMocks.getItemGroups.mockImplementation(/* groupsByAccountMock 按账号返回各自的分组。 */ async (/* cookieId 是要读取分组的账号。 */ cookieId: string) => (
-      cookieId === 'account-1' ? [{ id: 'g1', name: '一号组', enabled: true, itemIds: [] }] : [{ id: 'g9', name: '二号组', enabled: true, itemIds: [] }]
-    ));
+    itemListMocks.getItemGroups.mockResolvedValue([{ id: 'g1', name: '数码组', enabled: true, members: [] }]);
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await screen.findByText('二号商品');
-    // 标签只显示组名，不带账号昵称。
-    expect(await screen.findByRole('button', { name: /二号组（0）/ })).toBeTruthy();
+    // 全局分组只读一份，标签只显示组名，不带账号昵称。
+    expect(itemListMocks.getItemGroups).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: /数码组（0）/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /账号二 ·/ })).toBeNull();
     fireEvent.click(screen.getByLabelText('全选当前筛选商品'));
     expect(screen.getByText('已选 2 件')).toBeTruthy();
-    expect(screen.getByText(/已选商品跨多个账号，请先按账号筛选/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: '加入分组' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByLabelText('批量目标分组')).toBeNull();
+    // 跨账号不再禁用：目标下拉照常出现，加入分组可点。
+    expect(screen.queryByText(/跨多个账号/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('批量目标分组'), { target: { value: 'g1' } });
+    fireEvent.click(screen.getByRole('button', { name: '加入分组' }));
+    await waitFor(/* crossAccountAssignAssertion 等待跨账号批量改组请求发出。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith(
+      [{ cookieId: 'account-1', itemId: 'item-1' }, { cookieId: 'account-2', itemId: 'item-9' }], 'g1',
+    ));
+    await waitFor(/* crossAccountCountAssertion 等待标签件数更新为跨账号两件。 */ () => expect(screen.getByRole('button', { name: /数码组（2）/ })).toBeTruthy());
   });
 
   test('新建、重命名、删除分组都在商品页完成并刷新标签', /* groupManageCase 验证标签式分组管理入口。 */ async () => {
     // confirmMock 是删除确认框替身，默认确认。
     const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
     // baseGroups 是操作前的分组列表。
-    const baseGroups = [{ id: 'g1', name: '领克组', enabled: true, itemIds: [] }, { id: 'g2', name: '代部署组', enabled: true, itemIds: ['item-1'] }];
+    const baseGroups = [{ id: 'g1', name: '数码组', enabled: true, members: [] }, { id: 'g2', name: '服饰组', enabled: true, members: [{ cookieId: 'account-1', itemId: 'item-1' }] }];
     itemListMocks.getItemGroups
       .mockResolvedValueOnce(baseGroups)
-      .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '新组', enabled: false, itemIds: [] }])
-      .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '改名组', enabled: false, itemIds: [] }])
+      .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '新组', enabled: false, members: [] }])
+      .mockResolvedValueOnce([...baseGroups, { id: 'g3', name: '改名组', enabled: false, members: [] }])
       .mockResolvedValueOnce(baseGroups);
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
-    await screen.findByRole('button', { name: /领克组（0）/ });
+    await screen.findByRole('button', { name: /数码组（0）/ });
     fireEvent.click(screen.getByRole('button', { name: /新建分组/ }));
-    // 新建只填组名，回车直接创建，账号默认取第一个账号。
+    // 新建只填组名不选账号，占位文案通用，回车直接创建。
     expect(screen.queryByLabelText('新建分组所属账号')).toBeNull();
+    expect((screen.getByLabelText('新建分组名称') as HTMLInputElement).placeholder).toBe('输入分组名称');
     fireEvent.change(screen.getByLabelText('新建分组名称'), { target: { value: '新组' } });
     fireEvent.keyDown(screen.getByLabelText('新建分组名称'), { key: 'Enter' });
-    await waitFor(/* createGroupAssertion 等待新建分组请求发出。 */ () => expect(itemListMocks.createItemGroup).toHaveBeenCalledWith('account-1', '新组'));
+    await waitFor(/* createGroupAssertion 等待新建分组请求发出。 */ () => expect(itemListMocks.createItemGroup).toHaveBeenCalledWith('新组'));
     // 新建后切到新标签，只显示组名不标注状态，空状态提示添加商品。
     expect(await screen.findByRole('button', { name: /新组（0）/ })).toBeTruthy();
     expect(screen.queryByText(/已停用/)).toBeNull();
@@ -184,36 +189,40 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     fireEvent.click(screen.getByRole('menuitem', { name: /重命名/ }));
     fireEvent.change(screen.getByLabelText('重命名分组名称'), { target: { value: '改名组' } });
     fireEvent.click(screen.getByRole('button', { name: '保存名称' }));
-    await waitFor(/* renameGroupAssertion 等待重命名请求发出。 */ () => expect(itemListMocks.renameItemGroup).toHaveBeenCalledWith('account-1', 'g3', '改名组'));
+    await waitFor(/* renameGroupAssertion 等待重命名请求发出。 */ () => expect(itemListMocks.renameItemGroup).toHaveBeenCalledWith('g3', '改名组'));
     expect(await screen.findByRole('button', { name: /改名组（0）/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '分组菜单：改名组' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /删除分组/ }));
-    await waitFor(/* deleteGroupAssertion 等待删除请求发出。 */ () => expect(itemListMocks.deleteItemGroup).toHaveBeenCalledWith('account-1', 'g3'));
+    await waitFor(/* deleteGroupAssertion 等待删除请求发出。 */ () => expect(itemListMocks.deleteItemGroup).toHaveBeenCalledWith('g3'));
     expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('组内商品将回到未分组状态'));
     await waitFor(/* groupDeletedAssertion 等待删除后标签消失。 */ () => expect(screen.queryByRole('button', { name: /改名组/ })).toBeNull());
     confirmMock.mockRestore();
   });
 
   test('分组标签下添加商品弹窗搜索勾选后批量加入', /* addToGroupCase 验证添加商品弹窗的搜索、勾选与确定加入。 */ async () => {
+    itemListMocks.getAccountDetails.mockResolvedValue([
+      { id: 'account-1', enabled: true, auto_confirm: false, remark: '账号一' },
+      { id: 'account-2', enabled: true, auto_confirm: false, remark: '账号二' },
+    ]);
     itemListMocks.getItems.mockResolvedValue([
       itemFixture,
-      { ...itemFixture, id: 'item-2', item_id: 'item-2', item_title: '领克月卡', item_image: 'https://example.com/a.jpg' },
+      { ...itemFixture, id: 'item-2', cookie_id: 'account-2', item_id: 'item-2', item_title: '数码配件', item_image: 'https://example.com/a.jpg' },
       { ...itemFixture, id: 'item-3', item_id: 'item-3', item_title: '其他商品' },
     ]);
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
-    // 切到领克组标签后点添加商品，弹窗列出尚未在本组的商品。
-    fireEvent.click(await screen.findByRole('button', { name: /领克组（0）/ }));
+    // 切到数码组标签后点添加商品，弹窗列出全部账号尚未在本组的商品。
+    fireEvent.click(await screen.findByRole('button', { name: /数码组（0）/ }));
     fireEvent.click(screen.getAllByRole('button', { name: /添加商品/ })[1]);
-    expect(await screen.findByText('添加商品到「领克组」')).toBeTruthy();
-    expect(screen.getByLabelText('加入分组：领克月卡')).toBeTruthy();
+    expect(await screen.findByText('添加商品到「数码组」')).toBeTruthy();
+    expect(screen.getByLabelText('加入分组：数码配件')).toBeTruthy();
     // 搜索只留匹配标题。
-    fireEvent.change(screen.getByLabelText('搜索商品'), { target: { value: '月卡' } });
+    fireEvent.change(screen.getByLabelText('搜索商品'), { target: { value: '配件' } });
     expect(screen.queryByLabelText('加入分组：其他商品')).toBeNull();
-    fireEvent.click(screen.getByLabelText('加入分组：领克月卡'));
+    fireEvent.click(screen.getByLabelText('加入分组：数码配件'));
     fireEvent.click(screen.getByRole('button', { name: /确定加入/ }));
-    await waitFor(/* addToGroupAssertion 等待批量加入请求发出。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith('account-1', ['item-2'], 'g1'));
+    await waitFor(/* addToGroupAssertion 等待批量加入请求发出，商品来自账号二。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith([{ cookieId: 'account-2', itemId: 'item-2' }], 'g1'));
     // 加入后弹窗关闭，标签件数更新。
-    await waitFor(/* addToGroupClosedAssertion 等待弹窗关闭。 */ () => expect(screen.queryByText('添加商品到「领克组」')).toBeNull());
-    expect(screen.getByRole('button', { name: /领克组（1）/ })).toBeTruthy();
+    await waitFor(/* addToGroupClosedAssertion 等待弹窗关闭。 */ () => expect(screen.queryByText('添加商品到「数码组」')).toBeNull());
+    expect(screen.getByRole('button', { name: /数码组（1）/ })).toBeTruthy();
   });
 });

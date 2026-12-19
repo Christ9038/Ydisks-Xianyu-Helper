@@ -35,11 +35,13 @@ type itemGroupRequest struct {
 	Token string `json:"token"`
 }
 
-// itemGroupItemsRequest 是替换分组成员的具名请求 DTO。
-type itemGroupItemsRequest struct {
-	// ItemIDs 是替换后的完整成员商品标识列表；空列表表示清空成员，
-	// 列表中的商品若属于其他分组会被移入本分组。
-	ItemIDs []string `json:"item_ids"`
+// itemGroupMemberDTO 是分组成员商品的具名 DTO：所属账号与商品标识。
+// 分组全局化后成员可跨账号，批量归组请求与分组响应共用这一形态。
+type itemGroupMemberDTO struct {
+	// CookieID 是成员商品所属账号。
+	CookieID string `json:"cookie_id"`
+	// ItemID 是成员商品标识。
+	ItemID string `json:"item_id"`
 }
 
 // itemGroupAssignRequest 是单商品改组的具名请求 DTO。
@@ -56,12 +58,12 @@ type itemGroupAssignResponse struct {
 	GroupID string `json:"group_id"`
 }
 
-// itemGroupBatchAssignRequest 是批量改组的具名请求 DTO。
+// itemGroupBatchAssignRequest 是批量改组的具名请求 DTO；成员可跨账号。
 type itemGroupBatchAssignRequest struct {
-	// ItemIDs 是要批量改组的商品标识列表，必填且非空。
-	ItemIDs []string `json:"item_ids"`
 	// GroupID 是目标分组标识；空串表示把这些商品批量移出全部分组（未分组）。
 	GroupID string `json:"group_id"`
+	// Items 是要批量改组的商品列表（账号与商品标识），必填且非空。
+	Items []itemGroupMemberDTO `json:"items"`
 }
 
 // itemGroupBatchAssignResponse 是批量改组成功后的具名响应 DTO。
@@ -103,8 +105,8 @@ type itemGroupResponse struct {
 	// Model 与 SystemPrompt 是 openai/anthropic 协议使用的模型标识和系统提示词。
 	Model        string `json:"model"`
 	SystemPrompt string `json:"system_prompt"`
-	// ItemIDs 是分组成员商品标识列表；没有成员时为空数组。
-	ItemIDs []string `json:"item_ids"`
+	// Items 是分组成员商品列表（账号与商品标识，可跨账号）；没有成员时为空数组。
+	Items []itemGroupMemberDTO `json:"items"`
 }
 
 // itemGroupsApplication 返回商品分组应用服务；未装配时为 nil。
@@ -125,16 +127,17 @@ func (s *Server) itemGroupsOrFail(w http.ResponseWriter) (ItemGroupsPort, bool) 
 
 // newItemGroupResponse 把应用层分组摘要转换为响应 DTO。
 func newItemGroupResponse(group agentreplyapp.Group) itemGroupResponse {
-	// itemIDs 是成员商品标识列表；兜底为空切片保证序列化为 []。
-	itemIDs := group.ItemIDs
-	if itemIDs == nil {
-		itemIDs = []string{}
+	// items 是转换后的成员列表，初始化为空切片保证序列化为 []。
+	items := make([]itemGroupMemberDTO, 0, len(group.Items))
+	// item 表示当前遍历的应用层成员（账号与商品标识）。
+	for _, item := range group.Items {
+		items = append(items, itemGroupMemberDTO{CookieID: item.CookieID, ItemID: item.ItemID})
 	}
 	return itemGroupResponse{
 		ID: group.ID, Name: group.Name, Enabled: group.Enabled, EndpointURL: group.EndpointURL,
 		TokenConfigured: group.TokenConfigured, RequestTimeoutSeconds: group.RequestTimeoutSeconds,
 		MaxSessionSeconds: group.MaxSessionSeconds, OrderContextEnabled: group.OrderContextEnabled,
-		Protocol: group.Protocol, Model: group.Model, SystemPrompt: group.SystemPrompt, ItemIDs: itemIDs,
+		Protocol: group.Protocol, Model: group.Model, SystemPrompt: group.SystemPrompt, Items: items,
 	}
 }
 
@@ -148,7 +151,7 @@ func itemGroupDraft(req itemGroupRequest) agentreplyapp.GroupDraft {
 	}
 }
 
-// listItemGroups 列出账号的全部商品分组（含成员）。
+// listItemGroups 列出全部商品分组（含跨账号成员）。
 func (s *Server) listItemGroups(w http.ResponseWriter, r *http.Request) {
 	// userID、ok 保存认证会话中的当前用户及会话是否存在。
 	userID, ok := defaultReplyUserID(w, r)
@@ -161,7 +164,7 @@ func (s *Server) listItemGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// groups、err 保存应用服务返回的分组列表及读取错误。
-	groups, err := port.List(r.Context(), userID, chi.URLParam(r, "cookie_id"))
+	groups, err := port.List(r.Context(), userID)
 	if err != nil {
 		writeItemGroupError(w, r, err, "查询失败")
 		return
@@ -196,7 +199,7 @@ func (s *Server) createItemGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// group、err 保存新建分组的摘要及写入错误。
-	group, err := port.Create(r.Context(), userID, chi.URLParam(r, "cookie_id"), itemGroupDraft(req))
+	group, err := port.Create(r.Context(), userID, itemGroupDraft(req))
 	if err != nil {
 		writeItemGroupError(w, r, err, "创建失败")
 		return
@@ -225,7 +228,7 @@ func (s *Server) updateItemGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// group、err 保存更新后分组的摘要及写入错误。
-	group, err := port.Update(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "group_id"), itemGroupDraft(req))
+	group, err := port.Update(r.Context(), userID, chi.URLParam(r, "group_id"), itemGroupDraft(req))
 	if err != nil {
 		writeItemGroupError(w, r, err, "保存失败")
 		return
@@ -247,40 +250,11 @@ func (s *Server) deleteItemGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// err 保存删除错误；分组不存在映射为 404。
-	if err := port.Delete(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "group_id")); err != nil {
+	if err := port.Delete(r.Context(), userID, chi.URLParam(r, "group_id")); err != nil {
 		writeItemGroupError(w, r, err, "删除失败")
 		return
 	}
 	writeJSON(w, http.StatusOK, operationResponse{Success: true})
-}
-
-// setItemGroupItems 把分组成员替换为请求中的商品列表并返回摘要。
-func (s *Server) setItemGroupItems(w http.ResponseWriter, r *http.Request) {
-	// userID、ok 保存认证会话中的当前用户及会话是否存在。
-	userID, ok := defaultReplyUserID(w, r)
-	if !ok {
-		return
-	}
-	// port、ok 保存商品分组用例及是否已装配。
-	port, ok := s.itemGroupsOrFail(w)
-	if !ok {
-		return
-	}
-	// req 是成员替换请求体。
-	var req itemGroupItemsRequest
-	// decodeErr 保存请求体 JSON 解析错误；错误信息不回显请求内容。
-	if decodeErr := decodeJSON(r, &req); decodeErr != nil {
-		writeErrRequest(w, r, http.StatusBadRequest, "请求格式错误")
-		return
-	}
-	// group、err 保存成员替换后分组的摘要及写入错误。
-	group, err := port.SetItems(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "group_id"), req.ItemIDs)
-	if err != nil {
-		writeItemGroupError(w, r, err, "保存失败")
-		return
-	}
-	setNoStore(w)
-	writeJSON(w, http.StatusOK, newItemGroupResponse(group))
 }
 
 // assignItemGroup 把单个商品移入指定分组，group_id 为空表示移出全部分组；
@@ -313,7 +287,7 @@ func (s *Server) assignItemGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 // assignItemsGroupBatch 把多个商品批量移入指定分组，group_id 为空表示批量移出；
-// 商品页批量勾选归组使用，全部商品原子改组，分组不存在时不改变任何成员关系。
+// 成员可跨账号，商品页批量勾选归组使用，全部商品原子改组，分组不存在时不改变任何成员关系。
 func (s *Server) assignItemsGroupBatch(w http.ResponseWriter, r *http.Request) {
 	// userID、ok 保存认证会话中的当前用户及会话是否存在。
 	userID, ok := defaultReplyUserID(w, r)
@@ -332,16 +306,21 @@ func (s *Server) assignItemsGroupBatch(w http.ResponseWriter, r *http.Request) {
 		writeErrRequest(w, r, http.StatusBadRequest, "请求格式错误")
 		return
 	}
+	// items 是转换后的应用层成员列表。
+	items := make([]agentreplyapp.GroupItem, 0, len(req.Items))
+	// seen 记录已计数的成员，响应数量按去重后的实际改组数报告。
+	seen := make(map[agentreplyapp.GroupItem]struct{}, len(req.Items))
+	// member 表示请求中的一件原始成员（账号与商品标识）。
+	for _, member := range req.Items {
+		// item 是转换后的应用层成员。
+		item := agentreplyapp.GroupItem{CookieID: member.CookieID, ItemID: member.ItemID}
+		items = append(items, item)
+		seen[item] = struct{}{}
+	}
 	// err 保存批量改组错误；分组不存在映射为 404，成员关系不变。
-	if err := port.AssignItems(r.Context(), userID, chi.URLParam(r, "cookie_id"), req.ItemIDs, req.GroupID); err != nil {
+	if err := port.AssignItems(r.Context(), userID, items, req.GroupID); err != nil {
 		writeItemGroupError(w, r, err, "保存失败")
 		return
-	}
-	// seen 记录已计数的商品标识，响应数量按去重后的实际改组数报告。
-	seen := make(map[string]struct{}, len(req.ItemIDs))
-	// rawID 表示请求中的一件原始商品标识。
-	for _, rawID := range req.ItemIDs {
-		seen[rawID] = struct{}{}
 	}
 	setNoStore(w)
 	writeJSON(w, http.StatusOK, itemGroupBatchAssignResponse{Success: true, GroupID: req.GroupID, ItemCount: len(seen)})
@@ -367,7 +346,7 @@ func (s *Server) renameItemGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// err 保存改名错误；分组不存在映射为 404。
-	if err := port.Rename(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "group_id"), req.Name); err != nil {
+	if err := port.Rename(r.Context(), userID, chi.URLParam(r, "group_id"), req.Name); err != nil {
 		writeItemGroupError(w, r, err, "保存失败")
 		return
 	}

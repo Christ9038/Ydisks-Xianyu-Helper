@@ -108,7 +108,7 @@ type publishFixture struct {
 func newPublishFixture(t *testing.T) publishFixture {
 	t.Helper()
 	// f 是发布预检测试的依赖夹具。
-	f := publishFixture{templates: newFakeTemplateRepository(), images: newFakeImageRepository(), snapshots: &fakeSnapshotStore{}, validator: &fakeRowsValidator{}, persister: &fakePersister{}, groups: &fakeItemGroupChecker{owned: map[string]bool{}}}
+	f := publishFixture{templates: newFakeTemplateRepository(), images: newFakeImageRepository(), snapshots: &fakeSnapshotStore{}, validator: &fakeRowsValidator{}, persister: &fakePersister{}, groups: &fakeItemGroupChecker{existing: map[string]bool{}}}
 	// id 保存 int64 的返回结果。
 	for id := int64(1); id <= 3; id++ {
 		f.images.images[id] = Image{ID: id, UserID: 1, StorageKey: "1/" + string(rune('a'+id)) + ".png"}
@@ -270,31 +270,46 @@ func TestTemplatePublishPreviewHasNoRowLimit(t *testing.T) {
 	}
 }
 
-// TestTemplatePublishPreviewItemGroupOwnership 验证模板绑定分组随行展开，
-// 分组不属于目标账号的行写入预检错误且不影响其他账号行，校验故障则整批失败并回收目录。
-func TestTemplatePublishPreviewItemGroupOwnership(t *testing.T) {
+// TestTemplatePublishPreviewItemGroupExistence 验证模板绑定分组随行展开，
+// 分组全局共享：存在时任意目标账号行都可发布；分组不存在时各行写入预检错误；
+// 校验故障则整批失败并回收目录。
+func TestTemplatePublishPreviewItemGroupExistence(t *testing.T) {
 	// f 保存 newPublishFixture 的返回结果。
 	f := newPublishFixture(t)
-	// template 是绑定了账号 a 分组的模板 1。
+	// template 是绑定了全局分组的模板 1。
 	template := f.templates.templates[1]
 	template.ItemGroupID = "group-a"
 	f.templates.templates[1] = template
-	f.groups.owned["a:group-a"] = true
-	// result、err 保存发布到账号 a、b 的预检结果。
+	f.groups.existing["group-a"] = true
+	// result、err 保存发布到账号 a、b 的预检结果；分组存在时两行都可发布。
 	result, err := f.service.PreviewPublish(context.Background(), PublishPreviewInput{UserID: 1, TemplateIDs: []int64{1}, CookieIDs: []string{"a", "b"}})
 	if err != nil {
 		t.Fatalf("预检应成功: %v", err)
 	}
-	if result.Total != 2 || result.Valid != 1 || result.Invalid != 1 {
+	if result.Total != 2 || result.Valid != 2 || result.Invalid != 0 {
 		t.Fatalf("预检计数异常: %+v", result)
 	}
-	// rows 是落库前的展开行，a 行携带分组且无错误，b 行应有分组归属错误。
+	// rows 是落库前的展开行，两行都携带分组且无错误。
 	rows := f.persister.rows
-	if len(rows) != 2 || rows[0].ItemGroupID != "group-a" || len(rows[0].Errors) != 0 {
-		t.Fatalf("账号 a 行异常: %+v", rows)
+	if len(rows) != 2 || rows[0].ItemGroupID != "group-a" || rows[1].ItemGroupID != "group-a" ||
+		len(rows[0].Errors) != 0 || len(rows[1].Errors) != 0 {
+		t.Fatalf("展开行异常: %+v", rows)
 	}
-	if len(rows[1].Errors) != 1 || !strings.Contains(rows[1].Errors[0], "商品分组不属于目标账号") {
-		t.Fatalf("账号 b 行应有分组归属错误: %+v", rows[1].Errors)
+	// 分组被删除后，各行写入分组不存在的预检错误、不发布。
+	delete(f.groups.existing, "group-a")
+	// result、err 保存分组不存在时的预检结果。
+	result, err = f.service.PreviewPublish(context.Background(), PublishPreviewInput{UserID: 1, TemplateIDs: []int64{1}, CookieIDs: []string{"a", "b"}})
+	if err != nil {
+		t.Fatalf("预检应成功: %v", err)
+	}
+	if result.Total != 2 || result.Valid != 0 || result.Invalid != 2 {
+		t.Fatalf("分组不存在时预检计数异常: %+v", result)
+	}
+	// rows 是分组不存在时的展开行，每行都应有分组不存在错误。
+	rows = f.persister.rows
+	if len(rows) != 2 || len(rows[0].Errors) != 1 || !strings.Contains(rows[0].Errors[0], "商品分组不存在") ||
+		len(rows[1].Errors) != 1 || !strings.Contains(rows[1].Errors[0], "商品分组不存在") {
+		t.Fatalf("各行应有分组不存在错误: %+v", rows)
 	}
 	// 分组校验故障时整批失败且回收批次目录，不带着未校验的归组发布。
 	f.groups.err = errors.New("分组查询失败")

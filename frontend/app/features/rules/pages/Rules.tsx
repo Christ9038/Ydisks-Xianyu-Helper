@@ -725,7 +725,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
       {activeTab === 'agent' && (
         <div className="space-y-5">
           <AgentReplyPanel accountID={selectedAccountId} />
-          <ItemGroupPanel accountID={selectedAccountId} />
+          <ItemGroupPanel />
         </div>
       )}
 

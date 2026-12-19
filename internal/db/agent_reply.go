@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// agentTokenScope 是 Agent 访问令牌加密时使用的用途域，owner 固定为账号标识，防止密文被挪用到其他字段或账号。
+// agentTokenScope 是 Agent 访问令牌加密时使用的用途域，账号级配置 owner 为账号标识、
+// 商品分组配置 owner 为分组标识，防止密文被挪用到其他字段、账号或分组。
 const agentTokenScope = "agent-reply-token"
 
 // 以下常量是 Agent 访问令牌写入命令，与系统敏感设置的 retain/replace/clear 三态保持一致。

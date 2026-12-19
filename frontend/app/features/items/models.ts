@@ -117,7 +117,15 @@ export interface Item {
   ai_override?: ItemAIOverride;
 }
 
-/** ItemGroupSummary 是商品列表改组所需的分组摘要，只含展示与成员信息，不含 Agent 配置与令牌。 */
+/** ItemGroupMember 是全局分组中的一件成员商品，账号与商品标识共同定位，跨账号同标识商品互不混淆。 */
+export interface ItemGroupMember {
+  /** cookieId 是成员商品所属账号标识；服务端未回传账号时为空串，此时只按商品标识匹配。 */
+  cookieId: string;
+  /** itemId 是成员商品的平台标识。 */
+  itemId: string;
+}
+
+/** ItemGroupSummary 是商品列表改组所需的全局分组摘要，只含展示与成员信息，不含 Agent 配置与令牌；分组不归属任何账号。 */
 export interface ItemGroupSummary {
   /** id 是分组标识。 */
   id: string;
@@ -125,8 +133,8 @@ export interface ItemGroupSummary {
   name: string;
   /** enabled 表示该分组是否启用 Agent 回复；停用时命中商品不接手，列表中标注提示。 */
   enabled: boolean;
-  /** itemIds 是分组成员商品标识列表。 */
-  itemIds: string[];
+  /** members 是分组成员商品列表，可跨多个账号。 */
+  members: ItemGroupMember[];
 }
 
 /** ItemGroupBatchAssignResult 是批量改组成功后服务端确认的结果。 */

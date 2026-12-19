@@ -17,13 +17,11 @@ type fakeGroupRepository struct {
 	// created、updated 记录最近一次创建与更新收到的规整草稿。
 	created *GroupDraft
 	updated *GroupDraft
-	// items 记录最近一次 SetGroupItems 收到的商品标识列表。
-	items []string
 	// assignedItem、assignedGroup 记录最近一次 AssignGroupItem 收到的商品与目标分组，assignedGroup 为空表示移出。
 	assignedItem  string
 	assignedGroup string
-	// assignedItems 记录最近一次 AssignGroupItems 收到的商品列表，renamedName 记录最近一次 RenameGroup 的新名称。
-	assignedItems []string
+	// assignedItems 记录最近一次 AssignGroupItems 收到的成员列表，renamedName 记录最近一次 RenameGroup 的新名称。
+	assignedItems []GroupItem
 	renamedName   string
 }
 
@@ -33,35 +31,29 @@ func (f *fakeGroupRepository) CheckOwnership(context.Context, int64, string) (Ac
 }
 
 // ListGroups 返回只含预设分组的列表。
-func (f *fakeGroupRepository) ListGroups(context.Context, string) ([]Group, error) {
+func (f *fakeGroupRepository) ListGroups(context.Context) ([]Group, error) {
 	return []Group{f.group}, nil
 }
 
 // GetGroup 返回预设分组或预设错误。
-func (f *fakeGroupRepository) GetGroup(context.Context, string, string) (Group, error) {
+func (f *fakeGroupRepository) GetGroup(context.Context, string) (Group, error) {
 	return f.group, f.groupErr
 }
 
 // CreateGroup 记录草稿并返回带固定标识的分组。
-func (f *fakeGroupRepository) CreateGroup(_ context.Context, cookieID string, draft GroupDraft) (Group, error) {
+func (f *fakeGroupRepository) CreateGroup(_ context.Context, draft GroupDraft) (Group, error) {
 	f.created = &draft
-	return Group{ID: "g1", CookieID: cookieID, Name: draft.Name, ItemIDs: []string{}}, nil
+	return Group{ID: "g1", Name: draft.Name, Items: []GroupItem{}}, nil
 }
 
 // UpdateGroup 记录草稿并返回预设分组。
-func (f *fakeGroupRepository) UpdateGroup(_ context.Context, _, _ string, draft GroupDraft) (Group, error) {
+func (f *fakeGroupRepository) UpdateGroup(_ context.Context, _ string, draft GroupDraft) (Group, error) {
 	f.updated = &draft
 	return f.group, nil
 }
 
 // DeleteGroup 直接成功，删除语义由仓储层测试覆盖。
-func (f *fakeGroupRepository) DeleteGroup(context.Context, string, string) error { return nil }
-
-// SetGroupItems 记录商品标识并返回预设分组。
-func (f *fakeGroupRepository) SetGroupItems(_ context.Context, _, _ string, itemIDs []string) (Group, error) {
-	f.items = itemIDs
-	return f.group, nil
-}
+func (f *fakeGroupRepository) DeleteGroup(context.Context, string) error { return nil }
 
 // AssignGroupItem 记录单商品改组目标并直接成功，分组存在性由仓储层测试覆盖。
 func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _, itemID, groupID string) error {
@@ -70,13 +62,13 @@ func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _, itemID, grou
 }
 
 // AssignGroupItems 记录批量改组目标并直接成功，原子性由仓储层测试覆盖。
-func (f *fakeGroupRepository) AssignGroupItems(_ context.Context, _ string, itemIDs []string, groupID string) error {
-	f.assignedItems, f.assignedGroup = itemIDs, groupID
+func (f *fakeGroupRepository) AssignGroupItems(_ context.Context, items []GroupItem, groupID string) error {
+	f.assignedItems, f.assignedGroup = items, groupID
 	return nil
 }
 
 // RenameGroup 记录新名称并直接成功，配置保留由仓储层测试覆盖。
-func (f *fakeGroupRepository) RenameGroup(_ context.Context, _, _, name string) error {
+func (f *fakeGroupRepository) RenameGroup(_ context.Context, _, name string) error {
 	f.renamedName = name
 	return nil
 }
@@ -91,27 +83,28 @@ func TestItemGroupServiceValidation(t *testing.T) {
 	// ctx 是本用例共用的上下文。
 	ctx := context.Background()
 	// err 保存名称为空的创建错误，期望为参数错误。
-	if _, err := service.Create(ctx, 7, "acc", GroupDraft{Enabled: true, EndpointURL: "https://a.example.com"}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := service.Create(ctx, 7, GroupDraft{Enabled: true, EndpointURL: "https://a.example.com"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("名称为空应为参数错误: %v", err)
 	}
 	// err 保存启用但无地址的创建错误，期望为参数错误。
-	if _, err := service.Create(ctx, 7, "acc", GroupDraft{Name: "组", Enabled: true}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := service.Create(ctx, 7, GroupDraft{Name: "组", Enabled: true}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("启用无地址应为参数错误: %v", err)
 	}
 	// err 保存超时越界的创建错误，期望为参数错误。
-	if _, err := service.Create(ctx, 7, "acc", GroupDraft{Name: "组", RequestTimeoutSeconds: 1}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := service.Create(ctx, 7, GroupDraft{Name: "组", RequestTimeoutSeconds: 1}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("超时越界应为参数错误: %v", err)
 	}
 	// err 保存未知协议的创建错误，期望为参数错误。
-	if _, err := service.Create(ctx, 7, "acc", GroupDraft{Name: "组", Protocol: "bogus"}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := service.Create(ctx, 7, GroupDraft{Name: "组", Protocol: "bogus"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("未知协议应为参数错误: %v", err)
 	}
-	// err 保存跨用户创建的错误，期望为 ErrForbidden。
-	if _, err := service.Create(ctx, 8, "acc", GroupDraft{Name: "组"}); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("跨用户应为 ErrForbidden: %v", err)
+	// 分组全局共享：其他登录用户同样可创建，不做账号归属校验；无效用户标识仍被拒绝。
+	// err 保存无效用户创建的错误，期望为 ErrInvalidUser。
+	if _, err := service.Create(ctx, 0, GroupDraft{Name: "组"}); !errors.Is(err, ErrInvalidUser) {
+		t.Fatalf("无效用户应为 ErrInvalidUser: %v", err)
 	}
 	// group、err 保存合法创建的分组及错误；超时与协议应补默认值。
-	group, err := service.Create(ctx, 7, "acc", GroupDraft{Name: " 领克组 ", Enabled: true, EndpointURL: "https://a.example.com"})
+	group, err := service.Create(ctx, 7, GroupDraft{Name: " 领克组 ", Enabled: true, EndpointURL: "https://a.example.com"})
 	if err != nil || group.ID != "g1" {
 		t.Fatalf("合法创建应成功: %+v err=%v", group, err)
 	}
@@ -122,42 +115,30 @@ func TestItemGroupServiceValidation(t *testing.T) {
 	}
 }
 
-// TestItemGroupServiceTokenReentryAndItems 验证更换地址来源时 retain 令牌被拒绝、
-// 同来源可保存，以及成员标识去空白去重与空标识拒绝。
+// TestItemGroupServiceTokenReentryAndItems 验证更换地址来源时 retain 令牌被拒绝、同来源可保存。
 func TestItemGroupServiceTokenReentryAndItems(t *testing.T) {
 	// repo 是已保存令牌且地址为 a.example.com 的内存分组仓储。
-	repo := &fakeGroupRepository{owner: 7, group: Group{ID: "g1", CookieID: "acc", Name: "组",
-		EndpointURL: "https://a.example.com/v1", TokenConfigured: true, ItemIDs: []string{}}}
+	repo := &fakeGroupRepository{owner: 7, group: Group{ID: "g1", Name: "组",
+		EndpointURL: "https://a.example.com/v1", TokenConfigured: true, Items: []GroupItem{}}}
 	// service 是被测分组服务。
 	service := NewGroupService(repo)
 	// ctx 是本用例共用的上下文。
 	ctx := context.Background()
 	// err 保存更换域名且 retain 令牌的更新错误，期望为参数错误且不落库。
-	if _, err := service.Update(ctx, 7, "acc", "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://evil.example.com"}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := service.Update(ctx, 7, "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://evil.example.com"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("换来源 retain 令牌应被拒绝: %v", err)
 	}
 	if repo.updated != nil {
 		t.Fatal("被拒绝的更新不应落库")
 	}
 	// err 保存同域名改路径且 retain 令牌的更新错误，期望成功。
-	if _, err := service.Update(ctx, 7, "acc", "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://a.example.com/v2"}); err != nil {
+	if _, err := service.Update(ctx, 7, "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://a.example.com/v2"}); err != nil {
 		t.Fatalf("同来源改路径应成功: %v", err)
 	}
 	// err 保存更换域名但重新输入令牌的更新错误，期望成功。
-	if _, err := service.Update(ctx, 7, "acc", "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://b.example.com",
+	if _, err := service.Update(ctx, 7, "g1", GroupDraft{Name: "组", Enabled: true, EndpointURL: "https://b.example.com",
 		TokenAction: TokenReplace, Token: "new-token"}); err != nil {
 		t.Fatalf("换来源并重输令牌应成功: %v", err)
-	}
-	// err 保存成员列表含空标识的错误，期望为参数错误。
-	if _, err := service.SetItems(ctx, 7, "acc", "g1", []string{"item-1", " "}); !errors.Is(err, ErrInvalidInput) {
-		t.Fatalf("空商品标识应为参数错误: %v", err)
-	}
-	// err 保存成员去空白去重的设置错误，期望成功。
-	if _, err := service.SetItems(ctx, 7, "acc", "g1", []string{" item-1 ", "item-1", "item-2"}); err != nil {
-		t.Fatalf("成员设置应成功: %v", err)
-	}
-	if !slices.Equal(repo.items, []string{"item-1", "item-2"}) {
-		t.Fatalf("成员应去空白去重: %v", repo.items)
 	}
 }
 
@@ -203,30 +184,38 @@ func TestItemGroupServiceAssignItemsAndRename(t *testing.T) {
 	service := NewGroupService(repo)
 	// ctx 是本用例共用的上下文。
 	ctx := context.Background()
-	// err 保存批量移入的错误，期望成功且标识已去空白去重。
-	if err := service.AssignItems(ctx, 7, "acc", []string{" item-1 ", "item-1", "item-2"}, " g1 "); err != nil {
+	// err 保存跨账号批量移入的错误，期望成功且标识已去空白、按 (账号, 商品) 去重。
+	if err := service.AssignItems(ctx, 7, []GroupItem{
+		{CookieID: " acc ", ItemID: " item-1 "}, {CookieID: "acc", ItemID: "item-1"},
+		{CookieID: "acc2", ItemID: "item-1"}, {CookieID: "acc", ItemID: "item-2"}}, " g1 "); err != nil {
 		t.Fatalf("批量移入应成功: %v", err)
 	}
-	if !slices.Equal(repo.assignedItems, []string{"item-1", "item-2"}) || repo.assignedGroup != "g1" {
+	if !slices.Equal(repo.assignedItems, []GroupItem{
+		{CookieID: "acc", ItemID: "item-1"}, {CookieID: "acc2", ItemID: "item-1"}, {CookieID: "acc", ItemID: "item-2"}}) ||
+		repo.assignedGroup != "g1" {
 		t.Fatalf("批量改组目标异常: items=%v group=%q", repo.assignedItems, repo.assignedGroup)
 	}
 	// err 保存空商品列表的错误，期望为参数错误。
-	if err := service.AssignItems(ctx, 7, "acc", nil, "g1"); !errors.Is(err, ErrInvalidInput) {
+	if err := service.AssignItems(ctx, 7, nil, "g1"); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("空列表应为参数错误: %v", err)
 	}
-	// err 保存跨用户批量改组的错误，期望为 ErrForbidden。
-	if err := service.AssignItems(ctx, 8, "acc", []string{"item-1"}, "g1"); !errors.Is(err, ErrForbidden) {
+	// err 保存成员含空账号的错误，期望为参数错误。
+	if err := service.AssignItems(ctx, 7, []GroupItem{{CookieID: " ", ItemID: "item-1"}}, "g1"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("空账号应为参数错误: %v", err)
+	}
+	// err 保存跨用户批量改组（商品所属账号不归当前用户）的错误，期望为 ErrForbidden。
+	if err := service.AssignItems(ctx, 8, []GroupItem{{CookieID: "acc", ItemID: "item-1"}}, "g1"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("跨用户应为 ErrForbidden: %v", err)
 	}
 	// err 保存改名的错误，期望成功且名称已去空白。
-	if err := service.Rename(ctx, 7, "acc", "g1", " 新名字 "); err != nil {
+	if err := service.Rename(ctx, 7, "g1", " 新名字 "); err != nil {
 		t.Fatalf("改名应成功: %v", err)
 	}
 	if repo.renamedName != "新名字" {
 		t.Fatalf("改名应去空白: %q", repo.renamedName)
 	}
 	// err 保存空名称改名的错误，期望为参数错误。
-	if err := service.Rename(ctx, 7, "acc", "g1", " "); !errors.Is(err, ErrInvalidInput) {
+	if err := service.Rename(ctx, 7, "g1", " "); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("空名称应为参数错误: %v", err)
 	}
 }

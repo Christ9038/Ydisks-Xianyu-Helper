@@ -16,6 +16,7 @@ DefaultReplyResponse,
 Item,
 ItemGreetingRule,
 ItemGroup,
+ItemGroupMember,
 ItemGroupPayload,
 DeliveryTemplate,
 DeliveryTemplateBinding,
@@ -779,20 +780,51 @@ export const testAgentReplyConnection = async (accountID: string, payload: Agent
   };
 };
 
-// normalizeItemGroupItemIDs 把服务端商品标识集合归一为去重后的字符串集合，数值标识也接受。
-const normalizeItemGroupItemIDs = (raw: unknown): string[] => {
-  // result 保存去重且去除空白后的商品标识集合，顺序与服务端一致。
-  const result: string[] = [];
-  if (!Array.isArray(raw)) return result;
-  for (const /* candidate 是服务端返回的单个商品标识候选。 */ candidate of raw) {
-    // itemID 是字符串化并去除首尾空白后的商品标识；非字符串/数值候选归一为空串后被丢弃。
-    const itemID = typeof candidate === 'string' || typeof candidate === 'number' ? String(candidate).trim() : '';
-    if (itemID && !result.includes(itemID)) result.push(itemID);
+// normalizeItemGroupMembers 把服务端分组成员归一为账号-商品组合：优先 items/members 的
+// {cookie_id,item_id} 记录；只有旧 item_ids 时账号记为空串。重复组合只保留一份。
+const normalizeItemGroupMembers = (dto: Record<string, unknown>): ItemGroupMember[] => {
+  // members 保存去重后的成员组合，顺序与服务端一致。
+  const members: ItemGroupMember[] = [];
+  // seen 记录已收录的账号-商品键，避免重复成员。
+  const seen = new Set<string>();
+  // pushMember 收录一件成员，空商品标识与重复组合直接丢弃；cookieID、itemID 是成员的账号与商品标识。
+  const pushMember = (cookieID: string, itemID: string) => {
+    if (!itemID) return;
+    // memberKey 是成员的账号-商品键。
+    const memberKey = `${cookieID}-${itemID}`;
+    if (seen.has(memberKey)) return;
+    seen.add(memberKey);
+    members.push({ cookie_id: cookieID, item_id: itemID });
+  };
+  // rawMembers 是服务端返回的成员记录数组，字段名 items 与 members 都接受。
+  const rawMembers = Array.isArray(dto.items) ? dto.items : Array.isArray(dto.members) ? dto.members : null;
+  if (rawMembers) {
+    for (const /* candidate 是服务端返回的一条成员记录候选。 */ candidate of rawMembers) {
+      if (typeof candidate === 'string' || typeof candidate === 'number') {
+        pushMember('', String(candidate).trim());
+      } else if (candidate && typeof candidate === 'object') {
+        // record 是成员记录对象，账号与商品标识字段的下划线与驼峰写法都接受。
+        const record = candidate as Record<string, unknown>;
+        // cookieID 是成员所属账号标识，缺失时为空串。
+        const cookieID = typeof record.cookie_id === 'string' || typeof record.cookie_id === 'number' ? String(record.cookie_id).trim()
+          : typeof record.cookieId === 'string' || typeof record.cookieId === 'number' ? String(record.cookieId).trim() : '';
+        // itemID 是成员商品标识，缺失时为空串并被丢弃。
+        const itemID = typeof record.item_id === 'string' || typeof record.item_id === 'number' ? String(record.item_id).trim()
+          : typeof record.itemId === 'string' || typeof record.itemId === 'number' ? String(record.itemId).trim() : '';
+        pushMember(cookieID, itemID);
+      }
+    }
+    return members;
   }
-  return result;
+  if (Array.isArray(dto.item_ids)) {
+    for (const /* candidate 是旧形状的单个成员商品标识候选。 */ candidate of dto.item_ids) {
+      if (typeof candidate === 'string' || typeof candidate === 'number') pushMember('', String(candidate).trim());
+    }
+  }
+  return members;
 };
 
-// normalizeItemGroup 把服务端分组 DTO 归一为 UI 模型，缺失字段使用与全局 Agent 配置一致的默认值。
+// normalizeItemGroup 把服务端全局分组 DTO 归一为 UI 模型，缺失字段使用与全局 Agent 配置一致的默认值。
 const normalizeItemGroup = (raw: unknown): ItemGroup => {
   // dto 是待归一的原始分组对象；写入接口可能以 data/group 包裹返回，先解开一层。
   const dto = (objectFrom<Record<string, unknown>>(raw, ['data', 'group', 'result']) || {}) as Record<string, unknown>;
@@ -808,12 +840,12 @@ const normalizeItemGroup = (raw: unknown): ItemGroup => {
     protocol: AGENT_REPLY_PROTOCOLS.find(/* candidate 是允许的回复协议。 */ candidate => candidate === dto.protocol) ?? 'v1',
     model: typeof dto.model === 'string' ? dto.model : '',
     system_prompt: typeof dto.system_prompt === 'string' ? dto.system_prompt : '',
-    item_ids: normalizeItemGroupItemIDs(dto.item_ids),
+    items: normalizeItemGroupMembers(dto),
   };
 };
 
 // itemGroupWriteBody 把表单载荷转换为配置写入请求体；只有 replace 命令才携带令牌明文，其余命令 token 为空串。
-// 商品集合不在配置请求中提交，保存配置后另经 updateItemGroupItems 写入。
+// 成员不在配置请求中提交，保存配置不会触碰组内商品。
 const itemGroupWriteBody = (payload: ItemGroupPayload) => ({
   name: payload.name,
   enabled: payload.enabled,
@@ -828,35 +860,30 @@ const itemGroupWriteBody = (payload: ItemGroupPayload) => ({
   token: payload.token_action === 'replace' ? payload.token_value : '',
 });
 
-// getItemGroups 读取账号的商品分组列表；服务端与 agent-replies 一样直接返回数组，{groups:[...]} 等包裹形状一并兼容。
-export const getItemGroups = async (accountID: string, options?: RequestControlOptions): Promise<ItemGroup[]> => {
+// getItemGroups 读取全局商品分组列表；服务端直接返回数组，{groups:[...]} 等包裹形状一并兼容。
+export const getItemGroups = async (options?: RequestControlOptions): Promise<ItemGroup[]> => {
   // response 保存分组列表接口的成功响应。
-  const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups/{cookie_id}', { params: { path: { cookie_id: accountID } }, signal }), options) as unknown;
+  const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups', { signal }), options) as unknown;
   return collectionFrom<unknown>(response, ['groups', 'data', 'items']).map(normalizeItemGroup);
 };
 
-// createItemGroup 在账号下新建商品分组，返回服务端确认的分组（含新分组标识）。
-export const createItemGroup = async (accountID: string, payload: ItemGroupPayload): Promise<ItemGroup> => {
+// createItemGroup 新建全局商品分组，返回服务端确认的分组（含新分组标识）。
+export const createItemGroup = async (payload: ItemGroupPayload): Promise<ItemGroup> => {
   // response 保存新建接口返回的分组摘要。
-  const response = await runContractRequest(/* signal 控制商品分组创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/item-groups/{cookie_id}', { params: { path: { cookie_id: accountID } }, body: itemGroupWriteBody(payload), signal })) as unknown;
+  const response = await runContractRequest(/* signal 控制商品分组创建请求的取消和超时。 */ signal => contractClient.POST('/api/v1/item-groups', { body: itemGroupWriteBody(payload), signal })) as unknown;
   return normalizeItemGroup(response);
 };
 
-// updateItemGroup 更新已有商品分组的配置，返回服务端确认的分组。
-export const updateItemGroup = async (accountID: string, groupID: string, payload: ItemGroupPayload): Promise<ItemGroup> => {
+// updateItemGroup 更新已有全局商品分组的配置，返回服务端确认的分组。
+export const updateItemGroup = async (groupID: string, payload: ItemGroupPayload): Promise<ItemGroup> => {
   // response 保存更新接口返回的分组摘要。
-  const response = await runContractRequest(/* signal 控制商品分组更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{cookie_id}/{group_id}', { params: { path: { cookie_id: accountID, group_id: groupID } }, body: itemGroupWriteBody(payload), signal })) as unknown;
+  const response = await runContractRequest(/* signal 控制商品分组更新请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{group_id}', { params: { path: { group_id: groupID } }, body: itemGroupWriteBody(payload), signal })) as unknown;
   return normalizeItemGroup(response);
 };
 
-// deleteItemGroup 删除商品分组；组内商品删除后回到未分组状态，走账号全局 Agent。
-export const deleteItemGroup = async (accountID: string, groupID: string): Promise<void> => {
-  await runContractRequest(/* signal 控制商品分组删除请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/item-groups/{cookie_id}/{group_id}', { params: { path: { cookie_id: accountID, group_id: groupID } }, signal }));
-};
-
-// updateItemGroupItems 保存分组的商品集合；已被其他分组占用的商品会被移动到本组。
-export const updateItemGroupItems = async (accountID: string, groupID: string, itemIDs: string[]): Promise<void> => {
-  await runContractRequest(/* signal 控制商品分组商品集合保存请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{cookie_id}/{group_id}/items', { params: { path: { cookie_id: accountID, group_id: groupID } }, body: { item_ids: [...itemIDs] }, signal }));
+// deleteItemGroup 删除全局商品分组；组内商品删除后回到未分组状态，走账号全局 Agent。
+export const deleteItemGroup = async (groupID: string): Promise<void> => {
+  await runContractRequest(/* signal 控制商品分组删除请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/item-groups/{group_id}', { params: { path: { group_id: groupID } }, signal }));
 };
 
 // normalizeAuditEvent 把传输层事件转换为 UI 模型；秒级时间换算为毫秒。

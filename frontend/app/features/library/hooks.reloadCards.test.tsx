@@ -5,10 +5,10 @@ import * as api from './api';
 import { useAutomationOptions } from './hooks';
 import type { LibraryCardOption } from './types';
 
-vi.mock('./api', /* 保留真实纯函数并替换三个读取接口。 */ async (importOriginal) => {
+vi.mock('./api', /* 保留真实纯函数并替换四个读取接口。 */ async (importOriginal) => {
   // original 保留真实的 libraryErrorMessage 等纯函数。
   const original = await importOriginal<typeof import('./api')>();
-  return { ...original, listCardOptions: vi.fn(), listDeliveryTemplateOptions: vi.fn(), listAccountOptions: vi.fn() };
+  return { ...original, listCardOptions: vi.fn(), listDeliveryTemplateOptions: vi.fn(), listAccountOptions: vi.fn(), listItemGroupOptions: vi.fn() };
 });
 
 describe('useAutomationOptions.reloadCards', /* 只刷新卡密，且丢弃过期响应。 */ () => {
@@ -17,6 +17,7 @@ describe('useAutomationOptions.reloadCards', /* 只刷新卡密，且丢弃过�
     vi.mocked(api.listCardOptions).mockResolvedValue([{ id: 1, name: '旧卡', type: 'data' }]);
     vi.mocked(api.listDeliveryTemplateOptions).mockResolvedValue([]);
     vi.mocked(api.listAccountOptions).mockResolvedValue([]);
+    vi.mocked(api.listItemGroupOptions).mockResolvedValue([]);
   });
 
   test('刷新后出现新卡密，其余选项不变', /* 成功路径。 */ async () => {

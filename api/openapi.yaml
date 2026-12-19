@@ -4738,12 +4738,10 @@ paths:
         '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
-  "/api/v1/items/{cookie_id}/group/batch":
+  "/api/v1/items/group/batch":
     put:
-      operationId: putApiV1ItemsBycookie_idGroupBatch
-      summary: 把多个商品批量移入指定分组，group_id 为空表示批量移出全部分组
-      parameters:
-        - {name: cookie_id, in: path, required: true, schema: {type: string}}
+      operationId: putApiV1ItemsGroupBatch
+      summary: 把多个商品（可跨账号）批量移入指定全局分组，group_id 为空表示批量移出全部分组
       security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
@@ -8491,16 +8489,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  "/api/v1/item-groups/{cookie_id}":
+  "/api/v1/item-groups":
     get:
-      operationId: getApiV1ItemGroupsBycookie_id
-      summary: getApiV1ItemGroupsBycookie_id
-      parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
+      operationId: getApiV1ItemGroups
+      summary: 列出全部全局商品分组（含跨账号成员）
       security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
@@ -8510,60 +8502,22 @@ paths:
               schema: {type: string}
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ItemGroupListResponse'
-        '400':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '500':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: 商品分组功能未装配
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {$ref: '#/components/schemas/ItemGroupListResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
     post:
-      operationId: postApiV1ItemGroupsBycookie_id
-      summary: postApiV1ItemGroupsBycookie_id
-      parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
+      operationId: postApiV1ItemGroups
+      summary: 新建全局商品分组
       security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/ItemGroupRequest'
+            schema: {$ref: '#/components/schemas/ItemGroupRequest'}
       responses:
         '201':
           description: 成功
@@ -8572,66 +8526,25 @@ paths:
               schema: {type: string}
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ItemGroupResponse'
-        '400':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '500':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: 商品分组功能未装配
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  "/api/v1/item-groups/{cookie_id}/{group_id}":
+              schema: {$ref: '#/components/schemas/ItemGroupResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/item-groups/{group_id}":
     put:
-      operationId: putApiV1ItemGroupsBycookie_idBygroup_id
-      summary: putApiV1ItemGroupsBycookie_idBygroup_id
+      operationId: putApiV1ItemGroupsBygroup_id
+      summary: 全量更新全局商品分组的 Agent 配置
       parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
-          - name: group_id
-            in: path
-            required: true
-            schema:
-              type: string
+        - {name: group_id, in: path, required: true, schema: {type: string}}
       security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/ItemGroupRequest'
+            schema: {$ref: '#/components/schemas/ItemGroupRequest'}
       responses:
         '200':
           description: 成功
@@ -8640,199 +8553,49 @@ paths:
               schema: {type: string}
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/ItemGroupResponse'
-        '400':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '500':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: 商品分组功能未装配
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
+              schema: {$ref: '#/components/schemas/ItemGroupResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
     delete:
-      operationId: deleteApiV1ItemGroupsBycookie_idBygroup_id
-      summary: deleteApiV1ItemGroupsBycookie_idBygroup_id
+      operationId: deleteApiV1ItemGroupsBygroup_id
+      summary: 删除全局商品分组及其成员关系
       parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
-          - name: group_id
-            in: path
-            required: true
-            schema:
-              type: string
+        - {name: group_id, in: path, required: true, schema: {type: string}}
       security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/OperationResponse'
-        '400':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '500':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: 商品分组功能未装配
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  "/api/v1/item-groups/{cookie_id}/{group_id}/items":
+              schema: {$ref: '#/components/schemas/OperationResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/item-groups/{group_id}/name":
     put:
-      operationId: putApiV1ItemGroupsBycookie_idBygroup_idItems
-      summary: putApiV1ItemGroupsBycookie_idBygroup_idItems
-      parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
-          - name: group_id
-            in: path
-            required: true
-            schema:
-              type: string
-      security: [{cookieAuth: []}, {bearerAuth: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ItemGroupItemsRequest'
-      responses:
-        '200':
-          description: 成功
-          headers:
-            Cache-Control:
-              schema: {type: string}
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ItemGroupResponse'
-        '400':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '403':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '500':
-          description: 统一错误响应
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: 商品分组功能未装配
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  "/api/v1/item-groups/{cookie_id}/{group_id}/name":
-    put:
-      operationId: putApiV1ItemGroupsBycookie_idBygroup_idName
+      operationId: putApiV1ItemGroupsBygroup_idName
       summary: 只修改分组名称，不触碰该组 Agent 配置与成员
       parameters:
-          - name: cookie_id
-            in: path
-            required: true
-            schema:
-              type: string
-          - name: group_id
-            in: path
-            required: true
-            schema:
-              type: string
+        - {name: group_id, in: path, required: true, schema: {type: string}}
       security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/ItemGroupRenameRequest'
+            schema: {$ref: '#/components/schemas/ItemGroupRenameRequest'}
       responses:
         '200':
           description: 成功
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/OperationResponse'
+              schema: {$ref: '#/components/schemas/OperationResponse'}
         '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
@@ -10861,7 +10624,7 @@ components:
         reply_count: {type: integer}
     ItemGroupRequest:
       type: object
-      description: 创建或全量更新商品分组；命中分组的商品使用该组 Agent 配置，分组禁用或地址为空时不接手且不回退账号级配置。令牌明文只在请求中出现，响应只返回 token_configured。
+      description: 创建或全量更新全局商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。
       required: [name, enabled, endpoint_url]
       properties:
         name: {type: string, maxLength: 64, description: 分组展示名称。}
@@ -10888,7 +10651,7 @@ components:
         token: {type: string, maxLength: 512, description: token_action 为 replace 时的新令牌明文。}
     ItemGroupResponse:
       type: object
-      required: [id, name, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled, protocol, model, system_prompt, item_ids]
+      required: [id, name, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled, protocol, model, system_prompt, items]
       properties:
         id: {type: string}
         name: {type: string}
@@ -10901,24 +10664,23 @@ components:
         protocol: {type: string, enum: [v1, openai, anthropic, dify, fastgpt]}
         model: {type: string}
         system_prompt: {type: string}
-        item_ids:
+        items:
           type: array
-          items: {type: string}
+          description: 分组成员商品列表（可跨账号），按 cookie_id、item_id 排序；没有成员时为空数组。
+          items: {$ref: '#/components/schemas/ItemGroupMember'}
+    ItemGroupMember:
+      type: object
+      description: 分组成员商品的完整标识。
+      required: [cookie_id, item_id]
+      properties:
+        cookie_id: {type: string, maxLength: 255, description: 成员商品所属账号。}
+        item_id: {type: string, maxLength: 255, description: 成员商品标识。}
     ItemGroupListResponse:
       type: [array, 'null']
       items: {$ref: '#/components/schemas/ItemGroupResponse'}
-    ItemGroupItemsRequest:
-      type: object
-      description: 替换分组成员的完整商品列表；空列表清空成员，列表中的商品若属于其他分组会被移入本分组。
-      required: [item_ids]
-      properties:
-        item_ids:
-          type: array
-          maxItems: 1000
-          items: {type: string, maxLength: 255}
     ItemGroupAssignRequest:
       type: object
-      description: 单商品改组；同一账号下每个商品至多属于一个分组，移入新分组会自动离开原分组。
+      description: 单商品改组；每个账号的每个商品至多属于一个全局分组，移入新分组会自动离开原分组。
       properties:
         group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。}
     ItemGroupAssignResponse:
@@ -10929,15 +10691,15 @@ components:
         group_id: {type: string, description: 商品改组后所属的分组标识，未分组时为空串。}
     ItemGroupBatchAssignRequest:
       type: object
-      description: 批量改组；全部商品原子移入目标分组，移入新分组会自动离开原分组。
-      required: [item_ids]
+      description: 批量改组；成员可跨账号，全部商品原子移入目标全局分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。
+      required: [items]
       properties:
-        item_ids:
+        group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。}
+        items:
           type: array
           minItems: 1
           maxItems: 1000
-          items: {type: string, maxLength: 255}
-        group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。}
+          items: {$ref: '#/components/schemas/ItemGroupMember'}
     ItemGroupBatchAssignResponse:
       type: object
       required: [success, group_id, item_count]

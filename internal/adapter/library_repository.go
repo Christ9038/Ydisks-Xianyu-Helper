@@ -336,9 +336,9 @@ func (r *LibraryTemplateRepository) Delete(ctx context.Context, userID, id int64
 	return mapLibraryTemplateError(r.store.ProductTemplates.Delete(ctx, userID, id))
 }
 
-// ItemGroupOwnedByCookie 判断模板绑定的分组是否存在且属于目标账号，供发布预检逐行校验；
-// 只查分组归属，不读取分组的 Agent 配置与令牌。
-func (r *LibraryTemplateRepository) ItemGroupOwnedByCookie(ctx context.Context, cookieID, groupID string) (bool, error) {
+// ItemGroupExists 判断模板绑定的分组是否存在，供发布预检逐行校验；
+// 分组全局共享，只查存在性，不读取分组的 Agent 配置与令牌。
+func (r *LibraryTemplateRepository) ItemGroupExists(ctx context.Context, groupID string) (bool, error) {
 	// err 保存 validate 调用的失败原因。
 	if err := r.validate(); err != nil {
 		return false, err
@@ -346,12 +346,12 @@ func (r *LibraryTemplateRepository) ItemGroupOwnedByCookie(ctx context.Context, 
 	if r.store.ItemGroups == nil {
 		return false, errors.New("商品分组数据库适配器未初始化")
 	}
-	return r.store.ItemGroups.GroupBelongsToCookie(ctx, cookieID, groupID)
+	return r.store.ItemGroups.GroupExists(ctx, groupID)
 }
 
 // 编译期确认适配器满足应用层端口。
 var (
 	_ libraryapp.ImageRepository           = (*LibraryImageRepository)(nil)
 	_ libraryapp.TemplateRepository        = (*LibraryTemplateRepository)(nil)
-	_ libraryapp.ItemGroupOwnershipChecker = (*LibraryTemplateRepository)(nil)
+	_ libraryapp.ItemGroupExistenceChecker = (*LibraryTemplateRepository)(nil)
 )

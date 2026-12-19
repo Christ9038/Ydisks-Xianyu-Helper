@@ -72,8 +72,8 @@ func NewAgentReplier(cookieID string, store *db.Store, delivery ReplyDelivery, l
 
 // Reply 实现 APIReplier：返回 nil 表示不接手；返回 Skip 表示已接手且已自行发送。
 //
-// 配置选择：消息带商品标识且商品属于某分组时使用分组 Agent 配置，分组禁用或地址为空直接不接手、
-// 不回退账号级配置；商品未分组或消息无商品标识时使用账号级配置。
+// 配置选择：按 (账号, 商品) 查所属分组，分组已配置 Agent（启用且地址非空）时使用分组配置；
+// 分组未配置、商品未分组或消息无商品标识时回退账号级配置（per-account agent_reply_settings）。
 func (a *AgentReplier) Reply(ctx context.Context, m ChatMessage) (*ReplyResult, error) {
 	if a == nil || a.store == nil || a.store.AgentReply == nil || a.delivery == nil || m.ChatID == "" {
 		return nil, nil

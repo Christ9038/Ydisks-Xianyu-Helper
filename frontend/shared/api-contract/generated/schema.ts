@@ -1343,7 +1343,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/items/{cookie_id}/group/batch": {
+    "/api/v1/items/group/batch": {
         parameters: {
             query?: never;
             header?: never;
@@ -1351,8 +1351,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** 把多个商品批量移入指定分组，group_id 为空表示批量移出全部分组 */
-        put: operations["putApiV1ItemsBycookie_idGroupBatch"];
+        /** 把多个商品（可跨账号）批量移入指定全局分组，group_id 为空表示批量移出全部分组 */
+        put: operations["putApiV1ItemsGroupBatch"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2402,25 +2402,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/item-groups/{cookie_id}": {
+    "/api/v1/item-groups": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** getApiV1ItemGroupsBycookie_id */
-        get: operations["getApiV1ItemGroupsBycookie_id"];
+        /** 列出全部全局商品分组（含跨账号成员） */
+        get: operations["getApiV1ItemGroups"];
         put?: never;
-        /** postApiV1ItemGroupsBycookie_id */
-        post: operations["postApiV1ItemGroupsBycookie_id"];
+        /** 新建全局商品分组 */
+        post: operations["postApiV1ItemGroups"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/item-groups/{cookie_id}/{group_id}": {
+    "/api/v1/item-groups/{group_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2428,34 +2428,17 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** putApiV1ItemGroupsBycookie_idBygroup_id */
-        put: operations["putApiV1ItemGroupsBycookie_idBygroup_id"];
+        /** 全量更新全局商品分组的 Agent 配置 */
+        put: operations["putApiV1ItemGroupsBygroup_id"];
         post?: never;
-        /** deleteApiV1ItemGroupsBycookie_idBygroup_id */
-        delete: operations["deleteApiV1ItemGroupsBycookie_idBygroup_id"];
+        /** 删除全局商品分组及其成员关系 */
+        delete: operations["deleteApiV1ItemGroupsBygroup_id"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/item-groups/{cookie_id}/{group_id}/items": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** putApiV1ItemGroupsBycookie_idBygroup_idItems */
-        put: operations["putApiV1ItemGroupsBycookie_idBygroup_idItems"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/item-groups/{cookie_id}/{group_id}/name": {
+    "/api/v1/item-groups/{group_id}/name": {
         parameters: {
             query?: never;
             header?: never;
@@ -2464,7 +2447,7 @@ export interface paths {
         };
         get?: never;
         /** 只修改分组名称，不触碰该组 Agent 配置与成员 */
-        put: operations["putApiV1ItemGroupsBycookie_idBygroup_idName"];
+        put: operations["putApiV1ItemGroupsBygroup_idName"];
         post?: never;
         delete?: never;
         options?: never;
@@ -3331,7 +3314,7 @@ export interface components {
             working: boolean;
             reply_count: number;
         };
-        /** @description 创建或全量更新商品分组；命中分组的商品使用该组 Agent 配置，分组禁用或地址为空时不接手且不回退账号级配置。令牌明文只在请求中出现，响应只返回 token_configured。 */
+        /** @description 创建或全量更新全局商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。 */
         ItemGroupRequest: {
             /** @description 分组展示名称。 */
             name: string;
@@ -3371,14 +3354,18 @@ export interface components {
             protocol: "v1" | "openai" | "anthropic" | "dify" | "fastgpt";
             model: string;
             system_prompt: string;
-            item_ids: string[];
+            /** @description 分组成员商品列表（可跨账号），按 cookie_id、item_id 排序；没有成员时为空数组。 */
+            items: components["schemas"]["ItemGroupMember"][];
+        };
+        /** @description 分组成员商品的完整标识。 */
+        ItemGroupMember: {
+            /** @description 成员商品所属账号。 */
+            cookie_id: string;
+            /** @description 成员商品标识。 */
+            item_id: string;
         };
         ItemGroupListResponse: components["schemas"]["ItemGroupResponse"][] | null;
-        /** @description 替换分组成员的完整商品列表；空列表清空成员，列表中的商品若属于其他分组会被移入本分组。 */
-        ItemGroupItemsRequest: {
-            item_ids: string[];
-        };
-        /** @description 单商品改组；同一账号下每个商品至多属于一个分组，移入新分组会自动离开原分组。 */
+        /** @description 单商品改组；每个账号的每个商品至多属于一个全局分组，移入新分组会自动离开原分组。 */
         ItemGroupAssignRequest: {
             /** @description 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。 */
             group_id?: string;
@@ -3388,11 +3375,11 @@ export interface components {
             /** @description 商品改组后所属的分组标识，未分组时为空串。 */
             group_id: string;
         };
-        /** @description 批量改组；全部商品原子移入目标分组，移入新分组会自动离开原分组。 */
+        /** @description 批量改组；成员可跨账号，全部商品原子移入目标全局分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。 */
         ItemGroupBatchAssignRequest: {
-            item_ids: string[];
             /** @description 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。 */
             group_id?: string;
+            items: components["schemas"]["ItemGroupMember"][];
         };
         ItemGroupBatchAssignResponse: {
             success: boolean;
@@ -12151,13 +12138,11 @@ export interface operations {
             };
         };
     };
-    putApiV1ItemsBycookie_idGroupBatch: {
+    putApiV1ItemsGroupBatch: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                cookie_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -17347,13 +17332,11 @@ export interface operations {
             };
         };
     };
-    getApiV1ItemGroupsBycookie_id: {
+    getApiV1ItemGroups: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                cookie_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -17424,13 +17407,11 @@ export interface operations {
             };
         };
     };
-    postApiV1ItemGroupsBycookie_id: {
+    postApiV1ItemGroups: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                cookie_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -17505,12 +17486,11 @@ export interface operations {
             };
         };
     };
-    putApiV1ItemGroupsBycookie_idBygroup_id: {
+    putApiV1ItemGroupsBygroup_id: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                cookie_id: string;
                 group_id: string;
             };
             cookie?: never;
@@ -17558,7 +17538,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 统一错误响应 */
+            /** @description 商品分组不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17587,12 +17567,11 @@ export interface operations {
             };
         };
     };
-    deleteApiV1ItemGroupsBycookie_idBygroup_id: {
+    deleteApiV1ItemGroupsBygroup_id: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                cookie_id: string;
                 group_id: string;
             };
             cookie?: never;
@@ -17635,7 +17614,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 统一错误响应 */
+            /** @description 商品分组不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17664,94 +17643,11 @@ export interface operations {
             };
         };
     };
-    putApiV1ItemGroupsBycookie_idBygroup_idItems: {
+    putApiV1ItemGroupsBygroup_idName: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                cookie_id: string;
-                group_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ItemGroupItemsRequest"];
-            };
-        };
-        responses: {
-            /** @description 成功 */
-            200: {
-                headers: {
-                    "Cache-Control"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ItemGroupResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 统一错误响应 */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description 商品分组功能未装配 */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    putApiV1ItemGroupsBycookie_idBygroup_idName: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                cookie_id: string;
                 group_id: string;
             };
             cookie?: never;

@@ -8,19 +8,13 @@ import Toast from './Toast';
 // ITEM_GROUP_TOAST_MS 是操作提示的自动消失时长（毫秒）。
 const ITEM_GROUP_TOAST_MS = 2500;
 
-/** ItemGroupPanelProps 描述商品分组 Agent 配置面板需要的账号上下文。 */
-interface ItemGroupPanelProps {
-  /** accountID 是规则页当前选择的账号；空串表示全部账号，此时不展示分组（全局面板已提示选择账号）。 */
-  accountID: string;
-}
-
 /**
- * ItemGroupPanel 只配置每个商品分组调用的 Agent；分组与成员在商品页以标签方式管理。
- * 未分组商品走上方账号全局 Agent；分组未配置 Agent 时组内商品同样走全局配置，配好后才走分组。
+ * ItemGroupPanel 只配置每个全局商品分组调用的 Agent；分组与成员在商品页以标签方式管理。
+ * 分组不归属账号，本区独立渲染、不要求先选账号；未分组商品走上方按账号配置的全局 Agent。
  */
-const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
+const ItemGroupPanel: React.FC = () => {
   // panel 汇总分组列表、Agent 配置草稿和异步动作；请求取消与过期丢弃由 Hook 负责。
-  const panel = useItemGroups(accountID);
+  const panel = useItemGroups();
   // groups、draft、toast 是服务端分组、编辑草稿与操作提示。
   const { groups, draft, toast, dismissToast } = panel;
 
@@ -30,8 +24,6 @@ const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
     const timer = window.setTimeout(dismissToast, ITEM_GROUP_TOAST_MS);
     return /* 当前回调清理未触发的提示计时器。 */ () => window.clearTimeout(timer);
   }, [toast, dismissToast]);
-
-  if (!accountID) return null;
 
   // handleDelete 删除分组前先确认，说明组内商品将回到未分组、Agent 配置一并删除；group 是要删除的分组。
   const handleDelete = (group: ItemGroup) => {
@@ -49,7 +41,7 @@ const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
       <div className="flex items-start gap-2 text-sm text-blue-700 bg-blue-50 px-4 py-2 rounded-xl">
         <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
         <span>
-          分组与成员在商品页管理，这里只配置每个分组调用的 Agent。未分组商品走上方的全局 Agent；
+          分组与成员在商品页管理，这里只配置每个分组调用的 Agent。分组全局一份，不按账号区分；未分组商品走上方按账号配置的全局 Agent；
           分组禁用时，该组商品不走 Agent（也不会回退到全局 Agent）。
         </span>
       </div>
@@ -77,7 +69,7 @@ const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
                   <span className="font-bold text-gray-900 truncate">{group.name || '未命名分组'}</span>
                   <span className={`px-2 py-0.5 rounded-lg text-xs font-bold ${group.enabled ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{group.enabled ? '已启用' : '已禁用'}</span>
                   <span className="px-2 py-0.5 rounded-lg text-xs font-bold bg-blue-50 text-blue-700">{itemGroupProtocolLabel(group.protocol)}</span>
-                  <span className="text-xs font-bold text-gray-400">{group.item_ids.length} 件商品</span>
+                  <span className="text-xs font-bold text-gray-400">{group.items.length} 件商品</span>
                 </div>
                 <div className="mt-1 text-xs text-gray-400 truncate">{group.endpoint_url || '未填写 Agent 地址'}</div>
               </div>
@@ -100,7 +92,7 @@ const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
 
           <div>
             <label htmlFor="item-group-name" className="block text-sm font-bold text-gray-700 mb-2">分组名称</label>
-            <input id="item-group-name" value={draft.name} maxLength={ITEM_GROUP_NAME_MAX_LENGTH} disabled={panel.submitting} onChange={/* 当前回调更新分组名称。 */ event => panel.updateDraft({ name: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder="例如：领克签到" autoComplete="off" />
+            <input id="item-group-name" value={draft.name} maxLength={ITEM_GROUP_NAME_MAX_LENGTH} disabled={panel.submitting} onChange={/* 当前回调更新分组名称。 */ event => panel.updateDraft({ name: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder="输入分组名称" autoComplete="off" />
           </div>
 
           <AgentConfigFields

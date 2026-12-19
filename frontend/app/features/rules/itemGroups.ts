@@ -3,7 +3,7 @@ import { agentReplyErrorMessage, agentReplyPayloadFromForm, validateAgentReplyFo
 import type { AgentReplyForm } from './agentReply';
 import { deleteItemGroup, getItemGroups, updateItemGroup } from './api';
 import type { AgentReplyProtocol, ItemGroup, ItemGroupPayload } from './api';
-import { isCurrentRequest, nextRequestGeneration } from './interactionState';
+import { nextRequestGeneration } from './interactionState';
 
 // ITEM_GROUP_NAME_MAX_LENGTH 是分组名称允许的最大字符数，与后端校验一致。
 export const ITEM_GROUP_NAME_MAX_LENGTH = 64;
@@ -63,8 +63,6 @@ export const itemGroupPayloadFromDraft = (draft: ItemGroupDraft): ItemGroupPaylo
     system_prompt: agentPayload.system_prompt,
     token_action: agentPayload.token_action,
     token_value: agentPayload.token_value,
-    // 成员由商品页管理，Agent 配置载荷不携带成员，保存配置不会清掉组内商品。
-    item_ids: [],
   };
 };
 
@@ -83,12 +81,11 @@ export const itemGroupProtocolLabel = (protocol: AgentReplyProtocol): string => 
   { dify: 'Dify', fastgpt: 'FastGPT', v1: '自建 Agent（v1）', openai: 'OpenAI 兼容', anthropic: 'Anthropic' }[protocol]
 );
 
-// useItemGroups 管理账号商品分组的列表、Agent 配置草稿和写操作；分组与成员在商品页管理，
-// 这里只配置每个分组调用的 Agent，保存配置不触碰成员。accountID 为空表示尚未选择账号，
-// 此时不发请求；读取带最新代次和取消信号，账号切换或卸载后到达的响应不会覆盖当前状态，
-// 编辑草稿（含令牌明文）随账号切换丢弃。
-export const useItemGroups = (accountID: string) => {
-  // groups 是服务端最近一次确认的分组列表，含每组商品数所需的成员标识。
+// useItemGroups 管理全局商品分组的列表、Agent 配置草稿和写操作；分组与成员在商品页管理，
+// 这里只配置每个分组调用的 Agent，保存配置不触碰成员。分组不归属账号，挂载即加载全部
+// 分组，不依赖页面当前选择的账号；读取带最新代次和取消信号，卸载后到达的响应不会覆盖状态。
+export const useItemGroups = () => {
+  // groups 是服务端最近一次确认的全局分组列表，含每组商品数所需的成员记录。
   const [groups, setGroups] = useState<ItemGroup[]>([]);
   // loading 表示分组读取是否在途，setLoading 只由最新一代读取收口。
   const [loading, setLoading] = useState(false);
@@ -104,53 +101,40 @@ export const useItemGroups = (accountID: string) => {
   const loadGeneration = useRef(0);
   // loadAbort 取消被新请求取代的在途读取。
   const loadAbort = useRef<AbortController | null>(null);
-  // accountRef 保存最新账号，供异步回调判断响应是否仍属于当前账号。
-  const accountRef = useRef(accountID);
-  accountRef.current = accountID;
   // busyRef 同步记录是否有写操作在途，用于即时拒绝重复提交，不依赖异步的 React 状态。
   const busyRef = useRef(false);
 
-  // reload 读取当前账号的分组列表；过期响应不覆盖当前状态。
+  // reload 读取全局分组列表；过期响应不覆盖当前状态。
   const reload = useCallback(/* 当前回调按最新代次加载分组列表。 */ async () => {
     // generation 标识本次读取的代次。
     const generation = nextRequestGeneration(loadGeneration.current);
     loadGeneration.current = generation;
-    // key 是发起读取时的账号，响应返回时用于核对是否仍然有效。
-    const key = accountRef.current;
     loadAbort.current?.abort();
-    if (!key) {
-      setGroups([]);
-      setLoadError('');
-      setLoading(false);
-      return;
-    }
     // controller 用于在新请求或卸载时取消本次读取。
     const controller = new AbortController();
     loadAbort.current = controller;
     setLoading(true);
     try {
-      // loadedGroups 是服务端确认的当前账号分组列表。
-      const loadedGroups = await getItemGroups(key, { signal: controller.signal });
-      if (!isCurrentRequest(generation, loadGeneration.current, key, accountRef.current)) return;
+      // loadedGroups 是服务端确认的全局分组列表。
+      const loadedGroups = await getItemGroups({ signal: controller.signal });
+      if (generation !== loadGeneration.current) return;
       setGroups(loadedGroups);
       setLoadError('');
     } catch (/* failure 是分组读取失败原因。 */ failure) {
-      if (!isCurrentRequest(generation, loadGeneration.current, key, accountRef.current)) return;
+      if (generation !== loadGeneration.current) return;
       setLoadError(agentReplyErrorMessage(failure));
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
   }, []);
 
-  useEffect(/* 当前副作用在账号变化时丢弃旧账号草稿与列表并重新加载，卸载时取消在途读取。 */ () => {
-    setDraft(null);
-    setGroups([]);
+  useEffect(/* 当前副作用在挂载时加载全部分组，卸载时取消在途读取并使迟到响应失效。 */ () => {
     void reload();
-    return /* 当前回调使卸载或切换账号后到达的响应失效并取消请求。 */ () => {
+    return /* 当前回调使卸载后到达的响应失效并取消请求。 */ () => {
       loadGeneration.current = nextRequestGeneration(loadGeneration.current);
       loadAbort.current?.abort();
     };
-  }, [accountID, reload]);
+  }, [reload]);
 
   // openEdit 打开已有分组的 Agent 配置编辑器，草稿与服务端列表互不共享引用。
   const openEdit = useCallback(/* 当前回调由分组生成独立草稿并打开编辑器。 */ (group: ItemGroup) => setDraft(itemGroupDraftFromGroup(group)), []);
@@ -189,7 +173,7 @@ export const useItemGroups = (accountID: string) => {
 
   // save 校验并保存分组的 Agent 配置；成员由商品页管理，这里不调用成员接口，保存不会清成员。
   const save = useCallback(/* 当前回调校验草稿后保存分组 Agent 配置。 */ async (): Promise<boolean> => {
-    if (!accountID || !draft || busyRef.current) return false;
+    if (!draft || busyRef.current) return false;
     if (!draft.id) {
       setToast({ type: 'error', text: '请先在商品页新建分组，再回来配置 Agent' });
       return false;
@@ -200,55 +184,45 @@ export const useItemGroups = (accountID: string) => {
       setToast({ type: 'error', text: problem });
       return false;
     }
-    // key 是发起保存时的账号，响应返回时用于核对是否仍然有效。
-    const key = accountID;
     // payload 是本次保存提交的分组 Agent 配置，不携带成员。
     const payload = itemGroupPayloadFromDraft(draft);
     busyRef.current = true;
     setSubmitting(true);
     try {
-      await updateItemGroup(key, draft.id, payload);
-      if (accountRef.current === key) {
-        setDraft(null);
-        setToast({ type: 'success', text: '保存成功' });
-        void reload();
-      }
+      await updateItemGroup(draft.id, payload);
+      setDraft(null);
+      setToast({ type: 'success', text: '保存成功' });
+      void reload();
       return true;
     } catch (/* error 是 Agent 配置保存失败的原因，编辑器保留以便修正重试。 */ error) {
-      if (accountRef.current === key) {
-        setToast({ type: 'error', text: agentReplyErrorMessage(error) });
-        void reload();
-      }
+      setToast({ type: 'error', text: agentReplyErrorMessage(error) });
+      void reload();
       return false;
     } finally {
       busyRef.current = false;
       setSubmitting(false);
     }
-  }, [accountID, draft, reload]);
+  }, [draft, reload]);
 
-  // remove 删除一个分组；组内商品删除后回到未分组状态，走账号全局 Agent，该组 Agent 配置一并删除。
+  // remove 删除一个全局分组；组内商品删除后回到未分组状态，走账号全局 Agent，该组 Agent 配置一并删除。
   const remove = useCallback(/* 当前回调删除分组并刷新列表。 */ async (group: ItemGroup): Promise<boolean> => {
-    if (!accountID || busyRef.current) return false;
-    // key 是发起删除时的账号，响应返回时用于核对是否仍然有效。
-    const key = accountID;
+    if (busyRef.current) return false;
     busyRef.current = true;
     setSubmitting(true);
     try {
-      await deleteItemGroup(key, group.id);
-      if (accountRef.current === key) {
-        setDraft(/* current 是当前编辑草稿，正在编辑被删分组时一并关闭编辑器。 */ current => (current?.id === group.id ? null : current));
-        setToast({ type: 'success', text: '删除成功' });
-        void reload();
-      }
+      await deleteItemGroup(group.id);
+      setDraft(/* current 是当前编辑草稿，正在编辑被删分组时一并关闭编辑器。 */ current => (current?.id === group.id ? null : current));
+      setToast({ type: 'success', text: '删除成功' });
+      void reload();
       return true;
     } catch (/* error 是删除分组失败的原因。 */ error) {
-      if (accountRef.current === key) setToast({ type: 'error', text: agentReplyErrorMessage(error) });
+      setToast({ type: 'error', text: agentReplyErrorMessage(error) });
       return false;
     } finally {
       busyRef.current = false;
       setSubmitting(false);
     }
-  }, [accountID, reload]);
+  }, [reload]);
 
   // dismissToast 清除提示。
   const dismissToast = useCallback(/* 当前回调清除提示。 */ () => setToast(null), []);

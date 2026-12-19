@@ -30,16 +30,17 @@ func (r *ItemGroupRepository) validate() error {
 
 // toGroup 把数据库分组摘要转换为应用层摘要；两者都不包含令牌。
 func toGroup(row db.ItemGroup) agentreplyapp.Group {
-	// itemIDs 是成员商品标识列表；数据库层保证非 nil，这里再兜底一次保证应用层契约。
-	itemIDs := row.ItemIDs
-	if itemIDs == nil {
-		itemIDs = []string{}
+	// items 是转换后的成员列表，初始化为空切片保证应用层契约非 nil。
+	items := make([]agentreplyapp.GroupItem, 0, len(row.Items))
+	// member 表示当前遍历的数据库成员（账号与商品标识）。
+	for _, member := range row.Items {
+		items = append(items, agentreplyapp.GroupItem{CookieID: member.CookieID, ItemID: member.ItemID})
 	}
 	return agentreplyapp.Group{
-		ID: row.ID, CookieID: row.CookieID, Name: row.Name, Enabled: row.Enabled, EndpointURL: row.EndpointURL,
+		ID: row.ID, Name: row.Name, Enabled: row.Enabled, EndpointURL: row.EndpointURL,
 		TokenConfigured: row.TokenConfigured, RequestTimeoutSeconds: row.RequestTimeoutSeconds,
 		MaxSessionSeconds: row.MaxSessionSeconds, OrderContextEnabled: row.OrderContextEnabled,
-		Protocol: row.Protocol, Model: row.Model, SystemPrompt: row.SystemPrompt, ItemIDs: itemIDs,
+		Protocol: row.Protocol, Model: row.Model, SystemPrompt: row.SystemPrompt, Items: items,
 	}
 }
 
@@ -64,14 +65,14 @@ func mapGroupErr(err error) error {
 	return err
 }
 
-// ListGroups 返回账号的全部商品分组（含成员）。
-func (r *ItemGroupRepository) ListGroups(ctx context.Context, cookieID string) ([]agentreplyapp.Group, error) {
+// ListGroups 返回全部商品分组（含跨账号成员）。
+func (r *ItemGroupRepository) ListGroups(ctx context.Context) ([]agentreplyapp.Group, error) {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
 	// rows、err 保存数据库分组摘要列表及读取错误。
-	rows, err := r.store.ItemGroups.List(ctx, cookieID)
+	rows, err := r.store.ItemGroups.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,13 +86,13 @@ func (r *ItemGroupRepository) ListGroups(ctx context.Context, cookieID string) (
 }
 
 // GetGroup 读取单个分组摘要（含成员）；不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) GetGroup(ctx context.Context, cookieID, groupID string) (agentreplyapp.Group, error) {
+func (r *ItemGroupRepository) GetGroup(ctx context.Context, groupID string) (agentreplyapp.Group, error) {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return agentreplyapp.Group{}, err
 	}
 	// row、err 保存数据库分组摘要及读取错误。
-	row, err := r.store.ItemGroups.Get(ctx, cookieID, groupID)
+	row, err := r.store.ItemGroups.Get(ctx, groupID)
 	if err != nil {
 		return agentreplyapp.Group{}, mapGroupErr(err)
 	}
@@ -99,13 +100,13 @@ func (r *ItemGroupRepository) GetGroup(ctx context.Context, cookieID, groupID st
 }
 
 // CreateGroup 新建分组并返回摘要；令牌按 draft.TokenAction 处理。
-func (r *ItemGroupRepository) CreateGroup(ctx context.Context, cookieID string, draft agentreplyapp.GroupDraft) (agentreplyapp.Group, error) {
+func (r *ItemGroupRepository) CreateGroup(ctx context.Context, draft agentreplyapp.GroupDraft) (agentreplyapp.Group, error) {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return agentreplyapp.Group{}, err
 	}
 	// row、err 保存新建分组的数据库摘要及写入错误。
-	row, err := r.store.ItemGroups.Create(ctx, cookieID, toGroupWrite(draft))
+	row, err := r.store.ItemGroups.Create(ctx, toGroupWrite(draft))
 	if err != nil {
 		return agentreplyapp.Group{}, err
 	}
@@ -113,13 +114,13 @@ func (r *ItemGroupRepository) CreateGroup(ctx context.Context, cookieID string, 
 }
 
 // UpdateGroup 全量更新分组并返回摘要；不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) UpdateGroup(ctx context.Context, cookieID, groupID string, draft agentreplyapp.GroupDraft) (agentreplyapp.Group, error) {
+func (r *ItemGroupRepository) UpdateGroup(ctx context.Context, groupID string, draft agentreplyapp.GroupDraft) (agentreplyapp.Group, error) {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return agentreplyapp.Group{}, err
 	}
 	// row、err 保存更新后分组的数据库摘要及写入错误。
-	row, err := r.store.ItemGroups.Update(ctx, cookieID, groupID, toGroupWrite(draft))
+	row, err := r.store.ItemGroups.Update(ctx, groupID, toGroupWrite(draft))
 	if err != nil {
 		return agentreplyapp.Group{}, mapGroupErr(err)
 	}
@@ -127,26 +128,12 @@ func (r *ItemGroupRepository) UpdateGroup(ctx context.Context, cookieID, groupID
 }
 
 // DeleteGroup 删除分组及其成员关系；不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) DeleteGroup(ctx context.Context, cookieID, groupID string) error {
+func (r *ItemGroupRepository) DeleteGroup(ctx context.Context, groupID string) error {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return mapGroupErr(r.store.ItemGroups.Delete(ctx, cookieID, groupID))
-}
-
-// SetGroupItems 把分组成员替换为 itemIDs 并返回摘要；不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) SetGroupItems(ctx context.Context, cookieID, groupID string, itemIDs []string) (agentreplyapp.Group, error) {
-	// err 表示适配器依赖未装配的错误，非空时直接返回。
-	if err := r.validate(); err != nil {
-		return agentreplyapp.Group{}, err
-	}
-	// row、err 保存成员替换后分组的数据库摘要及写入错误。
-	row, err := r.store.ItemGroups.SetItems(ctx, cookieID, groupID, itemIDs)
-	if err != nil {
-		return agentreplyapp.Group{}, mapGroupErr(err)
-	}
-	return toGroup(row), nil
+	return mapGroupErr(r.store.ItemGroups.Delete(ctx, groupID))
 }
 
 // AssignGroupItem 把单个商品移入指定分组，groupID 为空表示移出全部分组；分组不存在返回 ErrGroupNotFound。
@@ -158,22 +145,28 @@ func (r *ItemGroupRepository) AssignGroupItem(ctx context.Context, cookieID, ite
 	return mapGroupErr(r.store.ItemGroups.AssignItem(ctx, cookieID, itemID, groupID))
 }
 
-// AssignGroupItems 把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组；分组不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) AssignGroupItems(ctx context.Context, cookieID string, itemIDs []string, groupID string) error {
+// AssignGroupItems 把多个商品（可跨账号）批量移入指定分组，groupID 为空表示批量移出全部分组；分组不存在返回 ErrGroupNotFound。
+func (r *ItemGroupRepository) AssignGroupItems(ctx context.Context, items []agentreplyapp.GroupItem, groupID string) error {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return mapGroupErr(r.store.ItemGroups.AssignItems(ctx, cookieID, itemIDs, groupID))
+	// members 是转换后的数据库成员列表。
+	members := make([]db.ItemGroupMember, 0, len(items))
+	// item 表示当前遍历的应用层成员（账号与商品标识）。
+	for _, item := range items {
+		members = append(members, db.ItemGroupMember{CookieID: item.CookieID, ItemID: item.ItemID})
+	}
+	return mapGroupErr(r.store.ItemGroups.AssignItems(ctx, members, groupID))
 }
 
 // RenameGroup 只修改分组名称，不触碰 Agent 配置与成员；不存在返回 ErrGroupNotFound。
-func (r *ItemGroupRepository) RenameGroup(ctx context.Context, cookieID, groupID, name string) error {
+func (r *ItemGroupRepository) RenameGroup(ctx context.Context, groupID, name string) error {
 	// err 表示适配器依赖未装配的错误，非空时直接返回。
 	if err := r.validate(); err != nil {
 		return err
 	}
-	return mapGroupErr(r.store.ItemGroups.Rename(ctx, cookieID, groupID, name))
+	return mapGroupErr(r.store.ItemGroups.Rename(ctx, groupID, name))
 }
 
 var _ agentreplyapp.GroupRepository = (*ItemGroupRepository)(nil)

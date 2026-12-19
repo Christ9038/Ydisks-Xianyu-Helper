@@ -453,7 +453,7 @@ export interface AgentReplyTestResult {
   reply_count: number;
 }
 
-/** 商品分组的 UI 模型：组内商品走该组自己的 Agent 配置，未分组商品走账号全局 Agent；令牌明文永远不会出现在其中。 */
+/** 全局商品分组的 UI 模型：分组不归属账号，组内商品走该组自己的 Agent 配置，未分组商品走账号全局 Agent；令牌明文永远不会出现在其中。 */
 export interface ItemGroup {
   /** 分组稳定标识；服务端返回数值或字符串主键时统一归一为字符串，用于路径参数和列表键。 */
   id: string;
@@ -477,8 +477,16 @@ export interface ItemGroup {
   model: string;
   /** openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词；其余协议忽略。 */
   system_prompt: string;
-  /** 组内商品的平台标识集合；一件商品至多属于一个分组，保存到新组时从原组移出。 */
-  item_ids: string[];
+  /** 组内成员商品，账号与商品标识成对记录，可跨账号；一件商品至多属于一个分组。 */
+  items: ItemGroupMember[];
+}
+
+/** 全局分组中的一件成员商品，账号与商品标识共同定位。 */
+export interface ItemGroupMember {
+  /** 成员商品所属账号标识；服务端未回传账号时为空串。 */
+  cookie_id: string;
+  /** 成员商品的平台标识。 */
+  item_id: string;
 }
 
 /** 新建或更新商品分组时提交的表单载荷；token_value 只在 token_action 为 replace 时有意义。 */
@@ -505,8 +513,6 @@ export interface ItemGroupPayload {
   token_action: AgentReplyTokenAction;
   /** 新访问令牌明文，只存在于表单草稿和单次请求中。 */
   token_value: string;
-  /** 保存后组内商品的平台标识集合；不随配置请求发送，另经商品集合接口提交。 */
-  item_ids: string[];
 }
 
 /** 自动化规则动作的原始具名 DTO。 */
