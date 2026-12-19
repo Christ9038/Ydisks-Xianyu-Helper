@@ -25,6 +25,7 @@ func TestRequiredAPIKeyScopeUsesExactMethodAndPathAllowlist(t *testing.T) {
 		{name: "account-read-rejects-empty-account-id", method: http.MethodGet, path: "/api/v1/accounts/", wantAllow: false},
 		{name: "item-ai-settings-read", method: http.MethodGet, path: "/api/v1/items/acc-1/item-1/ai-settings", wantScope: apikey.ScopeRepliesManage, wantAllow: true},
 		{name: "item-ai-settings-write", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/ai-settings", wantScope: apikey.ScopeRepliesManage, wantAllow: true},
+		{name: "item-group-assign", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/group", wantScope: apikey.ScopeRepliesManage, wantAllow: true},
 		{name: "item-publish-batch-read", method: http.MethodGet, path: "/api/v1/items/publish-batches/batch-1", wantScope: apikey.ScopeItemsRead, wantAllow: true},
 		{name: "item-publish-batch-preview", method: http.MethodPost, path: "/api/v1/items/publish-batches/preview", wantScope: apikey.ScopeItemsPublish, wantAllow: true},
 		{name: "nested-batch-cancel-is-not-allowlisted", method: http.MethodPost, path: "/api/v1/items/publish-batches/a/b/cancel", wantAllow: false},

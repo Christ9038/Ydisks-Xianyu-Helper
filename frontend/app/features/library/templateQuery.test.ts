@@ -7,7 +7,7 @@ const makeTemplate = (id: number, patch: Partial<ProductTemplate>, paid = false)
   id, name: `模板${id}`, title: `标题${id}`, description: '', price: '10', originalPrice: '', quantity: 1, postageMode: 'free', postage: '',
   category: { catId: '1', catName: '电子资料', channelCatId: '', tbCatId: '' }, imageIds: [], specs: [], skus: [],
   automation: { paidDelivery: { enabled: paid, actions: [] }, reviewGift: { enabled: false, actions: [] }, reviewRequest: { enabled: false, afterShippedHours: 0, message: '', maxAttempts: 0, delaySeconds: 0 } },
-  updatedAt: `2026-01-0${id}T00:00:00Z`, ...patch,
+  itemGroupId: '', updatedAt: `2026-01-0${id}T00:00:00Z`, ...patch,
 });
 
 // multiSpec 是带规格维度和两个 SKU 的多规格模板，最低价 5、库存合计 7。

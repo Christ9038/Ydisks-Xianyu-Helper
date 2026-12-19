@@ -41,6 +41,8 @@ type Store struct {
 	AIReply          *AIReply
 	// AgentReply 保存账号外部 Agent 回复配置，访问令牌加密落库。
 	AgentReply *AgentReply
+	// ItemGroups 保存商品分组及其专属 Agent 配置，命中分组的商品优先使用分组配置，访问令牌加密落库。
+	ItemGroups *ItemGroups
 	// AgentRemoteSessions 保存外部 Agent 平台（Dify）的会话标识映射。
 	AgentRemoteSessions *AgentRemoteSessions
 	// ItemAISettings 保存商品级 AI 启停覆盖与专属资料。
@@ -116,6 +118,7 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		ProductTemplates:    &ProductTemplates{DB: db, Dialect: dialect},
 		AIReply:             &AIReply{DB: db, Dialect: dialect, codec: codec},
 		AgentReply:          &AgentReply{DB: db, Dialect: dialect, codec: codec},
+		ItemGroups:          &ItemGroups{DB: db, Dialect: dialect, codec: codec},
 		AgentRemoteSessions: &AgentRemoteSessions{DB: db, Dialect: dialect},
 		ItemAISettings:      &ItemAISettings{DB: db, Dialect: dialect},
 		Notifications:       &Notifications{DB: db, Dialect: dialect, codec: codec},

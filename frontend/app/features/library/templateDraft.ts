@@ -32,6 +32,8 @@ export interface TemplateDraft {
   specImageIds: Record<string, number>;
   /** automation 是发布后自动化。 */
   automation: LibraryAutomation;
+  /** itemGroupId 是发布成功后把新商品写入的商品分组标识，空串表示不分组。 */
+  itemGroupId: string;
 }
 
 /** defaultCategory 是未选择类目时的电子资料兜底类目，与批量铺货的兜底一致。 */
@@ -49,7 +51,7 @@ export const emptyAutomation = (): LibraryAutomation => ({
 /** emptyDraft 创建一份空白模板草稿。 */
 export const emptyDraft = (): TemplateDraft => ({
   name: '', title: '', description: '', price: '', originalPrice: '', quantity: '1', postageMode: 'free', postage: '',
-  category: { ...defaultCategory }, imageIds: [], specs: [], skuRows: [], specImageIds: {}, automation: emptyAutomation(),
+  category: { ...defaultCategory }, imageIds: [], specs: [], skuRows: [], specImageIds: {}, automation: emptyAutomation(), itemGroupId: '',
 });
 
 /** draftFromTemplate 把已保存模板还原为可编辑草稿，并按规格值文本恢复 SKU 行。 */
@@ -76,7 +78,7 @@ export const draftFromTemplate = (template: ProductTemplate): TemplateDraft => {
     price: specs.length ? '' : template.price, originalPrice: template.originalPrice, quantity: specs.length ? '1' : String(template.quantity),
     postageMode: template.postageMode, postage: template.postage === '0.00' ? '' : template.postage,
     category: { ...template.category }, imageIds: [...template.imageIds], specs, skuRows: reconcilePublishSkuRows(specs, previousRows),
-    specImageIds, automation: structuredClone(template.automation),
+    specImageIds, automation: structuredClone(template.automation), itemGroupId: template.itemGroupId,
   };
 };
 
@@ -200,6 +202,7 @@ export const toRequest = (draft: TemplateDraft): TemplateRequestTransport => {
         max_attempts: draft.automation.reviewRequest.maxAttempts, delay_seconds: draft.automation.reviewRequest.delaySeconds,
       },
     },
+    item_group_id: draft.itemGroupId,
   };
 };
 

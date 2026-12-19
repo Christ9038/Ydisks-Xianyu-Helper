@@ -17,7 +17,7 @@ func TestBatchLocalPublishEnsureAutomationRuleBranches(t *testing.T) {
 	// ruleRepository 保存规则写入调用及可控错误。
 	ruleRepository := &batchPublishRuleRepositoryFake{}
 	// service 是待验证的批量发布本地收口服务。
-	service, serviceErr := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository)
+	service, serviceErr := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository, &batchItemGroupAssignerFake{})
 	if serviceErr != nil {
 		t.Fatal(serviceErr)
 	}
