@@ -2,7 +2,7 @@
 
 [中文](风控处理.zh-CN) | English
 
-If an account card shows the "verification required" (需要验证) badge with "Xianyu requires security verification; re-scanning does not help — after passing risk control on the Xianyu web version, copy the Cookie from the token request and paste it into the account settings" (the on-card text is in Chinese: 闲鱼要求安全验证；重新扫码无效，请在网页版闲鱼通过风控后，复制 token 请求中的 Cookie 粘贴到账号设置), or "API renewal updated the credential, reconnecting…", or order sync fails with `PERMISSION_EXCEPTION::无权限访问`, it is almost always the same thing: **Xianyu has flagged that account's login credential (the Cookie) as risky.**
+If an account card shows the "verification required" (需要验证) badge with "Xianyu requires security verification; re-scanning does not help — after passing risk control on the Xianyu web version, copy the Cookie from the token request and paste it into the account settings" (the on-card text is in Chinese: 闲鱼要求安全验证；重新扫码无效，请在网页版闲鱼通过风控后，复制 token 请求中的 Cookie 粘贴到账号设置), or "API renewal updated the credential, reconnecting…", it is almost always the same thing: **Xianyu has flagged that account's login credential (the Cookie) as risky.**
 
 That is the platform's decision, not a bug. The program cannot do face or slider verification for you. What you can do is pass the verification in a browser yourself, then hand the program the Cookie that has passed.
 
@@ -59,7 +59,7 @@ After the account hits risk verification the program deliberately stops asking X
 
 ## Order sync shows PERMISSION_EXCEPTION
 
-It means the order-detail interface of this Cookie is flagged. On the web version go to "My Xianyu", open any product or order and pass any verification it shows. Then copy the Cookie again as above, paste it back into the account and re-run the sync. Upgrading to a recent version is also recommended.
+This is an interface permission problem, not risk control: a personal account without the seller workbench (鱼小铺) cannot access the merchant order interface. When this happens the helper switches to the standard sold-order interface and carries on; there is no need to copy the Cookie again or pass a verification. If sync still fails with this error, make sure you are on the latest version and report it with the log.
 
 ## How to avoid it
 
