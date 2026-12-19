@@ -42,7 +42,7 @@ describe('ItemTable', /* 覆盖列表视图渲染与操作回调。 */ () => {
     // select 是该商品的分组下拉，当前值应为所属分组。
     const select = screen.getByLabelText('商品分组：示例商品') as HTMLSelectElement;
     expect(select.value).toBe('g1');
-    expect(screen.getByText('代部署组（已停用）')).toBeTruthy();
+    expect(screen.getByText('代部署组')).toBeTruthy();
     fireEvent.change(select, { target: { value: 'g2' } });
     expect(handlers.onAssignGroup).toHaveBeenCalledWith(itemFixture, 'g2');
     fireEvent.change(select, { target: { value: '' } });

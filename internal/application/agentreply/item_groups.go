@@ -28,7 +28,7 @@ type Group struct {
 	CookieID string
 	// Name 是分组展示名称。
 	Name string
-	// Enabled 表示该分组是否启用 Agent 回复；禁用时命中商品不接手，也不回退账号级配置。
+	// Enabled 表示该分组是否启用 Agent 回复；未启用或未填地址时命中商品回退账号级配置。
 	Enabled bool
 	// EndpointURL 是分组外部 Agent 的 http(s) 地址。
 	EndpointURL string

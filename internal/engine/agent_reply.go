@@ -101,9 +101,9 @@ func (a *AgentReplier) Reply(ctx context.Context, m ChatMessage) (*ReplyResult, 
 	return a.runTurn(turnCtx, m, cfg)
 }
 
-// runtimeConfig 选择本轮使用的 Agent 运行时配置：消息带商品标识且商品已分组时返回分组配置
-// （分组禁用或地址为空也原样返回，由调用方判定不接手，不回退账号级配置）；
-// 商品未分组、消息无商品标识或分组仓储未装配时返回账号级配置，未配置时返回 db.ErrNotFound。
+// runtimeConfig 选择本轮使用的 Agent 运行时配置：消息带商品标识、商品已分组且分组已配置
+// Agent（启用且地址非空）时返回分组配置；分组只是商品标签、尚未配置 Agent 时不拦截，
+// 与未分组、消息无商品标识一样回退账号级配置，未配置时返回 db.ErrNotFound。
 func (a *AgentReplier) runtimeConfig(ctx context.Context, m ChatMessage) (db.AgentReplyRuntime, error) {
 	if strings.TrimSpace(m.ItemID) != "" && a.store.ItemGroups != nil {
 		// groupCfg、found、err 保存商品所属分组的运行时配置、商品是否已分组及查询错误。
@@ -111,7 +111,7 @@ func (a *AgentReplier) runtimeConfig(ctx context.Context, m ChatMessage) (db.Age
 		if err != nil {
 			return db.AgentReplyRuntime{}, err
 		}
-		if found {
+		if found && groupCfg.Enabled && strings.TrimSpace(groupCfg.EndpointURL) != "" {
 			return groupCfg, nil
 		}
 	}

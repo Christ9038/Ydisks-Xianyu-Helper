@@ -138,7 +138,7 @@ func TestItemGroupLifecycle(t *testing.T) {
 }
 
 // TestItemGroupRuntimeConfigForItem 验证按商品路由查询：命中返回分组运行时配置（含解密令牌），
-// 未分组与空标识返回 found=false，禁用分组仍返回 found=true 以便引擎判定不接手且不回退。
+// 未分组与空标识返回 found=false，禁用分组仍返回 found=true，由引擎判定未配置而回退账号级。
 func TestItemGroupRuntimeConfigForItem(t *testing.T) {
 	t.Setenv("XIANYU_DATA_KEY", "item-group-runtime-key")
 	// store、account 是带一个账号的隔离仓储及账号标识。

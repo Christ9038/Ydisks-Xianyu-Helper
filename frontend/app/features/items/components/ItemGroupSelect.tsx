@@ -16,7 +16,7 @@ export interface ItemGroupSelectProps {
 
 /**
  * ItemGroupSelect 以下拉框展示商品当前分组（组名或未分组）并允许改组；
- * 选项只包含商品所属账号的分组，停用的分组标注状态但仍可选择。
+ * 选项只包含商品所属账号的分组，分组只是标签，不展示 Agent 配置状态。
  */
 const ItemGroupSelect: React.FC<ItemGroupSelectProps> = ({ item, groups, disabled, onAssign }) => (
   <select
@@ -28,7 +28,7 @@ const ItemGroupSelect: React.FC<ItemGroupSelectProps> = ({ item, groups, disable
   >
     <option value="">未分组</option>
     {groups.map(/* group 是该账号的一个可选分组。 */ group => (
-      <option key={group.id} value={group.id}>{group.enabled ? group.name : `${group.name}（已停用）`}</option>
+      <option key={group.id} value={group.id}>{group.name || '未命名分组'}</option>
     ))}
   </select>
 );

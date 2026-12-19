@@ -119,7 +119,7 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     // ungroupedTab 是未分组标签，件数只算未加入任何分组的商品。
     const ungroupedTab = await screen.findByRole('button', { name: '未分组（1）' });
-    expect(screen.getByRole('button', { name: /测试账号 · 代部署组（1）/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /代部署组（1）/ })).toBeTruthy();
     fireEvent.click(ungroupedTab);
     expect(screen.getByText('未分组商品')).toBeTruthy();
     expect(screen.queryByText('测试商品')).toBeNull();
@@ -148,8 +148,9 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     ));
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await screen.findByText('二号商品');
-    // 无账号筛选时标签带账号昵称区分归属。
-    expect(await screen.findByRole('button', { name: /账号二 · 二号组（0）/ })).toBeTruthy();
+    // 标签只显示组名，不带账号昵称。
+    expect(await screen.findByRole('button', { name: /二号组（0）/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /账号二 ·/ })).toBeNull();
     fireEvent.click(screen.getByLabelText('全选当前筛选商品'));
     expect(screen.getByText('已选 2 件')).toBeTruthy();
     expect(screen.getByText(/已选商品跨多个账号，请先按账号筛选/)).toBeTruthy();
@@ -170,23 +171,49 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
     await screen.findByRole('button', { name: /领克组（0）/ });
     fireEvent.click(screen.getByRole('button', { name: /新建分组/ }));
-    // 账号默认取第一个账号。
-    expect((screen.getByLabelText('新建分组所属账号') as HTMLSelectElement).value).toBe('account-1');
+    // 新建只填组名，回车直接创建，账号默认取第一个账号。
+    expect(screen.queryByLabelText('新建分组所属账号')).toBeNull();
     fireEvent.change(screen.getByLabelText('新建分组名称'), { target: { value: '新组' } });
-    fireEvent.click(screen.getByRole('button', { name: '创建分组' }));
+    fireEvent.keyDown(screen.getByLabelText('新建分组名称'), { key: 'Enter' });
     await waitFor(/* createGroupAssertion 等待新建分组请求发出。 */ () => expect(itemListMocks.createItemGroup).toHaveBeenCalledWith('account-1', '新组'));
-    // 新建后切到新标签，停用状态有标注，并出现重命名与删除入口。
-    expect(await screen.findByRole('button', { name: /新组（已停用）（0）/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /重命名分组/ }));
+    // 新建后切到新标签，只显示组名不标注状态，空状态提示添加商品。
+    expect(await screen.findByRole('button', { name: /新组（0）/ })).toBeTruthy();
+    expect(screen.queryByText(/已停用/)).toBeNull();
+    expect(screen.getByText('这个分组还没有商品')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '分组菜单：新组' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /重命名/ }));
     fireEvent.change(screen.getByLabelText('重命名分组名称'), { target: { value: '改名组' } });
     fireEvent.click(screen.getByRole('button', { name: '保存名称' }));
     await waitFor(/* renameGroupAssertion 等待重命名请求发出。 */ () => expect(itemListMocks.renameItemGroup).toHaveBeenCalledWith('account-1', 'g3', '改名组'));
-    expect(await screen.findByRole('button', { name: /改名组（已停用）（0）/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /删除分组/ }));
+    expect(await screen.findByRole('button', { name: /改名组（0）/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '分组菜单：改名组' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /删除分组/ }));
     await waitFor(/* deleteGroupAssertion 等待删除请求发出。 */ () => expect(itemListMocks.deleteItemGroup).toHaveBeenCalledWith('account-1', 'g3'));
     expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('组内商品将回到未分组状态'));
-    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('Agent 配置也会一并删除'));
     await waitFor(/* groupDeletedAssertion 等待删除后标签消失。 */ () => expect(screen.queryByRole('button', { name: /改名组/ })).toBeNull());
     confirmMock.mockRestore();
+  });
+
+  test('分组标签下添加商品弹窗搜索勾选后批量加入', /* addToGroupCase 验证添加商品弹窗的搜索、勾选与确定加入。 */ async () => {
+    itemListMocks.getItems.mockResolvedValue([
+      itemFixture,
+      { ...itemFixture, id: 'item-2', item_id: 'item-2', item_title: '领克月卡', item_image: 'https://example.com/a.jpg' },
+      { ...itemFixture, id: 'item-3', item_id: 'item-3', item_title: '其他商品' },
+    ]);
+    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    // 切到领克组标签后点添加商品，弹窗列出尚未在本组的商品。
+    fireEvent.click(await screen.findByRole('button', { name: /领克组（0）/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /添加商品/ })[1]);
+    expect(await screen.findByText('添加商品到「领克组」')).toBeTruthy();
+    expect(screen.getByLabelText('加入分组：领克月卡')).toBeTruthy();
+    // 搜索只留匹配标题。
+    fireEvent.change(screen.getByLabelText('搜索商品'), { target: { value: '月卡' } });
+    expect(screen.queryByLabelText('加入分组：其他商品')).toBeNull();
+    fireEvent.click(screen.getByLabelText('加入分组：领克月卡'));
+    fireEvent.click(screen.getByRole('button', { name: /确定加入/ }));
+    await waitFor(/* addToGroupAssertion 等待批量加入请求发出。 */ () => expect(itemListMocks.assignItemsGroupBatch).toHaveBeenCalledWith('account-1', ['item-2'], 'g1'));
+    // 加入后弹窗关闭，标签件数更新。
+    await waitFor(/* addToGroupClosedAssertion 等待弹窗关闭。 */ () => expect(screen.queryByText('添加商品到「领克组」')).toBeNull());
+    expect(screen.getByRole('button', { name: /领克组（1）/ })).toBeTruthy();
   });
 });

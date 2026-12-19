@@ -459,7 +459,7 @@ export interface ItemGroup {
   id: string;
   /** 分组名称，由用户填写，用于在列表和移动提示中辨认分组。 */
   name: string;
-  /** 分组是否启用；禁用时组内商品不走 Agent 回复（也不回退全局 Agent）。 */
+  /** 分组 Agent 是否启用；未启用或未填地址时组内商品回退全局 Agent。 */
   enabled: boolean;
   /** 该组外部 Agent 的 http(s) 地址。 */
   endpoint_url: string;

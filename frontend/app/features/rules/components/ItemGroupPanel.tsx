@@ -16,7 +16,7 @@ interface ItemGroupPanelProps {
 
 /**
  * ItemGroupPanel 只配置每个商品分组调用的 Agent；分组与成员在商品页以标签方式管理。
- * 未分组商品走上方账号全局 Agent；分组禁用时组内商品不走 Agent，也不回退全局配置。
+ * 未分组商品走上方账号全局 Agent；分组未配置 Agent 时组内商品同样走全局配置，配好后才走分组。
  */
 const ItemGroupPanel: React.FC<ItemGroupPanelProps> = ({ accountID }) => {
   // panel 汇总分组列表、Agent 配置草稿和异步动作；请求取消与过期丢弃由 Hook 负责。

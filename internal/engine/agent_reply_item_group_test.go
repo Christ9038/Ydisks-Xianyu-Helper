@@ -70,24 +70,24 @@ func TestAgentReplyItemGroupRouting(t *testing.T) {
 	}
 }
 
-// TestAgentReplyItemGroupDisabledNoFallback 验证分组禁用或地址为空时 Agent 不接手，且不回退账号级配置。
+// TestAgentReplyItemGroupDisabledNoFallback 验证分组未配置 Agent（禁用或地址为空）时不拦截，回退账号级配置。
 func TestAgentReplyItemGroupDisabledNoFallback(t *testing.T) {
-	// f 是账号级 Agent 已启用的夹具；分组禁用时它也不应收到请求。
+	// f 是账号级 Agent 已启用的夹具；分组未配置时由它兜底回复。
 	f := newAgentFixture(t, scriptedResponse{body: `{"replies":[{"text":"全局客服回复"}]}`})
 	// groupAgent 是禁用分组的脚本 Agent；item-disabled 属于该分组。
 	groupAgent, groupID := newItemGroupAgent(t, f, false, "item-disabled")
 	// ctx 是本用例共用的上下文。
 	ctx := context.Background()
-	// res、err 保存禁用分组商品消息的回复结果及错误，期望不接手。
+	// res、err 保存禁用分组商品消息的回复结果及错误，期望账号级 Agent 兜底接手。
 	res, err := f.replier.Reply(ctx, chatMsg("禁用组商品", "item-disabled", "chat-1"))
-	if err != nil || res != nil {
-		t.Fatalf("分组禁用应不接手: %+v err=%v", res, err)
+	if err != nil || res == nil || !res.Skip {
+		t.Fatalf("分组禁用应回退账号级 Agent 接手: %+v err=%v", res, err)
 	}
-	if len(groupAgent.seen()) != 0 || len(f.agent.seen()) != 0 || f.delivery.count() != 0 {
-		t.Fatalf("分组禁用不应请求任何 Agent 或发送回复: group=%d global=%d sent=%d",
+	if len(groupAgent.seen()) != 0 || len(f.agent.seen()) != 1 || f.delivery.count() != 1 {
+		t.Fatalf("分组禁用只应请求账号级 Agent 并发送其回复: group=%d global=%d sent=%d",
 			len(groupAgent.seen()), len(f.agent.seen()), f.delivery.count())
 	}
-	// 把分组改为启用但清空地址，仍应不接手且不回退。
+	// 把分组改为启用但清空地址，仍应回退账号级配置。
 	// err 保存把分组更新为启用无地址时的错误。
 	if _, err := f.store.ItemGroups.Update(ctx, "cid", groupID, db.ItemGroupWrite{
 		Name:            "测试分组",
@@ -95,13 +95,13 @@ func TestAgentReplyItemGroupDisabledNoFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// res、err 保存无地址分组商品消息的回复结果及错误，期望不接手。
+	// res、err 保存无地址分组商品消息的回复结果及错误，期望账号级 Agent 兜底接手。
 	res, err = f.replier.Reply(ctx, chatMsg("无地址组商品", "item-disabled", "chat-2"))
-	if err != nil || res != nil {
-		t.Fatalf("分组无地址应不接手: %+v err=%v", res, err)
+	if err != nil || res == nil || !res.Skip {
+		t.Fatalf("分组无地址应回退账号级 Agent 接手: %+v err=%v", res, err)
 	}
-	if len(groupAgent.seen()) != 0 || len(f.agent.seen()) != 0 || f.delivery.count() != 0 {
-		t.Fatalf("分组无地址不应请求任何 Agent 或发送回复: group=%d global=%d sent=%d",
+	if len(groupAgent.seen()) != 0 || len(f.agent.seen()) != 2 || f.delivery.count() != 2 {
+		t.Fatalf("分组无地址只应请求账号级 Agent 并发送其回复: group=%d global=%d sent=%d",
 			len(groupAgent.seen()), len(f.agent.seen()), f.delivery.count())
 	}
 }

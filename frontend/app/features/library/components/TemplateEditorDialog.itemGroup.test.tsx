@@ -35,7 +35,7 @@ describe('TemplateEditorDialog 商品分组', /* 分组下拉标注账号，保�
     const select = screen.getByLabelText('发布后商品分组') as HTMLSelectElement;
     expect(select.value).toBe('g1');
     expect(screen.getByText('领克组（店铺1）')).toBeTruthy();
-    expect(screen.getByText('代部署组（店铺2，已停用）')).toBeTruthy();
+    expect(screen.getByText('代部署组（店铺2）')).toBeTruthy();
     fireEvent.change(select, { target: { value: 'g2' } });
     fireEvent.click(screen.getByText('保存模板'));
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ item_group_id: 'g2' }));

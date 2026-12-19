@@ -133,7 +133,7 @@ export const TemplateEditorDialog = ({ template, busy, options, categoryField: C
                     <option value={draft.itemGroupId}>已绑定的分组（不存在或账号不可用，发布时该行会报错）</option>
                   )}
                   {options.itemGroups.map(/* group 是某账号的一个可选分组，标注账号避免选错。 */ group => (
-                    <option key={`${group.cookieId}-${group.id}`} value={group.id}>{group.name}（{group.accountLabel}{group.enabled ? '' : '，已停用'}）</option>
+                    <option key={`${group.cookieId}-${group.id}`} value={group.id}>{group.name}（{group.accountLabel}）</option>
                   ))}
                 </select>
               </label>
