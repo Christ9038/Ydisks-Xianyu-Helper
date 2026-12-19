@@ -13,7 +13,7 @@ Zap
 } from 'lucide-react';
 import React from 'react';
 import { DEFAULT_AI_API_URL,DEFAULT_ANTHROPIC_API_URL,LOG_LEVELS } from '../constants';
-import { aiProtocolOf,aiVisionEnabledOf } from '../state';
+import { aiDisableThinkingOf,aiProtocolOf,aiVisionEnabledOf } from '../state';
 import { useNotificationSoundPreference } from '../../../../shared/browser/notificationSound';
 import { useSettings } from '../hooks';
 import { NetworkAccessSection } from '../components/NetworkAccessSection';
@@ -296,6 +296,38 @@ const Settings: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              <div className="space-y-3">
+                <label htmlFor="ai-temperature" className="block text-sm font-bold text-gray-800">采样温度（可选）</label>
+                <input
+                  id="ai-temperature"
+                  type="text"
+                  inputMode="decimal"
+                  value={settings.ai_temperature || ''}
+                  onChange={/* 当前回调更新可选的采样温度文本，留空表示沿用协议默认行为。 */ e => setSettings({ ...settings, ai_temperature: e.target.value })}
+                  className="w-full ios-input px-4 py-3 rounded-xl text-sm"
+                  placeholder={aiProtocol === 'anthropic' ? '留空默认不发送采样参数（支持 0–1）' : '留空默认 0.7（支持 0–2）'}
+                />
+                <p className="text-xs text-gray-500">
+                  留空时 OpenAI 兼容协议固定使用 0.7，Anthropic 协议不发送采样参数；填写后按配置下发（OpenAI 允许 0–2，Anthropic 允许 0–1，值越低回复越稳定）。
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2 text-sm font-bold text-gray-800">
+                <input
+                  id="ai-disable-thinking"
+                  type="checkbox"
+                  checked={aiDisableThinkingOf(settings)}
+                  onChange={/* 当前回调切换按厂商协议显式关闭思考模式的开关。 */ e => setSettings({ ...settings, ai_disable_thinking: e.target.checked })}
+                  className="mt-1"
+                />
+                <span>
+                  关闭思考模式（默认关闭）
+                  <span className="block text-xs font-normal text-gray-500">
+                    仅对已知支持的模型按厂商协议显式下发（DeepSeek / GLM / 豆包下发 thinking=disabled，Qwen3 / QwQ 下发 enable_thinking=false，Anthropic 下发 thinking.type=disabled）；其他 OpenAI 兼容模型不附加额外字段，避免严格端点返回 400。
+                  </span>
+                </span>
+              </label>
 
               <AIBackupSection settings={settings} onChange={setSettings} />
 
