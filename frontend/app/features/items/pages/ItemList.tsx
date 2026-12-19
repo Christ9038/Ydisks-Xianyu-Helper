@@ -4,14 +4,18 @@ import { createPortal } from 'react-dom';
 import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,ItemGroupSummary,PublishLocation,ShippingRule } from '../api';
 import {
 assignItemGroup,
+assignItemsGroupBatch,
+createItemGroup,
+deleteItemGroup,
 getAccountDetails,
 getItemGroups,
 getItemPublishBatches,
 getItems,
 getShippingRules,
 itemErrorMessage,
+renameItemGroup,
 } from '../api';
-import { applyItemGroupAssignment } from '../itemGroups';
+import { applyItemGroupAssignment,applyItemGroupBatchAssignment,itemSelectionKey,matchesItemGroupFilter,selectionAccountId,type ItemGroupTabFilter } from '../itemGroups';
 import ItemGroupSelect from '../components/ItemGroupSelect';
 import { batchStatusClass,batchStatusText,toBatchFallbackCategory } from '../batchState';
 import { BatchPhaseIndicator } from '../components/BatchPhaseIndicator';
@@ -76,6 +80,22 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
   const [itemGroupError, setItemGroupError] = useState('');
   // assigningItemKey 是正在改组的商品键（账号-商品），对应行下拉禁用防重复提交。
   const [assigningItemKey, setAssigningItemKey] = useState('');
+  // groupTab 是分组标签栏当前筛选：全部商品、未分组或某账号的一个分组；与账号、规则筛选叠加。
+  const [groupTab, setGroupTab] = useState<ItemGroupTabFilter>({ kind: 'all' });
+  // selectedItemKeys 是批量勾选的商品键集合（账号-商品），跨筛选保留，批量改组成功后清空。
+  const [selectedItemKeys, setSelectedItemKeys] = useState<ReadonlySet<string>>(new Set());
+  // batchTargetGroupId 是批量操作条选中的目标分组，空串表示尚未选择。
+  const [batchTargetGroupId, setBatchTargetGroupId] = useState('');
+  // batchAssigning 表示批量改组请求在途，期间禁用批量操作按钮防重复提交。
+  const [batchAssigning, setBatchAssigning] = useState(false);
+  // groupFormMode 是分组管理表单状态：空串关闭，create 新建标签，rename 重命名当前分组标签。
+  const [groupFormMode, setGroupFormMode] = useState<'' | 'create' | 'rename'>('');
+  // groupFormName 是新建或重命名表单中的分组名称草稿。
+  const [groupFormName, setGroupFormName] = useState('');
+  // groupFormAccountId 是新建分组时选择的所属账号，默认取账号筛选或第一个账号。
+  const [groupFormAccountId, setGroupFormAccountId] = useState('');
+  // groupActionBusy 表示新建、重命名或删除分组请求在途，期间禁用分组管理按钮。
+  const [groupActionBusy, setGroupActionBusy] = useState(false);
   // [accounts, 解构得到当前 Hook 返回的状态和操作函数。
   const [accounts, setAccounts] = useState<AccountDetail[]>([]);
   // [selectedAccount, 解构得到当前 Hook 返回的状态和操作函数。
@@ -283,6 +303,130 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
     }
   }, []);
 
+
+  // refreshAccountGroups 重新读取单个账号的分组并合并进 groupsByAccount；失败时抛出，由调用方提示且不改展示。
+  const refreshAccountGroups = useCallback(/* refreshGroupsCallback 读取指定账号分组并合并状态。 */ async (cookieId: string) => {
+    // groups 是服务端最新确认的该账号分组列表。
+    const groups = await getItemGroups(cookieId);
+    setGroupsByAccount(/* current 是刷新前的各账号分组，只替换该账号一份。 */ current => ({ ...current, [cookieId]: groups }));
+  }, []);
+
+  // openCreateGroup 打开新建分组表单，账号默认取当前账号筛选，否则取第一个账号。
+  const openCreateGroup = () => {
+    setGroupFormAccountId(accountFilter || accounts[0]?.id || '');
+    setGroupFormName('');
+    setGroupFormMode('create');
+  };
+
+  // handleCreateGroup 新建分组标签后刷新该账号分组；成功且标签可见时切到新分组，失败提示且不改展示。
+  const handleCreateGroup = async () => {
+    // name 是裁剪后的新分组名称，空名称不发请求。
+    const name = groupFormName.trim();
+    if (!groupFormAccountId) { alert('请先选择分组所属账号'); return; }
+    if (!name) { alert('请填写分组名称'); return; }
+    setGroupActionBusy(true);
+    try {
+      // created 是服务端确认的新建分组摘要，用于刷新后切到该标签。
+      const created = await createItemGroup(groupFormAccountId, name);
+      await refreshAccountGroups(groupFormAccountId);
+      setGroupFormMode('');
+      if (created.id && (!accountFilter || accountFilter === groupFormAccountId)) {
+        setGroupTab({ kind: 'group', cookieId: groupFormAccountId, groupId: created.id });
+        setListPage(1);
+      }
+    } catch (failure /* failure 是新建分组或刷新分组失败原因。 */) {
+      alert(itemErrorMessage(failure, '新建分组失败，请重试'));
+    } finally {
+      setGroupActionBusy(false);
+    }
+  };
+
+  // openRenameGroup 打开重命名表单并预填当前分组标签的名称；groupName 是当前组名。
+  const openRenameGroup = (groupName: string) => {
+    setGroupFormName(groupName);
+    setGroupFormMode('rename');
+  };
+
+  // handleRenameGroup 重命名当前选中的分组标签后刷新该账号分组，失败提示且不改展示。
+  const handleRenameGroup = async () => {
+    if (groupTab.kind !== 'group') return;
+    // name 是裁剪后的新名称，空名称不发请求。
+    const name = groupFormName.trim();
+    if (!name) { alert('请填写分组名称'); return; }
+    setGroupActionBusy(true);
+    try {
+      await renameItemGroup(groupTab.cookieId, groupTab.groupId, name);
+      await refreshAccountGroups(groupTab.cookieId);
+      setGroupFormMode('');
+    } catch (failure /* failure 是重命名或刷新分组失败原因。 */) {
+      alert(itemErrorMessage(failure, '重命名分组失败，请重试'));
+    } finally {
+      setGroupActionBusy(false);
+    }
+  };
+
+  // handleDeleteGroup 删除当前选中的分组标签：组内商品回未分组、Agent 配置一并删除；成功后刷新并回到全部商品。
+  const handleDeleteGroup = async (groupName: string) => {
+    if (groupTab.kind !== 'group') return;
+    if (!window.confirm(`确定删除分组“${groupName || '未命名分组'}”吗？组内商品将回到未分组状态，该分组的 Agent 配置也会一并删除。`)) return;
+    setGroupActionBusy(true);
+    try {
+      await deleteItemGroup(groupTab.cookieId, groupTab.groupId);
+      await refreshAccountGroups(groupTab.cookieId);
+      setGroupTab({ kind: 'all' });
+      setGroupFormMode('');
+      setBatchTargetGroupId('');
+      setListPage(1);
+    } catch (failure /* failure 是删除分组或刷新分组失败原因。 */) {
+      alert(itemErrorMessage(failure, '删除分组失败，请重试'));
+    } finally {
+      setGroupActionBusy(false);
+    }
+  };
+
+  // toggleItemSelection 勾选或取消勾选一件商品，集合按商品键增删且不改动旧集合。
+  const toggleItemSelection = useCallback(/* toggleSelectionCallback 增删批量勾选集合中的商品键。 */ (item: Item, checked: boolean) => {
+    setSelectedItemKeys(/* current 是勾选前的商品键集合。 */ current => {
+      // next 是增删后的新集合，避免直接修改状态引用。
+      const next = new Set(current);
+      if (checked) next.add(itemSelectionKey(item)); else next.delete(itemSelectionKey(item));
+      return next;
+    });
+  }, []);
+
+  // toggleSelectItems 全选或取消全选给定商品集合，只增删这批商品键，不影响其他已选商品。
+  const toggleSelectItems = useCallback(/* toggleSelectItemsCallback 批量增删勾选集合中的商品键。 */ (targetItems: Item[], checked: boolean) => {
+    setSelectedItemKeys(/* current 是全选操作前的商品键集合。 */ current => {
+      // next 是增删这批商品键后的新集合。
+      const next = new Set(current);
+      for (const /* item 是本批全选或取消全选的一件商品。 */ item of targetItems) {
+        if (checked) next.add(itemSelectionKey(item)); else next.delete(itemSelectionKey(item));
+      }
+      return next;
+    });
+  }, []);
+
+  // handleBatchAssign 把已选商品批量加入目标分组（空串为移出）；成功后本地同步成员并清空选择，失败提示且不改展示。
+  const handleBatchAssign = async (targetGroupId: string) => {
+    // accountId 是已选商品共同所属账号；跨账号或未选时为空串，不发请求。
+    const accountId = selectionAccountId(selectedItems);
+    if (!accountId || selectedItems.length === 0 || batchAssigning) return;
+    setBatchAssigning(true);
+    try {
+      await assignItemsGroupBatch(accountId, selectedItems.map(/* item 是本批要改组的一件商品。 */ item => item.item_id), targetGroupId);
+      setGroupsByAccount(/* current 是批量改组前的各账号分组，只更新已选商品所属账号。 */ current => ({
+        ...current,
+        [accountId]: applyItemGroupBatchAssignment(current[accountId] ?? [], selectedItems.map(/* item 是本批已改组的一件商品。 */ item => item.item_id), targetGroupId),
+      }));
+      setSelectedItemKeys(new Set());
+      setBatchTargetGroupId('');
+    } catch (failure /* failure 是批量改组失败原因。 */) {
+      alert(itemErrorMessage(failure, '批量改组失败，请重试'));
+    } finally {
+      setBatchAssigning(false);
+    }
+  };
+
   // rulesForItem 规则列表For商品，负责当前功能中的对应处理。
   const rulesForItem = (item: Item) => shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule =>
     rule.cookie_id === item.cookie_id && rule.item_id === item.item_id
@@ -295,11 +439,43 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
     /* 当前回调处理集合中的单个元素。 */ () => new Map(accounts.map(/* 当前回调处理集合中的单个元素。 */ account => [account.id, account])),
     [accounts],
   );
-  // visibleItems 可见商品列表。
-  const visibleItems = useMemo(
-    /* 先按账号再按交易自动化覆盖情况筛选商品。 */ () => items.filter(/* item 是待判断的商品。 */ item => (!accountFilter || item.cookie_id === accountFilter) && matchesRuleCoverageFilter(item, ruleFilter, shippingRules)),
-    [accountFilter, ruleFilter, items, shippingRules],
+  // accountScopedItems 是只按账号筛选后的商品，分组标签件数以它为口径，不受规则筛选影响。
+  const accountScopedItems = useMemo(
+    /* 按账号筛选商品，空筛选表示全部账号。 */ () => items.filter(/* item 是待判断所属账号的商品。 */ item => !accountFilter || item.cookie_id === accountFilter),
+    [accountFilter, items],
   );
+  // visibleItems 是账号、分组标签与交易自动化覆盖三层筛选叠加后的可见商品，卡片与列表共用。
+  const visibleItems = useMemo(
+    /* 在账号范围内再按分组标签与规则覆盖情况筛选商品。 */ () => accountScopedItems.filter(/* item 是待判断分组与规则覆盖的商品。 */ item => matchesItemGroupFilter(item, groupsByAccount, groupTab) && matchesRuleCoverageFilter(item, ruleFilter, shippingRules)),
+    [accountScopedItems, groupsByAccount, groupTab, ruleFilter, shippingRules],
+  );
+  // groupTabs 是标签栏要展示的分组：有账号筛选时只列该账号分组，否则列全部账号分组并带账号昵称。
+  const groupTabs = useMemo(
+    /* 按账号范围展开分组标签，保留每组所属账号。 */ () => (accountFilter ? [accountFilter] : accounts.map(/* account 是要展开分组的账号。 */ account => account.id))
+      .flatMap(/* cookieId 是展开分组的账号标识。 */ cookieId => (groupsByAccount[cookieId] ?? []).map(/* group 是该账号的一个分组标签。 */ group => ({ cookieId, group }))),
+    [accountFilter, accounts, groupsByAccount],
+  );
+  // countForGroupTab 计算某个分组标签筛选下的商品件数，口径与点击标签后的列表一致（不含规则筛选）。
+  const countForGroupTab = (filter: ItemGroupTabFilter) => accountScopedItems.filter(/* item 是待计入标签件数的商品。 */ item => matchesItemGroupFilter(item, groupsByAccount, filter)).length;
+  // selectedGroupTab 是当前选中分组标签对应的分组，未选具体分组或分组已被删时为空。
+  const selectedGroupTab = groupTab.kind === 'group'
+    ? groupTabs.find(/* tab 是标签栏中的一个分组标签。 */ tab => tab.cookieId === groupTab.cookieId && tab.group.id === groupTab.groupId) ?? null
+    : null;
+  // selectedItems 是勾选集合中仍存在于商品列表的商品，列表刷新后失效的键不计入。
+  const selectedItems = useMemo(
+    /* 按勾选键从商品列表还原已选商品。 */ () => items.filter(/* item 是待判断是否被勾选的商品。 */ item => selectedItemKeys.has(itemSelectionKey(item))),
+    [items, selectedItemKeys],
+  );
+  // batchAccountId 是已选商品共同所属账号，跨账号或未选时为空串，此时禁用批量加入与移出。
+  const batchAccountId = selectionAccountId(selectedItems);
+  // batchGroups 是批量目标下拉可选分组，只列已选商品所属账号的分组。
+  const batchGroups = batchAccountId ? groupsByAccount[batchAccountId] ?? [] : [];
+  // effectiveBatchTargetGroupId 是校验仍属于该账号分组的目标分组，失效时回到未选择。
+  const effectiveBatchTargetGroupId = batchGroups.some(/* group 是批量目标候选分组。 */ group => group.id === batchTargetGroupId) ? batchTargetGroupId : '';
+  // allVisibleSelected 表示当前筛选出的商品已全部勾选，用于全选框状态。
+  const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(/* item 是当前筛选出的一件商品。 */ item => selectedItemKeys.has(itemSelectionKey(item)));
+  // emptyItemsText 是无可见商品时的提示，按当前筛选层级说明原因。
+  const emptyItemsText = ruleFilter ? '没有符合该规则筛选条件的商品' : groupTab.kind === 'ungrouped' ? '暂无未分组商品' : groupTab.kind === 'group' ? '该分组下暂无商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步';
   // pagedItems 是列表模式当前页的分页结果，由可见商品与页码推导。
   const pagedItems = useMemo(/* 按请求页码切分可见商品。 */ () => paginateItems(visibleItems, listPage), [visibleItems, listPage]);
   // changeViewMode 切换展示模式并尽力保存偏好；存储失败不影响本次切换。
@@ -412,7 +588,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
                   aria-label="按账号筛选商品列表"
                   className="ios-input w-full pl-10 pr-9 py-3 rounded-xl text-sm"
                   value={accountFilter}
-                  onChange={/* 切换账号筛选并回到列表第一页。 */ event => { setAccountFilter(event.target.value); setListPage(1); }}
+                  onChange={/* 切换账号筛选后分组标签回到全部商品，并回到列表第一页。 */ event => { setAccountFilter(event.target.value); setGroupTab({ kind: 'all' }); setGroupFormMode(''); setListPage(1); }}
                 >
                   <option value="">全部账号</option>
                   {accounts.map(/* 当前回调处理集合中的单个元素。 */ account => (
@@ -454,6 +630,119 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             </div>
       </div>
 
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="商品分组标签">
+          <span className="px-1 text-[11px] font-extrabold tracking-wide text-gray-500">商品分组</span>
+          <button type="button" aria-pressed={groupTab.kind === 'all'} onClick={/* 点击回到全部商品并回到列表第一页。 */ () => { setGroupTab({ kind: 'all' }); setGroupFormMode(''); setListPage(1); }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-colors ${groupTab.kind === 'all' ? 'bg-brand text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+            全部商品（{countForGroupTab({ kind: 'all' })}）
+          </button>
+          <button type="button" aria-pressed={groupTab.kind === 'ungrouped'} onClick={/* 点击只看未分组商品并回到列表第一页。 */ () => { setGroupTab({ kind: 'ungrouped' }); setGroupFormMode(''); setListPage(1); }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-colors ${groupTab.kind === 'ungrouped' ? 'bg-brand text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+            未分组（{countForGroupTab({ kind: 'ungrouped' })}）
+          </button>
+          {groupTabs.map(/* tab 是标签栏中的一个分组标签，含所属账号与分组摘要。 */ tab => {
+            // tabFilter 是点击该标签后应用的分组筛选。
+            const tabFilter: ItemGroupTabFilter = { kind: 'group', cookieId: tab.cookieId, groupId: tab.group.id };
+            // tabSelected 表示该标签是否为当前筛选。
+            const tabSelected = groupTab.kind === 'group' && groupTab.cookieId === tab.cookieId && groupTab.groupId === tab.group.id;
+            return (
+              <button key={`${tab.cookieId}-${tab.group.id}`} type="button" aria-pressed={tabSelected}
+                onClick={/* 点击按该分组筛选商品并回到列表第一页。 */ () => { setGroupTab(tabFilter); setGroupFormMode(''); setListPage(1); }}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-colors ${tabSelected ? 'bg-brand text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                {!accountFilter && `${accountNickname(tab.cookieId)} · `}{tab.group.name || '未命名分组'}{!tab.group.enabled && '（已停用）'}（{countForGroupTab(tabFilter)}）
+              </button>
+            );
+          })}
+          <button type="button" disabled={accounts.length === 0 || groupActionBusy} onClick={openCreateGroup}
+            className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3.5 py-1.5 text-xs font-extrabold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50">
+            <Plus className="h-3.5 w-3.5" />新建分组
+          </button>
+          {selectedGroupTab && (
+            <>
+              <button type="button" disabled={groupActionBusy} onClick={/* 点击打开当前分组的重命名表单。 */ () => openRenameGroup(selectedGroupTab.group.name)}
+                className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3.5 py-1.5 text-xs font-extrabold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50">
+                <Edit className="h-3.5 w-3.5" />重命名分组
+              </button>
+              <button type="button" disabled={groupActionBusy} onClick={/* 点击确认后删除当前分组。 */ () => void handleDeleteGroup(selectedGroupTab.group.name)}
+                className="inline-flex items-center gap-1 rounded-full bg-red-50 px-3.5 py-1.5 text-xs font-extrabold text-red-600 transition-colors hover:bg-red-100 disabled:opacity-50">
+                <Trash2 className="h-3.5 w-3.5" />删除分组
+              </button>
+            </>
+          )}
+        </div>
+
+        {groupFormMode === 'create' && (
+          <div className="flex flex-wrap items-end gap-3 rounded-2xl bg-gray-50 px-4 py-3">
+            <div className="flex min-w-[200px] flex-col gap-1.5">
+              <label htmlFor="item-group-create-account" className="px-1 text-[11px] font-extrabold tracking-wide text-gray-500">所属账号</label>
+              <select id="item-group-create-account" aria-label="新建分组所属账号" className="ios-input w-full rounded-xl px-4 py-2.5 text-sm" value={groupFormAccountId}
+                onChange={/* event 是新建分组账号下拉的选择事件。 */ event => setGroupFormAccountId(event.target.value)}>
+                {accounts.map(/* account 是可新建分组的账号。 */ account => (
+                  <option key={account.id} value={account.id}>{accountName(account.id)}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex min-w-[200px] flex-col gap-1.5">
+              <label htmlFor="item-group-create-name" className="px-1 text-[11px] font-extrabold tracking-wide text-gray-500">分组名称</label>
+              <input id="item-group-create-name" aria-label="新建分组名称" className="ios-input w-full rounded-xl px-4 py-2.5 text-sm" placeholder="例如：领克签到" maxLength={64} value={groupFormName}
+                onChange={/* event 是新建分组名称输入事件。 */ event => setGroupFormName(event.target.value)} />
+            </div>
+            <button type="button" disabled={groupActionBusy} onClick={/* 点击提交新建分组标签。 */ () => void handleCreateGroup()}
+              className="ios-btn-primary rounded-xl px-5 py-2.5 text-sm font-extrabold disabled:opacity-50">{groupActionBusy ? '创建中…' : '创建分组'}</button>
+            <button type="button" disabled={groupActionBusy} onClick={/* 点击关闭新建分组表单。 */ () => setGroupFormMode('')}
+              className="rounded-xl bg-gray-100 px-5 py-2.5 text-sm font-extrabold text-gray-700 hover:bg-gray-200 disabled:opacity-50">取消</button>
+            <span className="text-xs text-gray-400">新建分组默认停用，勾选商品加入后到 Agent 页配置调用。</span>
+          </div>
+        )}
+
+        {groupFormMode === 'rename' && selectedGroupTab && (
+          <div className="flex flex-wrap items-end gap-3 rounded-2xl bg-gray-50 px-4 py-3">
+            <div className="flex min-w-[200px] flex-col gap-1.5">
+              <label htmlFor="item-group-rename-name" className="px-1 text-[11px] font-extrabold tracking-wide text-gray-500">分组名称</label>
+              <input id="item-group-rename-name" aria-label="重命名分组名称" className="ios-input w-full rounded-xl px-4 py-2.5 text-sm" maxLength={64} value={groupFormName}
+                onChange={/* event 是重命名分组名称输入事件。 */ event => setGroupFormName(event.target.value)} />
+            </div>
+            <button type="button" disabled={groupActionBusy} onClick={/* 点击提交分组新名称。 */ () => void handleRenameGroup()}
+              className="ios-btn-primary rounded-xl px-5 py-2.5 text-sm font-extrabold disabled:opacity-50">{groupActionBusy ? '保存中…' : '保存名称'}</button>
+            <button type="button" disabled={groupActionBusy} onClick={/* 点击关闭重命名表单。 */ () => setGroupFormMode('')}
+              className="rounded-xl bg-gray-100 px-5 py-2.5 text-sm font-extrabold text-gray-700 hover:bg-gray-200 disabled:opacity-50">取消</button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-extrabold text-gray-600">
+            <input type="checkbox" aria-label="全选当前筛选商品" checked={allVisibleSelected} disabled={visibleItems.length === 0}
+              onChange={/* event 是全选框变化事件，checked 决定全选或取消当前筛选商品。 */ event => toggleSelectItems(visibleItems, event.target.checked)} className="h-4 w-4" />
+            全选当前筛选商品
+          </label>
+          {selectedItems.length > 0 && (
+            <>
+              <span className="text-xs font-extrabold text-gray-700">已选 {selectedItems.length} 件</span>
+              {batchAccountId ? (
+                <select aria-label="批量目标分组" className="ios-input rounded-xl px-3 py-2 text-sm" value={effectiveBatchTargetGroupId} disabled={batchAssigning}
+                  onChange={/* event 是批量目标分组下拉的选择事件。 */ event => setBatchTargetGroupId(event.target.value)}>
+                  <option value="">选择目标分组</option>
+                  {batchGroups.map(/* group 是已选商品所属账号的一个分组。 */ group => (
+                    <option key={group.id} value={group.id}>{group.name || '未命名分组'}{!group.enabled && '（已停用）'}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-xs font-bold text-amber-600">已选商品跨多个账号，请先按账号筛选后再批量分组</span>
+              )}
+              <button type="button" disabled={!batchAccountId || !effectiveBatchTargetGroupId || batchAssigning}
+                onClick={/* 点击把已选商品批量加入目标分组。 */ () => void handleBatchAssign(effectiveBatchTargetGroupId)}
+                className="ios-btn-primary rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-50">{batchAssigning ? '处理中…' : '加入分组'}</button>
+              <button type="button" disabled={!batchAccountId || batchAssigning}
+                onClick={/* 点击把已选商品批量移出全部分组。 */ () => void handleBatchAssign('')}
+                className="rounded-xl bg-gray-100 px-4 py-2 text-xs font-extrabold text-gray-700 hover:bg-gray-200 disabled:opacity-50">移出分组</button>
+              <button type="button" disabled={batchAssigning} onClick={/* 点击清空全部勾选与批量目标。 */ () => { setSelectedItemKeys(new Set()); setBatchTargetGroupId(''); }}
+                className="rounded-xl bg-gray-100 px-4 py-2 text-xs font-extrabold text-gray-700 hover:bg-gray-200 disabled:opacity-50">清空选择</button>
+            </>
+          )}
+        </div>
+      </div>
+
       {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
       {viewMode === 'list' ? (
         <div className="space-y-4">
@@ -471,7 +760,10 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             onOpenStock={ItemStockModal ? setItemStockTarget : undefined}
             onEdit={handleEdit}
             onDelete={handleDelete}
-            emptyText={ruleFilter ? '没有符合该规则筛选条件的商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步'}
+            emptyText={emptyItemsText}
+            selectedItemKeys={selectedItemKeys}
+            onToggleItemSelection={toggleItemSelection}
+            onToggleSelectAll={/* checked 是表头全选框状态，只增删本页商品行。 */ checked => toggleSelectItems(pagedItems.rows, checked)}
           />
           {pagedItems.totalPages > 1 && (
             <div className="flex items-center justify-center gap-3 text-sm text-gray-600">
@@ -493,7 +785,12 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             // aiOverride 是列表 DTO 提供的商品级 AI 摘要状态，缺省时按继承账号处理。
             const aiOverride = item.ai_override || 'inherit';
             return (
-              <div key={`${item.cookie_id}-${item.item_id}`} className="ios-card p-3 rounded-2xl hover:shadow-lg transition-all group relative flex flex-col">
+              <div key={`${item.cookie_id}-${item.item_id}`} className={`ios-card p-3 rounded-2xl hover:shadow-lg transition-all group relative flex flex-col ${selectedItemKeys.has(itemSelectionKey(item)) ? 'ring-2 ring-brand' : ''}`}>
+                  <label className="mb-2 inline-flex cursor-pointer items-center gap-1.5 self-start text-[11px] font-extrabold text-gray-500">
+                    <input type="checkbox" aria-label={`选择商品：${item.item_title || item.item_id}`} checked={selectedItemKeys.has(itemSelectionKey(item))}
+                      onChange={/* event 是卡片勾选框变化事件，checked 为该商品勾选后的状态。 */ event => toggleItemSelection(item, event.target.checked)} className="h-4 w-4" />
+                    选择
+                  </label>
                   <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
                       <button
                         onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => handleEdit(item)}
@@ -565,7 +862,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
           {visibleItems.length === 0 && (
              <div className="col-span-full py-20 text-center text-gray-400">
                  <ShoppingBag className="w-12 h-12 mx-auto mb-4 opacity-30" />
-                 {ruleFilter ? '没有符合该规则筛选条件的商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步'}
+                 {emptyItemsText}
              </div>
           )}
       </div>

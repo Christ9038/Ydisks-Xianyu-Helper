@@ -319,3 +319,55 @@ func TestItemGroupAssignItemAndTemplateGroup(t *testing.T) {
 		t.Fatalf("模板分组应可清空: %+v err=%v", template, err)
 	}
 }
+
+// TestItemGroupAssignItemsAndRename 验证批量改组的原子性（分组不存在时全部成员不变）、
+// 批量移出，以及只改名不触碰 Agent 配置与成员。
+func TestItemGroupAssignItemsAndRename(t *testing.T) {
+	// store、account 是带一个账号的隔离仓储及账号标识。
+	store, account := newAgentReplyTestStore(t)
+	// ctx 是本测试全部数据库操作共用的上下文。
+	ctx := context.Background()
+	// group、err 保存带 Agent 配置的分组摘要及创建错误。
+	group, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{Name: "旧名",
+		AgentReplyWrite: AgentReplyWrite{Enabled: true, EndpointURL: "https://agent.example.com", Protocol: "fastgpt",
+			RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 批量移入两件商品后成员齐全。
+	if err := store.ItemGroups.AssignItems(ctx, account, []string{"item-1", "item-2"}, group.ID); err != nil {
+		t.Fatal(err)
+	}
+	// got、err 保存批量移入后的分组摘要及读取错误。
+	got, err := store.ItemGroups.Get(ctx, account, group.ID)
+	if err != nil || !slices.Equal(got.ItemIDs, []string{"item-1", "item-2"}) {
+		t.Fatalf("批量移入后成员异常: %+v err=%v", got.ItemIDs, err)
+	}
+	// 批量移入不存在的分组返回 ErrNotFound 且全部成员不变（原子性）。
+	if err := store.ItemGroups.AssignItems(ctx, account, []string{"item-1", "item-3"}, "missing-group"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("分组不存在应返回 ErrNotFound: %v", err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, group.ID); err != nil || !slices.Equal(got.ItemIDs, []string{"item-1", "item-2"}) {
+		t.Fatalf("失败批量改组不应改变成员: %+v err=%v", got.ItemIDs, err)
+	}
+	// 只改名后名称更新，Agent 配置与成员保持不变。
+	if err := store.ItemGroups.Rename(ctx, account, group.ID, "新名"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, group.ID); err != nil || got.Name != "新名" ||
+		!got.Enabled || got.EndpointURL != "https://agent.example.com" || got.Protocol != "fastgpt" ||
+		!slices.Equal(got.ItemIDs, []string{"item-1", "item-2"}) {
+		t.Fatalf("改名不应触碰配置与成员: %+v err=%v", got, err)
+	}
+	// 改不存在的分组返回 ErrNotFound。
+	if err := store.ItemGroups.Rename(ctx, account, "missing-group", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("改不存在分组应返回 ErrNotFound: %v", err)
+	}
+	// 批量移出后分组为空。
+	if err := store.ItemGroups.AssignItems(ctx, account, []string{"item-1", "item-2"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, group.ID); err != nil || len(got.ItemIDs) != 0 {
+		t.Fatalf("批量移出后分组应为空: %+v err=%v", got.ItemIDs, err)
+	}
+}

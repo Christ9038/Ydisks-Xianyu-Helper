@@ -93,6 +93,10 @@ type GroupRepository interface {
 	SetGroupItems(ctx context.Context, cookieID, groupID string, itemIDs []string) (Group, error)
 	// AssignGroupItem 把单个商品移入指定分组，groupID 为空表示移出全部分组；分组不存在返回 ErrGroupNotFound。
 	AssignGroupItem(ctx context.Context, cookieID, itemID, groupID string) error
+	// AssignGroupItems 把多个商品批量移入指定分组，groupID 为空表示批量移出；分组不存在返回 ErrGroupNotFound 且不改任何成员。
+	AssignGroupItems(ctx context.Context, cookieID string, itemIDs []string, groupID string) error
+	// RenameGroup 只修改分组名称，不触碰 Agent 配置与成员；不存在返回 ErrGroupNotFound。
+	RenameGroup(ctx context.Context, cookieID, groupID, name string) error
 }
 
 // GroupService 编排商品分组的归属校验、输入校验与增删改；Agent 配置校验与账号级配置共用同一套规则。
@@ -196,6 +200,45 @@ func (s *GroupService) AssignItem(ctx context.Context, userID int64, cookieID, i
 		return &InvalidInputError{Reason: "分组标识过长"}
 	}
 	return s.repository.AssignGroupItem(ctx, cookieID, normalized[0], groupID)
+}
+
+// AssignItems 把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组（未分组）。
+// 供商品页批量勾选归组使用；商品标识去空白、去重，空列表是参数错误，
+// 分组不存在或不属于该账号时返回 ErrGroupNotFound 且不改变任何成员关系。
+func (s *GroupService) AssignItems(ctx context.Context, userID int64, cookieID string, itemIDs []string, groupID string) error {
+	// err 表示账号标识无效、不存在或不属于当前用户的错误。
+	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
+		return err
+	}
+	// normalized、err 保存规整后的商品标识列表及校验错误。
+	normalized, err := normalizeItemIDs(itemIDs)
+	if err != nil {
+		return err
+	}
+	if len(normalized) == 0 {
+		return &InvalidInputError{Reason: "请选择要归组的商品"}
+	}
+	groupID = strings.TrimSpace(groupID)
+	if utf8.RuneCountInString(groupID) > MaxItemIDRunes {
+		return &InvalidInputError{Reason: "分组标识过长"}
+	}
+	return s.repository.AssignGroupItems(ctx, cookieID, normalized, groupID)
+}
+
+// Rename 只修改分组名称，不触碰该组 Agent 配置与成员；供商品页标签式管理重命名使用。
+func (s *GroupService) Rename(ctx context.Context, userID int64, cookieID, groupID, name string) error {
+	// err 表示账号标识无效、不存在或不属于当前用户的错误。
+	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return &InvalidInputError{Reason: "请填写分组名称"}
+	case utf8.RuneCountInString(name) > MaxGroupNameRunes:
+		return &InvalidInputError{Reason: "分组名称过长"}
+	}
+	return s.repository.RenameGroup(ctx, cookieID, strings.TrimSpace(groupID), name)
 }
 
 // ensureOwned 统一执行账号标识校验和非敏感所有权判断，语义与 Service.ensureOwned 一致。

@@ -129,6 +129,14 @@ export interface ItemGroupSummary {
   itemIds: string[];
 }
 
+/** ItemGroupBatchAssignResult 是批量改组成功后服务端确认的结果。 */
+export interface ItemGroupBatchAssignResult {
+  /** groupId 是这批商品改组后所属的分组标识，批量移出时为空串。 */
+  groupId: string;
+  /** itemCount 是本次实际改组的商品数量（服务端去重后）。 */
+  itemCount: number;
+}
+
 /** 商品级 AI 配置支持的三态覆盖策略。 */
 export type ItemAIOverride = 'inherit' | 'enabled' | 'disabled';
 

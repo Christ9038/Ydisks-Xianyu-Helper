@@ -22,6 +22,9 @@ type fakeGroupRepository struct {
 	// assignedItem、assignedGroup 记录最近一次 AssignGroupItem 收到的商品与目标分组，assignedGroup 为空表示移出。
 	assignedItem  string
 	assignedGroup string
+	// assignedItems 记录最近一次 AssignGroupItems 收到的商品列表，renamedName 记录最近一次 RenameGroup 的新名称。
+	assignedItems []string
+	renamedName   string
 }
 
 // CheckOwnership 返回预设所有者。
@@ -63,6 +66,18 @@ func (f *fakeGroupRepository) SetGroupItems(_ context.Context, _, _ string, item
 // AssignGroupItem 记录单商品改组目标并直接成功，分组存在性由仓储层测试覆盖。
 func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _, itemID, groupID string) error {
 	f.assignedItem, f.assignedGroup = itemID, groupID
+	return nil
+}
+
+// AssignGroupItems 记录批量改组目标并直接成功，原子性由仓储层测试覆盖。
+func (f *fakeGroupRepository) AssignGroupItems(_ context.Context, _ string, itemIDs []string, groupID string) error {
+	f.assignedItems, f.assignedGroup = itemIDs, groupID
+	return nil
+}
+
+// RenameGroup 记录新名称并直接成功，配置保留由仓储层测试覆盖。
+func (f *fakeGroupRepository) RenameGroup(_ context.Context, _, _, name string) error {
+	f.renamedName = name
 	return nil
 }
 
@@ -176,5 +191,42 @@ func TestItemGroupServiceAssignItem(t *testing.T) {
 	// err 保存跨用户改组的错误，期望为 ErrForbidden。
 	if err := service.AssignItem(ctx, 8, "acc", "item-1", "g1"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("跨用户应为 ErrForbidden: %v", err)
+	}
+}
+
+// TestItemGroupServiceAssignItemsAndRename 验证批量改组与只改名：
+// 标识去空白去重、空列表与空名称为参数错误、跨用户被拒绝。
+func TestItemGroupServiceAssignItemsAndRename(t *testing.T) {
+	// repo 是账号所有者为 7 的内存分组仓储。
+	repo := &fakeGroupRepository{owner: 7}
+	// service 是被测分组服务。
+	service := NewGroupService(repo)
+	// ctx 是本用例共用的上下文。
+	ctx := context.Background()
+	// err 保存批量移入的错误，期望成功且标识已去空白去重。
+	if err := service.AssignItems(ctx, 7, "acc", []string{" item-1 ", "item-1", "item-2"}, " g1 "); err != nil {
+		t.Fatalf("批量移入应成功: %v", err)
+	}
+	if !slices.Equal(repo.assignedItems, []string{"item-1", "item-2"}) || repo.assignedGroup != "g1" {
+		t.Fatalf("批量改组目标异常: items=%v group=%q", repo.assignedItems, repo.assignedGroup)
+	}
+	// err 保存空商品列表的错误，期望为参数错误。
+	if err := service.AssignItems(ctx, 7, "acc", nil, "g1"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("空列表应为参数错误: %v", err)
+	}
+	// err 保存跨用户批量改组的错误，期望为 ErrForbidden。
+	if err := service.AssignItems(ctx, 8, "acc", []string{"item-1"}, "g1"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("跨用户应为 ErrForbidden: %v", err)
+	}
+	// err 保存改名的错误，期望成功且名称已去空白。
+	if err := service.Rename(ctx, 7, "acc", "g1", " 新名字 "); err != nil {
+		t.Fatalf("改名应成功: %v", err)
+	}
+	if repo.renamedName != "新名字" {
+		t.Fatalf("改名应去空白: %q", repo.renamedName)
+	}
+	// err 保存空名称改名的错误，期望为参数错误。
+	if err := service.Rename(ctx, 7, "acc", "g1", " "); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("空名称应为参数错误: %v", err)
 	}
 }

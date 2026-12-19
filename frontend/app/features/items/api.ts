@@ -7,6 +7,7 @@ CategoryRecommendationResponse,
 Item,
 ItemAISettings,
 ItemDetailResponse,
+ItemGroupBatchAssignResult,
 ItemGroupSummary,
 ItemStock,
 ItemStockUpdate,
@@ -347,4 +348,56 @@ export const assignItemGroup = async (cookieId: string, itemId: string, groupId:
       signal,
     }), options);
     return response.group_id;
+}
+
+// createItemGroup 在账号下只新建一个分组标签：默认停用且不带 Agent 地址，
+// 其余 Agent 字段补零值，启用与地址留到 Agent 页配置；返回新建分组摘要。
+export const createItemGroup = async (cookieId: string, name: string, options?: RequestControlOptions): Promise<ItemGroupSummary> => {
+    // response 是服务端确认的新建分组传输对象。
+    const response = await runContractRequest(/* signal 控制新建分组标签请求的取消和超时。 */ signal => contractClient.POST('/api/v1/item-groups/{cookie_id}', {
+      params: { path: { cookie_id: cookieId } },
+      body: {
+        name: name.trim(),
+        enabled: false,
+        endpoint_url: '',
+        request_timeout_seconds: 0,
+        max_session_seconds: 0,
+        order_context_enabled: false,
+        protocol: 'fastgpt',
+        model: '',
+        system_prompt: '',
+        token_action: 'retain',
+        token: '',
+      },
+      signal,
+    }), options);
+    return { id: response.id, name: response.name, enabled: response.enabled, itemIds: [...response.item_ids] };
+}
+
+// renameItemGroup 只修改分组名称，不触碰该组 Agent 配置与成员。
+export const renameItemGroup = async (cookieId: string, groupId: string, name: string, options?: RequestControlOptions): Promise<void> => {
+    await runContractRequest(/* signal 控制分组改名请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/item-groups/{cookie_id}/{group_id}/name', {
+      params: { path: { cookie_id: cookieId, group_id: groupId } },
+      body: { name: name.trim() },
+      signal,
+    }), options);
+}
+
+// deleteItemGroup 删除分组；组内商品回到未分组，该组 Agent 配置一并删除。
+export const deleteItemGroup = async (cookieId: string, groupId: string, options?: RequestControlOptions): Promise<void> => {
+    await runContractRequest(/* signal 控制删除分组请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/item-groups/{cookie_id}/{group_id}', {
+      params: { path: { cookie_id: cookieId, group_id: groupId } },
+      signal,
+    }), options);
+}
+
+// assignItemsGroupBatch 把同一账号的多个商品批量移入指定分组，groupId 为空表示批量移出全部分组。
+export const assignItemsGroupBatch = async (cookieId: string, itemIds: string[], groupId: string, options?: RequestControlOptions): Promise<ItemGroupBatchAssignResult> => {
+    // response 是生成契约约束的批量改组结果传输对象。
+    const response = await runContractRequest(/* signal 控制批量改组请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/items/{cookie_id}/group/batch', {
+      params: { path: { cookie_id: cookieId } },
+      body: { item_ids: [...itemIds], group_id: groupId },
+      signal,
+    }), options);
+    return { groupId: response.group_id, itemCount: response.item_count };
 }

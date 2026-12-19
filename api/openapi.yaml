@@ -4738,6 +4738,33 @@ paths:
         '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/items/{cookie_id}/group/batch":
+    put:
+      operationId: putApiV1ItemsBycookie_idGroupBatch
+      summary: 把多个商品批量移入指定分组，group_id 为空表示批量移出全部分组
+      parameters:
+        - {name: cookie_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupBatchAssignRequest'}
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupBatchAssignResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery":
     put:
       operationId: putApiV1ItemsBycookie_idByitem_idMultiQuantityDelivery
@@ -8777,6 +8804,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/item-groups/{cookie_id}/{group_id}/name":
+    put:
+      operationId: putApiV1ItemGroupsBycookie_idBygroup_idName
+      summary: 只修改分组名称，不触碰该组 Agent 配置与成员
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: group_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemGroupRenameRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResponse'
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/reply-rules/greetings":
     get:
       operationId: getApiV1ReplyRulesGreetings
@@ -10865,6 +10927,30 @@ components:
       properties:
         success: {type: boolean}
         group_id: {type: string, description: 商品改组后所属的分组标识，未分组时为空串。}
+    ItemGroupBatchAssignRequest:
+      type: object
+      description: 批量改组；全部商品原子移入目标分组，移入新分组会自动离开原分组。
+      required: [item_ids]
+      properties:
+        item_ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: {type: string, maxLength: 255}
+        group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。}
+    ItemGroupBatchAssignResponse:
+      type: object
+      required: [success, group_id, item_count]
+      properties:
+        success: {type: boolean}
+        group_id: {type: string, description: 这些商品改组后所属的分组标识，未分组时为空串。}
+        item_count: {type: integer, description: 本次实际改组的商品数量（去重后）。}
+    ItemGroupRenameRequest:
+      type: object
+      description: 只改分组名称，不携带 Agent 配置；改名不触碰该组 Agent 配置与成员。
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 64, description: 新的分组名称。}
     ItemGreetingRequest:
       type: object
       required: [enabled, reply_content, item_ids]

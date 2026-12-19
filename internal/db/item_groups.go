@@ -372,6 +372,66 @@ func (g *ItemGroups) AssignItem(ctx context.Context, cookieID, itemID, groupID s
 	return tx.Commit()
 }
 
+// AssignItems 在一个事务内把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组。
+// 商品页批量勾选归组使用；分组不存在或不属于该账号时返回 ErrNotFound 且不改变任何成员关系，
+// 全部商品要么一起改组成功、要么保持原状，不会出现改一半的状态。
+func (g *ItemGroups) AssignItems(ctx context.Context, cookieID string, itemIDs []string, groupID string) error {
+	// tx、err 保存批量成员变更事务及开启错误；校验分组与改写全部成员必须原子完成。
+	tx, err := g.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if groupID != "" {
+		// exists 保存分组是否属于该账号的查询结果，1 表示存在。
+		var exists int
+		// err 表示分组存在性查询错误；无行说明分组不存在或不属于该账号。
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE cookie_id = ? AND id = ?`, cookieID, groupID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+	}
+	// itemID 表示当前待批量改组的一件商品标识。
+	for _, itemID := range itemIDs {
+		// err 表示删除该商品既有成员行时的数据库错误；原本未分组时无副作用。
+		if _, err := tx.ExecContext(ctx, `DELETE FROM item_group_items WHERE cookie_id = ? AND item_id = ?`, cookieID, itemID); err != nil {
+			return err
+		}
+		if groupID != "" {
+			// err 表示写入该商品新成员行时的数据库错误。
+			if _, err := tx.ExecContext(ctx, `INSERT INTO item_group_items (cookie_id, item_id, group_id) VALUES (?,?,?)`,
+				cookieID, itemID, groupID); err != nil {
+				return err
+			}
+		}
+	}
+	// err 表示事务提交错误；提交失败时全部成员关系保持原状。
+	return tx.Commit()
+}
+
+// Rename 只修改分组名称，不触碰该组的 Agent 配置、令牌与成员关系；
+// 商品页标签式管理重命名使用，避免全量更新把 Agent 配置清掉。
+// 分组不存在或不属于该账号时返回 ErrNotFound。
+func (g *ItemGroups) Rename(ctx context.Context, cookieID, groupID, name string) error {
+	// result、err 保存改名更新结果及数据库错误。
+	result, err := g.DB.ExecContext(ctx, `UPDATE item_groups SET name = ? WHERE cookie_id = ? AND id = ?`, name, cookieID, groupID)
+	if err != nil {
+		return err
+	}
+	// affected、err 保存实际更新行数及读取错误；为 0 说明分组不存在或不属于该账号。
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // GroupBelongsToCookie 判断分组是否存在且属于该账号；模板发布预检用它校验模板绑定的分组，
 // 不读取分组的 Agent 配置与令牌。groupID 为空表示未绑定分组，直接返回 false。
 func (g *ItemGroups) GroupBelongsToCookie(ctx context.Context, cookieID, groupID string) (bool, error) {

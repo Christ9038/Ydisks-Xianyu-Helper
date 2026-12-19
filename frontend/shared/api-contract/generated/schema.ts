@@ -1343,6 +1343,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{cookie_id}/group/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 把多个商品批量移入指定分组，group_id 为空表示批量移出全部分组 */
+        put: operations["putApiV1ItemsBycookie_idGroupBatch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery": {
         parameters: {
             query?: never;
@@ -2438,6 +2455,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/item-groups/{cookie_id}/{group_id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 只修改分组名称，不触碰该组 Agent 配置与成员 */
+        put: operations["putApiV1ItemGroupsBycookie_idBygroup_idName"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reply-rules/greetings": {
         parameters: {
             query?: never;
@@ -3353,6 +3387,24 @@ export interface components {
             success: boolean;
             /** @description 商品改组后所属的分组标识，未分组时为空串。 */
             group_id: string;
+        };
+        /** @description 批量改组；全部商品原子移入目标分组，移入新分组会自动离开原分组。 */
+        ItemGroupBatchAssignRequest: {
+            item_ids: string[];
+            /** @description 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。 */
+            group_id?: string;
+        };
+        ItemGroupBatchAssignResponse: {
+            success: boolean;
+            /** @description 这些商品改组后所属的分组标识，未分组时为空串。 */
+            group_id: string;
+            /** @description 本次实际改组的商品数量（去重后）。 */
+            item_count: number;
+        };
+        /** @description 只改分组名称，不携带 Agent 配置；改名不触碰该组 Agent 配置与成员。 */
+        ItemGroupRenameRequest: {
+            /** @description 新的分组名称。 */
+            name: string;
         };
         ItemGreetingRequest: {
             cookie_id?: string;
@@ -12099,6 +12151,87 @@ export interface operations {
             };
         };
     };
+    putApiV1ItemsBycookie_idGroupBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cookie_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemGroupBatchAssignRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemGroupBatchAssignResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组功能未装配 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     putApiV1ItemsBycookie_idByitem_idMultiQuantityDelivery: {
         parameters: {
             query?: never;
@@ -17585,6 +17718,87 @@ export interface operations {
                 };
             };
             /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组功能未装配 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1ItemGroupsBycookie_idBygroup_idName: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cookie_id: string;
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemGroupRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组不存在 */
             404: {
                 headers: {
                     [name: string]: unknown;

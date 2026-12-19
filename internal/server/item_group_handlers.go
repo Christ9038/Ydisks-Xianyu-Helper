@@ -56,6 +56,30 @@ type itemGroupAssignResponse struct {
 	GroupID string `json:"group_id"`
 }
 
+// itemGroupBatchAssignRequest 是批量改组的具名请求 DTO。
+type itemGroupBatchAssignRequest struct {
+	// ItemIDs 是要批量改组的商品标识列表，必填且非空。
+	ItemIDs []string `json:"item_ids"`
+	// GroupID 是目标分组标识；空串表示把这些商品批量移出全部分组（未分组）。
+	GroupID string `json:"group_id"`
+}
+
+// itemGroupBatchAssignResponse 是批量改组成功后的具名响应 DTO。
+type itemGroupBatchAssignResponse struct {
+	// Success 表示批量改组已落库。
+	Success bool `json:"success"`
+	// GroupID 是这些商品改组后所属的分组标识，未分组时为空串。
+	GroupID string `json:"group_id"`
+	// ItemCount 是本次实际改组的商品数量（去重后）。
+	ItemCount int `json:"item_count"`
+}
+
+// itemGroupRenameRequest 是只改分组名称的具名请求 DTO，不携带 Agent 配置。
+type itemGroupRenameRequest struct {
+	// Name 是新的分组名称，必填。
+	Name string `json:"name"`
+}
+
 // itemGroupResponse 是商品分组的具名响应 DTO，不包含访问令牌。
 type itemGroupResponse struct {
 	// ID 是分组主键。
@@ -286,6 +310,68 @@ func (s *Server) assignItemGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	setNoStore(w)
 	writeJSON(w, http.StatusOK, itemGroupAssignResponse{Success: true, GroupID: req.GroupID})
+}
+
+// assignItemsGroupBatch 把多个商品批量移入指定分组，group_id 为空表示批量移出；
+// 商品页批量勾选归组使用，全部商品原子改组，分组不存在时不改变任何成员关系。
+func (s *Server) assignItemsGroupBatch(w http.ResponseWriter, r *http.Request) {
+	// userID、ok 保存认证会话中的当前用户及会话是否存在。
+	userID, ok := defaultReplyUserID(w, r)
+	if !ok {
+		return
+	}
+	// port、ok 保存商品分组用例及是否已装配。
+	port, ok := s.itemGroupsOrFail(w)
+	if !ok {
+		return
+	}
+	// req 是批量改组请求体。
+	var req itemGroupBatchAssignRequest
+	// decodeErr 保存请求体 JSON 解析错误；错误信息不回显请求内容。
+	if decodeErr := decodeJSON(r, &req); decodeErr != nil {
+		writeErrRequest(w, r, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	// err 保存批量改组错误；分组不存在映射为 404，成员关系不变。
+	if err := port.AssignItems(r.Context(), userID, chi.URLParam(r, "cookie_id"), req.ItemIDs, req.GroupID); err != nil {
+		writeItemGroupError(w, r, err, "保存失败")
+		return
+	}
+	// seen 记录已计数的商品标识，响应数量按去重后的实际改组数报告。
+	seen := make(map[string]struct{}, len(req.ItemIDs))
+	// rawID 表示请求中的一件原始商品标识。
+	for _, rawID := range req.ItemIDs {
+		seen[rawID] = struct{}{}
+	}
+	setNoStore(w)
+	writeJSON(w, http.StatusOK, itemGroupBatchAssignResponse{Success: true, GroupID: req.GroupID, ItemCount: len(seen)})
+}
+
+// renameItemGroup 只修改分组名称，不触碰该组 Agent 配置与成员；商品页标签式管理使用。
+func (s *Server) renameItemGroup(w http.ResponseWriter, r *http.Request) {
+	// userID、ok 保存认证会话中的当前用户及会话是否存在。
+	userID, ok := defaultReplyUserID(w, r)
+	if !ok {
+		return
+	}
+	// port、ok 保存商品分组用例及是否已装配。
+	port, ok := s.itemGroupsOrFail(w)
+	if !ok {
+		return
+	}
+	// req 是改名请求体。
+	var req itemGroupRenameRequest
+	// decodeErr 保存请求体 JSON 解析错误；错误信息不回显请求内容。
+	if decodeErr := decodeJSON(r, &req); decodeErr != nil {
+		writeErrRequest(w, r, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	// err 保存改名错误；分组不存在映射为 404。
+	if err := port.Rename(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "group_id"), req.Name); err != nil {
+		writeItemGroupError(w, r, err, "保存失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, operationResponse{Success: true})
 }
 
 // writeItemGroupError 将应用错误映射为统一错误信封；分组不存在单独映射为 404，

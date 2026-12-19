@@ -3,6 +3,7 @@ import React from 'react';
 import type { Item,ItemAIOverride,ItemGroupSummary,ShippingRule } from '../api';
 import ItemGroupSelect from './ItemGroupSelect';
 import { countTriggerRules,TRADE_AUTOMATION_TRIGGERS } from '../ruleCoverage';
+import { itemSelectionKey } from '../itemGroups';
 
 /** ItemTableProps 描述商品列表视图需要的数据与回调。 */
 export interface ItemTableProps {
@@ -34,16 +35,31 @@ export interface ItemTableProps {
   onDelete: (item: Item) => void;
   /** emptyText 是没有商品时的提示文案。 */
   emptyText: string;
+  /** selectedItemKeys 是批量勾选的商品键集合（账号-商品）；缺省时不显示勾选列。 */
+  selectedItemKeys?: ReadonlySet<string>;
+  /** onToggleItemSelection 勾选或取消勾选一行商品，checked 为勾选后的状态。 */
+  onToggleItemSelection?: (item: Item, checked: boolean) => void;
+  /** onToggleSelectAll 全选或取消全选当前页商品行，checked 为勾选后的状态。 */
+  onToggleSelectAll?: (checked: boolean) => void;
 }
 
 /** ItemTable 以表格形式展示商品，并逐列标出四类交易自动化规则的配置数量。 */
-const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groupsByAccount, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText }) => {
+const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groupsByAccount, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText, selectedItemKeys, onToggleItemSelection, onToggleSelectAll }) => {
+  // selectionEnabled 表示父级传入了勾选状态与回调，此时才渲染勾选列。
+  const selectionEnabled = selectedItemKeys !== undefined && onToggleItemSelection !== undefined;
+  // allRowsSelected 表示当前页商品行已全部勾选，用于表头全选框状态。
+  const allRowsSelected = selectionEnabled && items.length > 0 && items.every(/* item 是当前页的一行商品。 */ item => selectedItemKeys.has(itemSelectionKey(item)));
   if (items.length === 0) return <div className="py-20 text-center text-gray-400">{emptyText}</div>;
   return (
     <div className="ios-card overflow-x-auto rounded-2xl">
       <table className="w-full min-w-[960px] text-left text-xs">
         <thead className="bg-gray-50 text-[11px] font-extrabold text-gray-500">
           <tr>
+            {selectionEnabled && (
+              <th className="px-4 py-3">
+                <input type="checkbox" aria-label="全选本页商品" checked={allRowsSelected} onChange={/* event 是表头全选框变化事件，checked 决定全选或取消本页。 */ event => onToggleSelectAll?.(event.target.checked)} className="h-4 w-4 align-middle" />
+              </th>
+            )}
             <th className="px-4 py-3">商品</th>
             <th className="px-4 py-3">账号</th>
             <th className="px-4 py-3">价格</th>
@@ -56,6 +72,11 @@ const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, fo
         <tbody className="divide-y divide-gray-100">
           {items.map(/* item 是当前行对应的商品。 */ item => (
             <tr key={`${item.cookie_id}-${item.item_id}`} className="hover:bg-gray-50/60">
+              {selectionEnabled && (
+                <td className="px-4 py-3">
+                  <input type="checkbox" aria-label={`选择商品：${item.item_title || item.item_id}`} checked={selectedItemKeys.has(itemSelectionKey(item))} onChange={/* event 是行勾选框变化事件，checked 为该行勾选后的状态。 */ event => onToggleItemSelection(item, event.target.checked)} className="h-4 w-4 align-middle" />
+                </td>
+              )}
               <td className="max-w-[280px] px-4 py-3">
                 <div className="line-clamp-2 font-bold text-gray-900">{item.item_title}</div>
                 <div className="mt-1 select-all text-[10px] text-gray-400">ID: {item.item_id}</div>

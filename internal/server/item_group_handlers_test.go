@@ -162,6 +162,59 @@ func TestItemGroupHandlersContract(t *testing.T) {
 	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/item-1/group", `not-json`); got.Code != http.StatusBadRequest {
 		t.Errorf("改组坏 JSON status=%d body=%s", got.Code, got.Body.String())
 	}
+	// 批量改组：两件一起移出再移回，响应报告去重后的数量。
+	// batchOut 保存批量移出的响应。
+	batchOut := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/group/batch",
+		`{"item_ids":["item-1","item-2","item-2"],"group_id":""}`)
+	if batchOut.Code != http.StatusOK || !strings.Contains(batchOut.Body.String(), `"item_count":2`) {
+		t.Fatalf("批量移出 status=%d body=%s", batchOut.Code, batchOut.Body.String())
+	}
+	// batchIn 保存批量移回的响应。
+	batchIn := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/group/batch",
+		`{"item_ids":["item-1","item-2"],"group_id":"`+group.ID+`"}`)
+	if batchIn.Code != http.StatusOK || !strings.Contains(batchIn.Body.String(), `"group_id":"`+group.ID+`"`) {
+		t.Fatalf("批量移入 status=%d body=%s", batchIn.Code, batchIn.Body.String())
+	}
+	// 批量改组到不存在的分组返回 404 且成员不变；空列表 400；他人账号 403。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/group/batch",
+		`{"item_ids":["item-1"],"group_id":"missing"}`); got.Code != http.StatusNotFound {
+		t.Errorf("批量改组到不存在分组 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存批量改组空列表的响应，期望 400。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/group/batch",
+		`{"item_ids":[],"group_id":""}`); got.Code != http.StatusBadRequest {
+		t.Errorf("批量改组空列表 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存他人账号批量改组的响应，期望 403。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/other/group/batch",
+		`{"item_ids":["item-1"],"group_id":""}`); got.Code != http.StatusForbidden {
+		t.Errorf("他人账号批量改组 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// 只改名：名称更新，成员与令牌配置保持不变；空名 400、不存在 404、他人账号 403。
+	// renamed 保存改名的响应。
+	renamed := greetingRequest(t, handler, session, http.MethodPut, groupPath+"/name", `{"name":"标签名"}`)
+	if renamed.Code != http.StatusOK || !strings.Contains(renamed.Body.String(), `"success":true`) {
+		t.Fatalf("改名 status=%d body=%s", renamed.Code, renamed.Body.String())
+	}
+	// listed 保存改名后的列表响应。
+	listed = greetingRequest(t, handler, session, http.MethodGet, "/api/v1/item-groups/acc1", "")
+	// err 保存解析改名后列表响应的错误。
+	if err := json.Unmarshal(listed.Body.Bytes(), &groups); err != nil || len(groups) != 1 ||
+		groups[0].Name != "标签名" || !groups[0].TokenConfigured || len(groups[0].ItemIDs) != 2 {
+		t.Fatalf("改名后摘要异常 body=%s err=%v", listed.Body.String(), err)
+	}
+	// got 保存空名称改名的响应，期望 400。
+	if got := greetingRequest(t, handler, session, http.MethodPut, groupPath+"/name", `{"name":" "}`); got.Code != http.StatusBadRequest {
+		t.Errorf("空名称改名 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存改不存在分组的响应，期望 404。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/item-groups/acc1/missing/name", `{"name":"x"}`); got.Code != http.StatusNotFound {
+		t.Errorf("改不存在分组 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存他人账号改名的响应，期望 403。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/item-groups/other/"+group.ID+"/name", `{"name":"x"}`); got.Code != http.StatusForbidden {
+		t.Errorf("他人账号改名 status=%d body=%s", got.Code, got.Body.String())
+	}
 	// 删除分组后列表回到空数组，成员关系一并清理。
 	// deleted 保存删除分组的响应。
 	deleted := greetingRequest(t, handler, session, http.MethodDelete, groupPath, "")

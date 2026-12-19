@@ -36,6 +36,7 @@ func (s *Server) mountVersionedReplyRoutes(r chi.Router) {
 		r.Put("/api/v1/item-groups/{cookie_id}/{group_id}", s.updateItemGroup)
 		r.Delete("/api/v1/item-groups/{cookie_id}/{group_id}", s.deleteItemGroup)
 		r.Put("/api/v1/item-groups/{cookie_id}/{group_id}/items", s.setItemGroupItems)
+		r.Put("/api/v1/item-groups/{cookie_id}/{group_id}/name", s.renameItemGroup)
 
 		// 关键词规则保留基础、商品和类型三种旧响应语义。
 		r.Get("/api/v1/reply-rules/{cid}", s.listKeywords)

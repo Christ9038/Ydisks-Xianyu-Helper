@@ -14,4 +14,6 @@ type ItemGroupsPort interface {
 	Delete(context.Context, int64, string, string) error
 	SetItems(context.Context, int64, string, string, []string) (agentreplyapp.Group, error)
 	AssignItem(context.Context, int64, string, string, string) error
+	AssignItems(context.Context, int64, string, []string, string) error
+	Rename(context.Context, int64, string, string, string) error
 }

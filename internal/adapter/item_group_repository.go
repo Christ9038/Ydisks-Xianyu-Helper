@@ -158,4 +158,22 @@ func (r *ItemGroupRepository) AssignGroupItem(ctx context.Context, cookieID, ite
 	return mapGroupErr(r.store.ItemGroups.AssignItem(ctx, cookieID, itemID, groupID))
 }
 
+// AssignGroupItems 把多个商品批量移入指定分组，groupID 为空表示批量移出全部分组；分组不存在返回 ErrGroupNotFound。
+func (r *ItemGroupRepository) AssignGroupItems(ctx context.Context, cookieID string, itemIDs []string, groupID string) error {
+	// err 表示适配器依赖未装配的错误，非空时直接返回。
+	if err := r.validate(); err != nil {
+		return err
+	}
+	return mapGroupErr(r.store.ItemGroups.AssignItems(ctx, cookieID, itemIDs, groupID))
+}
+
+// RenameGroup 只修改分组名称，不触碰 Agent 配置与成员；不存在返回 ErrGroupNotFound。
+func (r *ItemGroupRepository) RenameGroup(ctx context.Context, cookieID, groupID, name string) error {
+	// err 表示适配器依赖未装配的错误，非空时直接返回。
+	if err := r.validate(); err != nil {
+		return err
+	}
+	return mapGroupErr(r.store.ItemGroups.Rename(ctx, cookieID, groupID, name))
+}
+
 var _ agentreplyapp.GroupRepository = (*ItemGroupRepository)(nil)

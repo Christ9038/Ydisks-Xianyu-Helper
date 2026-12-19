@@ -53,4 +53,22 @@ describe('ItemTable', /* 覆盖列表视图渲染与操作回调。 */ () => {
     renderTable([], []);
     expect(screen.getByText('暂无商品')).toBeTruthy();
   });
+  test('可选勾选列回传行勾选与表头全选，缺省不渲染勾选框', /* selectionCase 验证批量勾选 props。 */ () => {
+    // onToggleItemSelection 记录行勾选回调。
+    const onToggleItemSelection = vi.fn();
+    // onToggleSelectAll 记录表头全选回调。
+    const onToggleSelectAll = vi.fn();
+    render(<ItemTable items={[itemFixture]} rules={[]} accountNickname={/* 返回固定昵称。 */ () => '店铺A'} formatPrice={/* 原样返回价格。 */ price => `¥${price}`} aiStatusText={{ inherit: '继承账号', enabled: '已启用', disabled: '已停用' }} groupsByAccount={{}} assigningItemKey="" emptyText="暂无商品" onConfigureDelivery={vi.fn()} onOpenAISettings={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onAssignGroup={vi.fn()} selectedItemKeys={new Set(['acc1-i1'])} onToggleItemSelection={onToggleItemSelection} onToggleSelectAll={onToggleSelectAll} />);
+    // rowCheckbox 是已勾选的商品行复选框。
+    const rowCheckbox = screen.getByLabelText('选择商品：示例商品') as HTMLInputElement;
+    expect(rowCheckbox.checked).toBe(true);
+    expect((screen.getByLabelText('全选本页商品') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(rowCheckbox);
+    expect(onToggleItemSelection).toHaveBeenCalledWith(itemFixture, false);
+    fireEvent.click(screen.getByLabelText('全选本页商品'));
+    expect(onToggleSelectAll).toHaveBeenCalledWith(false);
+    cleanup();
+    renderTable([itemFixture], []);
+    expect(screen.queryByLabelText('选择商品：示例商品')).toBeNull();
+  });
 });
