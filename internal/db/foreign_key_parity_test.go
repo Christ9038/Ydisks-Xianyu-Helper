@@ -151,7 +151,7 @@ func TestMultiDB_SessionForeignKeyAndReconciliationUpgrade(t *testing.T) {
 			pending("o-live", "c901")
 			pending("o-orphan", "no-such-account")
 			// err 是重新升级错误。
-			if err := goose.UpTo(store.DB, "migrations/"+subdir, 78); err != nil {
+			if err := goose.UpTo(store.DB, "migrations/"+subdir, 79); err != nil {
 				t.Fatalf("up: %v", err)
 			}
 			if count(`SELECT COUNT(*) FROM automation_rule_actions`) != 0 {
@@ -196,6 +196,8 @@ var handledCascadeChains = []string{
 	"users>cookies>automation_rules",
 	"users>cookies>chat_sessions",
 	"users>cookies>item_greeting_rules",
+	// 同上：删用户逐个删账号，账号删除时分组与成员关系由账号级联清理。
+	"users>cookies>item_groups",
 }
 
 // TestMultiDB_ForeignKeyCascadeChainsAreHandled 验证受缺陷影响的级联链路与已处理清单完全一致。

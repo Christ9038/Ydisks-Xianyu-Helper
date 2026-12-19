@@ -8436,6 +8436,319 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/item-groups/{cookie_id}":
+    get:
+      operationId: getApiV1ItemGroupsBycookie_id
+      summary: getApiV1ItemGroupsBycookie_id
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemGroupListResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 商品分组功能未装配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      operationId: postApiV1ItemGroupsBycookie_id
+      summary: postApiV1ItemGroupsBycookie_id
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemGroupRequest'
+      responses:
+        '201':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemGroupResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 商品分组功能未装配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/item-groups/{cookie_id}/{group_id}":
+    put:
+      operationId: putApiV1ItemGroupsBycookie_idBygroup_id
+      summary: putApiV1ItemGroupsBycookie_idBygroup_id
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: group_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemGroupRequest'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemGroupResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 商品分组功能未装配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      operationId: deleteApiV1ItemGroupsBycookie_idBygroup_id
+      summary: deleteApiV1ItemGroupsBycookie_idBygroup_id
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: group_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 商品分组功能未装配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/item-groups/{cookie_id}/{group_id}/items":
+    put:
+      operationId: putApiV1ItemGroupsBycookie_idBygroup_idItems
+      summary: putApiV1ItemGroupsBycookie_idBygroup_idItems
+      parameters:
+          - name: cookie_id
+            in: path
+            required: true
+            schema:
+              type: string
+          - name: group_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ItemGroupItemsRequest'
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemGroupResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 商品分组功能未装配
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/reply-rules/greetings":
     get:
       operationId: getApiV1ReplyRulesGreetings
@@ -10456,6 +10769,63 @@ components:
         handled: {type: boolean}
         working: {type: boolean}
         reply_count: {type: integer}
+    ItemGroupRequest:
+      type: object
+      description: 创建或全量更新商品分组；命中分组的商品使用该组 Agent 配置，分组禁用或地址为空时不接手且不回退账号级配置。令牌明文只在请求中出现，响应只返回 token_configured。
+      required: [name, enabled, endpoint_url]
+      properties:
+        name: {type: string, maxLength: 64, description: 分组展示名称。}
+        enabled: {type: boolean}
+        endpoint_url: {type: string, maxLength: 2048}
+        request_timeout_seconds: {type: integer, minimum: 0, maximum: 30}
+        max_session_seconds: {type: integer, minimum: 0, maximum: 300}
+        order_context_enabled:
+          type: boolean
+          description: 是否在 message 事件中携带买家在当前商品下的本地订单阶段。
+        protocol:
+          type: string
+          enum: [v1, openai, anthropic, dify, fastgpt]
+          description: 回复协议，语义与账号级 Agent 配置一致；省略按 v1 处理。
+        model:
+          type: string
+          maxLength: 255
+          description: openai/anthropic 协议使用的模型标识，v1 协议忽略。
+        system_prompt:
+          type: string
+          maxLength: 2000
+          description: openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词，v1 协议忽略。
+        token_action: {type: string, enum: [retain, replace, clear], description: 访问令牌写入命令；省略按 retain 处理。}
+        token: {type: string, maxLength: 512, description: token_action 为 replace 时的新令牌明文。}
+    ItemGroupResponse:
+      type: object
+      required: [id, name, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled, protocol, model, system_prompt, item_ids]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        enabled: {type: boolean}
+        endpoint_url: {type: string}
+        token_configured: {type: boolean}
+        request_timeout_seconds: {type: integer}
+        max_session_seconds: {type: integer}
+        order_context_enabled: {type: boolean}
+        protocol: {type: string, enum: [v1, openai, anthropic, dify, fastgpt]}
+        model: {type: string}
+        system_prompt: {type: string}
+        item_ids:
+          type: array
+          items: {type: string}
+    ItemGroupListResponse:
+      type: [array, 'null']
+      items: {$ref: '#/components/schemas/ItemGroupResponse'}
+    ItemGroupItemsRequest:
+      type: object
+      description: 替换分组成员的完整商品列表；空列表清空成员，列表中的商品若属于其他分组会被移入本分组。
+      required: [item_ids]
+      properties:
+        item_ids:
+          type: array
+          maxItems: 1000
+          items: {type: string, maxLength: 255}
     ItemGreetingRequest:
       type: object
       required: [enabled, reply_content, item_ids]

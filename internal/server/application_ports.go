@@ -374,6 +374,15 @@ type AgentReplyPort interface {
 	Test(context.Context, int64, string, agentreplyapp.TestInput) (agentreplyapp.TestResult, error)
 }
 
+// ItemGroupsPort 定义商品分组（每组独立 Agent 配置）能力。
+type ItemGroupsPort interface {
+	List(context.Context, int64, string) ([]agentreplyapp.Group, error)
+	Create(context.Context, int64, string, agentreplyapp.GroupDraft) (agentreplyapp.Group, error)
+	Update(context.Context, int64, string, string, agentreplyapp.GroupDraft) (agentreplyapp.Group, error)
+	Delete(context.Context, int64, string, string) error
+	SetItems(context.Context, int64, string, string, []string) (agentreplyapp.Group, error)
+}
+
 // KeywordsPort 定义关键词与指定商品回复能力。
 type KeywordsPort interface {
 	List(context.Context, int64, string) ([]keywordsapp.Keyword, error)
@@ -509,6 +518,8 @@ type ApplicationPorts struct {
 	itemGreetings ItemGreetingsPort
 	// agentReplies 是账号外部 Agent 回复配置与连接测试用例。
 	agentReplies AgentReplyPort
+	// itemGroups 是商品分组用例；可选，未装配时相关接口返回 503。
+	itemGroups ItemGroupsPort
 	// library 是本地资源库用例。
 	library LibraryPort
 	// keywords 是关键词回复用例。
@@ -577,9 +588,11 @@ type ApplicationPortsInput struct {
 	ItemGreetings          ItemGreetingsPort
 	// AgentReplies 是账号外部 Agent 回复配置与连接测试用例。
 	AgentReplies AgentReplyPort
-	Library      LibraryPort
-	Keywords     KeywordsPort
-	Settings     SettingsPort
+	// ItemGroups 是商品分组用例；可选，未装配时相关接口返回 503。
+	ItemGroups ItemGroupsPort
+	Library    LibraryPort
+	Keywords   KeywordsPort
+	Settings   SettingsPort
 	// NetworkAccess 是局域网访问开关用例。
 	NetworkAccess NetworkAccessPort
 	Admin         AdminPort
@@ -600,7 +613,7 @@ func NewApplicationPorts(input ApplicationPortsInput) *ApplicationPorts {
 		accountSummaries: input.AccountSummaries, accountTasks: input.AccountTasks, chat: input.Chat,
 		uncertainNotifications: input.UncertainNotifications, notificationChannels: input.NotificationChannels,
 		analytics: input.Analytics, automationIssues: input.AutomationIssues, automationAudit: input.AutomationAudit, automationRules: input.AutomationRules,
-		cards: input.Cards, deliveryTemplates: input.DeliveryTemplates, apiRequestTester: input.APIRequestTester, publishAutomationRules: input.PublishAutomationRules, defaultReplies: input.DefaultReplies, itemGreetings: input.ItemGreetings, agentReplies: input.AgentReplies, library: input.Library,
+		cards: input.Cards, deliveryTemplates: input.DeliveryTemplates, apiRequestTester: input.APIRequestTester, publishAutomationRules: input.PublishAutomationRules, defaultReplies: input.DefaultReplies, itemGreetings: input.ItemGreetings, agentReplies: input.AgentReplies, itemGroups: input.ItemGroups, library: input.Library,
 		keywords: input.Keywords, settings: input.Settings, networkAccess: input.NetworkAccess, admin: input.Admin, runtimeLogs: input.RuntimeLogs, apiAccessTokens: input.APIAccessTokens,
 	}
 }

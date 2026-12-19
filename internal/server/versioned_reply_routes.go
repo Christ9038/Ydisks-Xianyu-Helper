@@ -30,6 +30,13 @@ func (s *Server) mountVersionedReplyRoutes(r chi.Router) {
 		r.Put("/api/v1/agent-replies/{cookie_id}", s.setAgentReply)
 		r.Post("/api/v1/agent-replies/{cookie_id}/test", s.testAgentReply)
 
+		// 商品分组：每组独立 Agent 配置，命中分组的商品优先使用分组配置。
+		r.Get("/api/v1/item-groups/{cookie_id}", s.listItemGroups)
+		r.Post("/api/v1/item-groups/{cookie_id}", s.createItemGroup)
+		r.Put("/api/v1/item-groups/{cookie_id}/{group_id}", s.updateItemGroup)
+		r.Delete("/api/v1/item-groups/{cookie_id}/{group_id}", s.deleteItemGroup)
+		r.Put("/api/v1/item-groups/{cookie_id}/{group_id}/items", s.setItemGroupItems)
+
 		// 关键词规则保留基础、商品和类型三种旧响应语义。
 		r.Get("/api/v1/reply-rules/{cid}", s.listKeywords)
 		r.Post("/api/v1/reply-rules/{cid}", s.addKeyword)

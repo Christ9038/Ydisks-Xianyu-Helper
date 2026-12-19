@@ -29,6 +29,7 @@ import { AutomationIssuePanel } from '../components/AutomationIssuePanel';
 import TemplateVariantEditor from '../components/TemplateVariantEditor';
 import ReplyRuleEditor from '../components/ReplyRuleEditor';
 import AgentReplyPanel from '../components/AgentReplyPanel';
+import ItemGroupPanel from '../components/ItemGroupPanel';
 import ItemGreetingPanel from '../components/ItemGreetingPanel';
 import ReviewPlanEditor from '../components/ReviewPlanEditor';
 import { buildReviewActions,parseReviewPlan } from '../reviewPlan';
@@ -721,7 +722,12 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
 
       {activeTab === 'greeting' && <ItemGreetingPanel accountID={selectedAccountId} libraryImageChooser={libraryImageChooser} />}
 
-      {activeTab === 'agent' && <AgentReplyPanel accountID={selectedAccountId} />}
+      {activeTab === 'agent' && (
+        <div className="space-y-5">
+          <AgentReplyPanel accountID={selectedAccountId} />
+          <ItemGroupPanel accountID={selectedAccountId} />
+        </div>
+      )}
 
       {activeTab === 'logs' && (
         AuditPanel ? (

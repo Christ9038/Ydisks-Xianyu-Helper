@@ -1,0 +1,238 @@
+package db
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestItemGroupLifecycle 验证分组创建、列表、更新、令牌三态、成员替换与移动、删除和账号级联清理。
+func TestItemGroupLifecycle(t *testing.T) {
+	t.Setenv("XIANYU_DATA_KEY", "item-group-test-key")
+	// store、account 是带一个账号的隔离仓储及账号标识。
+	store, account := newAgentReplyTestStore(t)
+	// ctx 是本测试全部数据库操作共用的上下文。
+	ctx := context.Background()
+	// groups、err 保存无分组时列表结果及错误，期望为空切片。
+	groups, err := store.ItemGroups.List(ctx, account)
+	if err != nil || groups == nil || len(groups) != 0 {
+		t.Fatalf("无分组应返回空切片: %+v err=%v", groups, err)
+	}
+	// group、err 保存新建分组摘要及错误；令牌以 replace 写入。
+	group, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{
+		Name: " 领克组 ",
+		AgentReplyWrite: AgentReplyWrite{Enabled: true, EndpointURL: " https://group.example.com/v1 ",
+			RequestTimeoutSeconds: 10, MaxSessionSeconds: 60, OrderContextEnabled: true,
+			Protocol: AgentProtocolFastGPT, TokenAction: AgentTokenReplace, Token: " group-token "},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.ID == "" || group.Name != "领克组" || !group.Enabled || group.EndpointURL != "https://group.example.com/v1" ||
+		!group.TokenConfigured || !group.OrderContextEnabled || group.Protocol != AgentProtocolFastGPT ||
+		group.ItemIDs == nil || len(group.ItemIDs) != 0 {
+		t.Fatalf("新建分组摘要异常: %+v", group)
+	}
+	// 数据库中令牌必须是密文。
+	// raw 保存库中令牌原文，用于断言已加密。
+	var raw string
+	// err 保存读取库中令牌原文的查询错误。
+	if err := store.DB.QueryRow(`SELECT auth_token FROM item_groups WHERE id=?`, group.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw == "group-token" || !strings.HasPrefix(raw, encryptedValuePrefix) {
+		t.Fatalf("分组令牌未加密: %q", raw)
+	}
+	// other、err 保存第二个分组（禁用、未配地址与令牌）摘要及错误。
+	other, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{
+		Name:            "代部署组",
+		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Enabled || other.TokenConfigured || other.Protocol != AgentProtocolV1 {
+		t.Fatalf("默认分组摘要异常: %+v", other)
+	}
+	// 成员替换：先把两个商品放入第一组，再把其中一个移入第二组。
+	if group, err = store.ItemGroups.SetItems(ctx, account, group.ID, []string{"item-2", "item-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(group.ItemIDs, []string{"item-1", "item-2"}) {
+		t.Fatalf("成员应按标识排序返回: %+v", group.ItemIDs)
+	}
+	if other, err = store.ItemGroups.SetItems(ctx, account, other.ID, []string{"item-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if group, err = store.ItemGroups.Get(ctx, account, group.ID); err != nil || !slices.Equal(group.ItemIDs, []string{"item-1"}) {
+		t.Fatalf("商品移入其他分组后原组应只剩 item-1: %+v err=%v", group.ItemIDs, err)
+	}
+	// 列表包含两个分组及各自成员。
+	if groups, err = store.ItemGroups.List(ctx, account); err != nil || len(groups) != 2 {
+		t.Fatalf("列表应有两个分组: %+v err=%v", groups, err)
+	}
+	// retain 更新不改令牌；clear 清空令牌；未知命令被拒绝。
+	if group, err = store.ItemGroups.Update(ctx, account, group.ID, ItemGroupWrite{
+		Name:            "领克组改名",
+		AgentReplyWrite: AgentReplyWrite{Enabled: false, EndpointURL: "https://group.example.com/v2", RequestTimeoutSeconds: 15, MaxSessionSeconds: 120},
+	}); err != nil || group.Name != "领克组改名" || !group.TokenConfigured || group.Enabled {
+		t.Fatalf("retain 更新异常: %+v err=%v", group, err)
+	}
+	if group, err = store.ItemGroups.Update(ctx, account, group.ID, ItemGroupWrite{
+		Name:            "领克组改名",
+		AgentReplyWrite: AgentReplyWrite{EndpointURL: "https://group.example.com/v2", RequestTimeoutSeconds: 15, MaxSessionSeconds: 120, TokenAction: AgentTokenClear},
+	}); err != nil || group.TokenConfigured {
+		t.Fatalf("clear 后不应有令牌: %+v err=%v", group, err)
+	}
+	// err 保存未知令牌命令的更新错误，期望非空。
+	if _, err := store.ItemGroups.Update(ctx, account, group.ID, ItemGroupWrite{
+		Name:            "领克组改名",
+		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120, TokenAction: "bogus"},
+	}); err == nil {
+		t.Fatal("未知令牌命令应失败")
+	}
+	// 不存在的分组：Get/Update/Delete/SetItems 都返回 ErrNotFound；跨账号同样不可见。
+	// err 保存读取不存在分组的错误，期望为 ErrNotFound。
+	if _, err := store.ItemGroups.Get(ctx, account, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在分组 Get 应返回 ErrNotFound: %v", err)
+	}
+	// err 保存更新不存在分组的错误，期望为 ErrNotFound。
+	if _, err := store.ItemGroups.Update(ctx, account, "missing", ItemGroupWrite{Name: "x", AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在分组 Update 应返回 ErrNotFound: %v", err)
+	}
+	// err 保存删除不存在分组的错误，期望为 ErrNotFound。
+	if err := store.ItemGroups.Delete(ctx, account, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在分组 Delete 应返回 ErrNotFound: %v", err)
+	}
+	// err 保存给不存在分组设置成员的错误，期望为 ErrNotFound。
+	if _, err := store.ItemGroups.SetItems(ctx, account, "missing", []string{"item-9"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在分组 SetItems 应返回 ErrNotFound: %v", err)
+	}
+	// err 保存跨账号读取分组的错误，期望为 ErrNotFound。
+	if _, err := store.ItemGroups.Get(ctx, "other-account", group.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("跨账号 Get 应返回 ErrNotFound: %v", err)
+	}
+	// 清空成员后商品回到未分组。
+	if group, err = store.ItemGroups.SetItems(ctx, account, group.ID, nil); err != nil || len(group.ItemIDs) != 0 {
+		t.Fatalf("清空成员异常: %+v err=%v", group.ItemIDs, err)
+	}
+	// 删除第二组连带删除成员关系，商品回到未分组。
+	if err := store.ItemGroups.Delete(ctx, account, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	// found 表示 item-2 删除分组后是否仍命中分组，期望为 false。
+	if _, found, err := store.ItemGroups.RuntimeConfigForItem(ctx, account, "item-2"); err != nil || found {
+		t.Fatalf("删除分组后商品应未分组: found=%v err=%v", found, err)
+	}
+	// 删除账号后分组级联清理。
+	if _, err := store.DB.Exec(`DELETE FROM cookies WHERE id=?`, account); err != nil {
+		t.Fatal(err)
+	}
+	// err 保存账号删除后读取分组的错误，期望为 ErrNotFound。
+	if _, err := store.ItemGroups.Get(ctx, account, group.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("账号删除后分组应级联清理: %v", err)
+	}
+}
+
+// TestItemGroupRuntimeConfigForItem 验证按商品路由查询：命中返回分组运行时配置（含解密令牌），
+// 未分组与空标识返回 found=false，禁用分组仍返回 found=true 以便引擎判定不接手且不回退。
+func TestItemGroupRuntimeConfigForItem(t *testing.T) {
+	t.Setenv("XIANYU_DATA_KEY", "item-group-runtime-key")
+	// store、account 是带一个账号的隔离仓储及账号标识。
+	store, account := newAgentReplyTestStore(t)
+	// ctx 是本测试全部数据库操作共用的上下文。
+	ctx := context.Background()
+	// group、err 保存启用分组摘要及创建错误。
+	group, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{
+		Name: "启用组",
+		AgentReplyWrite: AgentReplyWrite{Enabled: true, EndpointURL: "https://group.example.com", RequestTimeoutSeconds: 10,
+			MaxSessionSeconds: 60, OrderContextEnabled: true, Protocol: AgentProtocolDify,
+			TokenAction: AgentTokenReplace, Token: "runtime-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// err 保存把 item-1 放入启用组时的错误。
+	if _, err := store.ItemGroups.SetItems(ctx, account, group.ID, []string{"item-1"}); err != nil {
+		t.Fatal(err)
+	}
+	// disabled、err 保存禁用分组摘要及创建错误。
+	disabled, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{
+		Name:            "禁用组",
+		AgentReplyWrite: AgentReplyWrite{Enabled: false, EndpointURL: "https://disabled.example.com", RequestTimeoutSeconds: 15, MaxSessionSeconds: 120},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// err 保存把 item-2 放入禁用组时的错误。
+	if _, err := store.ItemGroups.SetItems(ctx, account, disabled.ID, []string{"item-2"}); err != nil {
+		t.Fatal(err)
+	}
+	// runtime、found、err 保存命中启用组的运行时配置、是否命中及错误。
+	runtime, found, err := store.ItemGroups.RuntimeConfigForItem(ctx, account, "item-1")
+	if err != nil || !found || !runtime.Enabled || runtime.EndpointURL != "https://group.example.com" ||
+		runtime.Token != "runtime-token" || runtime.RequestTimeout != 10*time.Second || runtime.MaxSession != time.Minute ||
+		!runtime.OrderContextEnabled || runtime.Protocol != AgentProtocolDify {
+		t.Fatalf("命中分组运行时配置异常: %+v found=%v err=%v", runtime, found, err)
+	}
+	// runtime、found、err 保存命中禁用组的运行时配置、是否命中及错误；禁用也必须 found=true。
+	runtime, found, err = store.ItemGroups.RuntimeConfigForItem(ctx, account, "item-2")
+	if err != nil || !found || runtime.Enabled {
+		t.Fatalf("禁用分组应 found=true 且 Enabled=false: %+v found=%v err=%v", runtime, found, err)
+	}
+	// found、err 保存未分组商品的命中结果及错误，期望 found=false。
+	if _, found, err := store.ItemGroups.RuntimeConfigForItem(ctx, account, "item-unknown"); err != nil || found {
+		t.Fatalf("未分组商品应 found=false: found=%v err=%v", found, err)
+	}
+	// found、err 保存空商品标识的命中结果及错误，期望 found=false。
+	if _, found, err := store.ItemGroups.RuntimeConfigForItem(ctx, account, ""); err != nil || found {
+		t.Fatalf("空商品标识应 found=false: found=%v err=%v", found, err)
+	}
+	// found、err 保存跨账号查询的命中结果及错误，期望 found=false。
+	if _, found, err := store.ItemGroups.RuntimeConfigForItem(ctx, "other-account", "item-1"); err != nil || found {
+		t.Fatalf("跨账号查询应 found=false: found=%v err=%v", found, err)
+	}
+}
+
+// TestItemGroupLegacyTokenMigration 验证启用数据密钥后明文分组令牌被升级为密文且可解密。
+func TestItemGroupLegacyTokenMigration(t *testing.T) {
+	t.Setenv("XIANYU_DATA_KEY", "")
+	// store、account 是未启用数据密钥的隔离仓储及账号标识。
+	store, account := newAgentReplyTestStore(t)
+	// ctx 是本测试全部数据库操作共用的上下文。
+	ctx := context.Background()
+	// group、err 保存明文令牌分组摘要及创建错误。
+	group, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{
+		Name: "旧令牌组",
+		AgentReplyWrite: AgentReplyWrite{Enabled: true, EndpointURL: "http://127.0.0.1:1", RequestTimeoutSeconds: 15,
+			MaxSessionSeconds: 120, TokenAction: AgentTokenReplace, Token: "legacy-group-token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// err 保存把 item-1 放入旧令牌组时的错误。
+	if _, err := store.ItemGroups.SetItems(ctx, account, group.ID, []string{"item-1"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XIANYU_DATA_KEY", "item-group-migration-key")
+	// upgraded 是启用密钥后的新仓储，升级函数通过它读取 codec。
+	upgraded := NewStore(store.DB, DialectSQLite)
+	// err 保存启用密钥后升级旧明文令牌的错误。
+	if err := upgraded.EncryptLegacySecrets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// raw 保存库中令牌原文，用于断言已加密。
+	var raw string
+	// err 保存读取令牌原文的查询错误。
+	if err := store.DB.QueryRow(`SELECT auth_token FROM item_groups WHERE id=?`, group.ID).Scan(&raw); err != nil || !strings.HasPrefix(raw, encryptedValuePrefix) {
+		t.Fatalf("明文分组令牌应被升级: raw=%q err=%v", raw, err)
+	}
+	// runtime、found、err 保存升级后的运行时配置、是否命中及错误，期望得到原明文。
+	runtime, found, err := upgraded.ItemGroups.RuntimeConfigForItem(ctx, account, "item-1")
+	if err != nil || !found || runtime.Token != "legacy-group-token" {
+		t.Fatalf("升级后应可解密: %+v found=%v err=%v", runtime, found, err)
+	}
+}
