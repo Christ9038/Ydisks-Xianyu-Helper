@@ -6,7 +6,7 @@ import type { AutomationOptions } from '../hooks';
 import { TemplateEditorDialog } from './TemplateEditorDialog';
 
 // options 含一个已存在的卡密组，用于验证回填后的下拉选中。
-const options: AutomationOptions = { cards: [{ id: 7, name: '新建的卡', type: 'data' }], deliveryTemplates: [], accounts: [], error: '' };
+const options: AutomationOptions = { cards: [{ id: 7, name: '新建的卡', type: 'data' }], deliveryTemplates: [], accounts: [], itemGroups: [], error: '' };
 
 /** FakeCardCreateDialog 模拟注入的新建卡密弹窗：点“创建”回传卡密 7，点“放弃”关闭。 */
 const FakeCardCreateDialog = ({ onClose, onCreated }: CardCreateDialogProps) => (

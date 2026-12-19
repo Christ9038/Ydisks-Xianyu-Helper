@@ -281,3 +281,22 @@ func (f *fakeAutomationValidator) ValidateAutomationConfig(_ context.Context, _ 
 	f.gotSpecs = specs
 	return f.problems
 }
+
+// fakeItemGroupChecker 按预置的分组集合判断分组是否存在，并可模拟校验故障。
+type fakeItemGroupChecker struct {
+	// existing 保存存在的分组标识集合。
+	existing map[string]bool
+	// err 非空时校验返回该错误。
+	err error
+	// userID 记录最近一次校验使用的用户标识。
+	userID int64
+}
+
+// ItemGroupExists 返回预置存在性结果。
+func (f *fakeItemGroupChecker) ItemGroupExists(_ context.Context, userID int64, groupID string) (bool, error) {
+	f.userID = userID
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.existing[groupID], nil
+}

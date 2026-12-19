@@ -37,6 +37,9 @@ type ProductTemplate struct {
 	SpecsJSON string
 	// AutomationJSON 是发布后自动化配置 JSON。
 	AutomationJSON string
+	// ItemGroupID 是发布成功后要把新商品写入的商品分组标识，空串表示不分组；
+	// 分组按账号隔离而模板按用户隔离，归属在发布预检时按目标账号校验，这里只存标识不加外键。
+	ItemGroupID string
 	// CreatedAt 是创建时间文本。
 	CreatedAt string
 	// UpdatedAt 是最近更新时间文本。
@@ -52,7 +55,7 @@ type ProductTemplates struct {
 }
 
 // productTemplateColumns 是读取模板时统一使用的列清单。
-const productTemplateColumns = `id,user_id,name,title,description,price_cents,original_price_cents,quantity,postage_mode,postage_cents,category_json,image_ids_json,specs_json,automation_json,created_at,updated_at`
+const productTemplateColumns = `id,user_id,name,title,description,price_cents,original_price_cents,quantity,postage_mode,postage_cents,category_json,image_ids_json,specs_json,automation_json,item_group_id,created_at,updated_at`
 
 // scanProductTemplate 把一行查询结果读入模板模型。
 func scanProductTemplate(scanner interface{ Scan(...any) error }) (ProductTemplate, error) {
@@ -60,7 +63,7 @@ func scanProductTemplate(scanner interface{ Scan(...any) error }) (ProductTempla
 	var t ProductTemplate
 	// err 保存扫描错误。
 	err := scanner.Scan(&t.ID, &t.UserID, &t.Name, &t.Title, &t.Description, &t.PriceCents, &t.OriginalPriceCents, &t.Quantity,
-		&t.PostageMode, &t.PostageCents, &t.CategoryJSON, &t.ImageIDsJSON, &t.SpecsJSON, &t.AutomationJSON, &t.CreatedAt, &t.UpdatedAt)
+		&t.PostageMode, &t.PostageCents, &t.CategoryJSON, &t.ImageIDsJSON, &t.SpecsJSON, &t.AutomationJSON, &t.ItemGroupID, &t.CreatedAt, &t.UpdatedAt)
 	return t, err
 }
 
@@ -121,10 +124,10 @@ func (p *ProductTemplates) Get(ctx context.Context, userID, id int64) (*ProductT
 func (p *ProductTemplates) Create(ctx context.Context, t ProductTemplate) (int64, error) {
 	normalizeProductTemplateJSON(&t)
 	return insertReturningID(ctx, p.DB, p.Dialect,
-		`INSERT INTO product_templates (user_id,name,title,description,price_cents,original_price_cents,quantity,postage_mode,postage_cents,category_json,image_ids_json,specs_json,automation_json)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO product_templates (user_id,name,title,description,price_cents,original_price_cents,quantity,postage_mode,postage_cents,category_json,image_ids_json,specs_json,automation_json,item_group_id)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.UserID, t.Name, t.Title, t.Description, t.PriceCents, t.OriginalPriceCents, t.Quantity, t.PostageMode, t.PostageCents,
-		t.CategoryJSON, t.ImageIDsJSON, t.SpecsJSON, t.AutomationJSON)
+		t.CategoryJSON, t.ImageIDsJSON, t.SpecsJSON, t.AutomationJSON, strings.TrimSpace(t.ItemGroupID))
 }
 
 // Update 覆盖用户名下的模板；记录不存在返回 ErrNotFound。
@@ -133,9 +136,9 @@ func (p *ProductTemplates) Update(ctx context.Context, t ProductTemplate) error 
 	// res、err 保存更新结果。
 	res, err := p.DB.ExecContext(ctx,
 		`UPDATE product_templates SET name=?,title=?,description=?,price_cents=?,original_price_cents=?,quantity=?,postage_mode=?,postage_cents=?,
-		 category_json=?,image_ids_json=?,specs_json=?,automation_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`,
+		 category_json=?,image_ids_json=?,specs_json=?,automation_json=?,item_group_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`,
 		t.Name, t.Title, t.Description, t.PriceCents, t.OriginalPriceCents, t.Quantity, t.PostageMode, t.PostageCents,
-		t.CategoryJSON, t.ImageIDsJSON, t.SpecsJSON, t.AutomationJSON, t.ID, t.UserID)
+		t.CategoryJSON, t.ImageIDsJSON, t.SpecsJSON, t.AutomationJSON, strings.TrimSpace(t.ItemGroupID), t.ID, t.UserID)
 	if err != nil {
 		return err
 	}

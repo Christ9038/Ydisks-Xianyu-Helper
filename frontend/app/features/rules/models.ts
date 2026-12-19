@@ -453,6 +453,68 @@ export interface AgentReplyTestResult {
   reply_count: number;
 }
 
+/** 商品分组的 UI 模型：分组不归属单个账号，组内商品走该组自己的 Agent 配置，未分组商品走账号全局 Agent；令牌明文永远不会出现在其中。 */
+export interface ItemGroup {
+  /** 分组稳定标识；服务端返回数值或字符串主键时统一归一为字符串，用于路径参数和列表键。 */
+  id: string;
+  /** 分组名称，由用户填写，用于在列表和移动提示中辨认分组。 */
+  name: string;
+  /** 分组 Agent 是否启用；未启用或未填地址时组内商品回退全局 Agent。 */
+  enabled: boolean;
+  /** 该组外部 Agent 的 http(s) 地址。 */
+  endpoint_url: string;
+  /** 是否已为该组保存访问令牌。 */
+  token_configured: boolean;
+  /** 单次请求超时秒数。 */
+  request_timeout_seconds: number;
+  /** 单轮对话总时长上限秒数。 */
+  max_session_seconds: number;
+  /** message 事件是否携带买家在当前商品下的本地订单阶段；默认关闭。 */
+  order_context_enabled: boolean;
+  /** 回复协议，取值与账号全局 Agent 配置一致。 */
+  protocol: AgentReplyProtocol;
+  /** openai/anthropic 协议使用的模型标识；其余协议忽略。 */
+  model: string;
+  /** openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词；其余协议忽略。 */
+  system_prompt: string;
+  /** 组内成员商品，账号与商品标识成对记录，可跨账号；一件商品至多属于一个分组。 */
+  items: ItemGroupMember[];
+}
+
+/** 分组中的一件成员商品，账号与商品标识共同定位。 */
+export interface ItemGroupMember {
+  /** 成员商品所属账号标识；服务端未回传账号时为空串。 */
+  cookie_id: string;
+  /** 成员商品的平台标识。 */
+  item_id: string;
+}
+
+/** 新建或更新商品分组时提交的表单载荷；token_value 只在 token_action 为 replace 时有意义。 */
+export interface ItemGroupPayload {
+  /** 分组名称。 */
+  name: string;
+  /** 分组是否启用。 */
+  enabled: boolean;
+  /** 该组外部 Agent 地址。 */
+  endpoint_url: string;
+  /** 单次请求超时秒数。 */
+  request_timeout_seconds: number;
+  /** 单轮对话总时长上限秒数。 */
+  max_session_seconds: number;
+  /** 是否在 message 事件中携带买家订单阶段。 */
+  order_context_enabled: boolean;
+  /** 回复协议。 */
+  protocol: AgentReplyProtocol;
+  /** 模型标识。 */
+  model: string;
+  /** 系统提示词。 */
+  system_prompt: string;
+  /** 访问令牌写入命令。 */
+  token_action: AgentReplyTokenAction;
+  /** 新访问令牌明文，只存在于表单草稿和单次请求中。 */
+  token_value: string;
+}
+
 /** 自动化规则动作的原始具名 DTO。 */
 /** 由当前 feature adapter 归一后的 AutomationActionResponse UI 模型；不直接暴露 HTTP DTO。 */
 export interface AutomationActionResponse {

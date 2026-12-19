@@ -1,17 +1,21 @@
 import { ArrowRight,Bot,Box,CheckCircle2,CircleDashed,Edit,Filter,Link2,LocateFixed,PackagePlus,Plus,RefreshCw,Save,Search,ShoppingBag,Trash2,UploadCloud,User,X } from 'lucide-react';
 import React,{ Suspense,useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,PublishLocation,ShippingRule } from '../api';
+import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,ItemGroupSummary,PublishLocation,ShippingRule } from '../api';
 import {
+assignItemGroup,
 getAccountDetails,
+getItemGroups,
 getItemPublishBatches,
 getItems,
 getShippingRules,
+itemErrorMessage,
 } from '../api';
+import { applyItemGroupAssignment,itemSelectionKey,matchesItemGroupFilter,type ItemGroupTabFilter } from '../itemGroups';
+import ItemGroupSelect from '../components/ItemGroupSelect';
 import { batchStatusClass,batchStatusText,toBatchFallbackCategory } from '../batchState';
 import { BatchPhaseIndicator } from '../components/BatchPhaseIndicator';
 import { CategoryCandidatePicker } from '../components/CategoryCandidatePicker';
-import ItemTable from '../components/ItemTable';
 import { ManualLocationPicker } from '../components/ManualLocationPicker';
 import { consumeSelectedFile } from '../../../../shared/browser/fileInput';
 import { useItemPublishBatch } from '../hooks';
@@ -58,13 +62,25 @@ const itemAIStatusClass: Record<ItemAIOverride, string> = {
 };
 
 // ItemList 渲染商品列表组件。
-const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
+const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: ItemTable, itemGroupToolbar: ItemGroupToolbar, addToGroupDialog: AddToGroupDialog, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
   // libraryPickerOpen 表示单品发布的图片库选择器是否打开，属于瞬时 UI 状态。
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   // [items, 解构得到当前 Hook 返回的状态和操作函数。
   const [items, setItems] = useState<Item[]>([]);
   // [shippingRules, 解构得到当前 Hook 返回的状态和操作函数。
   const [shippingRules, setShippingRules] = useState<ShippingRule[]>([]);
+  // itemGroups 是商品分组（含跨账号成员），标签栏与行内下拉共用一份；与商品列表分开加载，失败时不阻断列表。
+  const [itemGroups, setItemGroups] = useState<ItemGroupSummary[]>([]);
+  // itemGroupError 是分组加载失败提示；非空时分组列可能不准确，改组前应刷新页面。
+  const [itemGroupError, setItemGroupError] = useState('');
+  // assigningItemKey 是正在改组的商品键（账号-商品），对应行下拉禁用防重复提交。
+  const [assigningItemKey, setAssigningItemKey] = useState('');
+  // groupTab 是分组标签栏当前筛选：全部商品、未分组或一个分组；与账号、规则筛选叠加。
+  const [groupTab, setGroupTab] = useState<ItemGroupTabFilter>({ kind: 'all' });
+  // selectedItemKeys 是批量勾选的商品键集合（账号-商品），跨筛选保留，批量改组成功后清空。
+  const [selectedItemKeys, setSelectedItemKeys] = useState<ReadonlySet<string>>(new Set());
+  // addToGroupOpen 表示当前分组的「添加商品」弹窗是否打开；标签栏按钮与卡片空状态共用。
+  const [addToGroupOpen, setAddToGroupOpen] = useState(false);
   // [accounts, 解构得到当前 Hook 返回的状态和操作函数。
   const [accounts, setAccounts] = useState<AccountDetail[]>([]);
   // [selectedAccount, 解构得到当前 Hook 返回的状态和操作函数。
@@ -238,6 +254,68 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
     };
   }, []);
 
+  useEffect(/* 首屏读取商品分组，卸载时取消在途请求。 */ () => {
+    // controller 取消组件卸载前仍在执行的分组读取。
+    const controller = new AbortController();
+    void getItemGroups({ signal: controller.signal })
+      .then(/* groups 是服务端确认的分组列表。 */ groups => {
+        if (controller.signal.aborted) return;
+        setItemGroups(groups);
+        setItemGroupError('');
+      })
+      .catch(/* failure 是分组读取失败原因；只提示不阻断商品列表。 */ failure => {
+        if (!controller.signal.aborted) setItemGroupError(itemErrorMessage(failure, '读取商品分组失败，分组列可能不准确'));
+      });
+    return /* 清理时取消未完成的分组读取。 */ () => controller.abort();
+  }, []);
+
+  // handleAssignGroup 把商品移入目标分组（空串为移出），成功后本地同步成员展示，失败提示且不改展示。
+  const handleAssignGroup = useCallback(/* assignGroupCallback 执行单商品改组并同步本地分组状态。 */ async (item: Item, groupId: string) => {
+    // itemKey 标识正在改组的商品行。
+    const itemKey = `${item.cookie_id}-${item.item_id}`;
+    setAssigningItemKey(itemKey);
+    try {
+      await assignItemGroup(item.cookie_id, item.item_id, groupId);
+      setItemGroups(/* current 是改组前的分组列表。 */ current => applyItemGroupAssignment(current, item.cookie_id, item.item_id, groupId));
+    } catch (failure /* failure 是改组失败原因。 */) {
+      alert(itemErrorMessage(failure, '改组失败，请重试'));
+    } finally {
+      setAssigningItemKey(/* current 是当前改组键，只清掉自己这一行。 */ current => current === itemKey ? '' : current);
+    }
+  }, []);
+
+
+  // toggleItemSelection 勾选或取消勾选一件商品，集合按商品键增删且不改动旧集合。
+  const toggleItemSelection = useCallback(/* toggleSelectionCallback 增删批量勾选集合中的商品键。 */ (item: Item, checked: boolean) => {
+    setSelectedItemKeys(/* current 是勾选前的商品键集合。 */ current => {
+      // next 是增删后的新集合，避免直接修改状态引用。
+      const next = new Set(current);
+      if (checked) next.add(itemSelectionKey(item)); else next.delete(itemSelectionKey(item));
+      return next;
+    });
+  }, []);
+
+  // toggleSelectItems 全选或取消全选给定商品集合，只增删这批商品键，不影响其他已选商品。
+  const toggleSelectItems = useCallback(/* toggleSelectItemsCallback 批量增删勾选集合中的商品键。 */ (targetItems: Item[], checked: boolean) => {
+    setSelectedItemKeys(/* current 是全选操作前的商品键集合。 */ current => {
+      // next 是增删这批商品键后的新集合。
+      const next = new Set(current);
+      for (const /* item 是本批全选或取消全选的一件商品。 */ item of targetItems) {
+        if (checked) next.add(itemSelectionKey(item)); else next.delete(itemSelectionKey(item));
+      }
+      return next;
+    });
+  }, []);
+
+  // changeGroupTab 切换分组标签筛选并回到列表第一页。
+  const changeGroupTab = useCallback(/* changeGroupTabCallback 同步标签筛选与页码。 */ (tab: ItemGroupTabFilter) => {
+    setGroupTab(tab);
+    setListPage(1);
+  }, []);
+  // openAddToGroup、closeAddToGroup 打开和关闭当前分组的添加商品弹窗。
+  const openAddToGroup = () => setAddToGroupOpen(true);
+  const closeAddToGroup = () => setAddToGroupOpen(false);
+
   // rulesForItem 规则列表For商品，负责当前功能中的对应处理。
   const rulesForItem = (item: Item) => shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule =>
     rule.cookie_id === item.cookie_id && rule.item_id === item.item_id
@@ -250,11 +328,22 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
     /* 当前回调处理集合中的单个元素。 */ () => new Map(accounts.map(/* 当前回调处理集合中的单个元素。 */ account => [account.id, account])),
     [accounts],
   );
-  // visibleItems 可见商品列表。
-  const visibleItems = useMemo(
-    /* 先按账号再按交易自动化覆盖情况筛选商品。 */ () => items.filter(/* item 是待判断的商品。 */ item => (!accountFilter || item.cookie_id === accountFilter) && matchesRuleCoverageFilter(item, ruleFilter, shippingRules)),
-    [accountFilter, ruleFilter, items, shippingRules],
+  // accountScopedItems 是只按账号筛选后的商品，分组标签件数以它为口径，不受规则筛选影响。
+  const accountScopedItems = useMemo(
+    /* 按账号筛选商品，空筛选表示全部账号。 */ () => items.filter(/* item 是待判断所属账号的商品。 */ item => !accountFilter || item.cookie_id === accountFilter),
+    [accountFilter, items],
   );
+  // visibleItems 是账号、分组标签与交易自动化覆盖三层筛选叠加后的可见商品，卡片与列表共用。
+  const visibleItems = useMemo(
+    /* 在账号范围内再按分组标签与规则覆盖情况筛选商品。 */ () => accountScopedItems.filter(/* item 是待判断分组与规则覆盖的商品。 */ item => matchesItemGroupFilter(item, itemGroups, groupTab) && matchesRuleCoverageFilter(item, ruleFilter, shippingRules)),
+    [accountScopedItems, itemGroups, groupTab, ruleFilter, shippingRules],
+  );
+  // selectedGroup 是当前选中分组标签对应的分组，未选具体分组或分组已被删时为空。
+  const selectedGroup = groupTab.kind === 'group'
+    ? itemGroups.find(/* group 是分组列表中的一个分组。 */ group => group.id === groupTab.groupId) ?? null
+    : null;
+  // emptyItemsText 是无可见商品时的提示，按当前筛选层级说明原因。
+  const emptyItemsText = ruleFilter ? '没有符合该规则筛选条件的商品' : groupTab.kind === 'ungrouped' ? '暂无未分组商品' : groupTab.kind === 'group' ? '这个分组还没有商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步';
   // pagedItems 是列表模式当前页的分页结果，由可见商品与页码推导。
   const pagedItems = useMemo(/* 按请求页码切分可见商品。 */ () => paginateItems(visibleItems, listPage), [visibleItems, listPage]);
   // changeViewMode 切换展示模式并尽力保存偏好；存储失败不影响本次切换。
@@ -367,7 +456,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
                   aria-label="按账号筛选商品列表"
                   className="ios-input w-full pl-10 pr-9 py-3 rounded-xl text-sm"
                   value={accountFilter}
-                  onChange={/* 切换账号筛选并回到列表第一页。 */ event => { setAccountFilter(event.target.value); setListPage(1); }}
+                  onChange={/* 切换账号筛选只影响商品范围，分组标签对所有账号通用、不随之重置；回到列表第一页。 */ event => { setAccountFilter(event.target.value); setListPage(1); }}
                 >
                   <option value="">全部账号</option>
                   {accounts.map(/* 当前回调处理集合中的单个元素。 */ account => (
@@ -409,21 +498,40 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             </div>
       </div>
 
+      <Suspense fallback={null}>
+        <ItemGroupToolbar items={items} scopedItems={accountScopedItems} visibleItems={visibleItems} groups={itemGroups}
+          onGroupsChange={setItemGroups} tab={groupTab} onTabChange={changeGroupTab} selectedKeys={selectedItemKeys}
+          onSelectedKeysChange={setSelectedItemKeys} onToggleItems={toggleSelectItems} onAddItems={openAddToGroup} />
+        {addToGroupOpen && selectedGroup && (
+          <AddToGroupDialog items={items} groups={itemGroups} group={selectedGroup} onGroupsChange={setItemGroups}
+            accountNickname={accountNickname} formatPrice={formatItemPrice} onClose={closeAddToGroup} />
+        )}
+      </Suspense>
+
+      {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
       {viewMode === 'list' ? (
         <div className="space-y-4">
+          <Suspense fallback={null}>
           <ItemTable
             items={pagedItems.rows}
             rules={shippingRules}
             accountNickname={accountNickname}
             formatPrice={formatItemPrice}
             aiStatusText={itemAIStatusText}
+            groups={itemGroups}
+            assigningItemKey={assigningItemKey}
+            onAssignGroup={/* 列表行改组，账号取自商品行。 */ (item, groupId) => void handleAssignGroup(item, groupId)}
             onConfigureDelivery={onConfigureDelivery}
             onOpenAISettings={setItemAISettingsTarget}
             onOpenStock={ItemStockModal ? setItemStockTarget : undefined}
             onEdit={handleEdit}
             onDelete={handleDelete}
-            emptyText={ruleFilter ? '没有符合该规则筛选条件的商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步'}
+            emptyText={emptyItemsText}
+            selectedItemKeys={selectedItemKeys}
+            onToggleItemSelection={toggleItemSelection}
+            onToggleSelectAll={/* checked 是表头全选框状态，只增删本页商品行。 */ checked => toggleSelectItems(pagedItems.rows, checked)}
           />
+          </Suspense>
           {pagedItems.totalPages > 1 && (
             <div className="flex items-center justify-center gap-3 text-sm text-gray-600">
               <button type="button" disabled={pagedItems.page <= 1} onClick={/* 跳转到上一页。 */ () => setListPage(pagedItems.page - 1)} className="rounded-lg bg-gray-100 px-3 py-1.5 font-bold disabled:opacity-40">上一页</button>
@@ -444,7 +552,12 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             // aiOverride 是列表 DTO 提供的商品级 AI 摘要状态，缺省时按继承账号处理。
             const aiOverride = item.ai_override || 'inherit';
             return (
-              <div key={`${item.cookie_id}-${item.item_id}`} className="ios-card p-3 rounded-2xl hover:shadow-lg transition-all group relative flex flex-col">
+              <div key={`${item.cookie_id}-${item.item_id}`} className={`ios-card p-3 rounded-2xl hover:shadow-lg transition-all group relative flex flex-col ${selectedItemKeys.has(itemSelectionKey(item)) ? 'ring-2 ring-brand' : ''}`}>
+                  <label className="mb-2 inline-flex cursor-pointer items-center gap-1.5 self-start text-[11px] font-extrabold text-gray-500">
+                    <input type="checkbox" aria-label={`选择商品：${item.item_title || item.item_id}`} checked={selectedItemKeys.has(itemSelectionKey(item))}
+                      onChange={/* event 是卡片勾选框变化事件，checked 为该商品勾选后的状态。 */ event => toggleItemSelection(item, event.target.checked)} className="h-4 w-4" />
+                    选择
+                  </label>
                   <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
                       <button
                         onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => handleEdit(item)}
@@ -486,6 +599,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
                       </span>
                   </div>
                   <div className="space-y-2 mt-auto">
+                      <ItemGroupSelect item={item} groups={itemGroups} disabled={assigningItemKey === `${item.cookie_id}-${item.item_id}`} onAssign={/* 卡片改组，账号取自商品卡片。 */ (target, groupId) => void handleAssignGroup(target, groupId)} />
                       <button
                         type="button"
                         onClick={/* itemAISettingsOpenHandler 仅在用户点击时打开弹窗并触发详情读取。 */ () => setItemAISettingsTarget(item)}
@@ -515,7 +629,12 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
           {visibleItems.length === 0 && (
              <div className="col-span-full py-20 text-center text-gray-400">
                  <ShoppingBag className="w-12 h-12 mx-auto mb-4 opacity-30" />
-                 {ruleFilter ? '没有符合该规则筛选条件的商品' : accountFilter ? '该账号暂无商品数据' : '暂无商品数据，请选择账号进行同步'}
+                 <div>{emptyItemsText}</div>
+                 {selectedGroup && !ruleFilter && (
+                   <button type="button" onClick={openAddToGroup} className="ios-btn-primary mt-4 inline-flex items-center gap-1 rounded-xl px-5 py-2.5 text-sm font-extrabold">
+                     <Plus className="h-4 w-4" />添加商品
+                   </button>
+                 )}
              </div>
           )}
       </div>

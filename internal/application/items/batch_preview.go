@@ -140,6 +140,10 @@ type BatchPreviewRow struct {
 	Category BatchPreviewCategory
 	// Automation 是发布后自动化配置。
 	Automation BatchPreviewAutomation
+	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组；
+	// 仅资源库模板发布行携带，表格导入恒为空。批次落库时写入明细 raw_json 的 item_group_id，
+	// worker 发布成功后据此归组，归组完成前不得覆盖 raw_json。
+	ItemGroupID string
 	// Errors 是该行所有可展示的预检错误。
 	Errors []string
 	// Raw 是归一化前的原始字段副本。

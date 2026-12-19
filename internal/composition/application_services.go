@@ -149,6 +149,8 @@ type Services struct {
 	itemGreetings *itemgreetingapp.Service
 	// agentReplies 是账号外部 Agent 回复配置与连接测试应用服务。
 	agentReplies *agentreplyapp.Service
+	// itemGroups 是商品分组（每组独立 Agent 配置）应用服务。
+	itemGroups *agentreplyapp.GroupService
 	// library 是本地资源库（图片库、商品模板、模板发布预检）应用服务。
 	library *libraryapp.Service
 	// keywords 是关键词规则与指定商品回复应用服务。
@@ -393,6 +395,8 @@ type TransportPorts struct {
 	ItemGreetings          *itemgreetingapp.Service
 	// AgentReplies 是账号外部 Agent 回复配置与连接测试应用服务。
 	AgentReplies *agentreplyapp.Service
+	// ItemGroups 是商品分组（每组独立 Agent 配置）应用服务。
+	ItemGroups *agentreplyapp.GroupService
 	// Library 是本地资源库应用服务。
 	Library  *libraryapp.Service
 	Keywords *keywordsapp.Service
@@ -419,7 +423,7 @@ func (services *Services) TransportPorts() TransportPorts {
 		AccountSummaries: services.accountSummaries, AccountTasks: services.accountTasks, Chat: services.chat,
 		UncertainNotifications: services.uncertainNotifications, NotificationChannels: services.notificationChannels,
 		Analytics: services.analytics, AutomationIssues: services.automationIssues, AutomationAudit: services.automationAudit, AutomationRules: services.automationRules, DeliveryTemplates: services.deliveryTemplates,
-		Cards: services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, AgentReplies: services.agentReplies, Library: services.library,
+		Cards: services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, AgentReplies: services.agentReplies, ItemGroups: services.itemGroups, Library: services.library,
 		Keywords: services.keywords, Settings: services.settings, Admin: services.admin, RuntimeLogs: services.runtimeLogs,
 	}
 }
@@ -604,6 +608,7 @@ func New(dependencies Dependencies) (*Services, error) {
 		defaultReplies:         dependencies.TransportApplications.DefaultReplies,
 		itemGreetings:          dependencies.TransportApplications.ItemGreetings,
 		agentReplies:           dependencies.TransportApplications.AgentReplies,
+		itemGroups:             dependencies.TransportApplications.ItemGroups,
 		keywords:               dependencies.TransportApplications.Keywords,
 		settings:               dependencies.TransportApplications.Settings,
 		admin:                  dependencies.TransportApplications.Admin,

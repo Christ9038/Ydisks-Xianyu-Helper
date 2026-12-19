@@ -111,6 +111,21 @@ Protocol v1: the helper POSTs JSON to the configured address with an optional `A
 - The Test connection button sends a `ping` event with no buyer data.
 - Order stage (optional, off by default): after ticking “请求中携带买家订单阶段” in the tab, the `message` event gains an `order_context` field such as `{"orders":[{"stage":"paid","quantity":"1","spec_name":"颜色","spec_value":"红"}]}`, listing up to 3 of the buyer's most recent orders for the current item, newest first. `stage` is one of `created` (ordered, payment not yet confirmed), `paid` (paid, awaiting shipment), `shipped`, `completed`, `refunding` or `cancelled`; `quantity`, `spec_name` and `spec_value` are omitted when empty. An empty `orders` array means the lookup ran and found no order; an absent field means the option is off, the message has no associated item, or the stage could not be determined—it does not mean the buyer has no order. The data comes only from the helper's local order records, may lag behind the platform, and never includes order numbers, amounts or shipping details; `poll` and `ping` events never carry it. With the option off the request body is unchanged.
 
+### A separate Agent per product group
+
+If you sell several kinds of products, group them so each group calls its own Agent or knowledge base:
+
+1. On the Product Management page, create a group and add the selected products to it (see [Product Management](Product-Management#product-groups)).
+2. Back on the Agent reply tab, configure each group under **商品分组 Agent** (product group Agents): protocol, address, token and so on, with the same meaning as the account-level settings.
+
+Routing:
+
+- When the buyer's message refers to a product in a group and that group is **enabled and has an address**, the group configuration is used.
+- When the group is disabled or has no address, the product is ungrouped, or the message has no product, the account-level Agent configuration is used; if that is not enabled either, AI and default replies follow.
+- If the group Agent request fails or does not take the message, AI and default replies follow; the account-level Agent is not tried as well.
+- Groups are private to the signed-in user: that user's accounts can share a group, and other users can neither see nor change it.
+- Group tokens follow the account-level token rules: encrypted, never shown again, and re-entry required after changing protocol, host or port.
+
 ## Item first-reply (greeting)
 
 Rules page → **Item first reply** tab (button “Add first reply”). When a buyer first inquires about a selected item, the system sends one preset text (with an optional image: an image URL or a resource-library image) automatically.

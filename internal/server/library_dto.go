@@ -191,6 +191,9 @@ type libraryTemplateRequest struct {
 	Specs libraryTemplateSpecs `json:"specs"`
 	// Automation 是发布后自动化配置。
 	Automation libraryTemplateAutomation `json:"automation"`
+	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组；
+	// 分组按账号隔离，发布预检时按目标账号校验归属。
+	ItemGroupID string `json:"item_group_id"`
 }
 
 // libraryTemplateResponse 是商品模板响应 DTO。
@@ -221,6 +224,8 @@ type libraryTemplateResponse struct {
 	Specs libraryTemplateSpecs `json:"specs"`
 	// Automation 是发布后自动化配置。
 	Automation libraryTemplateAutomation `json:"automation"`
+	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组。
+	ItemGroupID string `json:"item_group_id"`
 	// CreatedAt 是创建时间文本。
 	CreatedAt string `json:"created_at"`
 	// UpdatedAt 是最近更新时间文本。
@@ -288,7 +293,7 @@ func (req libraryTemplateRequest) toTemplate(userID, id int64) (libraryapp.Templ
 		PriceCents: priceCents, OriginalPriceCents: originalCents, Quantity: req.Quantity,
 		PostageMode: req.PostageMode, PostageCents: postageCents,
 		Category: itemapp.BatchPreviewCategory{CatID: req.Category.CatID, CatName: req.Category.CatName, ChannelCatID: req.Category.ChannelCatID, TBCatID: req.Category.TBCatID},
-		ImageIDs: req.ImageIDs, Specs: specs, Automation: req.Automation.toApplication(),
+		ImageIDs: req.ImageIDs, Specs: specs, Automation: req.Automation.toApplication(), ItemGroupID: req.ItemGroupID,
 	}, nil
 }
 
@@ -377,7 +382,7 @@ func newLibraryTemplateResponse(template libraryapp.Template) libraryTemplateRes
 		Price: centsDecimal(template.PriceCents), OriginalPrice: original, Quantity: template.Quantity,
 		PostageMode: template.PostageMode, Postage: centsDecimal(template.PostageCents),
 		Category: publishCategoryResponse{CatID: template.Category.CatID, CatName: template.Category.CatName, ChannelCatID: template.Category.ChannelCatID, TBCatID: template.Category.TBCatID},
-		ImageIDs: imageIDs, Specs: newLibraryTemplateSpecs(template.Specs), Automation: newLibraryTemplateAutomation(template.Automation),
+		ImageIDs: imageIDs, Specs: newLibraryTemplateSpecs(template.Specs), Automation: newLibraryTemplateAutomation(template.Automation), ItemGroupID: template.ItemGroupID,
 		CreatedAt: template.CreatedAt, UpdatedAt: template.UpdatedAt,
 	}
 }

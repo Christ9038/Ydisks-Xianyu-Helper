@@ -71,12 +71,15 @@ func NewAgentReplier(cookieID string, store *db.Store, delivery ReplyDelivery, l
 }
 
 // Reply 实现 APIReplier：返回 nil 表示不接手；返回 Skip 表示已接手且已自行发送。
+//
+// 配置选择：按 (账号, 商品) 查所属分组，分组已配置 Agent（启用且地址非空）时使用分组配置；
+// 分组未配置、商品未分组或消息无商品标识时回退账号级配置（per-account agent_reply_settings）。
 func (a *AgentReplier) Reply(ctx context.Context, m ChatMessage) (*ReplyResult, error) {
 	if a == nil || a.store == nil || a.store.AgentReply == nil || a.delivery == nil || m.ChatID == "" {
 		return nil, nil
 	}
 	// cfg、err 保存包含已解密令牌的运行时配置；未配置返回 nil 让后续规则接管。
-	cfg, err := a.store.AgentReply.RuntimeConfig(ctx, a.cookieID)
+	cfg, err := a.runtimeConfig(ctx, m)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
@@ -96,6 +99,23 @@ func (a *AgentReplier) Reply(ctx context.Context, m ChatMessage) (*ReplyResult, 
 		return a.replyViaPlatform(turnCtx, m, cfg)
 	}
 	return a.runTurn(turnCtx, m, cfg)
+}
+
+// runtimeConfig 选择本轮使用的 Agent 运行时配置：消息带商品标识、商品已分组且分组已配置
+// Agent（启用且地址非空）时返回分组配置；分组只是商品标签、尚未配置 Agent 时不拦截，
+// 与未分组、消息无商品标识一样回退账号级配置，未配置时返回 db.ErrNotFound。
+func (a *AgentReplier) runtimeConfig(ctx context.Context, m ChatMessage) (db.AgentReplyRuntime, error) {
+	if strings.TrimSpace(m.ItemID) != "" && a.store.ItemGroups != nil {
+		// groupCfg、found、err 保存商品所属分组的运行时配置、商品是否已分组及查询错误。
+		groupCfg, found, err := a.store.ItemGroups.RuntimeConfigForItem(ctx, a.cookieID, m.ItemID)
+		if err != nil {
+			return db.AgentReplyRuntime{}, err
+		}
+		if found && groupCfg.Enabled && strings.TrimSpace(groupCfg.EndpointURL) != "" {
+			return groupCfg, nil
+		}
+	}
+	return a.store.AgentReply.RuntimeConfig(ctx, a.cookieID)
 }
 
 // agentModelDefaultPrompt 是 openai/anthropic 协议未配置系统提示词时使用的内置客服提示词；

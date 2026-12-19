@@ -45,7 +45,7 @@ import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
 // Rules 是规则 feature 在旧页面目录下保留的兼容入口组件。
-const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHandled, auditPanel: AuditPanel, libraryImageChooser, cardCreateDialog: CardCreateDialog }) => {
+const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHandled, auditPanel: AuditPanel, itemGroupPanel: ItemGroupPanel, libraryImageChooser, cardCreateDialog: CardCreateDialog }) => {
   // [activeTab, 解构得到当前 Hook 返回的状态和操作函数。
   const [activeTab, setActiveTab] = useState<RulesTab>('automation');
   // [selectedAccountId, 解构得到当前 Hook 返回的状态和操作函数。
@@ -722,7 +722,12 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
 
       {activeTab === 'greeting' && <ItemGreetingPanel accountID={selectedAccountId} libraryImageChooser={libraryImageChooser} />}
 
-      {activeTab === 'agent' && <AgentReplyPanel accountID={selectedAccountId} />}
+      {activeTab === 'agent' && (
+        <div className="space-y-5">
+          <AgentReplyPanel accountID={selectedAccountId} />
+          {ItemGroupPanel && <Suspense fallback={null}><ItemGroupPanel /></Suspense>}
+        </div>
+      )}
 
       {activeTab === 'logs' && (
         AuditPanel ? (

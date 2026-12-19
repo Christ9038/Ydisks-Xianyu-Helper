@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  deleteLibraryImage, deleteProductTemplate, listAccountOptions, listCardOptions, listDeliveryTemplateOptions,
+  deleteLibraryImage, deleteProductTemplate, listAccountOptions, listCardOptions, listDeliveryTemplateOptions, listItemGroupOptions,
   libraryErrorMessage, listLibraryImages, listProductTemplates, saveProductTemplate, uploadLibraryImages, type TemplateRequestTransport,
 } from './api';
 import { draftFromTemplate, toRequest } from './templateDraft';
-import type { LibraryAccountOption, LibraryCardOption, LibraryDeliveryTemplateOption, LibraryImage, LibraryUploadResult, ProductTemplate } from './types';
+import type { LibraryAccountOption, LibraryCardOption, LibraryDeliveryTemplateOption, LibraryImage, LibraryItemGroupOption, LibraryUploadResult, ProductTemplate } from './types';
 
 /** isAbort 判断错误是否来自主动取消，取消不应展示给用户。 */
 const isAbort = (error: unknown): boolean => error instanceof Error && error.message.includes('取消');
@@ -290,6 +290,8 @@ export interface AutomationOptions {
   deliveryTemplates: LibraryDeliveryTemplateOption[];
   /** accounts 是可发布账号。 */
   accounts: LibraryAccountOption[];
+  /** itemGroups 是商品分组选项，供模板绑定分组。 */
+  itemGroups: LibraryItemGroupOption[];
   /** error 是读取选项失败的原因。 */
   error: string;
 }
@@ -303,15 +305,17 @@ export interface AutomationOptionsState extends AutomationOptions {
 /** useAutomationOptions 并行读取卡密组、发货模板和账号选项；卸载或重复触发时取消旧请求。 */
 export const useAutomationOptions = (enabled: boolean): AutomationOptionsState => {
   // options 是三类选项的合并状态。
-  const [options, setOptions] = useState<AutomationOptions>({ cards: [], deliveryTemplates: [], accounts: [], error: '' });
+  const [options, setOptions] = useState<AutomationOptions>({ cards: [], deliveryTemplates: [], accounts: [], itemGroups: [], error: '' });
   // cardsRequest 是当前卡密刷新请求的取消控制器，同一时刻只保留最新一次。
   const cardsRequest = useRef<AbortController | null>(null);
   useEffect(/* 启用时并行读取三类选项，并用取消标记丢弃过期响应。 */ () => {
     if (!enabled) return undefined;
     // controller 控制三条并行请求的取消。
     const controller = new AbortController();
-    void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal })])
-      .then(/* 三类选项全部成功后一次写入。 */ ([cards, deliveryTemplates, accounts]) => { if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, error: '' }); })
+    void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal }), listItemGroupOptions({ signal: controller.signal })])
+      .then(/* 四类选项并行读取，全部成功后一次写入；分组对所有账号通用，不依赖账号列表。 */ ([cards, deliveryTemplates, accounts, itemGroups]) => {
+        if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, itemGroups, error: '' });
+      })
       .catch(/* 失败时展示原因，取消不提示。 */ (failure /* failure 是读取选项失败原因。 */) => { if (!controller.signal.aborted && !isAbort(failure)) setOptions(/* previous 是失败前的选项状态。 */ previous => ({ ...previous, error: libraryErrorMessage(failure, '读取发货选项失败') })); });
     return /* 清理时取消未完成请求。 */ () => { controller.abort(); cardsRequest.current?.abort(); };
   }, [enabled]);

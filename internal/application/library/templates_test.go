@@ -221,3 +221,24 @@ func TestTemplateServiceCategoryRules(t *testing.T) {
 		t.Fatalf("完整类目应原样保存: %+v %v", saved.Category, saveErr)
 	}
 }
+
+// TestTemplateServiceItemGroupID 验证模板绑定分组保存时只做格式校验：去空白保存、过长拒绝，
+// 不在保存阶段校验分组归属（发布账号尚未确定，归属在发布预检按目标账号校验）。
+func TestTemplateServiceItemGroupID(t *testing.T) {
+	// f 保存 newTemplateFixture 的返回结果。
+	f := newTemplateFixture(t)
+	// input 是绑定了分组（带空白）的合法模板输入。
+	input := validTemplate()
+	input.ItemGroupID = " group-1 "
+	// created、err 保存创建结果及错误。
+	created, err := f.service.CreateTemplate(context.Background(), input)
+	if err != nil || created.ItemGroupID != "group-1" {
+		t.Fatalf("绑定分组应去空白保存: %+v err=%v", created, err)
+	}
+	// input 改为过长分组标识，保存应被拒绝。
+	input.ItemGroupID = strings.Repeat("g", maxTemplateItemGroupIDRunes+1)
+	// err 保存过长分组标识的创建错误。
+	if _, err := f.service.CreateTemplate(context.Background(), input); err == nil {
+		t.Fatal("过长分组标识应被拒绝")
+	}
+}

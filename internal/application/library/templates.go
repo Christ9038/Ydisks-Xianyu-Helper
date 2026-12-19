@@ -11,6 +11,8 @@ import (
 )
 
 const (
+	// maxTemplateItemGroupIDRunes 是模板绑定分组标识的长度上限，与分组主键列宽一致。
+	maxTemplateItemGroupIDRunes = 64
 	// maxTemplateImages 是商品主图数量上限，与批量发布一致。
 	maxTemplateImages = 9
 	// maxTemplateNameRunes 是模板名称长度上限。
@@ -59,6 +61,9 @@ type Template struct {
 	Specs *TemplateSpecs
 	// Automation 是发布后的自动发货等自动化配置。
 	Automation itemapp.BatchPreviewAutomation
+	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组。
+	// 保存时只校验格式并存标识；发布预检时校验分组存在且属于当前用户，否则该行报错且不发布。
+	ItemGroupID string
 	// CreatedAt 是创建时间文本。
 	CreatedAt string
 	// UpdatedAt 是最近更新时间文本。
@@ -181,6 +186,10 @@ func (s *TemplateService) DeleteTemplate(ctx context.Context, userID, id int64) 
 // normalize 清理文本、推导多规格的价格与库存，并执行全部业务校验。
 func (s *TemplateService) normalize(ctx context.Context, input Template) (Template, error) {
 	input.Name = strings.TrimSpace(input.Name)
+	input.ItemGroupID = strings.TrimSpace(input.ItemGroupID)
+	if utf8.RuneCountInString(input.ItemGroupID) > maxTemplateItemGroupIDRunes {
+		return Template{}, invalid("商品分组标识过长")
+	}
 	input.Title = strings.TrimSpace(input.Title)
 	input.Description = strings.TrimSpace(input.Description)
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > maxTemplateNameRunes {

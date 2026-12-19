@@ -201,7 +201,7 @@ func libraryTemplateModel(row db.ProductTemplate) (libraryapp.Template, error) {
 	// template 保存标量字段。
 	template := libraryapp.Template{ID: row.ID, UserID: row.UserID, Name: row.Name, Title: row.Title, Description: row.Description,
 		PriceCents: row.PriceCents, OriginalPriceCents: row.OriginalPriceCents, Quantity: row.Quantity, PostageMode: row.PostageMode,
-		PostageCents: row.PostageCents, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+		PostageCents: row.PostageCents, ItemGroupID: row.ItemGroupID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 	// err 保存 Unmarshal 调用的失败原因。
 	if err := json.Unmarshal([]byte(row.CategoryJSON), &template.Category); err != nil {
 		return libraryapp.Template{}, fmt.Errorf("商品模板 %d 类目数据损坏", row.ID)
@@ -257,7 +257,7 @@ func libraryTemplateRow(template libraryapp.Template) (db.ProductTemplate, error
 	}
 	return db.ProductTemplate{ID: template.ID, UserID: template.UserID, Name: template.Name, Title: template.Title, Description: template.Description,
 		PriceCents: template.PriceCents, OriginalPriceCents: template.OriginalPriceCents, Quantity: template.Quantity, PostageMode: template.PostageMode,
-		PostageCents: template.PostageCents, CategoryJSON: string(category), ImageIDsJSON: string(images), SpecsJSON: string(specs), AutomationJSON: string(automation)}, nil
+		PostageCents: template.PostageCents, CategoryJSON: string(category), ImageIDsJSON: string(images), SpecsJSON: string(specs), AutomationJSON: string(automation), ItemGroupID: template.ItemGroupID}, nil
 }
 
 // List 返回用户全部模板。
@@ -336,8 +336,22 @@ func (r *LibraryTemplateRepository) Delete(ctx context.Context, userID, id int64
 	return mapLibraryTemplateError(r.store.ProductTemplates.Delete(ctx, userID, id))
 }
 
+// ItemGroupExists 判断模板绑定的分组是否存在，供发布预检逐行校验；
+// 只认该用户自己的分组，不读取分组的 Agent 配置与令牌。
+func (r *LibraryTemplateRepository) ItemGroupExists(ctx context.Context, userID int64, groupID string) (bool, error) {
+	// err 保存 validate 调用的失败原因。
+	if err := r.validate(); err != nil {
+		return false, err
+	}
+	if r.store.ItemGroups == nil {
+		return false, errors.New("商品分组数据库适配器未初始化")
+	}
+	return r.store.ItemGroups.GroupExists(ctx, userID, groupID)
+}
+
 // 编译期确认适配器满足应用层端口。
 var (
-	_ libraryapp.ImageRepository    = (*LibraryImageRepository)(nil)
-	_ libraryapp.TemplateRepository = (*LibraryTemplateRepository)(nil)
+	_ libraryapp.ImageRepository           = (*LibraryImageRepository)(nil)
+	_ libraryapp.TemplateRepository        = (*LibraryTemplateRepository)(nil)
+	_ libraryapp.ItemGroupExistenceChecker = (*LibraryTemplateRepository)(nil)
 )

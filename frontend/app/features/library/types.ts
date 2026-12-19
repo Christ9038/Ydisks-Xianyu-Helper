@@ -167,6 +167,8 @@ export interface ProductTemplate {
   skus: LibrarySku[];
   /** automation 是发布后自动化。 */
   automation: LibraryAutomation;
+  /** itemGroupId 是发布成功后把新商品写入的商品分组标识，空串表示不分组。 */
+  itemGroupId: string;
   /** updatedAt 是最近更新时间。 */
   updatedAt: string;
 }
@@ -199,6 +201,16 @@ export interface LibraryAccountOption {
   id: string;
   /** label 是展示名称。 */
   label: string;
+}
+
+/** LibraryItemGroupOption 是模板可绑定的商品分组选项，分组不归属单个账号。 */
+export interface LibraryItemGroupOption {
+  /** id 是分组标识。 */
+  id: string;
+  /** name 是分组展示名称。 */
+  name: string;
+  /** enabled 表示该分组是否启用 Agent 回复。 */
+  enabled: boolean;
 }
 
 /** LibraryPublishPreviewRow 是发布预检中的一行。 */

@@ -26,7 +26,7 @@ func TestItemsRemainingSmallBranches(t *testing.T) {
 		t.Fatal("空预检服务应返回错误")
 	}
 	// localService 是只执行自动化规则收口的本地服务。
-	localService, localErr := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{})
+	localService, localErr := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{}, &batchItemGroupAssignerFake{})
 	if localErr != nil {
 		t.Fatal(localErr)
 	}

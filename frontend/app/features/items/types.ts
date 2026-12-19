@@ -6,11 +6,20 @@ import type { ItemAISettingsModalProps } from './components/ItemAISettingsModal'
 import type { ItemStockModalProps } from './components/ItemStockModal';
 import type { ItemExportButtonProps } from './components/ItemExportButton';
 import type { PublishLocation } from './api';
+import type { AddToGroupDialogProps } from './components/AddToGroupDialog';
+import type { ItemGroupToolbarProps } from './components/ItemGroupToolbar';
+import type { ItemTableProps } from './components/ItemTable';
 
 // ItemListProps 描述商品页面从父级接收的规则配置回调。
 export interface ItemListProps {
   // onConfigureDelivery 打开指定商品的自动化发货规则编辑器。
   onConfigureDelivery: (item: Item) => void;
+  // itemTable 是应用壳按需注入的列表视图表格。
+  itemTable: ComponentType<ItemTableProps>;
+  // itemGroupToolbar 是应用壳按需注入的分组标签栏与批量操作条。
+  itemGroupToolbar: ComponentType<ItemGroupToolbarProps>;
+  // addToGroupDialog 是应用壳按需注入的「添加商品到分组」弹窗。
+  addToGroupDialog: ComponentType<AddToGroupDialogProps>;
   // publishSpecsEditor 是应用壳按需注入的多规格编辑器组件。
   publishSpecsEditor?: ComponentType<PublishSpecsEditorProps>;
   // publishImagesEditor 是应用壳按需注入的可排序商品图片编辑器组件。

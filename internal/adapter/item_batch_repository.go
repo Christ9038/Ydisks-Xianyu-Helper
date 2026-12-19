@@ -62,8 +62,21 @@ func (r *ItemBatchRepository) CreateBatch(ctx context.Context, batch itemapp.Bat
 		if specsErr != nil {
 			return specsErr
 		}
+		// raw 是要落库的原始行副本；模板发布行的目标分组以 item_group_id 并入，
+		// worker 读回明细时据此还原归组目标，成功检查点写入前 raw_json 不会被覆盖。
+		raw := row.Raw
+		if strings.TrimSpace(row.ItemGroupID) != "" {
+			// merged 是并入分组标识的副本，避免改动调用方持有的原始行。
+			merged := make(map[string]any, len(raw)+1)
+			// key、value 是原始行的字段名与字段值。
+			for key, value := range raw {
+				merged[key] = value
+			}
+			merged["item_group_id"] = strings.TrimSpace(row.ItemGroupID)
+			raw = merged
+		}
 		// rawJSON 和 rawErr 分别保存原始行 JSON 与序列化错误。
-		rawJSON, rawErr := json.Marshal(row.Raw)
+		rawJSON, rawErr := json.Marshal(raw)
 		if rawErr != nil {
 			return rawErr
 		}
@@ -386,6 +399,19 @@ func (r *ItemBatchRepository) DeleteUpload(ctx context.Context, batchID, uploadD
 	return clearErr
 }
 
+// AssignItemGroup 把发布成功的新商品写入目标分组；分组已被删除时返回错误，
+// 由本地收口按后置错误处理并提示人工核对，不静默跳过归组。
+func (r *ItemBatchRepository) AssignItemGroup(ctx context.Context, userID int64, cookieID, itemID, groupID string) error {
+	// err 表示适配器依赖校验错误。
+	if err := r.validate(); err != nil {
+		return err
+	}
+	if r.store.ItemGroups == nil {
+		return errors.New("商品分组数据库适配器未初始化")
+	}
+	return r.store.ItemGroups.AssignItem(ctx, userID, cookieID, itemID, groupID)
+}
+
 // validate 检查批量发布数据库适配器的必需依赖。
 func (r *ItemBatchRepository) validate() error {
 	if r == nil || r.store == nil || r.store.PublishBatches == nil {
@@ -394,10 +420,28 @@ func (r *ItemBatchRepository) validate() error {
 	return nil
 }
 
+// itemGroupIDFromRawJSON 从批次明细 raw_json 还原模板发布行的目标分组标识；
+// 解析失败或字段缺失时返回空串（不分组），与表格导入行的历史数据兼容。
+func itemGroupIDFromRawJSON(rawJSON string) string {
+	// raw 保存 raw_json 的字段表；成功检查点写入后它会被平台结果覆盖，其中没有该字段。
+	var raw map[string]any
+	// err 表示 raw_json 解析错误，损坏时按不分组处理，不阻断批次读取。
+	if err := json.Unmarshal([]byte(rawJSON), &raw); err != nil {
+		return ""
+	}
+	// groupID、ok 保存 item_group_id 的字符串值及类型是否相符。
+	groupID, ok := raw["item_group_id"].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(groupID)
+}
+
 // batchRowApplicationModel 将数据库明细完整转换为应用层批量明细。
 func batchRowApplicationModel(row db.ItemPublishBatchRow) itemapp.BatchRow {
 	return itemapp.BatchRow{
-		ID: row.ID, BatchID: row.BatchID, RowNo: row.RowNo, CookieID: row.CookieID,
+		ItemGroupID: itemGroupIDFromRawJSON(row.RawJSON),
+		ID:          row.ID, BatchID: row.BatchID, RowNo: row.RowNo, CookieID: row.CookieID,
 		Title: row.Title, Description: row.Description, Price: row.Price, OriginalPrice: row.OriginalPrice,
 		Quantity: row.Quantity, PostageMode: row.PostageMode, Postage: row.Postage,
 		ImagesJSON: row.ImagesJSON, CategoryJSON: row.CategoryJSON, AutomationJSON: row.AutomationJSON, SpecsJSON: row.SpecsJSON,

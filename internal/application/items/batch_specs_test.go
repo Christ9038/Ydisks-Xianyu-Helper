@@ -287,7 +287,7 @@ func TestBatchLocalPublishCreatesSKUBoundAndTemplateRules(t *testing.T) {
 	// ruleRepository 记录自动化规则写入。
 	ruleRepository := &batchPublishRuleRepositoryFake{}
 	// service 保存 NewBatchLocalPublishService 的返回结果，err 保存其失败原因。
-	service, err := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository)
+	service, err := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}

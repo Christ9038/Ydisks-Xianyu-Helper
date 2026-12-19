@@ -10,6 +10,7 @@ import (
 
 	"xianyu-go/internal/adapter"
 	"xianyu-go/internal/application/accountproxy"
+	agentreplyapp "xianyu-go/internal/application/agentreply"
 	orderapp "xianyu-go/internal/application/orders"
 	"xianyu-go/internal/auth"
 	composition "xianyu-go/internal/composition"
@@ -71,6 +72,14 @@ func (transport accountLoginTransport) CleanupQRSessions(now time.Time) []string
 
 // accountProxiesPort 仅在服务已装配时返回端口，避免把 nil 指针包进非空接口。
 func accountProxiesPort(service *accountproxy.Service) server.AccountProxiesPort {
+	if service == nil {
+		return nil
+	}
+	return service
+}
+
+// itemGroupsPort 仅在服务已装配时返回端口，避免把 nil 指针包进非空接口。
+func itemGroupsPort(service *agentreplyapp.GroupService) server.ItemGroupsPort {
 	if service == nil {
 		return nil
 	}
@@ -290,7 +299,7 @@ func ServerDependencies(services *composition.Services, base HTTPDependencies, s
 			AccountSummaries: ports.AccountSummaries, AccountTasks: ports.AccountTasks, Chat: ports.Chat,
 			UncertainNotifications: ports.UncertainNotifications, NotificationChannels: ports.NotificationChannels,
 			Analytics: ports.Analytics, AutomationIssues: ports.AutomationIssues, AutomationAudit: ports.AutomationAudit, AutomationRules: ports.AutomationRules, DeliveryTemplates: ports.DeliveryTemplates,
-			Cards: ports.Cards, APIRequestTester: ports.APICardTester, PublishAutomationRules: ports.PublishAutomationRules, DefaultReplies: ports.DefaultReplies, ItemGreetings: ports.ItemGreetings, AgentReplies: ports.AgentReplies, Library: ports.Library,
+			Cards: ports.Cards, APIRequestTester: ports.APICardTester, PublishAutomationRules: ports.PublishAutomationRules, DefaultReplies: ports.DefaultReplies, ItemGreetings: ports.ItemGreetings, AgentReplies: ports.AgentReplies, ItemGroups: itemGroupsPort(ports.ItemGroups), Library: ports.Library,
 			Keywords: ports.Keywords, Settings: ports.Settings, Admin: ports.Admin, RuntimeLogs: ports.RuntimeLogs, APIAccessTokens: base.APIAccessTokens, NetworkAccess: base.NetworkAccess,
 		}),
 	}, nil
