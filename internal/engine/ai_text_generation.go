@@ -43,7 +43,10 @@ func GenerateGlobalAIText(ctx context.Context, store *db.Store, cookieID, system
 	// completion 保存模型结果。
 	completion, err := llmclient.Complete(callCtx, llmclient.Endpoint{Protocol: cfg.Protocol, BaseURL: cfg.BaseURL,
 		APIKey: cfg.APIKey, Model: cfg.Model, HTTPClient: httpClient},
-		llmclient.Request{System: system, UserText: user, MaxTokens: maxTokens})
+		llmclient.Request{
+			System: system, UserText: user, MaxTokens: maxTokens,
+			Temperature: cfg.Temperature, DisableThinking: cfg.DisableThinking,
+		})
 	if err != nil {
 		return "", fmt.Errorf("AI 调用失败: %w", err)
 	}
