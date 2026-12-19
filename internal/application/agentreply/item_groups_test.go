@@ -104,11 +104,11 @@ func TestItemGroupServiceValidation(t *testing.T) {
 		t.Fatalf("无效用户应为 ErrInvalidUser: %v", err)
 	}
 	// group、err 保存合法创建的分组及错误；超时与协议应补默认值。
-	group, err := service.Create(ctx, 7, GroupDraft{Name: " 领克组 ", Enabled: true, EndpointURL: "https://a.example.com"})
+	group, err := service.Create(ctx, 7, GroupDraft{Name: " 数码组 ", Enabled: true, EndpointURL: "https://a.example.com"})
 	if err != nil || group.ID != "g1" {
 		t.Fatalf("合法创建应成功: %+v err=%v", group, err)
 	}
-	if repo.created == nil || repo.created.Name != "领克组" || repo.created.Protocol != ProtocolV1 ||
+	if repo.created == nil || repo.created.Name != "数码组" || repo.created.Protocol != ProtocolV1 ||
 		repo.created.RequestTimeoutSeconds != DefaultRequestTimeoutSeconds || repo.created.MaxSessionSeconds != DefaultMaxSessionSeconds ||
 		repo.created.TokenAction != TokenRetain {
 		t.Fatalf("规整草稿异常: %+v", repo.created)

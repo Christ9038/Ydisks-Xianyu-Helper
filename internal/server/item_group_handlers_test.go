@@ -52,12 +52,12 @@ func TestItemGroupHandlersContract(t *testing.T) {
 	// 创建分组并替换令牌；响应只含 token_configured，不含令牌明文。
 	// created 保存创建分组的响应。
 	created := greetingRequest(t, handler, session, http.MethodPost, "/api/v1/item-groups",
-		`{"name":"领克组","enabled":true,"endpoint_url":"https://group.example.com/v1","protocol":"fastgpt","token_action":"replace","token":"group-secret-token"}`)
+		`{"name":"数码组","enabled":true,"endpoint_url":"https://group.example.com/v1","protocol":"fastgpt","token_action":"replace","token":"group-secret-token"}`)
 	// group 保存响应中的分组摘要。
 	var group itemGroupResponse
 	// err 保存解析创建响应的错误。
 	if err := json.Unmarshal(created.Body.Bytes(), &group); err != nil || created.Code != http.StatusCreated ||
-		group.ID == "" || group.Name != "领克组" || !group.Enabled || !group.TokenConfigured ||
+		group.ID == "" || group.Name != "数码组" || !group.Enabled || !group.TokenConfigured ||
 		group.Protocol != "fastgpt" || group.RequestTimeoutSeconds != 15 || group.MaxSessionSeconds != 120 ||
 		group.Items == nil || len(group.Items) != 0 {
 		t.Fatalf("创建 status=%d body=%s err=%v", created.Code, created.Body.String(), err)
@@ -90,17 +90,17 @@ func TestItemGroupHandlersContract(t *testing.T) {
 	// 更换地址来源且 retain 令牌必须被拒绝。
 	// foreign 保存换来源 retain 令牌的更新响应，期望 400。
 	foreign := greetingRequest(t, handler, session, http.MethodPut, groupPath,
-		`{"name":"领克组","enabled":true,"endpoint_url":"https://evil.example.com"}`)
+		`{"name":"数码组","enabled":true,"endpoint_url":"https://evil.example.com"}`)
 	if foreign.Code != http.StatusBadRequest || !strings.Contains(foreign.Body.String(), "重新输入访问令牌") {
 		t.Fatalf("换来源 retain 令牌应被拒绝 status=%d body=%s", foreign.Code, foreign.Body.String())
 	}
 	// 同来源更新并保留令牌成功。
 	// updated 保存同来源更新响应。
 	updated := greetingRequest(t, handler, session, http.MethodPut, groupPath,
-		`{"name":"领克组改名","enabled":false,"endpoint_url":"https://group.example.com/v2","protocol":"fastgpt"}`)
+		`{"name":"数码组改名","enabled":false,"endpoint_url":"https://group.example.com/v2","protocol":"fastgpt"}`)
 	// err 保存解析更新响应的错误。
 	if err := json.Unmarshal(updated.Body.Bytes(), &group); err != nil || updated.Code != http.StatusOK ||
-		group.Name != "领克组改名" || group.Enabled || !group.TokenConfigured || len(group.Items) != 3 {
+		group.Name != "数码组改名" || group.Enabled || !group.TokenConfigured || len(group.Items) != 3 {
 		t.Fatalf("更新 status=%d body=%s err=%v", updated.Code, updated.Body.String(), err)
 	}
 	// 参数错误：名称为空、启用无地址、坏 JSON、批量成员含空标识。

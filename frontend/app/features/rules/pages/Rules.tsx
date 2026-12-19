@@ -25,6 +25,7 @@ import React,{ Suspense,useEffect,useMemo,useState } from 'react';
 import { createPortal } from 'react-dom';
 import Toast from '../components/Toast';
 import AllItemsConfirmation from '../components/AllItemsConfirmation';
+import BuyerDailyOnceToggle from '../components/BuyerDailyOnceToggle';
 import { AutomationIssuePanel } from '../components/AutomationIssuePanel';
 import TemplateVariantEditor from '../components/TemplateVariantEditor';
 import ReplyRuleEditor from '../components/ReplyRuleEditor';
@@ -40,7 +41,7 @@ import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
 import type { CreatedCard } from '../../../../shared/ui/cardCreate';
-import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,variantPatchForCreatedCard,withAllItemsConfirmation } from '../utils';
+import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,variantPatchForCreatedCard,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -876,6 +877,17 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                       onChange={
                         // confirmed 是用户对账号下全部商品适用范围的明确选择；更新时保留其他规则配置。
                         confirmed => setEditingAutomationRule({ ...editingAutomationRule, config_json: withAllItemsConfirmation(editingAutomationRule.config_json, confirmed) })
+                      }
+                    />
+                  ) : null}
+
+                  {currentTrigger === 'buyer_reviewed' || currentTrigger === 'review_missing_timeout' ? (
+                    <BuyerDailyOnceToggle
+                      enabled={reviewConfig.buyer_daily_once === true}
+                      gift={currentTrigger === 'buyer_reviewed'}
+                      onChange={
+                        // enabled 是用户选择的每日限制状态；更新时保留其他规则配置。
+                        enabled => setEditingAutomationRule({ ...editingAutomationRule, config_json: withBuyerDailyOnce(editingAutomationRule.config_json, enabled) })
                       }
                     />
                   ) : null}

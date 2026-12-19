@@ -54,7 +54,7 @@ func TestItemGroupLifecycle(t *testing.T) {
 	}
 	// group、err 保存新建分组摘要及错误；令牌以 replace 写入。
 	group, err := store.ItemGroups.Create(ctx, ItemGroupWrite{
-		Name: " 领克组 ",
+		Name: " 数码组 ",
 		AgentReplyWrite: AgentReplyWrite{Enabled: true, EndpointURL: " https://group.example.com/v1 ",
 			RequestTimeoutSeconds: 10, MaxSessionSeconds: 60, OrderContextEnabled: true,
 			Protocol: AgentProtocolFastGPT, TokenAction: AgentTokenReplace, Token: " group-token "},
@@ -62,7 +62,7 @@ func TestItemGroupLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group.ID == "" || group.Name != "领克组" || !group.Enabled || group.EndpointURL != "https://group.example.com/v1" ||
+	if group.ID == "" || group.Name != "数码组" || !group.Enabled || group.EndpointURL != "https://group.example.com/v1" ||
 		!group.TokenConfigured || !group.OrderContextEnabled || group.Protocol != AgentProtocolFastGPT ||
 		group.Items == nil || len(group.Items) != 0 {
 		t.Fatalf("新建分组摘要异常: %+v", group)
@@ -79,7 +79,7 @@ func TestItemGroupLifecycle(t *testing.T) {
 	}
 	// other、err 保存第二个分组（禁用、未配地址与令牌）摘要及错误。
 	other, err := store.ItemGroups.Create(ctx, ItemGroupWrite{
-		Name:            "代部署组",
+		Name:            "服务组",
 		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120},
 	})
 	if err != nil {
@@ -103,20 +103,20 @@ func TestItemGroupLifecycle(t *testing.T) {
 	}
 	// retain 更新不改令牌；clear 清空令牌；未知命令被拒绝。
 	if group, err = store.ItemGroups.Update(ctx, group.ID, ItemGroupWrite{
-		Name:            "领克组改名",
+		Name:            "数码组改名",
 		AgentReplyWrite: AgentReplyWrite{Enabled: false, EndpointURL: "https://group.example.com/v2", RequestTimeoutSeconds: 15, MaxSessionSeconds: 120},
-	}); err != nil || group.Name != "领克组改名" || !group.TokenConfigured || group.Enabled {
+	}); err != nil || group.Name != "数码组改名" || !group.TokenConfigured || group.Enabled {
 		t.Fatalf("retain 更新异常: %+v err=%v", group, err)
 	}
 	if group, err = store.ItemGroups.Update(ctx, group.ID, ItemGroupWrite{
-		Name:            "领克组改名",
+		Name:            "数码组改名",
 		AgentReplyWrite: AgentReplyWrite{EndpointURL: "https://group.example.com/v2", RequestTimeoutSeconds: 15, MaxSessionSeconds: 120, TokenAction: AgentTokenClear},
 	}); err != nil || group.TokenConfigured {
 		t.Fatalf("clear 后不应有令牌: %+v err=%v", group, err)
 	}
 	// err 保存未知令牌命令的更新错误，期望非空。
 	if _, err := store.ItemGroups.Update(ctx, group.ID, ItemGroupWrite{
-		Name:            "领克组改名",
+		Name:            "数码组改名",
 		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120, TokenAction: "bogus"},
 	}); err == nil {
 		t.Fatal("未知令牌命令应失败")
@@ -282,13 +282,13 @@ func TestItemGroupAssignItemAndTemplateGroup(t *testing.T) {
 	// ctx 是本测试全部数据库操作共用的上下文。
 	ctx := context.Background()
 	// first、err 保存第一个分组摘要及创建错误。
-	first, err := store.ItemGroups.Create(ctx, ItemGroupWrite{Name: "领克组",
+	first, err := store.ItemGroups.Create(ctx, ItemGroupWrite{Name: "数码组",
 		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// second、err 保存第二个分组摘要及创建错误。
-	second, err := store.ItemGroups.Create(ctx, ItemGroupWrite{Name: "代部署组",
+	second, err := store.ItemGroups.Create(ctx, ItemGroupWrite{Name: "服务组",
 		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}})
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +467,7 @@ func TestItemGroupLegacyOwnerTokenReencryption(t *testing.T) {
 	}
 }
 
-// TestItemGroupGlobalMigrationDownUp 验证迁移 00081：升级去掉 item_groups.cookie_id 且保留
+// TestItemGroupGlobalMigrationDownUp 验证迁移 00084：升级去掉 item_groups.cookie_id 且保留
 // 同名跨账号分组与全部成员；回滚恢复可空 cookie_id 并按成员账号回填、无成员留 NULL；再次升级数据不丢。
 func TestItemGroupGlobalMigrationDownUp(t *testing.T) {
 	// store、account 是带一个账号的隔离仓储及账号标识；打开时已升级到最新迁移。
@@ -489,9 +489,9 @@ func TestItemGroupGlobalMigrationDownUp(t *testing.T) {
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		t.Fatal(err)
 	}
-	// 回退到 00080，在旧形态下写入两个同名分组（分属两个账号）与一个无成员分组。
-	if err := goose.DownTo(store.DB, "migrations/sqlite", 80); err != nil {
-		t.Fatalf("down to 80: %v", err)
+	// 回退到 00083，在旧形态下写入两个同名分组（分属两个账号）与一个无成员分组。
+	if err := goose.DownTo(store.DB, "migrations/sqlite", 83); err != nil {
+		t.Fatalf("down to 83: %v", err)
 	}
 	// exec 执行旧形态夹具语句，失败直接终止测试。
 	exec := func(query string, args ...any) {
@@ -506,9 +506,9 @@ func TestItemGroupGlobalMigrationDownUp(t *testing.T) {
 	exec(`INSERT INTO item_groups (id, cookie_id, name) VALUES ('g-empty', ?, '空组')`, account)
 	exec(`INSERT INTO item_group_items (cookie_id, item_id, group_id) VALUES (?, 'item-1', 'g-a')`, account)
 	exec(`INSERT INTO item_group_items (cookie_id, item_id, group_id) VALUES ('agent-account-2', 'item-2', 'g-b')`)
-	// 升级到 00081：cookie_id 列消失，同名组不合并，成员关系不变。
-	if err := goose.UpTo(store.DB, "migrations/sqlite", 81); err != nil {
-		t.Fatalf("up to 81: %v", err)
+	// 升级到 00084：cookie_id 列消失，同名组不合并，成员关系不变。
+	if err := goose.UpTo(store.DB, "migrations/sqlite", 84); err != nil {
+		t.Fatalf("up to 84: %v", err)
 	}
 	if columnExists(t, store.DB, "item_groups", "cookie_id") {
 		t.Fatal("升级后 item_groups 不应再有 cookie_id 列")
@@ -531,9 +531,9 @@ func TestItemGroupGlobalMigrationDownUp(t *testing.T) {
 	}
 	// 全局化后跨账号归组：把第二个账号的商品也放入 g-a。
 	assignGroupMembers(t, store, "g-a", groupMembers("agent-account-2", "item-3"))
-	// 回滚到 00080：cookie_id 恢复为可空列，有成员的组按最小成员账号回填，无成员留 NULL。
-	if err := goose.DownTo(store.DB, "migrations/sqlite", 80); err != nil {
-		t.Fatalf("down to 80 again: %v", err)
+	// 回滚到 00083：cookie_id 恢复为可空列，有成员的组按最小成员账号回填，无成员留 NULL。
+	if err := goose.DownTo(store.DB, "migrations/sqlite", 83); err != nil {
+		t.Fatalf("down to 83 again: %v", err)
 	}
 	if !columnExists(t, store.DB, "item_groups", "cookie_id") {
 		t.Fatal("回滚后 item_groups 应恢复 cookie_id 列")
@@ -558,8 +558,8 @@ func TestItemGroupGlobalMigrationDownUp(t *testing.T) {
 		t.Fatal("无成员分组回滚 cookie_id 应为 NULL")
 	}
 	// 再次升级数据不丢：三个分组与跨账号成员都在。
-	if err := goose.UpTo(store.DB, "migrations/sqlite", 81); err != nil {
-		t.Fatalf("up to 81 again: %v", err)
+	if err := goose.UpTo(store.DB, "migrations/sqlite", 84); err != nil {
+		t.Fatalf("up to 84 again: %v", err)
 	}
 	// group、err 保存再次升级后 g-a 摘要及读取错误。
 	group, err := store.ItemGroups.Get(ctx, "g-a")

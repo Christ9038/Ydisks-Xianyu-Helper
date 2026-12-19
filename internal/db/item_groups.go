@@ -442,7 +442,7 @@ func (g *ItemGroups) RuntimeConfigForItem(ctx context.Context, cookieID, itemID 
 }
 
 // migrateLegacyItemGroupTokens 把分组令牌统一升级为以分组标识为 owner 的密文，并校验已加密行的密钥。
-// 全局化前密文 owner 是分组原所属账号，迁移 00081 已删掉该列，无法直接得知原账号；
+// 全局化前密文 owner 是分组原所属账号，迁移 00084 已删掉该列，无法直接得知原账号；
 // 因此解密时依次尝试分组标识与现存每个账号标识，命中后重加密为分组标识 owner。
 // 明文令牌（未启用数据密钥时写入）直接按分组标识加密。全部尝试失败说明密钥错误，按既有约定报错停启动。
 func migrateLegacyItemGroupTokens(ctx context.Context, tx *sql.Tx, codec *secretCodec) error {

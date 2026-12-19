@@ -9,7 +9,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// TestMultiDB_ItemGroups 验证全局商品分组、跨账号成员、运行时配置查询与迁移 00081 升降级在三库一致，
+// TestMultiDB_ItemGroups 验证全局商品分组、跨账号成员、运行时配置查询与迁移 00084 升降级在三库一致，
 // 避免分组 SQL 只在 SQLite 实测、部署到 Postgres/MySQL 才暴露方言问题。
 func TestMultiDB_ItemGroups(t *testing.T) {
 	t.Setenv("XIANYU_DATA_KEY", "item-group-multidb-key")
@@ -42,7 +42,7 @@ func TestMultiDB_ItemGroups(t *testing.T) {
 
 			// group、err 保存本步骤的测试对象与错误结果，用于断言分组行为跨方言一致。
 			group, err := s.ItemGroups.Create(ctx, ItemGroupWrite{
-				Name: "代部署组",
+				Name: "服务组",
 				AgentReplyWrite: AgentReplyWrite{
 					Enabled: true, EndpointURL: "https://group.example.com/v1",
 					RequestTimeoutSeconds: 10, MaxSessionSeconds: 60,
@@ -84,7 +84,7 @@ func TestMultiDB_ItemGroups(t *testing.T) {
 			// 商品勾到新组应自动从旧组移出。
 			// other、err 保存本步骤的测试对象与错误结果，用于断言分组行为跨方言一致。
 			other, err := s.ItemGroups.Create(ctx, ItemGroupWrite{
-				Name:            "领克组",
+				Name:            "数码组",
 				AgentReplyWrite: AgentReplyWrite{Enabled: false, EndpointURL: "https://other.example.com/v1", RequestTimeoutSeconds: 10, MaxSessionSeconds: 60, Protocol: AgentProtocolFastGPT},
 			})
 			if err != nil {
@@ -113,7 +113,7 @@ func TestMultiDB_ItemGroups(t *testing.T) {
 				t.Fatalf("deleted group item should not be found: found=%v err=%v", found, err)
 			}
 
-			// 迁移 00081 升降级：回滚恢复可空 cookie_id 并按成员回填，再升级去掉且数据不丢。
+			// 迁移 00084 升降级：回滚恢复可空 cookie_id 并按成员回填，再升级去掉且数据不丢。
 			// subdir、gooseDialect 是当前方言的迁移目录与 Goose 方言。
 			subdir, gooseDialect := migrationTestSubdir(t, tg.dialect)
 			goose.SetBaseFS(migrationsFS)
@@ -121,16 +121,16 @@ func TestMultiDB_ItemGroups(t *testing.T) {
 			if err := goose.SetDialect(gooseDialect); err != nil {
 				t.Fatal(err)
 			}
-			// if err 保存回滚到 00080 的错误。
-			if err := goose.DownTo(s.DB, "migrations/"+subdir, 80); err != nil {
-				t.Fatalf("down to 80: %v", err)
+			// if err 保存回滚到 00083 的错误。
+			if err := goose.DownTo(s.DB, "migrations/"+subdir, 83); err != nil {
+				t.Fatalf("down to 83: %v", err)
 			}
 			if !columnExistsForDialect(t, s.DB, tg.dialect, "item_groups", "cookie_id") {
 				t.Fatal("回滚后 item_groups 应恢复 cookie_id 列")
 			}
-			// if err 保存再升级到 00081 的错误。
-			if err := goose.UpTo(s.DB, "migrations/"+subdir, 81); err != nil {
-				t.Fatalf("up to 81: %v", err)
+			// if err 保存再升级到 00084 的错误。
+			if err := goose.UpTo(s.DB, "migrations/"+subdir, 84); err != nil {
+				t.Fatalf("up to 84: %v", err)
 			}
 			if columnExistsForDialect(t, s.DB, tg.dialect, "item_groups", "cookie_id") {
 				t.Fatal("升级后 item_groups 不应再有 cookie_id 列")
