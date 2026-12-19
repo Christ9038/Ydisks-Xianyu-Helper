@@ -1,6 +1,7 @@
 import { AlertCircle } from 'lucide-react';
 import React, { useEffect } from 'react';
-import { AGENT_MODEL_MAX_LENGTH, AGENT_PROMPT_MAX_LENGTH, AGENT_REQUEST_TIMEOUT_MAX, AGENT_REQUEST_TIMEOUT_MIN, AGENT_SESSION_MAX, AGENT_SESSION_MIN, agentAddressLabel, isModelProtocol, isPlatformProtocol, useAgentReply } from '../agentReply';
+import { agentAddressLabel, isModelProtocol, isPlatformProtocol, useAgentReply } from '../agentReply';
+import AgentConfigFields from './AgentConfigFields';
 import type { AgentReplyProtocol, AgentReplyTestResult } from '../api';
 import Toast from './Toast';
 
@@ -21,43 +22,11 @@ const AGENT_PROTOCOL_EXAMPLE = `请求（POST JSON，可选 Authorization: Beare
  "replies":[{"text":"在的","image_url":""}],"poll_after_ms":2000}
 // handled:false 表示不接手，交给 AI / 默认回复；working:true 表示仍在处理，助手稍后继续 poll。`;
 
-// AGENT_PROTOCOL_GROUPS 是协议下拉框的分组选项：Agent 平台（自建 v1、Dify、FastGPT）与直连大模型（OpenAI 兼容、Anthropic）。
-const AGENT_PROTOCOL_GROUPS: ReadonlyArray<{
-  // label 是分组标题。
-  label: string;
-  // options 是该分组下的协议选项。
-  options: ReadonlyArray<{
-    // value 是提交给服务端的协议标识。
-    value: AgentReplyProtocol;
-    // label 是下拉框展示文案。
-    label: string;
-  }>;
-}> = [
-  { label: 'Agent 平台（工作流）', options: [
-    { value: 'dify', label: 'Dify' },
-    { value: 'fastgpt', label: 'FastGPT' },
-    { value: 'v1', label: '自建 Agent（助手 v1 协议）' },
-  ] },
-  { label: '直连大模型（无工作流）', options: [
-    { value: 'openai', label: 'OpenAI 兼容（chat/completions）' },
-    { value: 'anthropic', label: 'Anthropic（Messages）' },
-  ] },
-];
-
 /** AgentReplyPanelProps 描述 Agent 回复面板需要的账号上下文。 */
 interface AgentReplyPanelProps {
   /** accountID 是规则页当前选择的账号；空串表示全部账号，此时不能配置。 */
   accountID: string;
 }
-
-// ENDPOINT_PLACEHOLDERS 是各协议地址输入框的占位示例，只含公开示例地址。
-const ENDPOINT_PLACEHOLDERS: Record<AgentReplyProtocol, string> = {
-  v1: 'https://agent.example.com/xianyu',
-  openai: 'https://api.openai.com/v1',
-  anthropic: 'https://api.anthropic.com',
-  dify: 'https://api.dify.ai/v1 或 https://你的域名/v1',
-  fastgpt: 'https://cloud.fastgpt.cn/api 或 https://你的域名/api',
-};
 
 // testResultText 把连接测试的诊断结果转换为一行用户可读文案。
 // protocol 是当前协议：v1 展示 Agent 接手与轮询信息，其余协议只展示对方是否有回复。
@@ -93,10 +62,6 @@ const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
     return /* 当前回调清理未触发的提示计时器。 */ () => window.clearTimeout(timer);
   }, [toast, dismissToast]);
 
-  // isModel 表示当前协议直接调用大模型接口（OpenAI 兼容或 Anthropic），此时地址是 Base URL、令牌是 API Key。
-  const isModel = isModelProtocol(form.protocol);
-  // isPlatform 表示当前协议调用 Dify / FastGPT 工作流平台，令牌是应用 API Key，会话记忆由平台维护。
-  const isPlatform = isPlatformProtocol(form.protocol);
   // isV1 表示当前协议是自建 Agent v1 协议。
   const isV1 = form.protocol === 'v1';
   // tokenConfigured 表示服务端已保存访问令牌；令牌明文永远不会回到浏览器。
@@ -125,81 +90,18 @@ const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
 
       {accountID && !agent.loadError && (
         <div className="space-y-5">
-          <label className="flex items-center justify-between p-4 bg-gray-50 rounded-xl text-sm font-bold text-gray-800">
-            <span>启用 Agent 回复</span>
-            <input type="checkbox" checked={form.enabled} disabled={agent.loading} onChange={/* 当前回调更新启用状态。 */ event => agent.updateForm({ enabled: event.target.checked })} className="w-5 h-5" />
-          </label>
-
-          <div>
-            <label htmlFor="agent-protocol" className="block text-sm font-bold text-gray-700 mb-2">回复协议</label>
-            <select id="agent-protocol" value={form.protocol} disabled={agent.loading} onChange={/* 当前回调切换回复协议。 */ event => agent.updateForm({ protocol: event.target.value as AgentReplyProtocol })} className="w-full ios-input px-4 py-3 rounded-xl">
-              {AGENT_PROTOCOL_GROUPS.map(/* group 是协议分组。 */ group => (
-                <optgroup key={group.label} label={group.label}>
-                  {group.options.map(/* option 是协议选项。 */ option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="agent-endpoint" className="block text-sm font-bold text-gray-700 mb-2">{isModel ? '模型服务地址（Base URL）' : agentAddressLabel(form.protocol)}</label>
-            <input id="agent-endpoint" value={form.endpointUrl} disabled={agent.loading} onChange={/* 当前回调更新 Agent 地址。 */ event => agent.updateForm({ endpointUrl: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder={ENDPOINT_PLACEHOLDERS[form.protocol]} autoComplete="off" />
-          </div>
-
-          {isModel && (
-            <>
-              <div>
-                <label htmlFor="agent-model" className="block text-sm font-bold text-gray-700 mb-2">模型名称{form.protocol === 'anthropic' ? '（留空使用 claude-opus-5-5）' : ''}</label>
-                <input id="agent-model" value={form.model} maxLength={AGENT_MODEL_MAX_LENGTH} disabled={agent.loading} onChange={/* 当前回调更新模型名称。 */ event => agent.updateForm({ model: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder={form.protocol === 'anthropic' ? 'claude-opus-5-5' : 'gpt-4o-mini'} autoComplete="off" />
-              </div>
-              <div>
-                <label htmlFor="agent-system-prompt" className="block text-sm font-bold text-gray-700 mb-2">系统提示词（可选）</label>
-                <textarea id="agent-system-prompt" rows={4} value={form.systemPrompt} maxLength={AGENT_PROMPT_MAX_LENGTH} disabled={agent.loading} onChange={/* 当前回调更新系统提示词。 */ event => agent.updateForm({ systemPrompt: event.target.value })} className="w-full ios-input px-4 py-3 rounded-xl" placeholder="留空使用内置客服提示词（简短友好，不承诺价格、退款或赔偿）" />
-                <p className="mt-2 text-xs text-gray-400">当前商品的 ID、标题和标价会作为参考资料自动追加到提示词；店铺规则请写进提示词。最多 {AGENT_PROMPT_MAX_LENGTH} 个字符。</p>
-              </div>
-            </>
-          )}
-
-          <div>
-            <span className="block text-sm font-bold text-gray-700 mb-2">{isPlatform ? '应用 API Key' : isModel ? 'API Key' : '访问令牌（可选，作为 Bearer 令牌发送）'}</span>
-            {form.tokenAction === 'retain' && tokenConfigured && (
-              <div className="flex items-center gap-3 text-sm">
-                <span className="px-3 py-2 bg-green-50 text-green-700 rounded-xl font-bold">已保存令牌（不会显示）</span>
-                <button onClick={agent.beginReplaceToken} className="font-bold text-blue-600 hover:underline">更换</button>
-                <button onClick={agent.markClearToken} className="font-bold text-red-500 hover:underline">清除</button>
-              </div>
-            )}
-            {form.tokenAction === 'clear' && (
-              <div className="flex items-center gap-3 text-sm">
-                <span className="px-3 py-2 bg-amber-50 text-amber-700 rounded-xl font-bold">保存后将清除已保存的令牌</span>
-                <button onClick={agent.keepToken} className="font-bold text-blue-600 hover:underline">撤销</button>
-              </div>
-            )}
-            {(form.tokenAction === 'replace' || (form.tokenAction === 'retain' && !tokenConfigured)) && (
-              <div className="flex items-center gap-3">
-                <input type="password" value={form.tokenValue} onChange={/* 当前回调更新新令牌输入。 */ event => agent.setTokenValue(event.target.value)} className="w-full ios-input px-4 py-3 rounded-xl" placeholder="留空表示不使用令牌" autoComplete="new-password" aria-label="访问令牌" />
-                {tokenConfigured && <button onClick={agent.keepToken} className="shrink-0 font-bold text-sm text-gray-600 hover:underline">取消更换</button>}
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="agent-request-timeout" className="block text-sm font-bold text-gray-700 mb-2">单次请求超时（秒）</label>
-              <input id="agent-request-timeout" type="number" min={AGENT_REQUEST_TIMEOUT_MIN} max={AGENT_REQUEST_TIMEOUT_MAX} value={form.requestTimeoutSeconds} onChange={/* 当前回调更新单次请求超时。 */ event => agent.updateForm({ requestTimeoutSeconds: Number(event.target.value) })} className="w-full ios-input px-4 py-3 rounded-xl" />
-              <p className="mt-2 text-xs text-gray-400">{AGENT_REQUEST_TIMEOUT_MIN}–{AGENT_REQUEST_TIMEOUT_MAX} 秒{isPlatform ? '（仅测试连接用）' : ''}</p>
-            </div>
-            <div>
-              <label htmlFor="agent-session" className="block text-sm font-bold text-gray-700 mb-2">单轮对话总时长上限（秒）</label>
-              <input id="agent-session" type="number" min={AGENT_SESSION_MIN} max={AGENT_SESSION_MAX} value={form.maxSessionSeconds} onChange={/* 当前回调更新单轮总时长。 */ event => agent.updateForm({ maxSessionSeconds: Number(event.target.value) })} className="w-full ios-input px-4 py-3 rounded-xl" />
-              <p className="mt-2 text-xs text-gray-400">含轮询等待；{AGENT_SESSION_MIN}–{AGENT_SESSION_MAX} 秒。单轮最多请求 60 次、发送 10 条回复（其中图片 3 张）。</p>
-            </div>
-          </div>
-
-          {!isPlatform && <label className="flex items-start gap-2 text-sm font-bold text-gray-700">
-            <input type="checkbox" checked={form.orderContextEnabled} onChange={/* 当前回调切换订单阶段携带开关。 */ event => agent.updateForm({ orderContextEnabled: event.target.checked })} className="mt-1" />
-            <span>请求中携带买家订单阶段<span className="block text-xs font-normal text-gray-400">仅本地记录，可能滞后，不含订单号与收货信息</span></span>
-          </label>}
+          <AgentConfigFields
+            form={form}
+            tokenConfigured={tokenConfigured}
+            disabled={agent.loading}
+            idPrefix="agent"
+            enabledLabel="启用 Agent 回复"
+            onUpdate={agent.updateForm}
+            onTokenValueChange={agent.setTokenValue}
+            onBeginReplaceToken={agent.beginReplaceToken}
+            onMarkClearToken={agent.markClearToken}
+            onKeepToken={agent.keepToken}
+          />
 
           {agent.testResult && (
             <div role="status" className={`text-sm px-4 py-3 rounded-xl ${agent.testResult.status === 'ok' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-600'}`}>{testResultText(agent.testResult, form.protocol)}</div>

@@ -123,13 +123,13 @@ func TestLibraryHandlersContract(t *testing.T) {
 	// 模板 CRUD：创建返回 201。
 	templateBody := `{"name":"模板A","title":"标题A","description":"描述","price":"9.90","quantity":3,"postage_mode":"free","postage":"0",` +
 		`"category":{"cat_id":"1","cat_name":"测试","channel_cat_id":"2"},"image_ids":[` + itoa(imageID) + `],` +
-		`"specs":{"specs":[],"skus":[],"spec_image_ids":[]},"automation":{"paid_delivery":{"enabled":false,"actions":[]},"review_gift":{"enabled":false,"actions":[]},"review_request":{"enabled":false,"after_shipped_hours":0,"message":"","max_attempts":0,"delay_seconds":0}}}`
+		`"specs":{"specs":[],"skus":[],"spec_image_ids":[]},"item_group_id":"group-1","automation":{"paid_delivery":{"enabled":false,"actions":[]},"review_gift":{"enabled":false,"actions":[]},"review_request":{"enabled":false,"after_shipped_hours":0,"message":"","max_attempts":0,"delay_seconds":0}}}`
 	// created 保存 libraryRequest 的返回结果。
 	created := libraryRequest(t, handler, session, http.MethodPost, "/api/v1/library/product-templates", "application/json", []byte(templateBody))
 	// template 保存新建模板响应。
 	var template libraryTemplateResponse
 	// err 保存 Unmarshal 调用的失败原因。
-	if err := json.Unmarshal(created.Body.Bytes(), &template); err != nil || created.Code != http.StatusCreated || template.ID == 0 {
+	if err := json.Unmarshal(created.Body.Bytes(), &template); err != nil || created.Code != http.StatusCreated || template.ID == 0 || template.ItemGroupID != "group-1" {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
 	}
 	// templatePath 是目标模板路径。

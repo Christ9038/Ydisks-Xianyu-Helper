@@ -42,6 +42,12 @@ type BatchPublishedItem struct {
 	IsMultiSpec bool
 }
 
+// BatchItemGroupAssigner 把发布成功的新商品写入模板绑定的商品分组。
+type BatchItemGroupAssigner interface {
+	// AssignItemGroup 把该用户的商品移入其分组；分组不存在或不属于该用户时返回错误。
+	AssignItemGroup(context.Context, int64, string, string, string) error
+}
+
 // BatchPublishedItemRepository 保存远端发布成功后的本地商品记录。
 type BatchPublishedItemRepository interface {
 	// UpsertPublishedItem 创建或更新本地商品记录。
@@ -62,10 +68,12 @@ type BatchLocalPublishService struct {
 	itemRepository BatchPublishedItemRepository
 	// ruleRepository 负责幂等创建发布后的自动化规则。
 	ruleRepository automationapp.PublishRuleRepository
+	// groupAssigner 负责把模板发布的新商品写入绑定分组，未绑定分组的行不调用。
+	groupAssigner BatchItemGroupAssigner
 }
 
 // NewBatchLocalPublishService 构造批量发布本地收口服务并校验必需端口。
-func NewBatchLocalPublishService(completionRepository BatchCompletionRepository, itemRepository BatchPublishedItemRepository, ruleRepository automationapp.PublishRuleRepository) (*BatchLocalPublishService, error) {
+func NewBatchLocalPublishService(completionRepository BatchCompletionRepository, itemRepository BatchPublishedItemRepository, ruleRepository automationapp.PublishRuleRepository, groupAssigner BatchItemGroupAssigner) (*BatchLocalPublishService, error) {
 	if completionRepository == nil {
 		return nil, errors.New("批量发布批次收口端口不能为空")
 	}
@@ -75,12 +83,15 @@ func NewBatchLocalPublishService(completionRepository BatchCompletionRepository,
 	if ruleRepository == nil {
 		return nil, errors.New("批量发布规则收口端口不能为空")
 	}
-	return &BatchLocalPublishService{completionRepository: completionRepository, itemRepository: itemRepository, ruleRepository: ruleRepository}, nil
+	if groupAssigner == nil {
+		return nil, errors.New("批量发布分组收口端口不能为空")
+	}
+	return &BatchLocalPublishService{completionRepository: completionRepository, itemRepository: itemRepository, ruleRepository: ruleRepository, groupAssigner: groupAssigner}, nil
 }
 
 // Complete 保存远端成功后的本地状态；失败时返回后置错误以阻止不可逆远端动作重试。
 func (service *BatchLocalPublishService) Complete(ctx context.Context, userID int64, row BatchRow, workerToken string, result *BatchPublishResult) error {
-	if service == nil || service.completionRepository == nil || service.itemRepository == nil || service.ruleRepository == nil {
+	if service == nil || service.completionRepository == nil || service.itemRepository == nil || service.ruleRepository == nil || service.groupAssigner == nil {
 		return errors.New("批量发布本地收口服务未初始化")
 	}
 	if result == nil || result.ItemID == "" {
@@ -112,6 +123,15 @@ func (service *BatchLocalPublishService) Complete(ctx context.Context, userID in
 	// ruleErr 保存发布后自动化规则幂等写入错误。
 	if ruleErr := service.ensureAutomationRules(ctx, userID, row, result); ruleErr != nil {
 		return &PostPublishError{Err: fmt.Errorf("创建发布商品自动化规则: %w", ruleErr)}
+	}
+	// groupErr 保存模板绑定分组的归组错误；必须在保存成功检查点之前完成，
+	// 因为检查点会用平台结果覆盖 raw_json 中的分组标识。分组在预检后被删除时
+	// 按后置错误提示人工核对（商品已在平台创建，可在商品列表手动改组），不静默跳过。
+	if row.ItemGroupID != "" {
+		// groupErr 保存把新商品写入绑定分组的错误，非空时按后置错误处理。
+		if groupErr := service.groupAssigner.AssignItemGroup(ctx, userID, row.CookieID, result.ItemID, row.ItemGroupID); groupErr != nil {
+			return &PostPublishError{Err: fmt.Errorf("把发布商品加入绑定分组失败，商品已发布，请在商品列表手动改组: %w", groupErr)}
+		}
 	}
 	// rawJSON 保存平台原始结果，供批次明细恢复和详情查询使用。
 	rawJSON, _ := json.Marshal(result.RawData)

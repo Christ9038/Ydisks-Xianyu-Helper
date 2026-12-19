@@ -9,6 +9,7 @@ import type {
   LibraryCardOption,
   LibraryDeliveryTemplateOption,
   LibraryImage,
+  LibraryItemGroupOption,
   LibraryImportPreview,
   LibraryImportProgress,
   LibraryPublishLocation,
@@ -89,7 +90,7 @@ export const toTemplate = (dto: TemplateTransport): ProductTemplate => ({
     })),
   })),
   skus: dto.specs.skus.map(/* sku 是传输层规格组合。 */ sku => ({ valueLabels: sku.property_list.map(/* property 是组合中的一个规格值。 */ property => property.value_text), price: sku.price, quantity: String(sku.quantity) })),
-  automation: toAutomation(dto.automation), updatedAt: dto.updated_at,
+  automation: toAutomation(dto.automation), itemGroupId: dto.item_group_id ?? '', updatedAt: dto.updated_at,
 });
 
 /** listLibraryImages 读取图片库。 */
@@ -232,4 +233,24 @@ export const commitTemplateImport = async (importId: string, options?: RequestCo
 /** discardTemplateImport 取消导入并删除服务端暂存，已创建的模板保留。 */
 export const discardTemplateImport = async (importId: string, options?: RequestControlOptions): Promise<void> => {
   await runContractRequest(/* signal 控制取消导入请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/library/product-template-imports/{import_id}', { params: { path: { import_id: importId } }, signal }), options);
+};
+
+/** listItemGroupOptions 读取商品分组供模板绑定分组下拉使用；只读本地数据，不按账号区分。 */
+export const listItemGroupOptions = async (options?: RequestControlOptions): Promise<LibraryItemGroupOption[]> => {
+  // response 是分组列表的原始响应，裸数组与包裹形状一并兼容。
+  const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups', { signal }), options) as unknown;
+  // rawGroups 是从响应中提取的分组记录集合。
+  const rawGroups = Array.isArray(response) ? response
+    : response && typeof response === 'object' && Array.isArray((response as Record<string, unknown>).groups) ? (response as Record<string, unknown>).groups as unknown[]
+    : response && typeof response === 'object' && Array.isArray((response as Record<string, unknown>).data) ? (response as Record<string, unknown>).data as unknown[]
+    : [];
+  return rawGroups.map(/* raw 是服务端返回的一条分组记录。 */ raw => {
+    // group 是分组记录对象，缺失字段按空值归一。
+    const group = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+    return {
+      id: typeof group.id === 'string' || typeof group.id === 'number' ? String(group.id) : '',
+      name: typeof group.name === 'string' ? group.name : '',
+      enabled: group.enabled === true,
+    };
+  }).filter(/* option 是归一后的分组选项，无标识的记录不进下拉。 */ option => option.id !== '');
 };

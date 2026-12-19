@@ -190,9 +190,21 @@ func fieldsBody(in invocation, fields []bodyField) ([]byte, error) {
 		// raw 是命令行提供的原始值。
 		raw := in.value(field.flag)
 		if raw == "" {
+			// provided 表示调用方显式写了该参数。
+			if _, provided := in.flags[field.flag]; provided && field.allowEmpty {
+				payload[field.name] = ""
+				continue
+			}
 			if field.required {
 				return nil, usageError("缺少参数 --" + field.flag)
 			}
+			continue
+		}
+		if field.boolean {
+			if raw != "true" && raw != "false" {
+				return nil, usageError("参数 --" + field.flag + " 必须是 true 或 false")
+			}
+			payload[field.name] = raw == "true"
 			continue
 		}
 		if !field.number {

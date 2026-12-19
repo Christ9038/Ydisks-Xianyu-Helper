@@ -621,7 +621,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -668,7 +668,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -877,7 +877,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -924,7 +924,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1087,7 +1087,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1195,7 +1195,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -1798,7 +1798,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsDashboard
       summary: getApiV1AnalyticsDashboard
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -1840,7 +1840,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsOrders
       summary: getApiV1AnalyticsOrders
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -1895,7 +1895,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsOrdersValid
       summary: getApiV1AnalyticsOrdersValid
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -1958,7 +1958,7 @@ paths:
     get:
       operationId: getApiV1AnalyticsSales
       summary: getApiV1AnalyticsSales
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: start_date
           in: query
@@ -2902,7 +2902,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -3022,7 +3022,7 @@ paths:
           in: query
           required: false
           schema: {type: integer, minimum: 1, maximum: 100}
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -3422,7 +3422,7 @@ paths:
     post:
       operationId: postApiV1ChatQuickReplies
       summary: postApiV1ChatQuickReplies
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       requestBody:
         required: true
         content:
@@ -3445,7 +3445,7 @@ paths:
     delete:
       operationId: deleteApiV1ChatQuickRepliesByquick_reply_id
       summary: deleteApiV1ChatQuickRepliesByquick_reply_id
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: quick_reply_id
           in: path
@@ -3495,7 +3495,7 @@ paths:
     put:
       operationId: putApiV1ChatBuyerNotesBybuyer_id
       summary: putApiV1ChatBuyerNotesBybuyer_id
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: buyer_id
           in: path
@@ -4380,7 +4380,7 @@ paths:
     get:
       operationId: getApiV1ItemsBycookie_idByitem_idStock
       summary: 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求）
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
           in: path
@@ -4446,7 +4446,7 @@ paths:
         单规格提交 quantity（1 到 999999）与 expected_quantity；多规格提交全部规格行 skus
         （每行 key、quantity 0 到 999999、expected_quantity，且至少一行大于 0）。
         expected_quantity 与平台当前库存不一致时返回 409 item_stock_changed 且不提交。
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
           in: path
@@ -4710,6 +4710,59 @@ paths:
         '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '404': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/items/{cookie_id}/{item_id}/group":
+    put:
+      operationId: putApiV1ItemsBycookie_idByitem_idGroup
+      summary: 把单个商品移入指定分组，group_id 为空表示移出全部分组
+      parameters:
+        - {name: cookie_id, in: path, required: true, schema: {type: string}}
+        - {name: item_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupAssignRequest'}
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupAssignResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/items/group/batch":
+    put:
+      operationId: putApiV1ItemsGroupBatch
+      summary: 把多个商品（可跨账号）批量移入指定分组，group_id 为空表示批量移出全部分组
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupBatchAssignRequest'}
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupBatchAssignResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery":
     put:
       operationId: putApiV1ItemsBycookie_idByitem_idMultiQuantityDelivery
@@ -4725,7 +4778,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -4778,7 +4831,7 @@ paths:
             required: true
             schema:
               type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -6570,7 +6623,7 @@ paths:
     get:
       operationId: getApiV1NotificationsMessages
       summary: getApiV1NotificationsMessages
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -6968,7 +7021,7 @@ paths:
           required: true
           schema:
             type: string
-      security: [{cookieAuth: []}]
+      security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
           description: 成功
@@ -8436,6 +8489,119 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/item-groups":
+    get:
+      operationId: getApiV1ItemGroups
+      summary: 列出当前用户的全部商品分组（含跨账号成员）
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupListResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+    post:
+      operationId: postApiV1ItemGroups
+      summary: 新建商品分组
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupRequest'}
+      responses:
+        '201':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/item-groups/{group_id}":
+    put:
+      operationId: putApiV1ItemGroupsBygroup_id
+      summary: 全量更新商品分组的 Agent 配置
+      parameters:
+        - {name: group_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupRequest'}
+      responses:
+        '200':
+          description: 成功
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ItemGroupResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+    delete:
+      operationId: deleteApiV1ItemGroupsBygroup_id
+      summary: 删除商品分组及其成员关系
+      parameters:
+        - {name: group_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/item-groups/{group_id}/name":
+    put:
+      operationId: putApiV1ItemGroupsBygroup_idName
+      summary: 只修改分组名称，不触碰该组 Agent 配置与成员
+      parameters:
+        - {name: group_id, in: path, required: true, schema: {type: string}}
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ItemGroupRenameRequest'}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationResponse'}
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '404': {description: 商品分组不存在, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 商品分组功能未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/reply-rules/greetings":
     get:
       operationId: getApiV1ReplyRulesGreetings
@@ -10456,6 +10622,97 @@ components:
         handled: {type: boolean}
         working: {type: boolean}
         reply_count: {type: integer}
+    ItemGroupRequest:
+      type: object
+      description: 创建或全量更新商品分组（不属于任何账号，成员可跨账号）；命中分组且分组已配置 Agent（启用且地址非空）时使用该组配置，分组未配置时回退商品所属账号的账号级 Agent 配置。令牌明文只在请求中出现，响应只返回 token_configured。
+      required: [name, enabled, endpoint_url]
+      properties:
+        name: {type: string, maxLength: 64, description: 分组展示名称。}
+        enabled: {type: boolean}
+        endpoint_url: {type: string, maxLength: 2048}
+        request_timeout_seconds: {type: integer, minimum: 0, maximum: 30}
+        max_session_seconds: {type: integer, minimum: 0, maximum: 300}
+        order_context_enabled:
+          type: boolean
+          description: 是否在 message 事件中携带买家在当前商品下的本地订单阶段。
+        protocol:
+          type: string
+          enum: [v1, openai, anthropic, dify, fastgpt]
+          description: 回复协议，语义与账号级 Agent 配置一致；省略按 v1 处理。
+        model:
+          type: string
+          maxLength: 255
+          description: openai/anthropic 协议使用的模型标识，v1 协议忽略。
+        system_prompt:
+          type: string
+          maxLength: 2000
+          description: openai/anthropic 协议使用的系统提示词，为空使用内置客服提示词，v1 协议忽略。
+        token_action: {type: string, enum: [retain, replace, clear], description: 访问令牌写入命令；省略按 retain 处理。}
+        token: {type: string, maxLength: 512, description: token_action 为 replace 时的新令牌明文。}
+    ItemGroupResponse:
+      type: object
+      required: [id, name, enabled, endpoint_url, token_configured, request_timeout_seconds, max_session_seconds, order_context_enabled, protocol, model, system_prompt, items]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        enabled: {type: boolean}
+        endpoint_url: {type: string}
+        token_configured: {type: boolean}
+        request_timeout_seconds: {type: integer}
+        max_session_seconds: {type: integer}
+        order_context_enabled: {type: boolean}
+        protocol: {type: string, enum: [v1, openai, anthropic, dify, fastgpt]}
+        model: {type: string}
+        system_prompt: {type: string}
+        items:
+          type: array
+          description: 分组成员商品列表（可跨账号），按 cookie_id、item_id 排序；没有成员时为空数组。
+          items: {$ref: '#/components/schemas/ItemGroupMember'}
+    ItemGroupMember:
+      type: object
+      description: 分组成员商品的完整标识。
+      required: [cookie_id, item_id]
+      properties:
+        cookie_id: {type: string, maxLength: 255, description: 成员商品所属账号。}
+        item_id: {type: string, maxLength: 255, description: 成员商品标识。}
+    ItemGroupListResponse:
+      type: [array, 'null']
+      items: {$ref: '#/components/schemas/ItemGroupResponse'}
+    ItemGroupAssignRequest:
+      type: object
+      description: 单商品改组；每个账号的每个商品至多属于一个分组，移入新分组会自动离开原分组。
+      properties:
+        group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。}
+    ItemGroupAssignResponse:
+      type: object
+      required: [success, group_id]
+      properties:
+        success: {type: boolean}
+        group_id: {type: string, description: 商品改组后所属的分组标识，未分组时为空串。}
+    ItemGroupBatchAssignRequest:
+      type: object
+      description: 批量改组；成员可跨账号，全部商品原子移入目标分组，移入新分组会自动离开原分组；任一商品所属账号不归当前用户时整批拒绝。
+      required: [items]
+      properties:
+        group_id: {type: string, maxLength: 255, description: 目标分组标识；空串或省略表示把这些商品批量移出全部分组（未分组）。}
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/ItemGroupMember'}
+    ItemGroupBatchAssignResponse:
+      type: object
+      required: [success, group_id, item_count]
+      properties:
+        success: {type: boolean}
+        group_id: {type: string, description: 这些商品改组后所属的分组标识，未分组时为空串。}
+        item_count: {type: integer, description: 本次实际改组的商品数量（去重后）。}
+    ItemGroupRenameRequest:
+      type: object
+      description: 只改分组名称，不携带 Agent 配置；改名不触碰该组 Agent 配置与成员。
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 64, description: 新的分组名称。}
     ItemGreetingRequest:
       type: object
       required: [enabled, reply_content, item_ids]
@@ -12358,9 +12615,10 @@ components:
           items: {type: integer, format: int64}
         specs: {$ref: '#/components/schemas/LibraryTemplateSpecs'}
         automation: {$ref: '#/components/schemas/LibraryTemplateAutomation'}
+        item_group_id: {type: string, maxLength: 64, description: 发布成功后把新商品写入的商品分组标识；空串或省略表示不分组。分组按账号隔离，发布预检时按目标账号校验归属，不属于目标账号的行报错且不发布。}
     LibraryTemplate:
       type: object
-      required: [id, name, title, description, price, original_price, quantity, postage_mode, postage, category, image_ids, specs, automation, created_at, updated_at]
+      required: [id, name, title, description, price, original_price, quantity, postage_mode, postage, category, image_ids, specs, automation, item_group_id, created_at, updated_at]
       properties:
         id: {type: integer, format: int64}
         name: {type: string}
@@ -12377,6 +12635,7 @@ components:
           items: {type: integer, format: int64}
         specs: {$ref: '#/components/schemas/LibraryTemplateSpecs'}
         automation: {$ref: '#/components/schemas/LibraryTemplateAutomation'}
+        item_group_id: {type: string, description: 发布成功后把新商品写入的商品分组标识，空串表示不分组。}
         created_at: {type: string}
         updated_at: {type: string}
     LibraryTemplateLocation:
@@ -12591,7 +12850,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
         write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
     APIAccessTokenAuditEntry:
@@ -12633,7 +12892,7 @@ components:
           type: array
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
         created_at: {type: integer, format: int64}
         expires_at: {type: integer, format: int64}
         last_used_at: {type: integer, format: int64}

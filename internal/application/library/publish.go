@@ -29,6 +29,14 @@ type PreviewRowsValidator interface {
 	PreviewRows(ctx context.Context, input itemapp.BatchPreviewInput, rows []itemapp.BatchPreviewRow) ([]itemapp.BatchPreviewRow, error)
 }
 
+// ItemGroupExistenceChecker 校验模板绑定的商品分组是否仍然存在。
+// 分组按用户隔离，其他用户的分组按不存在处理；
+// 模板保存时不校验，分组可能在保存后被删除，因此存在性只能在发布预检时确认。
+type ItemGroupExistenceChecker interface {
+	// ItemGroupExists 判断该用户是否拥有此分组；不读取分组的 Agent 配置与令牌。
+	ItemGroupExists(ctx context.Context, userID int64, groupID string) (bool, error)
+}
+
 // PreviewPersister 复用批量预检的批次落库。
 type PreviewPersister interface {
 	// Persist 持久化预检批次与全部明细。
@@ -61,6 +69,8 @@ type TemplatePublishService struct {
 	validator PreviewRowsValidator
 	// persister 保存预检批次。
 	persister PreviewPersister
+	// groups 校验模板绑定分组是否仍然存在。
+	groups ItemGroupExistenceChecker
 	// newBatchID 生成批次标识。
 	newBatchID func() string
 }
@@ -68,11 +78,11 @@ type TemplatePublishService struct {
 // NewTemplatePublishService 创建发布预检服务并校验必需依赖。
 // 「模板 × 账号」展开不设行数上限：批次由既有 worker 逐行串行发布，平台请求受发布间隔与账号级节流器约束，
 // 遇风控、会话失效或 Token 耗尽立即中止整批，因此行数只影响排队时长而不会提高请求频率。
-func NewTemplatePublishService(templates TemplateRepository, images ImageRepository, snapshots PublishSnapshotStore, validator PreviewRowsValidator, persister PreviewPersister, newBatchID func() string) (*TemplatePublishService, error) {
-	if templates == nil || images == nil || snapshots == nil || validator == nil || persister == nil || newBatchID == nil {
+func NewTemplatePublishService(templates TemplateRepository, images ImageRepository, snapshots PublishSnapshotStore, validator PreviewRowsValidator, persister PreviewPersister, groups ItemGroupExistenceChecker, newBatchID func() string) (*TemplatePublishService, error) {
+	if templates == nil || images == nil || snapshots == nil || validator == nil || persister == nil || groups == nil || newBatchID == nil {
 		return nil, errors.New("模板发布依赖不能为空")
 	}
-	return &TemplatePublishService{templates: templates, images: images, snapshots: snapshots, validator: validator, persister: persister, newBatchID: newBatchID}, nil
+	return &TemplatePublishService{templates: templates, images: images, snapshots: snapshots, validator: validator, persister: persister, groups: groups, newBatchID: newBatchID}, nil
 }
 
 // PreviewPublish 展开「模板 × 账号」并生成 preview 状态的批次；预检阶段不访问任何平台接口。
@@ -132,6 +142,11 @@ func (s *TemplatePublishService) buildAndPersist(ctx context.Context, input Publ
 			rows = append(rows, template.previewRow(cookieID, refs))
 		}
 	}
+	// err 表示模板绑定分组存在性校验失败；分组不存在的行写入行级错误，
+	// 该行在预检中标为不可发布、不会进入 worker，其余行不受影响。
+	if err := s.checkRowItemGroups(ctx, input.UserID, rows); err != nil {
+		return itemapp.BatchPreviewPersistenceResult{}, err
+	}
 	// validated、validateErr 保存逐行校验结果。
 	validated, validateErr := s.validator.PreviewRows(ctx, itemapp.BatchPreviewInput{UserID: input.UserID, DefaultCookieID: cookieIDs[0], UploadDir: uploadDir}, rows)
 	if validateErr != nil {
@@ -178,6 +193,30 @@ func (s *TemplatePublishService) copyImages(ctx context.Context, userID int64, u
 	return refs, nil
 }
 
+// checkRowItemGroups 逐行校验模板绑定分组是否仍然存在。
+// 分组已删除时给该行追加预检错误（不发布、不静默跳过归组），
+// 让用户在预检结果里看到原因后改模板分组；校验本身出错则整批失败，避免带着未校验的归组发布。
+// 同一用户的任意目标账号都可进组；他人的分组与已删除分组同样报错。
+func (s *TemplatePublishService) checkRowItemGroups(ctx context.Context, userID int64, rows []itemapp.BatchPreviewRow) error {
+	// index 是当前校验行的下标。
+	for index := range rows {
+		// row 指向当前行，分组不存在时错误直接追加到该行。
+		row := &rows[index]
+		if strings.TrimSpace(row.ItemGroupID) == "" {
+			continue
+		}
+		// exists、err 保存分组是否存在及校验错误。
+		exists, err := s.groups.ItemGroupExists(ctx, userID, row.ItemGroupID)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			row.Errors = append(row.Errors, "模板绑定的商品分组不存在，请修改模板分组后重试")
+		}
+	}
+	return nil
+}
+
 // previewRow 把模板展开为发往指定账号的预检行；多规格时价格取最低 SKU 价、库存取各 SKU 之和。
 func (t Template) previewRow(cookieID string, refs map[int64]string) itemapp.BatchPreviewRow {
 	// images 是商品主图在批次目录内的文件名，保持模板顺序。
@@ -190,7 +229,7 @@ func (t Template) previewRow(cookieID string, refs map[int64]string) itemapp.Bat
 	row := itemapp.BatchPreviewRow{
 		CookieID: cookieID, Title: t.Title, Description: t.Description, Price: centsText(t.PriceCents),
 		Quantity: t.Quantity, PostageMode: t.PostageMode, Postage: centsText(t.PostageCents), Images: images,
-		Category: t.Category, Automation: t.Automation,
+		Category: t.Category, Automation: t.Automation, ItemGroupID: t.ItemGroupID,
 	}
 	if t.OriginalPriceCents > 0 {
 		row.OriginalPrice = centsText(t.OriginalPriceCents)

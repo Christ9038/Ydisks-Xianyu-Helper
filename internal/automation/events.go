@@ -624,7 +624,7 @@ func isBuyerReviewedEvent(f rawFields) bool {
 	// 仅“服务评价邀请”不含 BUYER_RATE_SELLER，不能误触发赠品。
 	// BUYER_RATE_SELLER 是交易评价的稳定业务标识。展示文案会因客户端版本、
 	// 同一买家重复购买等场景变化，不能再把两段中文文案同时存在作为必要条件。
-	return strings.Contains(strings.ToUpper(f.updateKey), "BUYER_RATE_SELLER")
+	return strings.Contains(strings.ToUpper(f.updateKey), buyerReviewKey)
 }
 
 // extFields 封装ext字段列表业务协调。

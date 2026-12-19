@@ -34,7 +34,6 @@ func refreshSoldOrderChanged(existing *Order, remote RefreshSoldOrder) bool {
 	}
 	return (remote.OrderStatus != "" && remote.OrderStatus != "unknown" && NormalizeOrderStatus(existing.OrderStatus) != remote.OrderStatus) ||
 		(remote.CreatedAt != "" && !sameRefreshOrderTime(existing.CreatedAt, remote.CreatedAt)) ||
-		(remote.CompletedAt != "" && strings.TrimSpace(existing.CompletedAt) == "") ||
 		(remote.ItemID != "" && existing.ItemID != remote.ItemID) ||
 		(remote.BuyerID != "" && existing.BuyerID != remote.BuyerID) ||
 		(remote.Quantity != "" && existing.Quantity != remote.Quantity) ||

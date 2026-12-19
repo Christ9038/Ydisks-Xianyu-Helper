@@ -46,3 +46,15 @@ func TestWriteInternalErrPlatformBlock(t *testing.T) {
 		}
 	}
 }
+
+// TestChatItemListBlockedUsesStopCode 验证会话商品查询遇到风控时返回停止类错误码。
+func TestChatItemListBlockedUsesStopCode(t *testing.T) {
+	// recorder 捕获错误响应。
+	recorder := httptest.NewRecorder()
+	// request 是会话商品查询请求。
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/chat/items", nil)
+	(&Server{}).writeChatItemError(recorder, request, "", "list", stubBlocker("platform_risk_verification"), nil)
+	if recorder.Code != http.StatusBadGateway || !strings.Contains(recorder.Body.String(), "platform_risk_verification") {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}

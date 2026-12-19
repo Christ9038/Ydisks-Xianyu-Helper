@@ -92,6 +92,17 @@ func TestRefreshRunnerCoversMarshalCompletionError(t *testing.T) {
 	}
 }
 
+// signalOnce 返回非阻塞发送信号的错误回调；恢复循环持续回调时，
+// 缓冲已满的信号直接丢弃，避免循环协程卡在发送上导致 Close 永远等待。
+func signalOnce(done chan<- struct{}) func(error) {
+	return func(error) {
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // TestRefreshRunnerRecoveryCallbackOnIntervalError 验证恢复循环单轮错误会回调但不会终止后续生命周期。
 func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 	// repository 保存首轮恢复查询错误。
@@ -100,7 +111,7 @@ func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 	// callbackDone 保存错误回调完成信号。
 	callbackDone := make(chan struct{}, 1)
 	// runner 保存极短轮询间隔的恢复运行器。
-	runner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) { callbackDone <- struct{}{} }})
+	runner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: signalOnce(callbackDone)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +128,7 @@ func TestRefreshRunnerRecoveryCallbackOnIntervalError(t *testing.T) {
 	// intervalCallbackDone 保存定时器触发的第二次错误回调，区分启动时的立即扫描。
 	intervalCallbackDone := make(chan struct{}, 1)
 	// intervalRunner 保存专门验证 ticker 分支的恢复运行器。
-	intervalRunner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: func(error) { intervalCallbackDone <- struct{}{} }})
+	intervalRunner, err := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{}, RefreshJobRunnerOptions{RecoveryInterval: time.Millisecond, OnRecoveryError: signalOnce(intervalCallbackDone)})
 	if err != nil {
 		t.Fatal(err)
 	}

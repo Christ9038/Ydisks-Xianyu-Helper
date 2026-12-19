@@ -289,6 +289,9 @@ func (s *Scheduler) scan(ctx context.Context) {
 					ChatID: order.ChatID, OrderID: order.OrderID, ItemID: order.ItemID, BuyerID: order.BuyerID,
 					Text: "发货后一段时间未评价", Raw: map[string]any{"source": "scheduler", "rule_id": rule.ID,
 						"order_id": order.OrderID, "attempt": order.ReviewRequestCount + 1}}
+				if s.reviewRequestBuyerTaken(ctx, task, rule) {
+					continue
+				}
 				// executeErr 保存求评价规则本轮执行的最终结果，用于区分成功、延期和失败。
 				// executed 表示本次真正取得运行并开始执行；重复事件等被跳过的情形不占额度，失败的尝试要占额度，
 				// 否则持续失败的账号每轮仍会对全部订单重试。

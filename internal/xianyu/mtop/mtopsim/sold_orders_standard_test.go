@@ -48,6 +48,40 @@ func TestStandardSoldOrdersEmptyPaginationStatusAndPermission(t *testing.T) {
 		}
 	})
 
+	t.Run("merchant_finish_time_only_for_success", func(t *testing.T) {
+		// sellerCookie 是独立卖家账号的凭证。
+		sellerCookie := gateway.AddAccount("20002", "商家卖家")
+		// itemID 是该卖家的商品。
+		itemID := gateway.AddItem("20002", "数字商品", "1.00", false)
+		// orderID 是确认收货的订单。
+		orderID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: itemID, BuyerID: "30100", BuyerNick: "买家G", Amount: "1.00"})
+		gateway.PayOrder(orderID)
+		// finishedAt 是固定的结束时间。
+		finishedAt := time.Date(2026, 12, 18, 9, 30, 45, 0, time.UTC)
+		gateway.SetOrderCompletedAt(orderID, finishedAt)
+		gateway.ConfirmReceipt(orderID)
+		// closedID 是带结束时间但交易关闭的订单。
+		closedID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: itemID, BuyerID: "30101", BuyerNick: "买家H", Amount: "1.00"})
+		gateway.CloseOrder(closedID)
+		gateway.SetOrderCompletedAt(closedID, finishedAt)
+		// page、err 是 merchant 接口解析结果。
+		page, err := client.FetchSoldOrdersPage(ctx, sellerCookie, 1, 30)
+		if err != nil || len(page.Items) != 2 {
+			t.Fatalf("page=%+v err=%v", page, err)
+		}
+		// item 是逐笔核对的订单。
+		for _, item := range page.Items {
+			// want 仅交易成功订单带确认收货时间。
+			want := ""
+			if item.OrderID == orderID {
+				want = finishedAt.Format(time.RFC3339)
+			}
+			if item.CompletedAt != want {
+				t.Fatalf("订单 %s completed_at=%q want=%q", item.OrderID, item.CompletedAt, want)
+			}
+		}
+	})
+
 	t.Run("status_mapping_completed_at_and_pagination_end", func(t *testing.T) {
 		// itemID 是模拟卖家的在售商品标识。
 		itemID := gateway.AddItem("20001", "数字商品", "12.50", false)

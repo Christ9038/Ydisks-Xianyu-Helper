@@ -214,6 +214,7 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 	// completion、err 保存模型结果与调用错误（含主模型失败时的当次实时备用降级）。
 	completion, err := a.completeWithFailover(ctx, m, aiCtx, aiCfg, httpClient, llmclient.Request{
 		System: systemPrompt, History: turns, UserText: userText, ImageURLs: images,
+		Temperature: aiCfg.Temperature, DisableThinking: aiCfg.DisableThinking,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("AI 调用失败: %w", err)
@@ -319,6 +320,10 @@ type globalAIConfig struct {
 	Protocol string
 	// VisionEnabled 表示是否把买家图片发给模型；默认关闭，因为不是所有端点都支持图片输入。
 	VisionEnabled bool
+	// Temperature 是可选全局采样温度；为空时 OpenAI 协议沿用 0.7，Anthropic 协议不发送采样参数。
+	Temperature *float64
+	// DisableThinking 表示是否按厂商协议显式关闭思考模式；默认关闭。
+	DisableThinking bool
 }
 
 // globalAIConfig 封装globalAI配置业务协调。
@@ -360,11 +365,23 @@ func loadGlobalAIConfig(ctx context.Context, store *db.Store, cookieID string) (
 	if err != nil {
 		return nil, err
 	}
+	// rawTemperature 是全局采样温度的原始字符串；留空表示沿用协议默认行为。
+	rawTemperature, err := store.Settings.Get(ctx, "ai_temperature")
+	if err != nil {
+		return nil, err
+	}
+	// rawDisableThinking 是全局关闭思考开关的原始字符串；留空默认关闭。
+	rawDisableThinking, err := store.Settings.Get(ctx, "ai_disable_thinking")
+	if err != nil {
+		return nil, err
+	}
 	// protocol 无法识别时回退到 openai，保证历史或手工写入的异常值不会让 AI 回复整体失效。
 	protocol, protocolErr := llmclient.NormalizeProtocol(rawProtocol)
 	if protocolErr != nil {
 		protocol = llmclient.ProtocolOpenAI
 	}
+	// temperature 是校验后的可选采样温度；手工写入的非法值自动回退为空，避免让整个 AI 回复失效。
+	temperature := parseOptionalAITemperature(rawTemperature, protocol)
 
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	model = strings.TrimSpace(model)
@@ -384,11 +401,13 @@ func loadGlobalAIConfig(ctx context.Context, store *db.Store, cookieID string) (
 		}
 	}
 	return &globalAIConfig{
-		APIKey:        strings.TrimSpace(apiKey),
-		BaseURL:       baseURL,
-		Model:         model,
-		Protocol:      protocol,
-		VisionEnabled: isTruthySetting(vision),
+		APIKey:          strings.TrimSpace(apiKey),
+		BaseURL:         baseURL,
+		Model:           model,
+		Protocol:        protocol,
+		VisionEnabled:   isTruthySetting(vision),
+		Temperature:     temperature,
+		DisableThinking: isTruthySetting(rawDisableThinking),
 	}, nil
 }
 
@@ -711,7 +730,7 @@ func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage,
 	// endpoint、probePrimary 是故障切换状态机选出的本次端点及备用模式下的主模型回切探测。
 	endpoint, probePrimary := a.failover.selectEndpoint(primary, backup, time.Now())
 	// completion、err 保存模型结果与调用错误；端点拒绝图片时 llmclient 已自动降级为纯文字重试一次。
-	completion, err := llmclient.Complete(aiCtx, endpoint, req)
+	completion, err := llmclient.Complete(aiCtx, endpoint, requestForEndpointProtocol(req, endpoint.Protocol))
 	// againstPrimary 表示本次调用直接请求了主模型（常态或回切探测）。
 	againstPrimary := probePrimary || endpoint == primary
 	a.recordPrimaryOutcome(ctx, err, againstPrimary, probePrimary, primary, backup)
@@ -720,7 +739,7 @@ func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage,
 			"primary_model", primary.Model, "backup_model", backup.Model, "probe", probePrimary, "err", err)
 		// backupCtx 为当次实时降级提供独立超时预算，避免主模型超时后连带耗尽备用调用时间。
 		backupCtx, backupCancel := context.WithTimeout(m.Turn.Context(ctx), llmclient.RequestTimeout)
-		completion, err = llmclient.Complete(backupCtx, backup, req)
+		completion, err = llmclient.Complete(backupCtx, backup, requestForEndpointProtocol(req, backup.Protocol))
 		backupCancel()
 	}
 	return completion, err

@@ -60,6 +60,11 @@ func (repository *accountTaskFlowRepository) DueAutoFlowerOrderIDs(context.Conte
 	return repository.dueFlowerIDs, repository.dueFlowerErr
 }
 
+// OrderBuyerReviewed 返回读取错误，覆盖诊断日志中买家评价状态未知的分支。
+func (repository *accountTaskFlowRepository) OrderBuyerReviewed(context.Context, string) (bool, error) {
+	return false, repository.valueErr
+}
+
 // UpdateValueExisting 返回测试预置的 Cookie 持久化错误。
 func (repository *accountTaskFlowRepository) UpdateValueExisting(context.Context, string, string) error {
 	return repository.updateErr

@@ -1,6 +1,6 @@
 import { expect,test } from 'vitest';
 import type { SystemSettings } from './api';
-import { aiBackupProtocolOf,aiProtocolOf,aiVisionEnabledOf,isCurrentAIConnectionTest,buildPersistableSettings,createCredentials,createCredentialsMessage,isCurrentSettingsRequest,validateCredentials } from './state';
+import { aiBackupProtocolOf,aiDisableThinkingOf,aiProtocolOf,aiVisionEnabledOf,isCurrentAIConnectionTest,buildPersistableSettings,createCredentials,createCredentialsMessage,isCurrentSettingsRequest,validateCredentials } from './state';
 
 // settingsFixture 是覆盖敏感字段过滤和系统配置保留字段的最小草稿。
 const settingsFixture: SystemSettings = {
@@ -59,6 +59,10 @@ test('AI 协议与图片识别开关归一，连接测试快照包含协议',
     expect(aiVisionEnabledOf({ ai_vision_enabled: true })).toBe(true);
     expect(aiVisionEnabledOf({ ai_vision_enabled: ' TRUE ' })).toBe(true);
     expect(aiVisionEnabledOf({ ai_vision_enabled: 'false' })).toBe(false);
+    expect(aiDisableThinkingOf(undefined)).toBe(false);
+    expect(aiDisableThinkingOf({ ai_disable_thinking: true })).toBe(true);
+    expect(aiDisableThinkingOf({ ai_disable_thinking: ' TRUE ' })).toBe(true);
+    expect(aiDisableThinkingOf({ ai_disable_thinking: 'false' })).toBe(false);
     // snapshot 是协议为 anthropic 的连接测试快照。
     const snapshot = { baseURL: 'https://u', apiKey: 'k', model: 'm', protocol: 'anthropic' as const };
     expect(isCurrentAIConnectionTest({ ai_api_url: 'https://u', ai_api_key: 'k', ai_model: 'm', ai_api_protocol: 'anthropic' }, snapshot, 'd')).toBe(true);

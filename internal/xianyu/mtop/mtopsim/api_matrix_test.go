@@ -56,9 +56,10 @@ func allOperations() []operation {
 		}},
 		{name: "通用已售订单", api: mtopsim.APISoldOrdersStandard, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			return func(ctx context.Context) error {
+				// err 是调用错误。
 				_, err := client.FetchStandardSoldOrdersPage(ctx, cookie, 1, 10)
 				return err
-			} // err 是调用错误。
+			}
 		}},
 		{name: "会话买家", api: mtopsim.APIChatUser, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			// orderID 是夹具里该操作使用的订单号。

@@ -485,6 +485,8 @@ func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, 
 	orders := make([]orderapp.RefreshSoldOrder, 0)
 	// sellerID 保存已验证的卖家 UID，identityComplete 要求每一页都具备一致身份。
 	sellerID, identityComplete := "", true
+	// cutoff 是回退同步接收订单的最早下单时间。
+	cutoff := time.Now().UTC().Add(-orderRuntimeStandardSoldOrderMaxAge)
 	// pageNumber 是当前请求的通用已售订单页码。
 	for pageNumber := 1; pageNumber <= orderRuntimeMaxStandardSoldOrderPages; pageNumber++ {
 		// requestSellerID、identityErr 按通用接口端点检查实际请求 Cookie 作用域身份。
@@ -510,10 +512,17 @@ func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, 
 		}
 		// pageOrders 保存本页结构校验通过后的订单。
 		pageOrders := make([]orderapp.RefreshSoldOrder, 0, len(page.Items))
+		// reachedCutoff 表示本页已出现超出时间范围的订单；平台按下单时间倒序返回，无需继续翻页。
+		reachedCutoff := false
 		// remote 是当前通用已售订单条目。
 		for _, remote := range page.Items {
 			if strings.TrimSpace(remote.OrderID) == "" {
 				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表第 %d 页存在缺失订单号的条目，分页不完整", pageNumber)
+			}
+			// createdAt、timeErr 是按数据库 UTC 文本解析的下单时间；无法解析时保留订单。
+			if createdAt, timeErr := time.Parse(time.DateTime, remote.CreatedAt); timeErr == nil && createdAt.Before(cutoff) {
+				reachedCutoff = true
+				continue
 			}
 			pageOrders = append(pageOrders, orderapp.RefreshSoldOrder{OrderID: remote.OrderID, ItemID: remote.ItemID, BuyerID: remote.BuyerID, CreatedAt: remote.CreatedAt, CompletedAt: remote.CompletedAt, OrderStatus: orderapp.NormalizeOrderStatus(remote.OrderStatus), Quantity: remote.Quantity, Amount: remote.Amount, ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddr: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity, IsBargain: remote.IsBargain})
 		}
@@ -533,11 +542,18 @@ func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, 
 		} else {
 			orders = append(orders, pageOrders...)
 		}
-		if !page.NextPage {
+		if !page.NextPage || reachedCutoff {
 			return orderapp.RefreshSoldFetchResult{SellerID: pageSellerID, Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, nil
 		}
 	}
-	return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表达到 %d 页上限但 nextPage 为真，分页不完整", orderRuntimeMaxStandardSoldOrderPages)
+	// 读满页数上限按正常结束处理：回退路径本就不清理缺失订单，剩余的更早订单不再读取。
+	r.logger.Info("通用订单列表达到单次页数上限，本次同步结束", "max_pages", orderRuntimeMaxStandardSoldOrderPages)
+	// finalSellerID 只在每页身份完整一致时声明。
+	finalSellerID := sellerID
+	if !identityComplete {
+		finalSellerID = ""
+	}
+	return orderapp.RefreshSoldFetchResult{SellerID: finalSellerID, Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, nil
 }
 
 // RefreshChatConversations 按需刷新订单同步所需的聊天联系人缓存。
@@ -737,6 +753,9 @@ const orderRuntimeMaxSoldOrderPages = 100
 
 // orderRuntimeMaxStandardSoldOrderPages 限制个人号通用已售订单回退路径单次同步最多请求的平台页数。
 const orderRuntimeMaxStandardSoldOrderPages = 10
+
+// orderRuntimeStandardSoldOrderMaxAge 是回退路径接收订单的最长下单距今时间，避免翻出陈年订单。
+const orderRuntimeStandardSoldOrderMaxAge = 90 * 24 * time.Hour
 
 // 确保订单运行时覆盖手动发货和订单刷新应用层端口。
 var _ orderapp.ManualShipRuntime = (*OrderRuntime)(nil)

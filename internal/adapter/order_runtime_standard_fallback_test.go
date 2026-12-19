@@ -3,7 +3,6 @@ package adapter
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +13,7 @@ import (
 )
 
 // TestOrderRefreshStandardFallbackSkipsCleanupAndRemembersAccount 端到端验证：
-// 1. 无商家权限时自动回退到 standard 接口并落库（含 completed_at 回填且不覆盖已有值）；
+// 1. 无商家权限时自动回退到 standard 接口并落库（跟踪中的订单补记 completed_at，新发现的历史订单不补记，已有值不覆盖）；
 // 2. 回退路径直接跳过缺失订单清理，不误软删本地历史订单；
 // 3. 账号记住回退状态，二次同步不再重复请求无权限的 merchant 接口；
 // 4. 遇风控时绝不回退且立即终止本批次。
@@ -36,9 +35,15 @@ func TestOrderRefreshStandardFallbackSkipsCleanupAndRemembersAccount(t *testing.
 	completedID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: itemID, BuyerID: "60001", BuyerNick: "买家1", Amount: "15.00"})
 	gateway.PayOrder(completedID)
 	// wantCompletedAt 是平台返回的确认收货时间。
-	wantCompletedAt := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	wantCompletedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	gateway.SetOrderCompletedAt(completedID, wantCompletedAt)
 	gateway.ConfirmReceipt(completedID)
+
+	// unseenID 是本地从未跟踪的已完成订单，不得补记确认收货时间。
+	unseenID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: itemID, BuyerID: "60003", BuyerNick: "买家3", Amount: "15.00"})
+	gateway.PayOrder(unseenID)
+	gateway.SetOrderCompletedAt(unseenID, wantCompletedAt)
+	gateway.ConfirmReceipt(unseenID)
 
 	// keepExistingID 是本地已记录 completed_at 的已完成订单，验证同步不会覆盖原有事件时间。
 	keepExistingID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: itemID, BuyerID: "60002", BuyerNick: "买家2", Amount: "15.00"})
@@ -58,13 +63,23 @@ func TestOrderRefreshStandardFallbackSkipsCleanupAndRemembersAccount(t *testing.
 	}); histUpsertErr != nil {
 		t.Fatalf("写入本地历史订单失败: %v", histUpsertErr)
 	}
+	// trackedErr 是写入本地跟踪中订单的错误。
+	if trackedErr := store.Orders.Upsert(ctx, completedID, db.OrderUpsertOpts{
+		CookieID: "acc-personal", ItemID: itemID, BuyerID: "60001", OrderStatus: "shipped", Amount: "15.00",
+	}); trackedErr != nil {
+		t.Fatalf("写入跟踪中订单失败: %v", trackedErr)
+	}
 	// preservedTime 是预先写入本地的精确完成时间。
 	preservedTime := "2026-12-16T08:00:00Z"
 	// keepUpsertErr 是写入预置 completed_at 订单时的错误。
 	if keepUpsertErr := store.Orders.Upsert(ctx, keepExistingID, db.OrderUpsertOpts{
-		CookieID: "acc-personal", ItemID: itemID, BuyerID: "60002", OrderStatus: "completed", Amount: "15.00", CompletedAt: preservedTime,
+		CookieID: "acc-personal", ItemID: itemID, BuyerID: "60002", OrderStatus: "shipped", Amount: "15.00",
 	}); keepUpsertErr != nil {
 		t.Fatalf("写入带 completed_at 订单失败: %v", keepUpsertErr)
+	}
+	// markErr 是按确认收货事件路径预置 completed_at 的错误。
+	if _, markErr := store.DB.ExecContext(ctx, `UPDATE orders SET completed_at=? WHERE order_id=?`, preservedTime, keepExistingID); markErr != nil {
+		t.Fatalf("预置 completed_at 失败: %v", markErr)
 	}
 
 	// client 是连接到模拟网关的真实 mtop.ClientImpl。
@@ -101,6 +116,11 @@ func TestOrderRefreshStandardFallbackSkipsCleanupAndRemembersAccount(t *testing.
 	keptOrder, keptErr := store.Orders.Get(ctx, keepExistingID)
 	if keptErr != nil || keptOrder.CompletedAt != preservedTime {
 		t.Fatalf("已有 completed_at 不得被覆盖: got=%q want=%q err=%v", keptOrder.CompletedAt, preservedTime, keptErr)
+	}
+	// unseen、unseenErr 验证首次发现的历史订单未补记确认收货时间。
+	unseen, unseenErr := store.Orders.Get(ctx, unseenID)
+	if unseenErr != nil || unseen.CompletedAt != "" {
+		t.Fatalf("新发现订单不应补记 completed_at: order=%+v err=%v", unseen, unseenErr)
 	}
 	// merchantCallsAfterFirst 记录第一次同步调用 merchant 接口的次数，应恰好为 1。
 	merchantCallsAfterFirst := gateway.CallCount(mtopsim.APISoldOrders)
@@ -146,6 +166,35 @@ func TestOrderRuntimeStandardFallbackStopsOnRiskAndPageLimit(t *testing.T) {
 		}
 	})
 
+	t.Run("standard_stops_at_age_cutoff", func(t *testing.T) {
+		// calls 记录回退分页调用次数。
+		calls := 0
+		// fake 返回一笔近期订单与一笔超出时间范围的订单，并声明还有下一页。
+		fake := &standardFallbackTestClient{
+			orderRuntimeMTopFake: &orderRuntimeMTopFake{},
+			merchantFn: func(context.Context, string, int, int) (*mtop.SoldOrdersPage, error) {
+				return nil, &mtop.MTopResponseError{API: "订单列表接口", Kind: mtop.MTopErrorSystem, Ret: []string{"PERMISSION_EXCEPTION::无权限访问"}}
+			},
+			standardFn: func(context.Context, string, int, int) (*mtop.SoldOrdersPage, error) {
+				calls++
+				return &mtop.SoldOrdersPage{NextPage: true, Items: []mtop.SoldOrder{
+					{OrderID: "recent", CreatedAt: time.Now().UTC().Format(time.DateTime)},
+					{OrderID: "ancient", CreatedAt: "2016-01-01 00:00:00"},
+				}}, nil
+			},
+		}
+		// runtime 是订单运行时。
+		runtime := NewOrderRuntime(nil, OrderRuntimeHooks{
+			Client:          func() mtop.Client { return fake },
+			ClientAvailable: func() bool { return true },
+		}, nil, nil)
+		// res、err 保存截断后的结果与错误。
+		res, err := runtime.FetchSoldOrders(context.Background(), &orderapp.PlatformRuntimeData{ID: "acc-age", Value: "unb=50004"})
+		if err != nil || calls != 1 || len(res.Orders) != 1 || res.Orders[0].OrderID != "recent" {
+			t.Fatalf("应只保留近期订单并停止翻页: calls=%d res=%+v err=%v", calls, res, err)
+		}
+	})
+
 	t.Run("standard_page_limit_stops_loop", func(t *testing.T) {
 		// calls 记录标准回退分页调用次数，确认受页数上限硬约束。
 		calls := 0
@@ -174,8 +223,8 @@ func TestOrderRuntimeStandardFallbackStopsOnRiskAndPageLimit(t *testing.T) {
 		}, nil, nil)
 		// res、err 保存达到页数上限后的返回结果与错误。
 		res, err := runtime.FetchSoldOrders(context.Background(), &orderapp.PlatformRuntimeData{ID: "acc-limit", Value: "unb=50003"})
-		if err == nil || !strings.Contains(err.Error(), "10") || !res.SkipMissingCleanup {
-			t.Fatalf("达到 standard 页数上限应报错并标记跳过清理: res=%+v err=%v", res, err)
+		if err != nil || len(res.Orders) != orderRuntimeMaxStandardSoldOrderPages || !res.SkipMissingCleanup {
+			t.Fatalf("达到 standard 页数上限应正常结束并标记跳过清理: res=%+v err=%v", res, err)
 		}
 		if calls != orderRuntimeMaxStandardSoldOrderPages {
 			t.Fatalf("分页次数=%d want=%d", calls, orderRuntimeMaxStandardSoldOrderPages)

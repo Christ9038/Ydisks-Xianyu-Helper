@@ -186,7 +186,7 @@ func (c *ClientImpl) fetchStandardSoldOrdersPageOnce(ctx context.Context, cookie
 		Ret []string `json:"ret"`
 		// Data 承载通用已售订单分页数据。
 		Data struct {
-			// Items 是平铺订单数组；显式 null 兼容合法空列表，缺失或非数组报错。
+			// Items 是平铺订单数组；缺失或 null 表示空列表，非数组报错。
 			Items json.RawMessage `json:"items"`
 			// NextPage 是平铺在 data 层的分页标志。
 			NextPage json.RawMessage `json:"nextPage"`
@@ -207,9 +207,8 @@ func (c *ClientImpl) fetchStandardSoldOrdersPageOnce(ctx context.Context, cookie
 	// rawItems 保存解码后的单条订单原始 JSON 数组。
 	var rawItems []json.RawMessage
 	switch {
-	case len(decoded.Data.Items) == 0:
-		return nil, fmt.Errorf("通用订单列表响应 items 缺失: %w", c.mtopResponseFailure("通用订单列表接口", resp.StatusCode, decoded.Ret, "响应 data.items 缺失"))
-	case strings.TrimSpace(string(decoded.Data.Items)) == "null":
+	case len(decoded.Data.Items) == 0, strings.TrimSpace(string(decoded.Data.Items)) == "null":
+		// 成功响应省略 items 表示没有订单，与商品列表省略 cardList 的约定一致。
 		rawItems = nil
 	default:
 		// itemsErr 保存订单数组类型不合法时的解码错误。
@@ -219,6 +218,9 @@ func (c *ClientImpl) fetchStandardSoldOrdersPageOnce(ctx context.Context, cookie
 	}
 	// nextPage、nextPageValid 校验通用接口分页标志，未知形状不得静默视为分页结束。
 	nextPage, nextPageValid := standardSoldOrdersNextPage(decoded.Data.NextPage)
+	if len(decoded.Data.Items) == 0 && len(decoded.Data.NextPage) == 0 {
+		nextPageValid = true
+	}
 	if !nextPageValid {
 		return nil, fmt.Errorf("通用订单列表响应 nextPage 缺失或类型非法: %w", c.mtopResponseFailure("通用订单列表接口", resp.StatusCode, decoded.Ret, "响应 data.nextPage 缺失或类型非法"))
 	}
@@ -302,8 +304,11 @@ func parseStandardSoldOrder(raw json.RawMessage) (SoldOrder, bool) {
 	amount := firstMTopString(item, "totalFee", "amount", "auctionPrice")
 	// createdAt 是归一化为 UTC 数据库文本的下单时间。
 	createdAt := normalizeSoldOrderTime(mtopString(item["createTime"]))
-	// completedAt 是归一化为 RFC3339 UTC 的确认收货时间（仅完成单有值）。
-	completedAt := normalizeSoldOrderEventTime(mtopString(item["endTime"]))
+	// completedAt 仅对交易成功订单取结束时间 endTime；关闭订单同样带该字段，但不代表确认收货。
+	completedAt := ""
+	if status == "completed" {
+		completedAt = normalizeSoldOrderEventTime(mtopString(item["endTime"]))
+	}
 	// quantity 是购买数量，缺省或 0 按 1 处理。
 	quantity := strings.TrimSpace(mtopString(item["buyAmount"]))
 	if quantity == "" || quantity == "0" {

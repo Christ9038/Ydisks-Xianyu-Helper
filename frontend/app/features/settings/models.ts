@@ -13,6 +13,10 @@ export interface SystemSettings {
   ai_api_protocol?: 'openai' | 'anthropic' | string;
   /** 是否把买家图片发给模型识别；服务端可能返回字符串。 */
   ai_vision_enabled?: boolean | string;
+  /** 可选采样温度（字符串形式，留空沿用协议默认行为）。 */
+  ai_temperature?: string;
+  /** 是否按厂商协议显式关闭模型思考模式；服务端可能返回字符串。 */
+  ai_disable_thinking?: boolean | string;
   /** 全局 AI 基础地址。 */
   ai_base_url?: string;
   /** 备用模型 API 地址；与备用模型名、备用密钥都配置后才启用故障切换。 */

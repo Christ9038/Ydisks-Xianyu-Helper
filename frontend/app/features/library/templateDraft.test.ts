@@ -105,12 +105,14 @@ describe('templateDraft', /* 草稿转换与校验的纯逻辑测试。 */ () =>
       category: { catId: '1', catName: 'c', channelCatId: '', tbCatId: '' }, imageIds: [11],
       specs: [{ specId: 'a', name: '颜色', supportImage: true, values: [{ valueId: 'x', value: '红', imageId: 21 }, { valueId: 'y', value: '蓝', imageId: 0 }] }],
       skus: [{ valueLabels: ['红'], price: '5.00', quantity: '3' }, { valueLabels: ['蓝'], price: '6.00', quantity: '4' }],
-      automation: emptyDraft().automation, updatedAt: '',
+      automation: emptyDraft().automation, itemGroupId: 'g1', updatedAt: '',
     };
     // draft 是还原结果。
     const draft = draftFromTemplate(template);
     expect(draft.specImageIds).toEqual({ x: 21 });
     expect(draft.skuRows.map(/* row 取价格库存。 */ row => [row.price, row.quantity])).toEqual([['5.00', '3'], ['6.00', '4']]);
     expect(draft.price).toBe('');
+    expect(draft.itemGroupId).toBe('g1');
+    expect(toRequest(draft).item_group_id).toBe('g1');
   });
 });

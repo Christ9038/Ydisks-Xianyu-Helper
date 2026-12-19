@@ -75,22 +75,29 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 | Scope | 能力 |
 | --- | --- |
 | `accounts:read` | 读取当前用户的账号 ID、非敏感摘要和单账号详情；不返回 Cookie 或登录密码。 |
-| `items:read` | 读取商品、同步商品列表、请求发布类目候选、读取批量发布结果。 |
+| `items:read` | 读取商品、同步商品列表、读取平台库存、请求发布类目候选、读取批量发布结果。同步与库存读取会请求闲鱼。 |
 | `items:publish` | 单商品发布、批量发布预检/启动、取消批次和重试失败行。 |
 | `items:unpublish` | 将当前用户拥有的商品从闲鱼平台下架；不删除平台商品或本地记录。 |
-| `orders:read` | 读取订单列表和详情，**包含订单已有的收件人姓名、电话和地址**；不开放已发货卡密接口。 |
+| `orders:read` | 读取订单列表和详情，**包含订单已有的收件人姓名、电话和地址**；已发卡密接口需要 `cards:read`。 |
 | `chat:read` | 读取聊天会话、消息正文、商品上下文、快捷回复和买家备注。**消息正文包含已发给买家的卡密和发货内容。** |
 | `chat:send` | 通过现有聊天应用发送普通文本消息。 |
 | `chat:takeover` | 仅修改人工回复后的暂停时长和范围，不允许写入账号凭据或 Cookie。 |
 | `replies:manage` | 管理 AI/商品 AI 设置、关键词、商品首次回复、默认回复和外部 Agent 回复配置。 |
 | `automation:read` | 读取自动化规则、异常、自动化审计事件、账号任务设置和运行记录。 |
 | `automation:manage` | 管理自动化规则和发货模板，更新/手动触发现有账号任务，处理待处理运行和任务。 |
-| `cards:read` | 读取卡密组列表和详情，**包含发货文本与库存卡密**；不含 API 卡请求配置。 |
-| `cards:manage` | 创建、修改和删除卡密组。不能创建、修改或删除 `api` 类型卡密组；写入须带 `enabled`，改库存须带 `expected_data_content`，且不能改变 `data` 卡的类型、不能提交 `api_config`；更新时省略说明和延时沿用原值。 |
+| `cards:read` | 读取卡密组列表、详情、售出记录和订单已发卡密，**包含发货文本与卡密明文**；不含 API 卡请求配置。 |
+| `cards:manage` | 创建、修改和删除卡密组，向 `data` 卡密组追加库存。不能创建、修改或删除 `api` 类型卡密组；写入须带 `enabled`，改库存须带 `expected_data_content`，且不能改变 `data` 卡的类型、不能提交 `api_config`；更新时省略说明和延时沿用原值。 |
 | `library:read` | 读取资源库图片列表和商品模板。 |
 | `library:manage` | 上传资源库图片，创建、修改和删除商品模板（写入须带完整的 `automation`），按模板生成发布预检。模板中的自动发货（含确认发货）、赠品和求评价消息会在发布后生效。 |
+| `accounts:manage` | 读取和修改账号的 `auto_confirm`（自动发货总开关）、`auto_consign`（自动确认发货）、自动化处理暂停时长、备注和启停状态。不能读写 Cookie、登录密码或其他账号设置。 |
+| `items:manage` | 修改闲鱼商品库存（两次平台请求），以及本地多规格、多数量发货开关。 |
+| `chat:manage` | 保存买家备注，新增和删除快捷回复；不能向买家发消息。 |
+| `analytics:read` | 读取仪表盘、销售与订单统计、有效订单明细。 |
+| `notifications:read` | 读取账号与通知渠道的绑定摘要，不含渠道地址和密钥。 |
 
-授权由 HTTP 方法和路径共同决定。未明确加入白名单的接口即使属于同一用户，也会返回 403。浏览器 Cookie 会话行为不变。API 令牌不能调用管理员接口、账号登录/凭据更新、系统设置、卡密的批量导入/库存追加/导出/售出记录与 API 请求编辑器、订单已发卡密接口、资源库表格导入、通知渠道秘密或令牌管理接口。已经通过聊天发出的卡密仍可用 `chat:read` 从消息记录读到；`automation:manage` 虽没有直接的发货与改价接口，但能通过自动化规则和异常处理间接触发发卡、确认发货和改价。
+**升级提示**：已签发的令牌会随权限范围扩展自动获得新能力，无需重新签发：`cards:read` 可读取全部售出记录和订单已发卡密（明文，含买家 ID），`cards:manage` 可追加库存，`items:read` 可读取平台库存（会请求闲鱼）。请复核现有令牌，撤销不再需要的。
+
+授权由 HTTP 方法和路径共同决定。未明确加入白名单的接口即使属于同一用户，也会返回 403。浏览器 Cookie 会话行为不变。API 令牌不能调用管理员接口、账号登录/凭据更新、账号综合设置（`/accounts/{cid}/settings`、长登录）、系统设置与代理、卡密的批量导入/导出与 API 请求编辑器、订单刷新/手动发货/改价/补发赠品/归属审批、聊天发图/商品卡片/已读/删除会话、资源库图片原图与删除、资源库表格导入、批次删除、商品本地修改与删除、通知渠道与绑定修改或令牌管理接口。已经通过聊天发出的卡密仍可用 `chat:read` 从消息记录读到；`automation:manage` 虽没有直接的发货与改价接口，但能通过自动化规则和异常处理间接触发发卡、确认发货和改价；`accounts:manage` 能开关自动发货和启停账号。
 
 ### 账号详情与账号任务
 
@@ -115,6 +122,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 - `GET/PUT /api/v1/settings/ai-reply/{cookie_id}`：读取/更新账号 AI 回复配置。
 - `GET/PUT /api/v1/agent-replies/{cookie_id}`：读取/更新账号外部 Agent 回复配置；配置另含 `protocol`（`v1` 默认、`openai`、`anthropic`、`dify`、`fastgpt`；后两者的 `endpoint_url` 是用户自定义的平台地址，令牌是应用 API Key）、`model` 与 `system_prompt`（写入时省略表示保留已存值）。`POST /api/v1/settings/ai-models` 与 `/ai-test` 可选携带 `protocol`（`openai`/`anthropic`，缺省取已保存的 `ai_api_protocol`），测试请求可携带 `protocol` 与 `model`。API 地址为空或格式错误、未选择模型时这两个接口返回 `400` 并附原因；调用 AI 服务失败时返回 `502` 并附原因；本地设置读取或审计写入失败时返回 `500`。
 - `POST /api/v1/agent-replies/{cookie_id}/test`：按提交的地址和令牌草稿测试 Agent 连接。令牌写入支持 `retain`、`replace`、`clear`；读取响应只返回 `token_configured`，不会返回令牌明文。
+- 商品分组（仅登录会话，不接受访问令牌）：`GET/POST /api/v1/item-groups`、`PUT/DELETE /api/v1/item-groups/{group_id}`、`PUT /api/v1/item-groups/{group_id}/name`、`PUT /api/v1/items/{cookie_id}/{item_id}/group`、`PUT /api/v1/items/group/batch`。只能访问当前用户的分组与账号，读取响应只返回 `token_configured`。
 - 现有回复优先级和 Agent 协议见[自动化发货与回复](自动化发货与回复.zh-CN)。本次只通过 API 暴露现有 AI/关键词/Agent 能力，不创建第二套回复 Worker。
 
 ### 消息查询、发送与人工接管

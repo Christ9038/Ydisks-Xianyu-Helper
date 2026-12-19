@@ -50,6 +50,15 @@ To configure review reminders:
 4. Enable and fill in the messages to send: lead-in, review text for the buyer to copy, and copy hint (at least one; see [Chat and Account Automation](Chat-and-Account-Automation)), then save and enable the rule.
 5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
 
+### Once per buyer per day
+
+Review Gift and timed review-reminder rules each have a **同一买家每天只发一次（北京时间）** (once per buyer per day, Beijing time) switch, off by default. It is counted per account, buyer, rule type and Beijing calendar day; gifts and reminders are counted separately.
+
+- Review gift: the first order reviewed that day gets the gift. Reviews of the same buyer's other orders that day are logged as skipped and are not sent later. **补发评价赠品** (resend review gift) in order details is not limited.
+- Review reminder: the buyer's other due orders wait until the next day without counting as an attempt; orders that fall outside the lookback window are never reminded. Widen the window if one buyer places many orders in a day.
+- The slot is taken when the rule starts for an order, so a delayed action that crosses midnight still counts for the day it started. If that order fails to send, it retries itself; the slot does not move to another order.
+- If an event has no buyer ID, the limit cannot be applied and it is sent as usual.
+
 ## Exceptions and manual delivery
 
 The exception area of Automation lists actionable runs and delayed tasks. Check the order, inventory, chat history, and failure reason before using the matching action ("已执行，继续下一步" continue, "未执行，安全重试" safe retry, "终止" cancel; delayed tasks: "重新入队" requeue, "忽略" dismiss). If delivery status is uncertain, do not retry immediately; duplicate cards may be sent.
@@ -101,6 +110,21 @@ Protocol v1: the helper POSTs JSON to the configured address with an optional `A
 - The agent cannot trigger automatic price changes; the token is stored encrypted, the page only shows “configured”, and logs and errors never contain it. A saved token is only used for the address it was saved with: after changing the protocol, host or port you must enter the token again (or clear it) before saving or testing; changing only the path or query keeps the token.
 - The Test connection button sends a `ping` event with no buyer data.
 - Order stage (optional, off by default): after ticking “请求中携带买家订单阶段” in the tab, the `message` event gains an `order_context` field such as `{"orders":[{"stage":"paid","quantity":"1","spec_name":"颜色","spec_value":"红"}]}`, listing up to 3 of the buyer's most recent orders for the current item, newest first. `stage` is one of `created` (ordered, payment not yet confirmed), `paid` (paid, awaiting shipment), `shipped`, `completed`, `refunding` or `cancelled`; `quantity`, `spec_name` and `spec_value` are omitted when empty. An empty `orders` array means the lookup ran and found no order; an absent field means the option is off, the message has no associated item, or the stage could not be determined—it does not mean the buyer has no order. The data comes only from the helper's local order records, may lag behind the platform, and never includes order numbers, amounts or shipping details; `poll` and `ping` events never carry it. With the option off the request body is unchanged.
+
+### A separate Agent per product group
+
+If you sell several kinds of products, group them so each group calls its own Agent or knowledge base:
+
+1. On the Product Management page, create a group and add the selected products to it (see [Product Management](Product-Management#product-groups)).
+2. Back on the Agent reply tab, configure each group under **商品分组 Agent** (product group Agents): protocol, address, token and so on, with the same meaning as the account-level settings.
+
+Routing:
+
+- When the buyer's message refers to a product in a group and that group is **enabled and has an address**, the group configuration is used.
+- When the group is disabled or has no address, the product is ungrouped, or the message has no product, the account-level Agent configuration is used; if that is not enabled either, AI and default replies follow.
+- If the group Agent request fails or does not take the message, AI and default replies follow; the account-level Agent is not tried as well.
+- Groups are private to the signed-in user: that user's accounts can share a group, and other users can neither see nor change it.
+- Group tokens follow the account-level token rules: encrypted, never shown again, and re-entry required after changing protocol, host or port.
 
 ## Item first-reply (greeting)
 
