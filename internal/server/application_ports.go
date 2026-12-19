@@ -374,15 +374,6 @@ type AgentReplyPort interface {
 	Test(context.Context, int64, string, agentreplyapp.TestInput) (agentreplyapp.TestResult, error)
 }
 
-// ItemGroupsPort 定义商品分组（每组独立 Agent 配置）能力。
-type ItemGroupsPort interface {
-	List(context.Context, int64, string) ([]agentreplyapp.Group, error)
-	Create(context.Context, int64, string, agentreplyapp.GroupDraft) (agentreplyapp.Group, error)
-	Update(context.Context, int64, string, string, agentreplyapp.GroupDraft) (agentreplyapp.Group, error)
-	Delete(context.Context, int64, string, string) error
-	SetItems(context.Context, int64, string, string, []string) (agentreplyapp.Group, error)
-}
-
 // KeywordsPort 定义关键词与指定商品回复能力。
 type KeywordsPort interface {
 	List(context.Context, int64, string) ([]keywordsapp.Keyword, error)

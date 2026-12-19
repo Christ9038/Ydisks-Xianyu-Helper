@@ -281,3 +281,19 @@ func (f *fakeAutomationValidator) ValidateAutomationConfig(_ context.Context, _ 
 	f.gotSpecs = specs
 	return f.problems
 }
+
+// fakeItemGroupChecker 按预置的“账号:分组”集合判断分组归属，并可模拟校验故障。
+type fakeItemGroupChecker struct {
+	// owned 保存属于对应账号的分组键，格式为 cookieID + ":" + groupID。
+	owned map[string]bool
+	// err 非空时校验返回该错误。
+	err error
+}
+
+// ItemGroupOwnedByCookie 返回预置归属结果。
+func (f *fakeItemGroupChecker) ItemGroupOwnedByCookie(_ context.Context, cookieID, groupID string) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.owned[cookieID+":"+groupID], nil
+}

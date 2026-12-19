@@ -29,7 +29,7 @@ export const TemplateCard = ({ template, selected, disabled, onToggle, onEdit, o
       <div className="min-w-0 flex-1">
         <h2 className="truncate font-black text-gray-900">{template.name}</h2>
         <p className="mt-1 truncate text-sm text-gray-600">{template.title}</p>
-        <p className="mt-1 text-xs text-gray-500">{template.specs.length ? `${template.skus.length} 个规格组合` : `¥${template.price} · 库存 ${template.quantity}`} · {template.imageIds.length} 张图 · 付款发货{template.automation.paidDelivery.enabled ? '已配置' : '未启用'}</p>
+        <p className="mt-1 text-xs text-gray-500">{template.specs.length ? `${template.skus.length} 个规格组合` : `¥${template.price} · 库存 ${template.quantity}`} · {template.imageIds.length} 张图 · 付款发货{template.automation.paidDelivery.enabled ? '已配置' : '未启用'}{template.itemGroupId ? ' · 已绑定商品分组' : ''}</p>
         {template.updatedAt && <p className="mt-1 text-[11px] text-gray-400">更新于 {new Date(template.updatedAt).toLocaleString()}</p>}
       </div>
     </div>

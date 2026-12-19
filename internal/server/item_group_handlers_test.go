@@ -132,6 +132,36 @@ func TestItemGroupHandlersContract(t *testing.T) {
 			t.Errorf("%s %s 越权 status=%d body=%s", call.method, call.path, got.Code, got.Body.String())
 		}
 	}
+	// 单商品改组：item-1 已在组内，移出后只剩 item-2，再移回恢复。
+	// assigned 保存移出分组的响应。
+	assigned := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/item-1/group", `{"group_id":""}`)
+	if assigned.Code != http.StatusOK || !strings.Contains(assigned.Body.String(), `"group_id":""`) {
+		t.Fatalf("移出分组 status=%d body=%s", assigned.Code, assigned.Body.String())
+	}
+	// listed 保存移出后的列表响应。
+	listed = greetingRequest(t, handler, session, http.MethodGet, "/api/v1/item-groups/acc1", "")
+	// err 保存解析移出后列表响应的错误。
+	if err := json.Unmarshal(listed.Body.Bytes(), &groups); err != nil || len(groups) != 1 ||
+		len(groups[0].ItemIDs) != 1 || groups[0].ItemIDs[0] != "item-2" {
+		t.Fatalf("移出后成员异常 body=%s err=%v", listed.Body.String(), err)
+	}
+	// assigned 保存移回分组的响应。
+	assigned = greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/item-1/group", `{"group_id":"`+group.ID+`"}`)
+	if assigned.Code != http.StatusOK || !strings.Contains(assigned.Body.String(), `"group_id":"`+group.ID+`"`) {
+		t.Fatalf("移入分组 status=%d body=%s", assigned.Code, assigned.Body.String())
+	}
+	// 改组到不存在的分组返回 404，他人账号改组返回 403，坏 JSON 返回 400。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/item-1/group", `{"group_id":"missing"}`); got.Code != http.StatusNotFound {
+		t.Errorf("改组到不存在分组 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存他人账号改组的响应，期望 403。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/other/item-1/group", `{"group_id":"`+group.ID+`"}`); got.Code != http.StatusForbidden {
+		t.Errorf("他人账号改组 status=%d body=%s", got.Code, got.Body.String())
+	}
+	// got 保存改组坏 JSON 的响应，期望 400。
+	if got := greetingRequest(t, handler, session, http.MethodPut, "/api/v1/items/acc1/item-1/group", `not-json`); got.Code != http.StatusBadRequest {
+		t.Errorf("改组坏 JSON status=%d body=%s", got.Code, got.Body.String())
+	}
 	// 删除分组后列表回到空数组，成员关系一并清理。
 	// deleted 保存删除分组的响应。
 	deleted := greetingRequest(t, handler, session, http.MethodDelete, groupPath, "")

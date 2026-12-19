@@ -42,6 +42,20 @@ type itemGroupItemsRequest struct {
 	ItemIDs []string `json:"item_ids"`
 }
 
+// itemGroupAssignRequest 是单商品改组的具名请求 DTO。
+type itemGroupAssignRequest struct {
+	// GroupID 是目标分组标识；空串表示把商品移出全部分组（未分组）。
+	GroupID string `json:"group_id"`
+}
+
+// itemGroupAssignResponse 是单商品改组成功后的具名响应 DTO。
+type itemGroupAssignResponse struct {
+	// Success 表示改组已落库。
+	Success bool `json:"success"`
+	// GroupID 是商品改组后所属的分组标识，未分组时为空串。
+	GroupID string `json:"group_id"`
+}
+
 // itemGroupResponse 是商品分组的具名响应 DTO，不包含访问令牌。
 type itemGroupResponse struct {
 	// ID 是分组主键。
@@ -243,6 +257,35 @@ func (s *Server) setItemGroupItems(w http.ResponseWriter, r *http.Request) {
 	}
 	setNoStore(w)
 	writeJSON(w, http.StatusOK, newItemGroupResponse(group))
+}
+
+// assignItemGroup 把单个商品移入指定分组，group_id 为空表示移出全部分组；
+// 商品列表逐行改组使用，账号取自路径，同一商品至多属于一个分组。
+func (s *Server) assignItemGroup(w http.ResponseWriter, r *http.Request) {
+	// userID、ok 保存认证会话中的当前用户及会话是否存在。
+	userID, ok := defaultReplyUserID(w, r)
+	if !ok {
+		return
+	}
+	// port、ok 保存商品分组用例及是否已装配。
+	port, ok := s.itemGroupsOrFail(w)
+	if !ok {
+		return
+	}
+	// req 是单商品改组请求体。
+	var req itemGroupAssignRequest
+	// decodeErr 保存请求体 JSON 解析错误；错误信息不回显请求内容。
+	if decodeErr := decodeJSON(r, &req); decodeErr != nil {
+		writeErrRequest(w, r, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	// err 保存改组错误；分组不存在映射为 404，原成员关系不变。
+	if err := port.AssignItem(r.Context(), userID, chi.URLParam(r, "cookie_id"), chi.URLParam(r, "item_id"), req.GroupID); err != nil {
+		writeItemGroupError(w, r, err, "保存失败")
+		return
+	}
+	setNoStore(w)
+	writeJSON(w, http.StatusOK, itemGroupAssignResponse{Success: true, GroupID: req.GroupID})
 }
 
 // writeItemGroupError 将应用错误映射为统一错误信封；分组不存在单独映射为 404，

@@ -11,6 +11,8 @@ const itemListMocks = vi.hoisted(/* itemListMockFactory 创建列表加载与 AI
   getShippingRules: vi.fn(),
   getItemAISettings: vi.fn(),
   updateItemAISettings: vi.fn(),
+  getItemGroups: vi.fn(),
+  assignItemGroup: vi.fn(),
 }));
 
 vi.mock('../api', /* itemListAPIMockFactory 提供页面和真实 AI 弹窗共享的 API 替身。 */ () => ({
@@ -20,6 +22,8 @@ vi.mock('../api', /* itemListAPIMockFactory 提供页面和真实 AI 弹窗共�
   getShippingRules: itemListMocks.getShippingRules,
   getItemAISettings: itemListMocks.getItemAISettings,
   updateItemAISettings: itemListMocks.updateItemAISettings,
+  getItemGroups: itemListMocks.getItemGroups,
+  assignItemGroup: itemListMocks.assignItemGroup,
   itemErrorMessage: /* itemErrorMessageMock 将 Error 转换为用户可见文本。 */ (/* error 是 API 替身抛出的失败原因。 */ error: unknown, fallback: string) => error instanceof Error ? error.message : fallback,
 }));
 
@@ -66,6 +70,8 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     itemListMocks.getItemPublishBatches.mockResolvedValue([]);
     itemListMocks.getItemAISettings.mockResolvedValue({ ai_override: 'enabled', item_context: '材质：全新' });
     itemListMocks.updateItemAISettings.mockResolvedValue({ ai_override: 'disabled', item_context: '材质：全新' });
+    itemListMocks.getItemGroups.mockResolvedValue([{ id: 'g1', name: '领克组', enabled: true, itemIds: [] }, { id: 'g2', name: '代部署组', enabled: true, itemIds: ['item-1'] }]);
+    itemListMocks.assignItemGroup.mockResolvedValue('g1');
   });
 
   afterEach(/* itemListCleanup 清理页面 DOM。 */ () => cleanup());
@@ -81,5 +87,16 @@ describe('ItemList 商品级 AI 入口', /* itemListAISuite 验证列表摘要�
     fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
     await waitFor(/* cardStateAssertion 等待保存后的列表摘要局部更新。 */ () => expect(screen.getByText('已停用')).toBeTruthy());
     expect(itemListMocks.getItems).toHaveBeenCalledTimes(1);
+  });
+
+  test('卡片显示所属分组，改选后按账号调用改组并同步展示', /* itemGroupCase 验证分组加载、改组请求与本地成员同步。 */ async () => {
+    render(<ItemList onConfigureDelivery={vi.fn()} itemAISettingsModal={ItemAISettingsModal} />);
+    // select 是商品卡片的分组下拉，加载后应显示所属的代部署组。
+    const select = await screen.findByLabelText('商品分组：测试商品') as HTMLSelectElement;
+    await waitFor(/* groupLoadedAssertion 等待分组加载后回填当前值。 */ () => expect(select.value).toBe('g2'));
+    expect(itemListMocks.getItemGroups).toHaveBeenCalledWith('account-1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    fireEvent.change(select, { target: { value: 'g1' } });
+    await waitFor(/* assignAssertion 等待改组请求发出。 */ () => expect(itemListMocks.assignItemGroup).toHaveBeenCalledWith('account-1', 'item-1', 'g1'));
+    await waitFor(/* assignedAssertion 等待本地展示同步为领克组。 */ () => expect(select.value).toBe('g1'));
   });
 });

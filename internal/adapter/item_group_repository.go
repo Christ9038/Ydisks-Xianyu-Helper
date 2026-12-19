@@ -149,4 +149,13 @@ func (r *ItemGroupRepository) SetGroupItems(ctx context.Context, cookieID, group
 	return toGroup(row), nil
 }
 
+// AssignGroupItem 把单个商品移入指定分组，groupID 为空表示移出全部分组；分组不存在返回 ErrGroupNotFound。
+func (r *ItemGroupRepository) AssignGroupItem(ctx context.Context, cookieID, itemID, groupID string) error {
+	// err 表示适配器依赖未装配的错误，非空时直接返回。
+	if err := r.validate(); err != nil {
+		return err
+	}
+	return mapGroupErr(r.store.ItemGroups.AssignItem(ctx, cookieID, itemID, groupID))
+}
+
 var _ agentreplyapp.GroupRepository = (*ItemGroupRepository)(nil)

@@ -7,6 +7,7 @@ CategoryRecommendationResponse,
 Item,
 ItemAISettings,
 ItemDetailResponse,
+ItemGroupSummary,
 ItemStock,
 ItemStockUpdate,
 ItemPublishBatchPreviewResponse,
@@ -324,3 +325,26 @@ export const exportItems = async (cookieId: string, options?: RequestControlOpti
   }, { timeoutMs: 120_000, ...options });
   return { blob, filename: filenameFromContentDisposition(disposition, 'items.csv') };
 };
+
+// getItemGroups 读取指定账号的商品分组摘要（含成员），供商品列表展示与改组；只读本地数据，不请求平台。
+export const getItemGroups = async (cookieId: string, options?: RequestControlOptions): Promise<ItemGroupSummary[]> => {
+    // response 是生成契约约束的分组列表传输对象。
+    const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups/{cookie_id}', {
+      params: { path: { cookie_id: cookieId } },
+      signal,
+    }), options);
+    return (response ?? []).map(/* group 是传输层分组摘要，只保留列表改组需要的字段。 */ group => ({
+      id: group.id, name: group.name, enabled: group.enabled, itemIds: [...group.item_ids],
+    }));
+}
+
+// assignItemGroup 把单个商品移入指定分组，groupId 为空表示移出全部分组；返回改组后的分组标识。
+export const assignItemGroup = async (cookieId: string, itemId: string, groupId: string, options?: RequestControlOptions): Promise<string> => {
+    // response 是生成契约约束的改组结果传输对象。
+    const response = await runContractRequest(/* signal 控制单商品改组请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/items/{cookie_id}/{item_id}/group', {
+      params: { path: { cookie_id: cookieId, item_id: itemId } },
+      body: { group_id: groupId },
+      signal,
+    }), options);
+    return response.group_id;
+}

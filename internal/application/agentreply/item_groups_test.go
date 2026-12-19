@@ -19,6 +19,9 @@ type fakeGroupRepository struct {
 	updated *GroupDraft
 	// items 记录最近一次 SetGroupItems 收到的商品标识列表。
 	items []string
+	// assignedItem、assignedGroup 记录最近一次 AssignGroupItem 收到的商品与目标分组，assignedGroup 为空表示移出。
+	assignedItem  string
+	assignedGroup string
 }
 
 // CheckOwnership 返回预设所有者。
@@ -55,6 +58,12 @@ func (f *fakeGroupRepository) DeleteGroup(context.Context, string, string) error
 func (f *fakeGroupRepository) SetGroupItems(_ context.Context, _, _ string, itemIDs []string) (Group, error) {
 	f.items = itemIDs
 	return f.group, nil
+}
+
+// AssignGroupItem 记录单商品改组目标并直接成功，分组存在性由仓储层测试覆盖。
+func (f *fakeGroupRepository) AssignGroupItem(_ context.Context, _, itemID, groupID string) error {
+	f.assignedItem, f.assignedGroup = itemID, groupID
+	return nil
 }
 
 // TestItemGroupServiceValidation 验证分组草稿校验复用账号级规则：名称必填、启用需地址、
@@ -134,5 +143,38 @@ func TestItemGroupServiceTokenReentryAndItems(t *testing.T) {
 	}
 	if !slices.Equal(repo.items, []string{"item-1", "item-2"}) {
 		t.Fatalf("成员应去空白去重: %v", repo.items)
+	}
+}
+
+// TestItemGroupServiceAssignItem 验证单商品改组：标识去空白、空分组表示移出、
+// 空商品标识与跨用户被拒绝且不落库。
+func TestItemGroupServiceAssignItem(t *testing.T) {
+	// repo 是账号所有者为 7 的内存分组仓储。
+	repo := &fakeGroupRepository{owner: 7}
+	// service 是被测分组服务。
+	service := NewGroupService(repo)
+	// ctx 是本用例共用的上下文。
+	ctx := context.Background()
+	// err 保存移入分组的错误，期望成功且标识已去空白。
+	if err := service.AssignItem(ctx, 7, "acc", " item-1 ", " g1 "); err != nil {
+		t.Fatalf("移入分组应成功: %v", err)
+	}
+	if repo.assignedItem != "item-1" || repo.assignedGroup != "g1" {
+		t.Fatalf("改组目标异常: item=%q group=%q", repo.assignedItem, repo.assignedGroup)
+	}
+	// err 保存移出分组（空分组标识）的错误，期望成功。
+	if err := service.AssignItem(ctx, 7, "acc", "item-1", ""); err != nil {
+		t.Fatalf("移出分组应成功: %v", err)
+	}
+	if repo.assignedGroup != "" {
+		t.Fatalf("移出时目标分组应为空: %q", repo.assignedGroup)
+	}
+	// err 保存空商品标识的错误，期望为参数错误。
+	if err := service.AssignItem(ctx, 7, "acc", " ", "g1"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("空商品标识应为参数错误: %v", err)
+	}
+	// err 保存跨用户改组的错误，期望为 ErrForbidden。
+	if err := service.AssignItem(ctx, 8, "acc", "item-1", "g1"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("跨用户应为 ErrForbidden: %v", err)
 	}
 }

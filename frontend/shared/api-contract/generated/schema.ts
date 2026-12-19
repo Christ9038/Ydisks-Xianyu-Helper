@@ -1326,6 +1326,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{cookie_id}/{item_id}/group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 把单个商品移入指定分组，group_id 为空表示移出全部分组 */
+        put: operations["putApiV1ItemsBycookie_idByitem_idGroup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery": {
         parameters: {
             query?: never;
@@ -3327,6 +3344,16 @@ export interface components {
         ItemGroupItemsRequest: {
             item_ids: string[];
         };
+        /** @description 单商品改组；同一账号下每个商品至多属于一个分组，移入新分组会自动离开原分组。 */
+        ItemGroupAssignRequest: {
+            /** @description 目标分组标识；空串或省略表示把商品移出全部分组（未分组）。 */
+            group_id?: string;
+        };
+        ItemGroupAssignResponse: {
+            success: boolean;
+            /** @description 商品改组后所属的分组标识，未分组时为空串。 */
+            group_id: string;
+        };
         ItemGreetingRequest: {
             cookie_id?: string;
             name?: string;
@@ -4735,6 +4762,8 @@ export interface components {
             image_ids: number[];
             specs: components["schemas"]["LibraryTemplateSpecs"];
             automation: components["schemas"]["LibraryTemplateAutomation"];
+            /** @description 发布成功后把新商品写入的商品分组标识；空串或省略表示不分组。分组按账号隔离，发布预检时按目标账号校验归属，不属于目标账号的行报错且不发布。 */
+            item_group_id?: string;
         };
         LibraryTemplate: {
             /** Format: int64 */
@@ -4751,6 +4780,8 @@ export interface components {
             image_ids: number[];
             specs: components["schemas"]["LibraryTemplateSpecs"];
             automation: components["schemas"]["LibraryTemplateAutomation"];
+            /** @description 发布成功后把新商品写入的商品分组标识，空串表示不分组。 */
+            item_group_id: string;
             created_at: string;
             updated_at: string;
         };
@@ -11977,6 +12008,88 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1ItemsBycookie_idByitem_idGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cookie_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemGroupAssignRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemGroupAssignResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 商品分组功能未装配 */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -91,6 +91,8 @@ type GroupRepository interface {
 	DeleteGroup(ctx context.Context, cookieID, groupID string) error
 	// SetGroupItems 把分组成员替换为 itemIDs（商品可从其他分组移入）并返回摘要；不存在返回 ErrGroupNotFound。
 	SetGroupItems(ctx context.Context, cookieID, groupID string, itemIDs []string) (Group, error)
+	// AssignGroupItem 把单个商品移入指定分组，groupID 为空表示移出全部分组；分组不存在返回 ErrGroupNotFound。
+	AssignGroupItem(ctx context.Context, cookieID, itemID, groupID string) error
 }
 
 // GroupService 编排商品分组的归属校验、输入校验与增删改；Agent 配置校验与账号级配置共用同一套规则。
@@ -175,6 +177,25 @@ func (s *GroupService) SetItems(ctx context.Context, userID int64, cookieID, gro
 		return Group{}, err
 	}
 	return s.repository.SetGroupItems(ctx, cookieID, groupID, normalized)
+}
+
+// AssignItem 把单个商品移入指定分组，groupID 为空表示移出全部分组（未分组）。
+// 供商品列表逐行改组使用；分组不存在或不属于该账号时返回 ErrGroupNotFound，原成员关系不变。
+func (s *GroupService) AssignItem(ctx context.Context, userID int64, cookieID, itemID, groupID string) error {
+	// err 表示账号标识无效、不存在或不属于当前用户的错误。
+	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
+		return err
+	}
+	// normalized、err 保存规整后的单商品标识列表及校验错误；复用成员列表的格式规则。
+	normalized, err := normalizeItemIDs([]string{itemID})
+	if err != nil {
+		return err
+	}
+	groupID = strings.TrimSpace(groupID)
+	if utf8.RuneCountInString(groupID) > MaxItemIDRunes {
+		return &InvalidInputError{Reason: "分组标识过长"}
+	}
+	return s.repository.AssignGroupItem(ctx, cookieID, normalized[0], groupID)
 }
 
 // ensureOwned 统一执行账号标识校验和非敏感所有权判断，语义与 Service.ensureOwned 一致。

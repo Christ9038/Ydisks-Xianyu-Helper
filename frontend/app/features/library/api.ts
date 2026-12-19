@@ -9,6 +9,7 @@ import type {
   LibraryCardOption,
   LibraryDeliveryTemplateOption,
   LibraryImage,
+  LibraryItemGroupOption,
   LibraryImportPreview,
   LibraryImportProgress,
   LibraryPublishLocation,
@@ -89,7 +90,7 @@ export const toTemplate = (dto: TemplateTransport): ProductTemplate => ({
     })),
   })),
   skus: dto.specs.skus.map(/* sku 是传输层规格组合。 */ sku => ({ valueLabels: sku.property_list.map(/* property 是组合中的一个规格值。 */ property => property.value_text), price: sku.price, quantity: String(sku.quantity) })),
-  automation: toAutomation(dto.automation), updatedAt: dto.updated_at,
+  automation: toAutomation(dto.automation), itemGroupId: dto.item_group_id ?? '', updatedAt: dto.updated_at,
 });
 
 /** listLibraryImages 读取图片库。 */
@@ -232,4 +233,20 @@ export const commitTemplateImport = async (importId: string, options?: RequestCo
 /** discardTemplateImport 取消导入并删除服务端暂存，已创建的模板保留。 */
 export const discardTemplateImport = async (importId: string, options?: RequestControlOptions): Promise<void> => {
   await runContractRequest(/* signal 控制取消导入请求的取消和超时。 */ signal => contractClient.DELETE('/api/v1/library/product-template-imports/{import_id}', { params: { path: { import_id: importId } }, signal }), options);
+};
+
+/** listItemGroupOptions 读取各可发布账号的商品分组并标注账号，供模板绑定分组下拉使用；只读本地数据。 */
+export const listItemGroupOptions = async (accounts: LibraryAccountOption[], options?: RequestControlOptions): Promise<LibraryItemGroupOption[]> => {
+  // perAccount 是各账号的分组选项，账号顺序与入参一致。
+  const perAccount = await Promise.all(accounts.map(/* account 是要读取分组的账号。 */ async account => {
+    // response 是该账号的分组列表传输对象。
+    const response = await runContractRequest(/* signal 控制商品分组列表读取的取消和超时。 */ signal => contractClient.GET('/api/v1/item-groups/{cookie_id}', {
+      params: { path: { cookie_id: account.id } },
+      signal,
+    }), options);
+    return (response ?? []).map(/* group 是传输层分组摘要，标注所属账号后作为下拉选项。 */ group => ({
+      id: group.id, name: group.name, cookieId: account.id, accountLabel: account.label, enabled: group.enabled,
+    }));
+  }));
+  return perAccount.flat();
 };

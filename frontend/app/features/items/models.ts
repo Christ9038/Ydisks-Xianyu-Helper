@@ -117,6 +117,18 @@ export interface Item {
   ai_override?: ItemAIOverride;
 }
 
+/** ItemGroupSummary 是商品列表改组所需的分组摘要，只含展示与成员信息，不含 Agent 配置与令牌。 */
+export interface ItemGroupSummary {
+  /** id 是分组标识。 */
+  id: string;
+  /** name 是分组展示名称。 */
+  name: string;
+  /** enabled 表示该分组是否启用 Agent 回复；停用时命中商品不接手，列表中标注提示。 */
+  enabled: boolean;
+  /** itemIds 是分组成员商品标识列表。 */
+  itemIds: string[];
+}
+
 /** 商品级 AI 配置支持的三态覆盖策略。 */
 export type ItemAIOverride = 'inherit' | 'enabled' | 'disabled';
 

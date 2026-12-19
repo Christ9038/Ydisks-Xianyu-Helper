@@ -156,7 +156,7 @@ const template: ProductTemplate = {
   id: 7, name: '原模板', title: '标题', description: '描述', price: '9.90', originalPrice: '', quantity: 3, postageMode: 'free', postage: '',
   category: { catId: '1', catName: '电子资料', channelCatId: '2', tbCatId: '' }, imageIds: [1], specs: [], skus: [],
   automation: { paidDelivery: { enabled: false, actions: [] }, reviewGift: { enabled: false, actions: [] }, reviewRequest: { enabled: false, afterShippedHours: 0, message: '', maxAttempts: 0, delaySeconds: 0 } },
-  updatedAt: '',
+  itemGroupId: '', updatedAt: '',
 };
 
 describe('useProductTemplates.removeMany/duplicate', /* 模板批量删除与复制。 */ () => {

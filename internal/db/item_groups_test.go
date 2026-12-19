@@ -236,3 +236,86 @@ func TestItemGroupLegacyTokenMigration(t *testing.T) {
 		t.Fatalf("升级后应可解密: %+v found=%v err=%v", runtime, found, err)
 	}
 }
+
+// TestItemGroupAssignItemAndTemplateGroup 验证单商品改组（移入、跨组移动、移出、分组不存在不改原关系）、
+// 分组归属判断，以及商品模板 item_group_id 的保存与更新往返。
+func TestItemGroupAssignItemAndTemplateGroup(t *testing.T) {
+	// store、account 是带一个账号的隔离仓储及账号标识。
+	store, account := newAgentReplyTestStore(t)
+	// ctx 是本测试全部数据库操作共用的上下文。
+	ctx := context.Background()
+	// first、err 保存第一个分组摘要及创建错误。
+	first, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{Name: "领克组",
+		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// second、err 保存第二个分组摘要及创建错误。
+	second, err := store.ItemGroups.Create(ctx, account, ItemGroupWrite{Name: "代部署组",
+		AgentReplyWrite: AgentReplyWrite{RequestTimeoutSeconds: 15, MaxSessionSeconds: 120}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 单商品移入第一组后成员可见，归属判断为真；其他账号与空标识为假。
+	if err := store.ItemGroups.AssignItem(ctx, account, "item-1", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// got、err 保存移入后第一组摘要及读取错误。
+	got, err := store.ItemGroups.Get(ctx, account, first.ID)
+	if err != nil || !slices.Equal(got.ItemIDs, []string{"item-1"}) {
+		t.Fatalf("移入后成员异常: %+v err=%v", got.ItemIDs, err)
+	}
+	// owned、err 保存分组属于本账号的判断结果及错误。
+	owned, err := store.ItemGroups.GroupBelongsToCookie(ctx, account, first.ID)
+	if err != nil || !owned {
+		t.Fatalf("本账号分组应属于该账号: owned=%v err=%v", owned, err)
+	}
+	// owned、err 保存分组属于其他账号的判断结果及错误，期望为假且无错误。
+	if owned, err = store.ItemGroups.GroupBelongsToCookie(ctx, "other-account", first.ID); err != nil || owned {
+		t.Fatalf("他人账号不应拥有该分组: owned=%v err=%v", owned, err)
+	}
+	// owned、err 保存空分组标识的判断结果及错误，期望为假且无错误。
+	if owned, err = store.ItemGroups.GroupBelongsToCookie(ctx, account, ""); err != nil || owned {
+		t.Fatalf("空分组标识应为不属于: owned=%v err=%v", owned, err)
+	}
+	// 移入不存在的分组返回 ErrNotFound 且原成员关系不变。
+	if err := store.ItemGroups.AssignItem(ctx, account, "item-1", "missing-group"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("分组不存在应返回 ErrNotFound: %v", err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, first.ID); err != nil || !slices.Equal(got.ItemIDs, []string{"item-1"}) {
+		t.Fatalf("失败改组不应改变原成员: %+v err=%v", got.ItemIDs, err)
+	}
+	// 跨组移动后第一组为空、第二组含该商品；再移出后两组都为空。
+	if err := store.ItemGroups.AssignItem(ctx, account, "item-1", second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, first.ID); err != nil || len(got.ItemIDs) != 0 {
+		t.Fatalf("跨组移动后原组应为空: %+v err=%v", got.ItemIDs, err)
+	}
+	// err 保存移出全部分组的错误，期望成功。
+	if err := store.ItemGroups.AssignItem(ctx, account, "item-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.ItemGroups.Get(ctx, account, second.ID); err != nil || len(got.ItemIDs) != 0 {
+		t.Fatalf("移出后分组应为空: %+v err=%v", got.ItemIDs, err)
+	}
+	// 模板绑定分组保存与更新往返：创建带分组、更新清空。
+	// templateID、err 保存新建模板主键及创建错误。
+	templateID, err := store.ProductTemplates.Create(ctx, ProductTemplate{UserID: 1, Name: "模板", Title: "商品", ItemGroupID: first.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// template、err 保存读回的模板及读取错误。
+	template, err := store.ProductTemplates.Get(ctx, 1, templateID)
+	if err != nil || template.ItemGroupID != first.ID {
+		t.Fatalf("模板分组应往返保存: %+v err=%v", template, err)
+	}
+	template.ItemGroupID = ""
+	// err 保存清空模板绑定分组的更新错误，期望成功。
+	if err := store.ProductTemplates.Update(ctx, *template); err != nil {
+		t.Fatal(err)
+	}
+	if template, err = store.ProductTemplates.Get(ctx, 1, templateID); err != nil || template.ItemGroupID != "" {
+		t.Fatalf("模板分组应可清空: %+v err=%v", template, err)
+	}
+}

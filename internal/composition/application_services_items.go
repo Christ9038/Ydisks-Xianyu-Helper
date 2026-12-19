@@ -33,6 +33,7 @@ func buildItemBatchServices(dependencies Dependencies, sessionRecovery adapter.S
 		dependencies.ItemDependencies.NewItemBatchRepository(),
 		dependencies.ItemDependencies.NewItemCatalogRepository(),
 		automationDependencies.NewAutomationRepository(),
+		dependencies.ItemDependencies.NewItemBatchRepository(),
 	)
 	if itemBatchLocalPublishErr != nil {
 		return itemBatchServices{}, fmt.Errorf("构造批量发布本地收口服务失败: %w", itemBatchLocalPublishErr)

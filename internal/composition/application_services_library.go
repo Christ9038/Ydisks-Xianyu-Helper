@@ -36,7 +36,7 @@ func buildLibraryService(dependencies Dependencies, batchPreview *itemapp.BatchP
 		return nil, fmt.Errorf("构造商品模板服务失败: %w", templatesErr)
 	}
 	// publish 是模板发布预检用例。
-	publish, publishErr := libraryapp.NewTemplatePublishService(templateRepository, imageRepository, fileStore, batchPreview, previewPersistence, newLibraryBatchID)
+	publish, publishErr := libraryapp.NewTemplatePublishService(templateRepository, imageRepository, fileStore, batchPreview, previewPersistence, templateRepository, newLibraryBatchID)
 	if publishErr != nil {
 		return nil, fmt.Errorf("构造模板发布服务失败: %w", publishErr)
 	}

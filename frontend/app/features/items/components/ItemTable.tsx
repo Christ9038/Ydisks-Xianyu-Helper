@@ -1,6 +1,7 @@
 import { CheckCircle2,CircleDashed,Edit,Link2,Trash2 } from 'lucide-react';
 import React from 'react';
-import type { Item,ItemAIOverride,ShippingRule } from '../api';
+import type { Item,ItemAIOverride,ItemGroupSummary,ShippingRule } from '../api';
+import ItemGroupSelect from './ItemGroupSelect';
 import { countTriggerRules,TRADE_AUTOMATION_TRIGGERS } from '../ruleCoverage';
 
 /** ItemTableProps 描述商品列表视图需要的数据与回调。 */
@@ -15,6 +16,12 @@ export interface ItemTableProps {
   formatPrice: (price?: string) => string;
   /** aiStatusText 是商品级 AI 三态对应的展示文本。 */
   aiStatusText: Record<ItemAIOverride, string>;
+  /** groupsByAccount 按账号标识保存各账号的商品分组，行内只展示该商品所属账号的分组。 */
+  groupsByAccount: Record<string, ItemGroupSummary[]>;
+  /** assigningItemKey 是正在改组的商品键（账号-商品），该行下拉禁用防重复提交。 */
+  assigningItemKey: string;
+  /** onAssignGroup 把商品移入目标分组，groupId 为空表示移出全部分组。 */
+  onAssignGroup: (item: Item, groupId: string) => void;
   /** onConfigureDelivery 打开该商品的发货规则配置。 */
   onConfigureDelivery: (item: Item) => void;
   /** onOpenAISettings 打开该商品的 AI 客服配置。 */
@@ -30,7 +37,7 @@ export interface ItemTableProps {
 }
 
 /** ItemTable 以表格形式展示商品，并逐列标出四类交易自动化规则的配置数量。 */
-const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText }) => {
+const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groupsByAccount, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText }) => {
   if (items.length === 0) return <div className="py-20 text-center text-gray-400">{emptyText}</div>;
   return (
     <div className="ios-card overflow-x-auto rounded-2xl">
@@ -42,6 +49,7 @@ const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, fo
             <th className="px-4 py-3">价格</th>
             {TRADE_AUTOMATION_TRIGGERS.map(/* entry 是一类交易自动化触发器列。 */ entry => <th key={entry.trigger} className="px-4 py-3">{entry.label}</th>)}
             <th className="px-4 py-3">AI 客服</th>
+            <th className="px-4 py-3">商品分组</th>
             <th className="px-4 py-3 text-right">操作</th>
           </tr>
         </thead>
@@ -70,6 +78,9 @@ const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, fo
                 <button type="button" onClick={/* 点击打开该商品的 AI 客服配置。 */ () => onOpenAISettings(item)} className="font-bold text-gray-600 hover:text-brand" aria-label={`配置商品 AI 客服：${item.item_title || item.item_id}`}>
                   {aiStatusText[item.ai_override || 'inherit']}
                 </button>
+              </td>
+              <td className="px-4 py-3">
+                <ItemGroupSelect item={item} groups={groupsByAccount[item.cookie_id] ?? []} disabled={assigningItemKey === `${item.cookie_id}-${item.item_id}`} onAssign={onAssignGroup} />
               </td>
               <td className="px-4 py-3">
                 <div className="flex justify-end gap-1.5">

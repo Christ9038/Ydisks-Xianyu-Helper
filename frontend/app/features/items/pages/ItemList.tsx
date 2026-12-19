@@ -1,13 +1,18 @@
 import { ArrowRight,Bot,Box,CheckCircle2,CircleDashed,Edit,Filter,Link2,LocateFixed,PackagePlus,Plus,RefreshCw,Save,Search,ShoppingBag,Trash2,UploadCloud,User,X } from 'lucide-react';
 import React,{ Suspense,useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,PublishLocation,ShippingRule } from '../api';
+import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,ItemGroupSummary,PublishLocation,ShippingRule } from '../api';
 import {
+assignItemGroup,
 getAccountDetails,
+getItemGroups,
 getItemPublishBatches,
 getItems,
 getShippingRules,
+itemErrorMessage,
 } from '../api';
+import { applyItemGroupAssignment } from '../itemGroups';
+import ItemGroupSelect from '../components/ItemGroupSelect';
 import { batchStatusClass,batchStatusText,toBatchFallbackCategory } from '../batchState';
 import { BatchPhaseIndicator } from '../components/BatchPhaseIndicator';
 import { CategoryCandidatePicker } from '../components/CategoryCandidatePicker';
@@ -65,6 +70,12 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
   const [items, setItems] = useState<Item[]>([]);
   // [shippingRules, 解构得到当前 Hook 返回的状态和操作函数。
   const [shippingRules, setShippingRules] = useState<ShippingRule[]>([]);
+  // groupsByAccount 按账号保存商品分组（含成员），商品行只展示所属账号的分组；与商品列表分开加载，失败时不阻断列表。
+  const [groupsByAccount, setGroupsByAccount] = useState<Record<string, ItemGroupSummary[]>>({});
+  // itemGroupError 是分组加载失败提示；非空时分组列可能不准确，改组前应刷新页面。
+  const [itemGroupError, setItemGroupError] = useState('');
+  // assigningItemKey 是正在改组的商品键（账号-商品），对应行下拉禁用防重复提交。
+  const [assigningItemKey, setAssigningItemKey] = useState('');
   // [accounts, 解构得到当前 Hook 返回的状态和操作函数。
   const [accounts, setAccounts] = useState<AccountDetail[]>([]);
   // [selectedAccount, 解构得到当前 Hook 返回的状态和操作函数。
@@ -238,6 +249,40 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
     };
   }, []);
 
+  useEffect(/* 账号列表就绪后并行读取各账号商品分组，卸载或账号变化时取消旧请求。 */ () => {
+    if (accounts.length === 0) return undefined;
+    // controller 取消过期分组读取，避免旧响应覆盖新账号集合的结果。
+    const controller = new AbortController();
+    void Promise.all(accounts.map(/* account 是要读取分组的账号。 */ async account => [account.id, await getItemGroups(account.id, { signal: controller.signal })] as const))
+      .then(/* entries 是各账号的分组列表，合并为按账号索引的状态。 */ entries => {
+        if (controller.signal.aborted) return;
+        setGroupsByAccount(Object.fromEntries(entries));
+        setItemGroupError('');
+      })
+      .catch(/* failure 是分组读取失败原因；只提示不阻断商品列表。 */ failure => {
+        if (!controller.signal.aborted) setItemGroupError(itemErrorMessage(failure, '读取商品分组失败，分组列可能不准确'));
+      });
+    return /* 清理时取消未完成的分组读取。 */ () => controller.abort();
+  }, [accounts]);
+
+  // handleAssignGroup 把商品移入目标分组（空串为移出），成功后本地同步成员展示，失败提示且不改展示。
+  const handleAssignGroup = useCallback(/* assignGroupCallback 执行单商品改组并同步本地分组状态。 */ async (item: Item, groupId: string) => {
+    // itemKey 标识正在改组的商品行。
+    const itemKey = `${item.cookie_id}-${item.item_id}`;
+    setAssigningItemKey(itemKey);
+    try {
+      await assignItemGroup(item.cookie_id, item.item_id, groupId);
+      setGroupsByAccount(/* current 是改组前的各账号分组，只更新该商品所属账号。 */ current => ({
+        ...current,
+        [item.cookie_id]: applyItemGroupAssignment(current[item.cookie_id] ?? [], item.item_id, groupId),
+      }));
+    } catch (failure /* failure 是改组失败原因。 */) {
+      alert(itemErrorMessage(failure, '改组失败，请重试'));
+    } finally {
+      setAssigningItemKey(/* current 是当前改组键，只清掉自己这一行。 */ current => current === itemKey ? '' : current);
+    }
+  }, []);
+
   // rulesForItem 规则列表For商品，负责当前功能中的对应处理。
   const rulesForItem = (item: Item) => shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule =>
     rule.cookie_id === item.cookie_id && rule.item_id === item.item_id
@@ -409,6 +454,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             </div>
       </div>
 
+      {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
       {viewMode === 'list' ? (
         <div className="space-y-4">
           <ItemTable
@@ -417,6 +463,9 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
             accountNickname={accountNickname}
             formatPrice={formatItemPrice}
             aiStatusText={itemAIStatusText}
+            groupsByAccount={groupsByAccount}
+            assigningItemKey={assigningItemKey}
+            onAssignGroup={/* 列表行改组，账号取自商品行。 */ (item, groupId) => void handleAssignGroup(item, groupId)}
             onConfigureDelivery={onConfigureDelivery}
             onOpenAISettings={setItemAISettingsTarget}
             onOpenStock={ItemStockModal ? setItemStockTarget : undefined}
@@ -486,6 +535,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, publishImagesE
                       </span>
                   </div>
                   <div className="space-y-2 mt-auto">
+                      <ItemGroupSelect item={item} groups={groupsByAccount[item.cookie_id] ?? []} disabled={assigningItemKey === `${item.cookie_id}-${item.item_id}`} onAssign={/* 卡片改组，账号取自商品卡片。 */ (target, groupId) => void handleAssignGroup(target, groupId)} />
                       <button
                         type="button"
                         onClick={/* itemAISettingsOpenHandler 仅在用户点击时打开弹窗并触发详情读取。 */ () => setItemAISettingsTarget(item)}

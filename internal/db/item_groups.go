@@ -333,6 +333,64 @@ func (g *ItemGroups) SetItems(ctx context.Context, cookieID, groupID string, ite
 	return g.Get(ctx, cookieID, groupID)
 }
 
+// AssignItem 把单个商品移入指定分组，groupID 为空表示移出全部分组（未分组）。
+// 商品当前属于其他分组时会被移走（主键保证每商品至多一个分组）；
+// 分组不存在或不属于该账号时返回 ErrNotFound 且不改变原有成员关系。
+// 商品列表改组与模板发布成功后的自动归组共用这一入口。
+func (g *ItemGroups) AssignItem(ctx context.Context, cookieID, itemID, groupID string) error {
+	// tx、err 保存成员变更事务及开启错误；校验分组与改写成员必须原子完成，
+	// 避免校验通过后分组被删留下指向不存在分组的成员行。
+	tx, err := g.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if groupID != "" {
+		// exists 保存分组是否属于该账号的查询结果，1 表示存在。
+		var exists int
+		// err 表示分组存在性查询错误；无行说明分组不存在或不属于该账号。
+		err = tx.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE cookie_id = ? AND id = ?`, cookieID, groupID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+	}
+	// err 表示删除商品既有成员行时的数据库错误；商品原本未分组时无副作用。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM item_group_items WHERE cookie_id = ? AND item_id = ?`, cookieID, itemID); err != nil {
+		return err
+	}
+	if groupID != "" {
+		// err 表示写入新成员行时的数据库错误。
+		if _, err := tx.ExecContext(ctx, `INSERT INTO item_group_items (cookie_id, item_id, group_id) VALUES (?,?,?)`,
+			cookieID, itemID, groupID); err != nil {
+			return err
+		}
+	}
+	// err 表示事务提交错误；提交失败时成员关系保持原状。
+	return tx.Commit()
+}
+
+// GroupBelongsToCookie 判断分组是否存在且属于该账号；模板发布预检用它校验模板绑定的分组，
+// 不读取分组的 Agent 配置与令牌。groupID 为空表示未绑定分组，直接返回 false。
+func (g *ItemGroups) GroupBelongsToCookie(ctx context.Context, cookieID, groupID string) (bool, error) {
+	if strings.TrimSpace(groupID) == "" {
+		return false, nil
+	}
+	// exists 保存分组是否属于该账号的查询结果，1 表示存在。
+	var exists int
+	// err 表示分组存在性查询错误；无行说明分组不存在或不属于该账号，按不属于处理而非报错。
+	err := g.DB.QueryRowContext(ctx, `SELECT 1 FROM item_groups WHERE cookie_id = ? AND id = ?`, cookieID, groupID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // RuntimeConfigForItem 按商品查找所属分组的运行时配置，仅供引擎使用，携带已解密令牌。
 // found 为 false 表示商品未分组（或标识为空），调用方应回退账号级配置；
 // found 为 true 时即使分组禁用或地址为空也必须使用该配置判定接手与否，不得回退。

@@ -172,3 +172,49 @@ func TestBatchRowApplicationModelPreservesSensitiveFreeBusinessFields(t *testing
 		t.Fatalf("明细字段未完整转换：source=%+v converted=%+v", source, converted)
 	}
 }
+
+// TestItemBatchRepositoryPreservesTemplateItemGroup 验证模板发布行的目标分组经批次落库后
+// 能从 raw_json 还原到 worker 明细，且不改动调用方原始行；无分组行还原为空。
+func TestItemBatchRepositoryPreservesTemplateItemGroup(t *testing.T) {
+	// store、cleanup 保存当前测试使用的 SQLite 存储及清理函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是本测试共用的非取消上下文。
+	ctx := context.Background()
+	// repository 是绑定测试数据库的预检批次适配器。
+	repository := NewItemBatchRepository(store)
+	// raw 是模板行的原始字段，落库合并分组时不得被改动。
+	raw := map[string]any{"title": "模板商品"}
+	// rows 保存一条绑定分组的模板行和一条未绑定行。
+	rows := []itemapp.BatchPreviewRow{
+		{RowNo: 2, CookieID: "cid", Title: "模板商品", Price: "10", Quantity: 1, Raw: raw, ItemGroupID: "group-1"},
+		{RowNo: 3, CookieID: "cid", Title: "普通商品", Price: "10", Quantity: 1},
+	}
+	// batch 保存应用层批次元数据。
+	batch := itemapp.BatchPreviewPersistenceBatch{ID: "preview-group", UserID: 1, DefaultCookieID: "cid", Filename: "商品模板发布", UploadDir: t.TempDir()}
+	// err 保存应用模型落库错误。
+	if err := repository.CreateBatch(ctx, batch, rows); err != nil {
+		t.Fatalf("创建预检批次失败: %v", err)
+	}
+	// mutated 表示调用方原始行是否被并入分组标识，期望为假。
+	if _, mutated := raw["item_group_id"]; mutated {
+		t.Fatal("落库合并分组不得改动调用方原始行")
+	}
+	// pending、pendingErr 保存 worker 读回的待处理明细及错误。
+	pending, pendingErr := repository.PendingRows(ctx, batch.ID, false)
+	if pendingErr != nil || len(pending) != 2 {
+		t.Fatalf("读回明细异常: rows=%+v err=%v", pending, pendingErr)
+	}
+	if pending[0].ItemGroupID != "group-1" || pending[1].ItemGroupID != "" {
+		t.Fatalf("分组还原异常: %+v", pending)
+	}
+	// 损坏或类型不符的 raw_json 按不分组处理，不阻断批次读取。
+	// got 保存非字符串分组标识的还原结果，期望为空串。
+	if got := itemGroupIDFromRawJSON(`{"item_group_id":123}`); got != "" {
+		t.Fatalf("非字符串分组标识应还原为空: %q", got)
+	}
+	// got 保存损坏 raw_json 的还原结果，期望为空串。
+	if got := itemGroupIDFromRawJSON(`not-json`); got != "" {
+		t.Fatalf("损坏 raw_json 应还原为空: %q", got)
+	}
+}

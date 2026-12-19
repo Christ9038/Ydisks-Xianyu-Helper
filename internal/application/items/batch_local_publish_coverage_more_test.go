@@ -26,23 +26,26 @@ func TestBatchLocalPublishCoversConstructionAndInputGuards(t *testing.T) {
 		item BatchPublishedItemRepository
 		// rule 是规则端口。
 		rule automationapp.PublishRuleRepository
+		// group 是分组归组端口。
+		group BatchItemGroupAssigner
 	}{
-		{name: "completion", completion: nil, item: itemRepository, rule: ruleRepository},
-		{name: "item", completion: completionRepository, item: nil, rule: ruleRepository},
-		{name: "rule", completion: completionRepository, item: itemRepository, rule: nil},
+		{name: "completion", completion: nil, item: itemRepository, rule: ruleRepository, group: &batchItemGroupAssignerFake{}},
+		{name: "item", completion: completionRepository, item: nil, rule: ruleRepository, group: &batchItemGroupAssignerFake{}},
+		{name: "rule", completion: completionRepository, item: itemRepository, rule: nil, group: &batchItemGroupAssignerFake{}},
+		{name: "group", completion: completionRepository, item: itemRepository, rule: ruleRepository, group: nil},
 	}
 	// testCase 表示当前缺失依赖构造场景。
 	for _, testCase := range constructorCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// _, err 保存构造失败结果。
-			_, err := NewBatchLocalPublishService(testCase.completion, testCase.item, testCase.rule)
+			_, err := NewBatchLocalPublishService(testCase.completion, testCase.item, testCase.rule, testCase.group)
 			if err == nil {
 				t.Fatal("缺失依赖应构造失败")
 			}
 		})
 	}
 	// service 是完整依赖构造出的本地收口服务。
-	service, err := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository)
+	service, err := NewBatchLocalPublishService(completionRepository, itemRepository, ruleRepository, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func TestBatchLocalPublishCoversCompletionFailures(t *testing.T) {
 	// getService 是租约复核查询失败场景的服务。
 	getCompletion := &batchCompletionRepositoryFake{getErr: getError}
 	// getService、err 保存租约复核场景的构造结果。
-	getService, err := NewBatchLocalPublishService(getCompletion, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{})
+	getService, err := NewBatchLocalPublishService(getCompletion, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +96,7 @@ func TestBatchLocalPublishCoversCompletionFailures(t *testing.T) {
 	// canceledCompletion 保存已取消批次的状态。
 	canceledCompletion := &batchCompletionRepositoryFake{batch: BatchInfo{Status: "canceled", WorkerToken: "worker"}}
 	// canceledService 是已取消批次场景的服务。
-	canceledService, err := NewBatchLocalPublishService(canceledCompletion, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{})
+	canceledService, err := NewBatchLocalPublishService(canceledCompletion, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +111,7 @@ func TestBatchLocalPublishCoversCompletionFailures(t *testing.T) {
 	ruleRow := baseRow
 	ruleRow.AutomationJSON = `{"review_gift":{"enabled":true,"actions":[{"card_id":1}]}}`
 	// ruleService 是规则写入失败场景的服务。
-	ruleService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{err: ruleError})
+	ruleService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{err: ruleError}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +123,7 @@ func TestBatchLocalPublishCoversCompletionFailures(t *testing.T) {
 	// markError 是成功检查点写入错误。
 	markError := errors.New("mark success failed")
 	// markService 是成功检查点写入失败场景的服务。
-	markService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}, markErr: markError}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{})
+	markService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}, markErr: markError}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +135,7 @@ func TestBatchLocalPublishCoversCompletionFailures(t *testing.T) {
 	// markFalse 保存成功检查点未匹配当前租约的结果。
 	markFalse := false
 	// leaseService 是成功检查点租约丢失场景的服务。
-	leaseService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}, markSuccess: &markFalse}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{})
+	leaseService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{batch: BatchInfo{Status: "running", WorkerToken: "worker"}, markSuccess: &markFalse}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +151,7 @@ func TestBatchLocalPublishCoversAllAutomationRuleKinds(t *testing.T) {
 	// rules 保存三类规则写入结果。
 	rules := &batchPublishRuleRepositoryFake{}
 	// service 保存完整依赖的本地收口服务。
-	service, serviceErr := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, rules)
+	service, serviceErr := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, rules, &batchItemGroupAssignerFake{})
 	if serviceErr != nil {
 		t.Fatal(serviceErr)
 	}
@@ -164,7 +167,7 @@ func TestBatchLocalPublishCoversAllAutomationRuleKinds(t *testing.T) {
 	// paidErrorRules 保存仅启用付款发货规则的错误仓储。
 	paidErrorRules := &batchPublishRuleRepositoryFake{err: paidRuleError}
 	// paidErrorService 保存付款规则写入失败场景的服务。
-	paidErrorService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, paidErrorRules)
+	paidErrorService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, paidErrorRules, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +178,7 @@ func TestBatchLocalPublishCoversAllAutomationRuleKinds(t *testing.T) {
 	// reviewRequestError 保存求评价规则写入错误。
 	reviewRequestError := errors.New("求评价规则写入失败")
 	// reviewRequestService 保存仅启用求评价规则的错误服务。
-	reviewRequestService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{err: reviewRequestError})
+	reviewRequestService, err := NewBatchLocalPublishService(&batchCompletionRepositoryFake{}, &batchPublishedItemRepositoryFake{}, &batchPublishRuleRepositoryFake{err: reviewRequestError}, &batchItemGroupAssignerFake{})
 	if err != nil {
 		t.Fatal(err)
 	}

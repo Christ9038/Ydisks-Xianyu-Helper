@@ -125,6 +125,20 @@ export const TemplateEditorDialog = ({ template, busy, options, categoryField: C
                 </>
               ) : <p className="text-xs text-gray-500">类目：{draft.category.catName || '发布时自动识别'}</p>}
             </div>
+            <div className="space-y-2 md:col-span-2">
+              <label className="block text-sm font-bold text-gray-800">发布后商品分组
+                <select aria-label="发布后商品分组" className={`${fieldClass} mt-1`} value={draft.itemGroupId} onChange={/* 选择发布后要写入的商品分组，空串表示不分组。 */ event => patch({ itemGroupId: event.target.value })}>
+                  <option value="">不分组</option>
+                  {draft.itemGroupId && !options.itemGroups.some(/* group 判断已绑定分组是否仍在可选列表中。 */ group => group.id === draft.itemGroupId) && (
+                    <option value={draft.itemGroupId}>已绑定的分组（不存在或账号不可用，发布时该行会报错）</option>
+                  )}
+                  {options.itemGroups.map(/* group 是某账号的一个可选分组，标注账号避免选错。 */ group => (
+                    <option key={`${group.cookieId}-${group.id}`} value={group.id}>{group.name}（{group.accountLabel}{group.enabled ? '' : '，已停用'}）</option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-xs text-gray-500">发布成功后新商品自动加入该分组并使用分组的 AI 客服配置。分组属于特定账号：发布到其他账号时，该账号的行会在预检中报错且不发布，其余账号不受影响。</p>
+            </div>
           </section>
 
           <section className="space-y-3" aria-labelledby="template-images-title">
