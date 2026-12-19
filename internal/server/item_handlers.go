@@ -716,9 +716,7 @@ func (s *Server) setItemMultiSpec(w http.ResponseWriter, r *http.Request) {
 	itemID := chi.URLParam(r, "item_id")
 	// req 保存解码后的多规格开关请求。
 	var req itemMultiSpecRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "is_multi_spec") {
 		return
 	}
 	// err 保存商品多规格应用服务返回的错误。
@@ -740,9 +738,7 @@ func (s *Server) setItemMultiQuantity(w http.ResponseWriter, r *http.Request) {
 	itemID := chi.URLParam(r, "item_id")
 	// req 保存解码后的多数量交付开关请求。
 	var req itemMultiQuantityRequest
-	if // err 用于本次流程后续判断的err
-	err := decodeJSON(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &req, "multi_quantity_delivery") {
 		return
 	}
 	// err 保存商品多数量应用服务返回的错误。

@@ -43,7 +43,7 @@ You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOK
 
 ## CLI conventions
 
-- `ydxianyu-cli help` lists every command and its scope; `api <METHOD> <path>` calls management endpoints that have no dedicated command.
+- `ydxianyu-cli help` lists every command and its scope; every endpoint open to access tokens has a dedicated command, and `api <METHOD> <path>` is only needed for a few duplicate or compatibility routes.
 - Each command sends at most one request: no automatic paging, no fan-out, no automatic retry.
 - Dangerous commands (send message, publish, unlist, delete, resolve issues and so on) only print a preview without `--yes`.
 - Output is JSON by default; `--format table` prints a table.
@@ -90,8 +90,9 @@ See [Notification Events](Notification-Events) for how event types map to notifi
 
 ## Security boundaries
 
-- Tokens cannot reach account credentials, QR login, system settings, delivered-card endpoints, notification secrets or token management.
-- **`cards:read` can read delivery text and card stock**; decide whether that is acceptable before granting it. `cards:manage` changes affect later automated delivery; it cannot create, change or delete card groups of type `api`, and cannot read API request settings. Card writes must include `enabled`, and stock changes also need `expected_data_content`; the type of a `data` card group cannot be changed, and `api_config` is rejected.
+- Tokens cannot reach account credentials, QR login, combined account settings, system settings, order shipping and price changes, notification channel secrets or token management.
+- **`accounts:manage` can switch auto delivery and confirm-shipment and enable or disable accounts**, and `items:manage` changes Xianyu stock. The Skill requires human confirmation for these.
+- **`cards:read` can read delivery text, card stock, sale records and delivered cards**; decide whether that is acceptable before granting it. `cards:manage` changes affect later automated delivery; it cannot create, change or delete card groups of type `api`, and cannot read API request settings. Card writes must include `enabled`, and stock changes also need `expected_data_content`; the type of a `data` card group cannot be changed, and `api_config` is rejected.
 - **`library:manage` together with `items:publish` can indirectly affect delivery and message buyers**: the delivery, confirm-shipment, gift and review-request settings in a template become automation rules once published.
 - **`chat:read` can read card secrets that were already sent.** Card contents and delivery messages sent by automated delivery are stored in the chat history and returned as they are by the message endpoint, so they also reach the model service your agent uses. Both the read-only and customer-service profiles include `chat:read`; decide whether that is acceptable before granting it.
 - Tokens have no direct endpoint to ship, confirm shipment or change order prices. However, `automation:manage` can create or edit automation rules with confirm-shipment, price-change or card-sending actions, and can retry or continue a stuck run; the built-in automation then carries them out. Grant it only to an agent that may affect delivery and prices.

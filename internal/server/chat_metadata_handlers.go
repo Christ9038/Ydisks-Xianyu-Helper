@@ -140,9 +140,7 @@ func (s *Server) saveChatBuyerNote(w http.ResponseWriter, r *http.Request) {
 	buyerID := strings.TrimSpace(chi.URLParam(r, "buyer_id"))
 	// request 保存反序列化后的备注保存参数。
 	var request chatBuyerNoteSaveRequest
-	// decodeErr 保存买家备注保存请求体反序列化失败原因。
-	if decodeErr := decodeJSON(r, &request); decodeErr != nil {
-		writeErr(w, http.StatusBadRequest, "请求格式错误")
+	if !decodeSwitchRequest(w, r, &request, "content") {
 		return
 	}
 	// note 和 saveErr 保存更新后的备注及应用层校验错误。

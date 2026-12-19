@@ -66,4 +66,27 @@ func TestSkillTemplateAndRuleExamplesAreAccepted(t *testing.T) {
 		t.Fatalf("上传示例图片失败: %d %s", uploaded.Code, uploaded.Body.String())
 	}
 	post("/api/v1/library/product-templates", skillExample(t, "library-template"))
+	// dataCard 是追加库存示例的目标卡密组。
+	dataCard := api.create("/api/v1/cards", map[string]any{"name": "库存卡", "type": "data", "data_content": "A", "enabled": true})
+	post("/api/v1/cards/"+itoa(dataCard)+"/append-data", skillExample(t, "card-append"))
+	// quickReply 是替换账号占位符后的快捷回复示例。
+	quickReply := strings.ReplaceAll(skillExample(t, "quick-reply"), "ACCOUNT", "acc1")
+	// status、response 是快捷回复创建结果。
+	if status, response := api.callRaw(http.MethodPost, "/api/v1/chat/quick-replies", quickReply); status >= 300 {
+		t.Fatalf("快捷回复示例被拒绝: %d %s", status, response)
+	}
+	post("/api/v1/reply-rules/greetings", strings.NewReplacer("ACCOUNT", "acc1", "ITEM", "ITEM").Replace(skillExample(t, "greeting")))
+	// path、name 是整体覆盖类接口与其示例标记。
+	for path, name := range map[string]string{
+		"/api/v1/reply-rules/items/acc1/ITEM": "item-reply",
+		"/api/v1/settings/ai-reply/acc1":      "ai-reply",
+		"/api/v1/items/acc1/ITEM/ai-settings": "item-ai",
+		"/api/v1/agent-replies/acc1":          "agent-reply",
+		"/api/v1/account-tasks/acc1":          "account-tasks",
+	} {
+		// status、response 是保存结果。
+		if status, response := api.callRaw(http.MethodPut, path, skillExample(t, name)); status >= 300 {
+			t.Fatalf("%s 示例被拒绝: %d %s", name, status, response)
+		}
+	}
 }

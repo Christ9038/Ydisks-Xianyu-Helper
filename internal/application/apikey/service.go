@@ -66,6 +66,16 @@ const (
 	ScopeLibraryRead = "library:read"
 	// ScopeLibraryManage 允许上传资源库图片、维护商品模板并生成发布预检；模板中的自动化配置会在发布后生效。
 	ScopeLibraryManage = "library:manage"
+	// ScopeAccountsManage 允许调整账号的自动发货与自动确认发货开关、自动化暂停时长、备注和启停状态，不含凭据与其他账号设置。
+	ScopeAccountsManage = "accounts:manage"
+	// ScopeItemsManage 允许修改当前用户商品的平台库存以及本地多规格、多数量发货开关。
+	ScopeItemsManage = "items:manage"
+	// ScopeChatManage 允许维护买家备注和快捷回复，不含向买家发送消息。
+	ScopeChatManage = "chat:manage"
+	// ScopeAnalyticsRead 允许读取当前用户的订单与销售统计。
+	ScopeAnalyticsRead = "analytics:read"
+	// ScopeNotificationsRead 允许读取账号与通知渠道的绑定摘要，不含渠道地址或密钥。
+	ScopeNotificationsRead = "notifications:read"
 )
 
 var (
@@ -94,6 +104,11 @@ var supportedScopes = []string{
 	ScopeCardsManage,
 	ScopeLibraryRead,
 	ScopeLibraryManage,
+	ScopeAccountsManage,
+	ScopeItemsManage,
+	ScopeChatManage,
+	ScopeAnalyticsRead,
+	ScopeNotificationsRead,
 }
 
 // Record 是访问令牌的非明文持久化记录；TokenHash 是摘要而不是可用令牌。
