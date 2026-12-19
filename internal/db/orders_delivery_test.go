@@ -112,7 +112,7 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 		}
 	}
 	// deleted、err 用于本次流程后续判断的deleted、err
-	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}})
+	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}}, time.Now().Add(-24*time.Hour))
 	if err != nil || deleted != 1 {
 		t.Fatalf("deleted=%d err=%v", deleted, err)
 	}
@@ -133,9 +133,38 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	// deleted、err 保存线上空订单列表触发的批量删除结果及错误。
-	deleted, err = s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{})
+	deleted, err = s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, time.Now().Add(-24*time.Hour))
 	if err != nil || deleted != 3 {
 		t.Fatalf("empty active IDs deleted=%d err=%v", deleted, err)
+	}
+}
+
+// TestOrdersSoftDeleteMissingKeepsOlderOrders 验证缺失清理不触碰清理范围之前下单的本地订单。
+func TestOrdersSoftDeleteMissingKeepsOlderOrders(t *testing.T) {
+	// s、cleanup 是隔离的测试数据库及释放函数。
+	s, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// cid 是测试账号。
+	_, cid := seedAccount(t, s)
+	// since 是清理范围起点。
+	since := time.Now().UTC().Add(-59 * 24 * time.Hour)
+	// orderID、createdAt 是逐个写入的订单及其下单时间。
+	for orderID, createdAt := range map[string]time.Time{"old-order": since.Add(-48 * time.Hour), "recent-order": since.Add(48 * time.Hour)} {
+		// err 是写入订单的错误。
+		if err := s.Orders.Upsert(ctx, orderID, OrderUpsertOpts{CookieID: cid, OrderStatus: "completed", CreatedAt: createdAt.Format(time.DateTime)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// deleted、err 是空远端列表触发的清理结果。
+	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, since)
+	if err != nil || deleted != 1 {
+		t.Fatalf("deleted=%d err=%v", deleted, err)
+	}
+	// err 验证较早订单仍然可见。
+	if _, err := s.Orders.Get(ctx, "old-order"); err != nil {
+		t.Fatalf("较早订单不应被清理: %v", err)
 	}
 }
 

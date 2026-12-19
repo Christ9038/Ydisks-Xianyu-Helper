@@ -419,6 +419,8 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 	orders := make([]orderapp.RefreshSoldOrder, 0)
 	// sellerID 保存已观察到的请求 UID，identityComplete 要求每一页都具备可验证的相同身份。
 	sellerID, identityComplete := "", true
+	// cutoff 是本次同步接收订单的最早下单时间。
+	cutoff := time.Now().UTC().Add(-orderapp.SoldOrderSyncMaxAge)
 	// pageNumber 是当前请求的订单列表页码。
 	for pageNumber := 1; pageNumber <= orderRuntimeMaxSoldOrderPages; pageNumber++ {
 		// requestSellerID、identityErr 根据当前请求 URL 的 Cookie 作用域校验身份，响应更新不反推本页身份。
@@ -448,10 +450,16 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 		}
 		// pageOrders 保存本页转换后的订单；整页通过结构校验后才可累积或提交。
 		pageOrders := make([]orderapp.RefreshSoldOrder, 0, len(page.Items))
+		// reachedCutoff 表示本页已出现超出同步范围的订单；平台按下单时间倒序返回，无需继续翻页。
+		reachedCutoff := false
 		// remote 是当前平台订单列表项。
 		for _, remote := range page.Items {
 			if strings.TrimSpace(remote.OrderID) == "" {
 				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, fmt.Errorf("订单列表第 %d 页存在缺失订单号的条目，分页不完整", pageNumber)
+			}
+			if soldOrderBeforeCutoff(remote.CreatedAt, cutoff) {
+				reachedCutoff = true
+				continue
 			}
 			pageOrders = append(pageOrders, orderapp.RefreshSoldOrder{OrderID: remote.OrderID, ItemID: remote.ItemID, BuyerID: remote.BuyerID, CreatedAt: remote.CreatedAt, CompletedAt: remote.CompletedAt, OrderStatus: orderapp.NormalizeOrderStatus(remote.OrderStatus), Quantity: remote.Quantity, Amount: remote.Amount, ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddr: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity, IsBargain: remote.IsBargain})
 		}
@@ -471,7 +479,7 @@ func (r *OrderRuntime) fetchSoldOrders(ctx context.Context, detail *orderapp.Pla
 		} else {
 			orders = append(orders, pageOrders...)
 		}
-		if !page.NextPage {
+		if !page.NextPage || reachedCutoff {
 			return orderapp.RefreshSoldFetchResult{SellerID: pageSellerID, Orders: orders, CookieUpdate: orderCookieUpdate(detail, session)}, nil
 		}
 	}
@@ -485,8 +493,8 @@ func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, 
 	orders := make([]orderapp.RefreshSoldOrder, 0)
 	// sellerID 保存已验证的卖家 UID，identityComplete 要求每一页都具备一致身份。
 	sellerID, identityComplete := "", true
-	// cutoff 是回退同步接收订单的最早下单时间。
-	cutoff := time.Now().UTC().Add(-orderRuntimeStandardSoldOrderMaxAge)
+	// cutoff 是本次同步接收订单的最早下单时间。
+	cutoff := time.Now().UTC().Add(-orderapp.SoldOrderSyncMaxAge)
 	// pageNumber 是当前请求的通用已售订单页码。
 	for pageNumber := 1; pageNumber <= orderRuntimeMaxStandardSoldOrderPages; pageNumber++ {
 		// requestSellerID、identityErr 按通用接口端点检查实际请求 Cookie 作用域身份。
@@ -519,8 +527,7 @@ func (r *OrderRuntime) fetchStandardSoldOrders(ctx, requestCtx context.Context, 
 			if strings.TrimSpace(remote.OrderID) == "" {
 				return orderapp.RefreshSoldFetchResult{Orders: orders, CookieUpdate: orderCookieUpdate(detail, session), SkipMissingCleanup: true}, fmt.Errorf("通用订单列表第 %d 页存在缺失订单号的条目，分页不完整", pageNumber)
 			}
-			// createdAt、timeErr 是按数据库 UTC 文本解析的下单时间；无法解析时保留订单。
-			if createdAt, timeErr := time.Parse(time.DateTime, remote.CreatedAt); timeErr == nil && createdAt.Before(cutoff) {
+			if soldOrderBeforeCutoff(remote.CreatedAt, cutoff) {
 				reachedCutoff = true
 				continue
 			}
@@ -754,8 +761,12 @@ const orderRuntimeMaxSoldOrderPages = 100
 // orderRuntimeMaxStandardSoldOrderPages 限制个人号通用已售订单回退路径单次同步最多请求的平台页数。
 const orderRuntimeMaxStandardSoldOrderPages = 10
 
-// orderRuntimeStandardSoldOrderMaxAge 是回退路径接收订单的最长下单距今时间，避免翻出陈年订单。
-const orderRuntimeStandardSoldOrderMaxAge = 90 * 24 * time.Hour
+// soldOrderBeforeCutoff 判断订单下单时间是否早于同步范围起点；createdAt 为数据库 UTC 文本，无法解析时保留订单。
+func soldOrderBeforeCutoff(createdAt string, cutoff time.Time) bool {
+	// parsed、err 是解析后的下单时间及格式错误。
+	parsed, err := time.Parse(time.DateTime, createdAt)
+	return err == nil && parsed.Before(cutoff)
+}
 
 // 确保订单运行时覆盖手动发货和订单刷新应用层端口。
 var _ orderapp.ManualShipRuntime = (*OrderRuntime)(nil)

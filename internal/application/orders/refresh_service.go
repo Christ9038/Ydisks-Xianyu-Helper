@@ -209,8 +209,8 @@ type RefreshRepository interface {
 	UpsertOrder(ctx context.Context, orderID string, options UpsertOptions) error
 	// BatchUpsertOrders 在单个事务中批量执行归属校验与版本 CAS；任一订单失败时整批回滚。
 	BatchUpsertOrders(ctx context.Context, rows []RefreshOrderWrite) error
-	// SoftDeleteMissingOrders 标记远端订单列表中缺失的本地订单。
-	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error)
+	// SoftDeleteMissingOrders 标记远端订单列表中缺失的本地订单，只处理下单时间不早于 createdSince 的订单。
+	SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, createdSince time.Time) (int, error)
 	// ListOrdersByCookieCursor 保留显式详情补全的兼容读取能力；批量订单列表同步不会调用它。
 	ListOrdersByCookieCursor(ctx context.Context, cookieID string, limit int, afterCreatedAt, afterOrderID string) ([]OrderRow, error)
 }
@@ -534,7 +534,7 @@ func (s *RefreshService) discoverAccount(ctx context.Context, userID int64, cook
 	writeErr := state.blockedErr
 	if writeErr == nil && !fetchResult.SkipMissingCleanup {
 		// deleted、deleteErr 保存完整快照成功处理后的缺失清理结果，有冲突或写入失败时不清理。
-		deleted, deleteErr := s.repository.SoftDeleteMissingOrders(ctx, cookieID, state.activeIDs)
+		deleted, deleteErr := s.repository.SoftDeleteMissingOrders(ctx, cookieID, state.activeIDs, time.Now().UTC().Add(-soldOrderCleanupMaxAge))
 		result.SoftDeleted = deleted
 		if deleteErr != nil {
 			writeErr = fmt.Errorf("标记缺失订单失败: %w", deleteErr)

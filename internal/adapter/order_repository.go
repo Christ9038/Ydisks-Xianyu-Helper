@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"time"
 	orderapp "xianyu-go/internal/application/orders"
 	"xianyu-go/internal/db"
 )
@@ -269,8 +270,8 @@ func (r OrderRepository) UpdateRenewalCookie(ctx context.Context, cookieID, valu
 }
 
 // SoftDeleteMissingOrders 委托账号远端缺失订单清理。
-func (r OrderRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}) (int, error) {
-	return r.store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, activeIDs)
+func (r OrderRepository) SoftDeleteMissingOrders(ctx context.Context, cookieID string, activeIDs map[string]struct{}, createdSince time.Time) (int, error) {
+	return r.store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, activeIDs, createdSince)
 }
 
 // ListOrdersByCookieCursor 委托订单复合游标查询并转换应用层模型。
