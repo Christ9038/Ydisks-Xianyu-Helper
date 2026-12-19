@@ -68,6 +68,13 @@ export const aiVisionEnabledOf = (settings: SystemSettings | null | undefined): 
   return raw === true || (typeof raw === 'string' && ['true', '1', 'yes', 'on'].includes(raw.trim().toLowerCase()));
 };
 
+/** aiDisableThinkingOf 把设置中的关闭思考开关（布尔或字符串）归一为布尔值，默认关闭。 */
+export const aiDisableThinkingOf = (settings: SystemSettings | null | undefined): boolean => {
+  // raw 是服务端保存的开关原值，可能是布尔或 true/1/yes/on 字符串。
+  const raw = settings?.ai_disable_thinking;
+  return raw === true || (typeof raw === 'string' && ['true', '1', 'yes', 'on'].includes(raw.trim().toLowerCase()));
+};
+
 /** 判断错误是否来自主动取消。 */
 export const isSettingsAbortError = (error: unknown): boolean => error instanceof Error && error.message === '请求已取消';
 

@@ -5,7 +5,9 @@ package settings
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -584,13 +586,53 @@ func (s *Service) validateValues(values map[string]string) error {
 			return err
 		}
 	}
+	// tempProtocolErr 表示在指定协议为 anthropic 时采样温度超限。
+	if tempProtocolErr := validateAITemperatureForProtocol(values["ai_api_protocol"], values["ai_temperature"]); tempProtocolErr != nil {
+		return tempProtocolErr
+	}
 	return nil
 }
 
 // validateSystemValue 校验具有运行时语义的普通系统设置，避免非法值落库或切换策略。
 func validateSystemValue(key, value string) error {
-	if key == "outbound_http_public_only" && !strings.EqualFold(strings.TrimSpace(value), "true") && !strings.EqualFold(strings.TrimSpace(value), "false") {
-		return errors.New("outbound_http_public_only 必须是布尔值")
+	// trimmed 是去除首尾空白后的待校验值。
+	trimmed := strings.TrimSpace(value)
+	switch key {
+	case "outbound_http_public_only":
+		if !strings.EqualFold(trimmed, "true") && !strings.EqualFold(trimmed, "false") {
+			return errors.New("outbound_http_public_only 必须是布尔值")
+		}
+	case "ai_temperature":
+		if trimmed == "" {
+			return nil
+		}
+		// parsed、parseErr 保存解析后的采样温度数值与格式错误。
+		parsed, parseErr := strconv.ParseFloat(trimmed, 64)
+		if parseErr != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > 2 {
+			return errors.New("ai_temperature 必须是 0 到 2 之间的数字")
+		}
+	case "ai_disable_thinking":
+		if trimmed != "" && !strings.EqualFold(trimmed, "true") && !strings.EqualFold(trimmed, "false") {
+			return errors.New("ai_disable_thinking 必须是布尔值")
+		}
+	}
+	return nil
+}
+
+// validateAITemperatureForProtocol 在已知协议为 anthropic 时校验采样温度不超过 1。
+func validateAITemperatureForProtocol(protocol, rawTemperature string) error {
+	if strings.ToLower(strings.TrimSpace(protocol)) != "anthropic" {
+		return nil
+	}
+	// trimmed 是去除首尾空白后的采样温度文本。
+	trimmed := strings.TrimSpace(rawTemperature)
+	if trimmed == "" {
+		return nil
+	}
+	// parsed、parseErr 保存解析后的采样温度数值与格式错误。
+	parsed, parseErr := strconv.ParseFloat(trimmed, 64)
+	if parseErr == nil && parsed > 1 {
+		return errors.New("ai_temperature 在 Anthropic 协议下必须在 0 到 1 之间")
 	}
 	return nil
 }
