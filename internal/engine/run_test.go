@@ -751,10 +751,12 @@ func TestRun_ReloadsDatabaseCookieBeforeNaturalReconnect(t *testing.T) {
 			t.Errorf("update Cookie: %v", err)
 		}
 	}}
+	// second 是读取新 Cookie 后建立的第二条连接。
+	second := &fakeWSConn{recvBlock: true}
 	// dialer 用于本次流程后续判断的dialer
 	dialer := &fakeDialer{results: []dialResult{
 		{conn: first},
-		{conn: &fakeWSConn{recvBlock: true}},
+		{conn: second},
 	}}
 	acc.wsDialer = dialer
 
@@ -763,7 +765,8 @@ func TestRun_ReloadsDatabaseCookieBeforeNaturalReconnect(t *testing.T) {
 	// done 用于本次流程后续判断的done
 	done := make(chan error, 1)
 	go func() { done <- acc.Run(ctx) }()
-	waitForDialCalls(t, dialer, 2)
+	// Token 在拨号成功之后才请求，只等拨号次数会在请求发生前取消账号；注册完成才说明第二次 Token 已取得。
+	waitForRegisteredToken(t, second, "fresh-2")
 	cancel()
 	<-done
 
