@@ -56,6 +56,8 @@ type UpsertOptions struct {
 	CookieID string
 	// CreatedAt 是平台订单创建时间；为空时由数据库生成本地写入时间。
 	CreatedAt string
+	// CompletedAt 是平台订单确认收货时间（RFC3339 UTC）；仅用于补记近期漏掉的确认收货事件。
+	CompletedAt string
 	// OrderStatus 是订单状态。
 	OrderStatus string
 	// SpecName 是规格名称。

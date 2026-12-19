@@ -36,7 +36,9 @@ type SoldOrder struct {
 	ItemID  string
 	BuyerID string
 	// CreatedAt 是平台记录的买家下单时间，缺失时保持空值让本地数据库沿用默认时间。
-	CreatedAt      string
+	CreatedAt string
+	// CompletedAt 是平台记录的订单确认收货时间（RFC3339 UTC），缺失时为空。
+	CompletedAt    string
 	OrderStatus    string
 	Quantity       string
 	Amount         string
@@ -292,6 +294,11 @@ func parseSoldOrder(raw any) (SoldOrder, bool) {
 	rawStatus := strings.TrimSpace(mtopString(common["orderStatus"]))
 	// status 用于本次流程后续判断的状态
 	status := normalizeSoldOrderStatus(rawStatus, mtopBool(common["inRefund"]))
+	// completedAt 仅对交易成功订单取结束时间 finishTime；关闭订单同样带该字段，但不代表确认收货。
+	completedAt := ""
+	if status == "completed" {
+		completedAt = normalizeSoldOrderEventTime(mtopString(common["finishTime"]))
+	}
 	// amount 用于本次流程后续判断的amount
 	amount := firstMTopString(price, "totalPrice", "confirmFee", "auctionPrice")
 	// createdAt 保存平台订单创建时间，优先兼容卖家订单响应中常见的时间字段命名。
@@ -319,6 +326,7 @@ func parseSoldOrder(raw any) (SoldOrder, bool) {
 		ItemID:         strings.TrimSpace(mtopString(common["itemId"])),
 		BuyerID:        strings.TrimSpace(mtopString(buyer["buyerId"])),
 		CreatedAt:      createdAt,
+		CompletedAt:    completedAt,
 		OrderStatus:    status,
 		Quantity:       quantity,
 		Amount:         amount,

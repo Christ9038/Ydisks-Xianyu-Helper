@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"xianyu-go/internal/xianyu/mtop"
 )
@@ -16,27 +17,28 @@ type handlerFunc func(acct *account, data map[string]any) ([]string, any)
 // handlers 返回接口名到业务状态机的映射；调用方必须持有 mu。
 func (g *Gateway) handlers() map[string]handlerFunc {
 	return map[string]handlerFunc{
-		APIToken:             g.handleToken,
-		APILoginUser:         g.handleLoginUser,
-		APIUserNav:           g.handleUserNav,
-		APIItemList:          g.handleItemList,
-		APIOrderDetail:       g.handleOrderDetail,
-		APISoldOrders:        g.handleSoldOrders,
-		APIConsign:           g.handleConsign,
-		APIFreeShipping:      g.handleFreeShipping,
-		APIAdjustPrice:       g.handleAdjustPrice,
-		APIRateList:          g.handleRateList,
-		APIRateCreate:        g.handleRateCreate,
-		APIRequireFlower:     g.handleRequireFlower,
-		APIPolish:            g.handlePolish,
-		APIPolishBackup:      g.handlePolish,
-		APIDownShelf:         g.handleDownShelf,
-		APIChatUser:          g.handleChatUser,
-		APIChatItemSearch:    g.handleChatItemSearch,
-		APICategoryRecommend: g.handleCategoryRecommend,
-		APIPublish:           g.handlePublish,
-		APIItemEditDetail:    g.handleItemEditDetail,
-		APIItemEdit:          g.handleItemEdit,
+		APIToken:              g.handleToken,
+		APILoginUser:          g.handleLoginUser,
+		APIUserNav:            g.handleUserNav,
+		APIItemList:           g.handleItemList,
+		APIOrderDetail:        g.handleOrderDetail,
+		APISoldOrders:         g.handleSoldOrders,
+		APISoldOrdersStandard: g.handleSoldOrdersStandard,
+		APIConsign:            g.handleConsign,
+		APIFreeShipping:       g.handleFreeShipping,
+		APIAdjustPrice:        g.handleAdjustPrice,
+		APIRateList:           g.handleRateList,
+		APIRateCreate:         g.handleRateCreate,
+		APIRequireFlower:      g.handleRequireFlower,
+		APIPolish:             g.handlePolish,
+		APIPolishBackup:       g.handlePolish,
+		APIDownShelf:          g.handleDownShelf,
+		APIChatUser:           g.handleChatUser,
+		APIChatItemSearch:     g.handleChatItemSearch,
+		APICategoryRecommend:  g.handleCategoryRecommend,
+		APIPublish:            g.handlePublish,
+		APIItemEditDetail:     g.handleItemEditDetail,
+		APIItemEdit:           g.handleItemEdit,
 	}
 }
 
@@ -201,6 +203,9 @@ func (g *Gateway) handleOrderDetail(acct *account, data map[string]any) ([]strin
 // handleSoldOrders 分页返回当前卖家的已售订单，最新订单在前。
 // 砍价且尚未刀成的待发货订单带有 SKIP_PIN 按钮，客户端据此识别砍价订单。
 func (g *Gateway) handleSoldOrders(acct *account, data map[string]any) ([]string, any) {
+	if acct.merchantSoldDenied {
+		return failure(RetPermissionDenied)
+	}
 	// sold 保存当前卖家的全部订单，按创建时间倒序。
 	var sold []*Order
 	// index 从最新订单向最早订单遍历。
@@ -221,11 +226,16 @@ func (g *Gateway) handleSoldOrders(acct *account, data map[string]any) ([]string
 		if order.Bargain && !order.BargainFormed && order.Status == OrderPendingShip {
 			buttons = append(buttons, map[string]any{"tradeAction": "SKIP_PIN", "name": "免拼发货"})
 		}
+		// common 是订单主信息；结束时间沿用真实接口的 UTC+8 文本格式。
+		common := map[string]any{
+			"orderId": order.ID, "itemId": order.ItemID, "orderStatus": order.Status.soldLabel(),
+			"inRefund": false, "orderCreateTime": strconv.FormatInt(order.CreatedAt.UnixMilli(), 10),
+		}
+		if !order.CompletedAt.IsZero() {
+			common["finishTime"] = order.CompletedAt.In(time.FixedZone("Xianyu+08", 8*60*60)).Format(time.DateTime)
+		}
 		rows = append(rows, map[string]any{
-			"commonData": map[string]any{
-				"orderId": order.ID, "itemId": order.ItemID, "orderStatus": order.Status.soldLabel(),
-				"inRefund": false, "orderCreateTime": strconv.FormatInt(order.CreatedAt.UnixMilli(), 10),
-			},
+			"commonData":  common,
 			"buyerInfoVO": map[string]any{"buyerId": order.BuyerID, "userNick": order.BuyerNick},
 			"priceVO":     map[string]any{"totalPrice": order.Amount, "buyNum": strconv.Itoa(order.Quantity)},
 			"rightVO":     map[string]any{"btnList": buttons},

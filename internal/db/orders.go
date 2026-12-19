@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -264,24 +265,28 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 
 	for // attempt 是本次有界 CAS 尝试序号，最后一次失败不再退避。
 	attempt := 0; attempt < maxOrderUpsertRetries; attempt++ {
-		// existingCookie、existingStatus、deletedAt 保存当前归属、阶段和软删除标记，分别约束写入身份、状态推进和恢复。
-		var existingCookie, existingStatus, deletedAt sql.NullString
+		// existingCookie、existingStatus、deletedAt、existingCompletedAt 保存当前归属、阶段、软删除标记与已有确认收货时间。
+		var existingCookie, existingStatus, deletedAt, existingCompletedAt sql.NullString
 		// version 是读取快照的版本，必须与实际 UPDATE 时的版本匹配。
 		var version int
 		if // err 保存占位插入后的快照读取失败，失败时不执行猜测性更新。
 		err := execer.QueryRowContext(ctx,
-			`SELECT cookie_id,order_status,version,deleted_at FROM orders WHERE order_id=?`, orderID).
-			Scan(&existingCookie, &existingStatus, &version, &deletedAt); err != nil {
+			`SELECT cookie_id,order_status,version,deleted_at,COALESCE(completed_at,'') FROM orders WHERE order_id=?`, orderID).
+			Scan(&existingCookie, &existingStatus, &version, &deletedAt, &existingCompletedAt); err != nil {
 			return err
 		}
 		if opts.CookieID != "" && existingCookie.Valid && existingCookie.String != "" && existingCookie.String != opts.CookieID {
 			return ErrForbidden
 		}
 
-		// current 是过滤状态倒退后的候选字段，不修改调用方传入的 opts。
+		// current 是过滤状态倒退与已有事件时间后的候选字段，不修改调用方传入的 opts。
 		current := opts
 		if current.OrderStatus != "" && !shouldUpdateOrderStatus(existingStatus.String, current.OrderStatus, current.PlatformSnapshot) {
 			current.OrderStatus = ""
+		}
+		// 列表同步带来的确认收货时间只用于补记刚漏掉的确认收货事件，其余一律丢弃，避免历史订单进入自动化。
+		if current.CompletedAt != "" && !shouldBackfillCompletedAt(existingStatus.String, existingCompletedAt.String, current, time.Now()) {
+			current.CompletedAt = ""
 		}
 		// set、args 保存本次合并字段和参数，最终追加旧版本及旧账号作原子写入条件。
 		set, args := orderUpsertAssignments(current)
@@ -316,6 +321,25 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 		}
 	}
 	return ErrOrderConflict
+}
+
+// soldCompletionBackfillWindow 是允许由订单列表补记确认收货时间的最长延迟，与自动求小红花窗口一致。
+const soldCompletionBackfillWindow = AutoFlowerWindow
+
+// shouldBackfillCompletedAt 判断订单列表给出的确认收货时间能否写入：本地原本跟踪着待发货或已发货的订单，
+// 本次变为交易成功、本地尚无确认收货时间，且该时间在 now 之前的补记窗口内。新发现的订单占位状态为 unknown，因此不会写入。
+func shouldBackfillCompletedAt(existingStatus, existingCompletedAt string, candidate OrderUpsertOpts, now time.Time) bool {
+	if candidate.OrderStatus != "completed" || strings.TrimSpace(existingCompletedAt) != "" {
+		return false
+	}
+	// status 是去除首尾空白的本地原状态，兼容历史数字码。
+	status := strings.TrimSpace(existingStatus)
+	if status != "shipped" && status != "3" && !slices.Contains(pendingShipStatuses, status) {
+		return false
+	}
+	// completedAt、err 是解析后的确认收货时间及格式错误。
+	completedAt, err := time.Parse(time.RFC3339, candidate.CompletedAt)
+	return err == nil && now.Sub(completedAt) <= soldCompletionBackfillWindow
 }
 
 // waitOrderUpsertRetry 在订单版本比较失败后执行有上限的指数退避。
@@ -372,6 +396,7 @@ func orderUpsertAssignments(opts OrderUpsertOpts) ([]string, []any) {
 	add("buyer_id", opts.BuyerID, opts.BuyerID != "")
 	add("cookie_id", opts.CookieID, opts.CookieID != "")
 	add("created_at", opts.CreatedAt, opts.CreatedAt != "")
+	add("completed_at", opts.CompletedAt, opts.CompletedAt != "")
 	add("order_status", opts.OrderStatus, opts.OrderStatus != "")
 	add("spec_name", opts.SpecName, opts.SpecName != "")
 	add("spec_value", opts.SpecValue, opts.SpecValue != "")
@@ -447,7 +472,9 @@ type OrderUpsertOpts struct {
 	BuyerID  string
 	CookieID string
 	// CreatedAt 是平台订单创建时间；为空时不覆盖数据库已有时间。
-	CreatedAt     string
+	CreatedAt string
+	// CompletedAt 是平台订单确认收货时间（RFC3339 UTC）；仅在 shouldBackfillCompletedAt 允许时写入。
+	CompletedAt   string
 	OrderStatus   string
 	SpecName      string
 	SpecValue     string
