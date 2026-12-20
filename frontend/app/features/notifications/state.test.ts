@@ -1,6 +1,6 @@
 import { describe,expect,test } from 'vitest';
 import type { NotificationChannel } from './api';
-import { buildNotificationPayload,channelPreservesConfig,emptyNotificationForm,isCurrentNotificationRequest,manualNotificationChannelTypes,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,notificationChannelTypes,validateNotificationForm } from './state';
+import { buildNotificationPayload,channelPreservesConfig,emptyNotificationForm,isCurrentNotificationRequest,manualNotificationChannelTypes,normalizeNotificationForm,notificationErrorMessage,notificationEventSummary,notificationEvents,notificationChannelTypes,validateNotificationForm,validateSmtpSettings } from './state';
 import type { NotificationForm } from './types';
 
 // createForm 创建通知渠道校验使用的最小表单对象。
@@ -150,3 +150,26 @@ describe('Agent 事件渠道校验', /* 覆盖签名密钥长度边界。 */ () 
     expect(validateNotificationForm({ ...base, config: { webhook_url: 'http://127.0.0.1:8787', secret: '0123456789abcdef' } })).toBe('');
   });
 });
+
+test('渠道地址字段必须是 http(s) 地址',
+  // 地址格式测试验证非 http 前缀被拦截，沿用配置时不校验。
+  () => {
+    expect(validateNotificationForm(createForm({ config: { server_url: 'api.day.app', device_key: 'k' } }))).toBe('Bark 服务器 需要以 http:// 或 https:// 开头');
+    expect(validateNotificationForm(createForm({ config: {}, preserveConfig: true }))).toBe('');
+  });
+
+test('系统 SMTP 校验列出缺项并允许整体清空',
+  // SMTP 校验测试覆盖清空、缺项、已配置密码、清除密码、端口与发件地址。
+  () => {
+    // full 是完整配置。
+    const full = { smtp_server: 's', smtp_user: 'u@x.com', smtp_password: 'p' };
+    expect(validateSmtpSettings({})).toBe('');
+    expect(validateSmtpSettings({ smtp_password_configured: true, smtp_port: 587 })).toBe('');
+    expect(validateSmtpSettings({ smtp_server: 's' })).toBe('请填写 发件邮箱、邮箱密码 / 授权码');
+    expect(validateSmtpSettings({ smtp_password: 'p' })).toBe('请填写 SMTP 服务器、发件邮箱');
+    expect(validateSmtpSettings({ smtp_server: 's', smtp_user: 'u@x.com', smtp_password_configured: true })).toBe('');
+    expect(validateSmtpSettings({ smtp_server: 's', smtp_user: 'u@x.com', smtp_password: '', smtp_password_configured: true })).toBe('请填写 邮箱密码 / 授权码');
+    expect(validateSmtpSettings({ ...full, smtp_port: 70000 })).toContain('端口');
+    expect(validateSmtpSettings({ ...full, smtp_from_address: 'abc' })).toBe('发件邮箱地址格式不正确');
+    expect(validateSmtpSettings(full)).toBe('');
+  });

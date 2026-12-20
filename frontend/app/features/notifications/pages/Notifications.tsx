@@ -1,5 +1,6 @@
 import { Bell,Check,Loader2,Plus,RefreshCw,X } from 'lucide-react';
 import React,{ useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import type { FeishuBindingPanelProps } from '../components/FeishuBindingPanel';
 import { NotificationChannelList } from '../components/NotificationChannelList';
 import { NotificationChannelModal } from '../components/NotificationChannelModal';
@@ -44,11 +45,13 @@ const Notifications: React.FC<NotificationsProps> = ({ isAdmin = false, feishuBi
 
       {notificationState.loading ? <div className="flex justify-center py-20"><Loader2 className="w-8 h-8 text-brand animate-spin" /></div> : <NotificationChannelList channels={notificationState.channels} testingId={notificationState.testingId} onEdit={notificationState.openEdit} onDelete={notificationState.handleDelete} onToggleEnabled={notificationState.handleToggleEnabled} onTest={notificationState.handleTest} />}
 
-      {isAdmin && <NotificationSmtpSettings smtp={notificationState.smtp} setSmtp={notificationState.setSmtp} smtpSaving={notificationState.smtpSaving} showPassword={notificationState.showSmtpPassword} setShowPassword={notificationState.setShowSmtpPassword} onSave={notificationState.handleSaveSmtp} />}
+      {isAdmin && <NotificationSmtpSettings smtp={notificationState.smtp} setSmtp={notificationState.setSmtp} smtpSaving={notificationState.smtpSaving} showPassword={notificationState.showSmtpPassword} setShowPassword={notificationState.setShowSmtpPassword} onSave={notificationState.handleSaveSmtp} error={notificationState.smtpError} />}
 
-      <NotificationChannelModal showModal={notificationState.showModal} editing={notificationState.editing} form={notificationState.form} setForm={notificationState.setForm} smtp={notificationState.smtp} showChannelSmtpPassword={notificationState.showChannelSmtpPassword} setShowChannelSmtpPassword={notificationState.setShowChannelSmtpPassword} saving={notificationState.saving} onClose={notificationState.closeModal} onSave={notificationState.handleSave} feishuBindingPanel={FeishuBindingPanel} onFeishuBound={handleFeishuBound} accountOptions={notificationState.accountOptions} accountsStatus={notificationState.accountsStatus} onRetryAccounts={notificationState.reloadAccounts} />
+      <NotificationChannelModal showModal={notificationState.showModal} editing={notificationState.editing} form={notificationState.form} setForm={notificationState.setForm} smtp={notificationState.smtp} showChannelSmtpPassword={notificationState.showChannelSmtpPassword} setShowChannelSmtpPassword={notificationState.setShowChannelSmtpPassword} saving={notificationState.saving} onClose={notificationState.closeModal} onSave={notificationState.handleSave} error={notificationState.formError} feishuBindingPanel={FeishuBindingPanel} onFeishuBound={handleFeishuBound} accountOptions={notificationState.accountOptions} accountsStatus={notificationState.accountsStatus} onRetryAccounts={notificationState.reloadAccounts} />
 
-      {notificationState.toast && <div className={`fixed bottom-8 left-1/2 -translate-x-1/2 z-[10000] px-5 py-3 rounded-xl shadow-lg font-bold text-sm flex items-center gap-2 animate-fade-in text-white ${notificationState.toast.type === 'success' ? 'bg-success-500' : 'bg-danger-500'}`}>{notificationState.toast.type === 'success' ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}{notificationState.toast.text}</div>}
+      {/* 提示条挂到 body：页面容器的入场动画会形成层叠上下文，留在容器内会被弹窗遮罩盖住。
+          居中由外层承担：入场动画的 transform 会覆盖元素自身的水平位移。 */}
+      {notificationState.toast && createPortal(<div role="status" className="fixed inset-x-0 bottom-8 z-[10000] flex justify-center px-4"><div className={`px-5 py-3 rounded-xl shadow-lg font-bold text-sm flex items-center gap-2 animate-fade-in text-white ${notificationState.toast.type === 'success' ? 'bg-success-500' : 'bg-danger-500'}`}>{notificationState.toast.type === 'success' ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}{notificationState.toast.text}</div></div>, document.body)}
     </div>
   );
 };

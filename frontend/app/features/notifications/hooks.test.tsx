@@ -411,6 +411,27 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
     expect(hook.result.current.channels).toEqual([channelFixture]);
     hook.unmount();
   });
+
+  test('缺少条件时不发请求并给出提示，修改后提示消失', /* 覆盖渠道与 SMTP 两处校验。 */ async () => {
+    // hook 是管理员通知 Hook。
+    const hook = renderHook(/* 创建 Hook。 */ () => useNotifications(true));
+    await waitFor(/* 等待 SMTP 配置读取。 */ () => expect(hook.result.current.smtp).toEqual(smtpFixture));
+    act(/* 打开新建弹窗。 */ () => hook.result.current.openCreate());
+    await act(/* 提交空表单。 */ async () => hook.result.current.handleSave());
+    expect(hook.result.current.formError).toBe('请填写 Bark 服务器');
+    expect(createChannelMock).not.toHaveBeenCalled();
+    act(/* 修改表单。 */ () => hook.result.current.setForm(/* 写入名称。 */ current => ({ ...current, name: 'n' })));
+    expect(hook.result.current.formError).toBe('');
+    act(/* 只留服务器。 */ () => hook.result.current.setSmtp({ smtp_server: 's' }));
+    await act(/* 提交 SMTP。 */ async () => hook.result.current.handleSaveSmtp());
+    expect(hook.result.current.smtpError).toContain('发件邮箱');
+    expect(updateSmtpMock).not.toHaveBeenCalled();
+    act(/* 全部清空。 */ () => hook.result.current.setSmtp({}));
+    expect(hook.result.current.smtpError).toBe('');
+    await act(/* 保存清空后的配置。 */ async () => hook.result.current.handleSaveSmtp());
+    expect(updateSmtpMock).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
 });
 
 // emailEditorFixture 是不携带 SMTP 秘密的邮件摘要，验证先读取再编辑的交互边界。

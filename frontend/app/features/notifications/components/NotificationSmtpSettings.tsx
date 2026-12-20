@@ -16,10 +16,12 @@ export interface NotificationSmtpSettingsProps {
   setShowPassword: React.Dispatch<React.SetStateAction<boolean>>;
   // onSave 保存 SMTP 配置。
   onSave: () => void | Promise<void>;
+  // error 是保存前校验失败的原因，空串时不展示。
+  error?: string;
 }
 
 // NotificationSmtpSettings 渲染管理员可见的系统级 SMTP 设置。
-export const NotificationSmtpSettings: React.FC<NotificationSmtpSettingsProps> = ({ smtp, setSmtp, smtpSaving, showPassword, setShowPassword, onSave }) => {
+export const NotificationSmtpSettings: React.FC<NotificationSmtpSettingsProps> = ({ smtp, setSmtp, smtpSaving, showPassword, setShowPassword, onSave, error }) => {
   // handleTextChange 更新 SMTP 文本字段。
   const handleTextChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     // key 是文本输入框数据属性中的 SMTP 字段名。
@@ -91,6 +93,7 @@ export const NotificationSmtpSettings: React.FC<NotificationSmtpSettingsProps> =
         <label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-semibold text-gray-700"><input type="checkbox" checked={smtp.smtp_use_tls !== false} onChange={handleTlsChange} />STARTTLS（常用于 587 端口）</label>
         <label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-semibold text-gray-700"><input type="checkbox" checked={smtp.smtp_use_ssl === true} onChange={handleSslChange} />SSL/TLS 直连（常用于 465 端口）</label>
       </div>
+      {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
       <button onClick={onSave} disabled={smtpSaving} className="ios-btn-primary px-6 py-3 rounded-xl font-bold flex items-center gap-2 disabled:opacity-50">{smtpSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}{smtpSaving ? '保存中...' : '保存 SMTP 配置'}</button>
     </section>
   );

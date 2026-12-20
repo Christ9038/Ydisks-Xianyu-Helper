@@ -33,6 +33,8 @@ export interface NotificationChannelModalProps {
   onClose: () => void;
   // onSave 提交渠道表单。
   onSave: () => void | Promise<void>;
+  // error 是保存前校验失败的原因，显示在保存按钮旁。
+  error?: string;
   // feishuBindingPanel 是应用壳按需加载的扫码绑定面板；未注入时飞书只提供链接添加。
   feishuBindingPanel?: React.ComponentType<FeishuBindingPanelProps>;
   // onFeishuBound 在扫码绑定成功后接收新渠道主键，供页面刷新渠道列表。
@@ -46,7 +48,7 @@ export interface NotificationChannelModalProps {
 }
 
 // NotificationChannelModal 渲染渠道字段、SMTP 覆盖项和事件绑定表单。
-export const NotificationChannelModal: React.FC<NotificationChannelModalProps> = ({ showModal, editing, form, setForm, smtp, showChannelSmtpPassword, setShowChannelSmtpPassword, saving, onClose, onSave, feishuBindingPanel: FeishuBindingPanel, onFeishuBound, accountOptions = [], accountsStatus = 'ready', onRetryAccounts }) => {
+export const NotificationChannelModal: React.FC<NotificationChannelModalProps> = ({ showModal, editing, form, setForm, smtp, showChannelSmtpPassword, setShowChannelSmtpPassword, saving, onClose, onSave, error, feishuBindingPanel: FeishuBindingPanel, onFeishuBound, accountOptions = [], accountsStatus = 'ready', onRetryAccounts }) => {
   // feishuMode 保存新建飞书渠道当前选择的连接方式；每次弹窗重新打开时回到链接方式。
   const [feishuMode, setFeishuMode] = React.useState<FeishuAddMode>('link');
   // formLocked 表示扫码会话进行中或已成功，此时共用表单（名称、类型、通知内容、启用状态）只读，避免与已提交的会话参数不一致。
@@ -238,7 +240,7 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
             </div>
           </fieldset>
         </div>
-        {!scanMode && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3"><button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 transition-colors">取消</button><button onClick={onSave} disabled={saving} className="ios-btn-primary px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 disabled:opacity-50">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}{saving ? '保存中...' : '保存'}</button></div>}
+        {!scanMode && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3">{error && <p role="alert" className="mr-auto text-sm font-bold text-red-600">{error}</p>}<button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 transition-colors">取消</button><button onClick={onSave} disabled={saving} className="ios-btn-primary px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 disabled:opacity-50">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}{saving ? '保存中...' : '保存'}</button></div>}
         {scanMode && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end"><button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 transition-colors">取消</button></div>}
       </div>
     </div>,
