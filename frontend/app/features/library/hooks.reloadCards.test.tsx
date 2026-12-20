@@ -30,6 +30,7 @@ describe('useAutomationOptions.reloadCards', /* 只刷新卡密，且丢弃过�
     const failed = renderHook(/* 创建 Hook。 */ () => useAutomationOptions(true));
     await waitFor(/* 等待错误写入。 */ () => expect(failed.result.current.error).not.toBe(''));
     expect(failed.result.current.itemGroupsLoaded).toBe(false);
+    expect(failed.result.current.cards).toHaveLength(1);
   });
 
   test('重新读取失败时撤销已读取标记', /* 旧分组列表不能再用来判定分组不存在。 */ async () => {

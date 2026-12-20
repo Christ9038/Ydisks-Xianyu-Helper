@@ -314,9 +314,9 @@ export const useAutomationOptions = (enabled: boolean): AutomationOptionsState =
     if (!enabled) return undefined;
     // controller 控制三条并行请求的取消。
     const controller = new AbortController();
-    void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal }), listItemGroupOptions({ signal: controller.signal })])
+    void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal }), listItemGroupOptions({ signal: controller.signal }).catch(/* 分组读取失败不阻断其他选项。 */ () => null)])
       .then(/* 四类选项并行读取，全部成功后一次写入；分组对所有账号通用，不依赖账号列表。 */ ([cards, deliveryTemplates, accounts, itemGroups]) => {
-        if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, itemGroups, itemGroupsLoaded: true, error: '' });
+        if (!controller.signal.aborted) setOptions(/* previous 保留分组读取失败时的旧分组列表。 */ previous => ({ cards, deliveryTemplates, accounts, itemGroups: itemGroups ?? previous.itemGroups, itemGroupsLoaded: itemGroups !== null, error: itemGroups ? '' : '读取商品分组失败' }));
       })
       .catch(/* 失败时展示原因，取消不提示。 */ (failure /* failure 是读取选项失败原因。 */) => { if (!controller.signal.aborted && !isAbort(failure)) setOptions(/* previous 是失败前的选项状态。 */ previous => ({ ...previous, itemGroupsLoaded: false, error: libraryErrorMessage(failure, '读取发货选项失败') })); });
     return /* 清理时取消未完成请求。 */ () => { controller.abort(); cardsRequest.current?.abort(); };
