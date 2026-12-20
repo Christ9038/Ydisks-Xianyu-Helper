@@ -80,15 +80,3 @@ Intel（amd64）版本，并注册 `com.ydisks.xianyu-helper.server` 与
 `.zh-CN` 后缀，`_Sidebar.md` 是 Wiki 导航。`main` 分支发生变更后，`.github/workflows/sync-wiki.yml` 会自动把这些文件镜像到 GitHub
 Wiki；也可以通过 GitHub Actions 手动运行该工作流。仓库内保留副本，便于在 Pull Request 中审阅和版本化维护，
 不建议直接在 GitHub Wiki 仓库中维护内容。
-
-在线使用手册站点同样以 `docs/wiki/` 为唯一内容源：`manual/` 目录是 VitePress 站点，构建前由
-`manual/scripts/prepare.mjs` 从 `docs/wiki/` 生成页面（中文在根路径，英文在 `/en/`，并去除本“GitHub Wiki 同步”章节），
-再构建到 `/manual/`。`.github/workflows/manual.yml` 在 `main` 分支的 `docs/**`、`manual/**` 或该工作流文件变更时触发，
-也可手动运行；涉及 `docs/wiki/**`、`manual/**` 或该工作流文件的 Pull Request 只执行构建（含站内死链检查），不部署。
-构建任务使用 Node.js 24 执行 `npm ci --prefix manual` 与 `npm run build --prefix manual`，并把 `docs/index.html`、
-`docs/CNAME`、`docs/assets`、`docs/img` 与手册产物（置于 `/manual/`）组装为 Pages 站点；部署任务通过
-`actions/deploy-pages` 发布到 GitHub Pages，域名由 `docs/CNAME` 中的配置决定。
-
-部署任务只有在仓库 Settings → Pages 把 Source 切换为 “GitHub Actions” 后才会生效；因此站点（官网首页与 `/manual/`）
-改由该工作流整体发布，不再依赖“从 `main` 分支的 `/docs` 目录发布”。GitHub Wiki 同步（`sync-wiki.yml`）与 Pages 发布
-（`manual.yml`）是两个独立流程，修改 `docs/wiki/` 后两者都会各自触发。

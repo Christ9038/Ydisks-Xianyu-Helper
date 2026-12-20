@@ -66,7 +66,7 @@ Auto replies (item first reply, keyword, Agent, AI and default reply) fire only 
 ## Reviews and AI
 
 **Auto review suddenly stopped working.**
-Upgrade first. Two bugs were fixed: the order number in the "received" notice was parsed wrongly, and the review candidate list only looked at the first 200 orders, so once those were all reviewed new orders could never get in. Candidates are now only locally confirmed-received orders that have no review run yet (or can still be retried), at most 200 per round. Also, Xianyu itself no longer accepts reviews for orders older than 30 days; the system treats that as a non-retryable failure.
+Upgrade first. Two bugs were fixed: the order number in the "received" notice was parsed wrongly, and the review candidate list only looked at the first 200 orders, so once those were all reviewed new orders could never get in. Candidates are now only locally confirmed-received orders that have no review run yet (or can still be retried), at most 10 per round, with the rest left for the next one. Also, Xianyu itself no longer accepts reviews for orders older than 30 days; the system treats that as a non-retryable failure.
 
 **After re-enabling the "ask for review" rule it messaged a pile of old orders.**
 Fixed. The rule now has "only orders shipped within the last N hours"; older orders are left alone. See [Automated Delivery and Replies](Automated-Delivery-and-Replies).

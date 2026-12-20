@@ -28,7 +28,7 @@ frontend/
 ## 开发
 
 ```bash
-cd /Users/christ/Workspace/git/xianyu/Ydisks-Xianyu-Helper/frontend
+cd frontend
 npm ci
 npm run dev
 ```
@@ -53,7 +53,7 @@ npm run build
 
 ## 路由
 
-路由使用 `window.history.pushState`，包括 `/app/dashboard`、`/app/accounts`、`/app/chat`、`/app/cards`、`/app/items`、`/app/orders`、`/app/rules`、`/app/notifications` 与管理员可见的 `/app/settings`。未登录时显示会话表单；当 `/api/v1/session` 表示系统未初始化时，显示首次初始化表单。后端对非 API 的 GET 请求回退到 `index.html`，支持深链刷新。
+路由使用 `window.history.pushState`，包括 `/app/dashboard`、`/app/accounts`、`/app/chat`、`/app/cards`、`/app/items`、`/app/orders`、`/app/sales`、`/app/rules`、`/app/delivery-templates`、`/app/library`、`/app/notifications`、`/app/api-access`，以及管理员可见的 `/app/logs` 与 `/app/settings`。未登录时显示会话表单；当 `/api/v1/session` 表示系统未初始化时，显示首次初始化表单。后端对非 API 的 GET 请求回退到 `index.html`，支持深链刷新。
 
 ## 测试
 

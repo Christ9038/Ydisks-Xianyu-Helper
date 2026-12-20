@@ -11,7 +11,7 @@ export YDXIANYU_AGENT_COMMAND='claude -p'   # 事件说明会作为最后一个�
 python3 scripts/event_receiver.py --listen 127.0.0.1:8787
 ```
 
-3. 管理页“通知”新建“Agent 事件”渠道，填接收地址与同一密钥，绑定账号并选择事件。
+3. 管理页“通知设置”新建“Agent 事件”渠道，填接收地址与同一密钥，绑定账号并选择事件。
 
 接收脚本默认只监听本机地址 `127.0.0.1:8787`（可用 `--listen` 修改，不建议对外监听）。跨机器部署请放在带 TLS 的反向代理或隧道后面。
 headless Agent 需要预先授权它运行 `ydxianyu-cli`；写操作权限由访问令牌控制。

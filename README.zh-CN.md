@@ -15,7 +15,7 @@
 [Docker 部署](#docker-部署) · [开发指南](#开发指南) · [贡献指南](CONTRIBUTING.md) ·
 [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md) · [开源协议](#开源协议)
 
-操作手册见 [在线使用手册](https://xianyu.ydisks.com/manual/)（源文件为仓库内的 [Wiki 文档](docs/wiki/Home.zh-CN.md)）：包含数据库选择、账号接入、
+操作手册见仓库内的 [Wiki 文档](docs/wiki/Home.zh-CN.md)：包含数据库选择、账号接入、
 在线聊天、账号自动任务、批量铺货、自动化发货、AI、通知和运维流程。第一次使用请先看[新手入门](docs/wiki/新手入门.zh-CN.md)（傻瓜式分步手册）。
 
 > [!IMPORTANT]
@@ -628,6 +628,7 @@ services:
 .
 ├── cmd/
 │   ├── server/           # 主服务与管理员初始化入口
+│   ├── ydxianyu-cli/     # 面向 AI Agent 与运维脚本的命令行客户端
 │   ├── browser-install/   # Playwright Chromium 安装辅助程序
 │   ├── tray/              # Windows 托盘/macOS 菜单栏控制器
 │   ├── init-admin/       # 交互式管理员初始化工具
@@ -636,6 +637,18 @@ services:
 ├── internal/
 │   ├── account/          # 多账号监督与生命周期
 │   ├── agentclient/      # 外部 Agent 回复的 HTTP 连接协议（v1）
+│   ├── agentevent/       # 推送给外部 Agent 的签名事件协议
+│   ├── agentplatform/    # Dify 与 FastGPT 协议
+│   ├── chat/             # 聊天载荷展示字段归一
+│   ├── feishu/           # 飞书扫码注册与消息发送
+│   ├── httpapi/          # HTTP 共享响应契约
+│   ├── keywordmatch/     # 关键词正则编译规则
+│   ├── llmclient/        # OpenAI 兼容与 Anthropic 大模型客户端
+│   ├── logging/、logsafe/ # 结构化日志与标识脱敏
+│   ├── money/、orderspec/ # 金额解析与规格归一
+│   ├── version/          # 构建版本信息
+│   ├── webui/            # 嵌入式前端产物
+│   ├── ydcli/            # ydxianyu-cli 实现
 │   ├── application/      # 用例编排、事务与补偿
 │   ├── adapter/          # 业务模块接线层
 │   ├── auth/             # 管理端 HttpOnly Cookie 会话认证
@@ -655,8 +668,8 @@ services:
 ├── api/                  # OpenAPI 契约（/api/v1 与 /health 的唯一契约源）
 ├── tools/                # 架构、API 契约、注释与文档一致性检查
 ├── frontend/             # React、TypeScript、Vite 前端
-├── manual/               # 由 docs/wiki 生成的 VitePress 在线手册
 ├── docs/                 # 专题文档和行为规范
+├── skills/               # 随版本发布的 Agent 运营 Skill
 ├── packaging/             # Linux systemd、Windows Inno Setup、macOS pkg
 ├── scripts/              # Docker 与回归测试脚本
 └── Dockerfile.debian13   # 多阶段生产镜像

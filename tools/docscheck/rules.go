@@ -254,7 +254,7 @@ var forbiddenRules = []forbiddenRule{
 	{"配置参考.zh-CN.md", "命令行参数优先。", "数据库连接例外：DATABASE_URL 优先于 -db-url"},
 }
 
-// pagePairs 是需要中英文事实对齐检查的页面对；与 manual/scripts/pages.mjs 保持一致由站点构建兜底。
+// pagePairs 是需要中英文事实对齐检查的页面对。
 var pagePairs = []zhEnPair{
 	{"新手入门.zh-CN.md", "Quick-Start-Guide.md"},
 	{"账号管理.zh-CN.md", "Account-Management.md"},
