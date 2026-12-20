@@ -12,6 +12,7 @@ const options: AutomationOptions = {
     { id: 'g1', name: '数码组', enabled: true },
     { id: 'g2', name: '服饰组', enabled: false },
   ],
+  itemGroupsLoaded: true,
   error: '',
 };
 
@@ -48,5 +49,14 @@ describe('TemplateEditorDialog 商品分组', /* 分组下拉只显示全局组�
     const select = screen.getByLabelText('发布后商品分组') as HTMLSelectElement;
     expect(select.value).toBe('gone');
     expect(screen.getByText(/已绑定的分组（不存在，发布时该行会报错）/)).toBeTruthy();
+  });
+
+  test('分组列表未读取到时保留绑定且不判定为不存在', /* 加载中或读取失败的空列表不能当作分组已删除。 */ () => {
+    render(<TemplateEditorDialog template={template} busy={false} options={{ ...options, itemGroups: [], itemGroupsLoaded: false }} onSave={vi.fn()} onClose={vi.fn()} />);
+    // select 是发布后商品分组下拉，应保留原绑定。
+    const select = screen.getByLabelText('发布后商品分组') as HTMLSelectElement;
+    expect(select.value).toBe('g1');
+    expect(screen.getByText('已绑定的分组（分组列表未读取到）')).toBeTruthy();
+    expect(screen.queryByText(/不存在/)).toBeNull();
   });
 });

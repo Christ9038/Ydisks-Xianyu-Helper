@@ -72,6 +72,12 @@ func (repository *batchPublishRuleRepositoryFake) EnsurePublishRule(_ context.Co
 
 // batchItemGroupAssignerFake 记录模板发布归组请求并可模拟失败。
 type batchItemGroupAssignerFake struct {
+	// obsolete 表示重试时商品已手动归组；missing 表示重试时分组已删除。
+	obsolete, missing bool
+	// stateErr、dropErr 模拟重试时查询状态与清除目标的错误。
+	stateErr, dropErr error
+	// drops 保存清除目标分组的调用次数。
+	drops int
 	// cookieID、itemID、groupID 保存最近一次归组的目标账号、商品与分组。
 	cookieID string
 	itemID   string
@@ -82,6 +88,17 @@ type batchItemGroupAssignerFake struct {
 	calls int
 	// err 模拟归组失败，例如分组在预检后被删除。
 	err error
+}
+
+// ItemGroupAssignmentState 返回测试预设的重试归组状态。
+func (assigner *batchItemGroupAssignerFake) ItemGroupAssignmentState(context.Context, int64, string, string, string) (bool, bool, error) {
+	return !assigner.obsolete && !assigner.missing, assigner.missing, assigner.stateErr
+}
+
+// DropItemGroupTarget 记录清除目标分组的请求并返回预置错误。
+func (assigner *batchItemGroupAssignerFake) DropItemGroupTarget(context.Context, BatchRow, string) error {
+	assigner.drops++
+	return assigner.dropErr
 }
 
 // AssignItemGroup 记录归组目标并返回预置错误。
@@ -211,5 +228,38 @@ func TestBatchLocalPublishAssignsTemplateItemGroup(t *testing.T) {
 	}
 	if completionRepository.marked != 2 {
 		t.Fatalf("归组失败不应写成功检查点: marked=%d", completionRepository.marked)
+	}
+	// 重试行已带远端商品标识：分组已删除或商品已手动归组时不再归组，直接收口成功。
+	assigner.obsolete = true
+	row.ItemID = "item-9"
+	// callsBefore 是重试前的归组调用次数。
+	callsBefore := assigner.calls
+	// retryErr 是无需归组的重试收口结果。
+	if retryErr := service.Complete(context.Background(), 1, row, "worker", result); retryErr != nil || assigner.calls != callsBefore {
+		t.Fatalf("无需归组的重试应直接成功: err=%v calls=%d", retryErr, assigner.calls)
+	}
+	// 重试时仍需归组则照常调用。
+	assigner.obsolete, assigner.err = false, nil
+	// pendingErr 是仍需归组的重试收口结果。
+	if pendingErr := service.Complete(context.Background(), 1, row, "worker", result); pendingErr != nil || assigner.calls != callsBefore+1 {
+		t.Fatalf("仍需归组的重试应归组: err=%v calls=%d", pendingErr, assigner.calls)
+	}
+	// 分组已删除的重试提示一次并清除目标；查询与清除失败同样报错且不标记成功。
+	markedBefore := completionRepository.marked
+	// failing 是逐个设置的失败场景。
+	for _, failing := range []func(){
+		func() { assigner.missing = true },
+		func() { assigner.missing, assigner.dropErr = true, errors.New("清除失败") },
+		func() { assigner.missing, assigner.dropErr, assigner.stateErr = false, nil, errors.New("查询失败") },
+	} {
+		failing()
+		// failedErr 是当前场景的收口结果。
+		failedErr := service.Complete(context.Background(), 1, row, "worker", result)
+		if !errors.As(failedErr, &postErr) {
+			t.Fatalf("应为后置错误: %v", failedErr)
+		}
+	}
+	if completionRepository.marked != markedBefore || assigner.drops != 2 || assigner.calls != callsBefore+1 {
+		t.Fatalf("失败场景不应归组或标记成功: marked=%d drops=%d calls=%d", completionRepository.marked, assigner.drops, assigner.calls)
 	}
 }

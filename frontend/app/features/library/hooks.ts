@@ -292,6 +292,8 @@ export interface AutomationOptions {
   accounts: LibraryAccountOption[];
   /** itemGroups 是商品分组选项，供模板绑定分组。 */
   itemGroups: LibraryItemGroupOption[];
+  /** itemGroupsLoaded 表示分组选项已成功读取；为 false 时空列表不能说明已绑定分组不存在。 */
+  itemGroupsLoaded: boolean;
   /** error 是读取选项失败的原因。 */
   error: string;
 }
@@ -305,7 +307,7 @@ export interface AutomationOptionsState extends AutomationOptions {
 /** useAutomationOptions 并行读取卡密组、发货模板和账号选项；卸载或重复触发时取消旧请求。 */
 export const useAutomationOptions = (enabled: boolean): AutomationOptionsState => {
   // options 是三类选项的合并状态。
-  const [options, setOptions] = useState<AutomationOptions>({ cards: [], deliveryTemplates: [], accounts: [], itemGroups: [], error: '' });
+  const [options, setOptions] = useState<AutomationOptions>({ cards: [], deliveryTemplates: [], accounts: [], itemGroups: [], itemGroupsLoaded: false, error: '' });
   // cardsRequest 是当前卡密刷新请求的取消控制器，同一时刻只保留最新一次。
   const cardsRequest = useRef<AbortController | null>(null);
   useEffect(/* 启用时并行读取三类选项，并用取消标记丢弃过期响应。 */ () => {
@@ -314,9 +316,9 @@ export const useAutomationOptions = (enabled: boolean): AutomationOptionsState =
     const controller = new AbortController();
     void Promise.all([listCardOptions({ signal: controller.signal }), listDeliveryTemplateOptions({ signal: controller.signal }), listAccountOptions({ signal: controller.signal }), listItemGroupOptions({ signal: controller.signal })])
       .then(/* 四类选项并行读取，全部成功后一次写入；分组对所有账号通用，不依赖账号列表。 */ ([cards, deliveryTemplates, accounts, itemGroups]) => {
-        if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, itemGroups, error: '' });
+        if (!controller.signal.aborted) setOptions({ cards, deliveryTemplates, accounts, itemGroups, itemGroupsLoaded: true, error: '' });
       })
-      .catch(/* 失败时展示原因，取消不提示。 */ (failure /* failure 是读取选项失败原因。 */) => { if (!controller.signal.aborted && !isAbort(failure)) setOptions(/* previous 是失败前的选项状态。 */ previous => ({ ...previous, error: libraryErrorMessage(failure, '读取发货选项失败') })); });
+      .catch(/* 失败时展示原因，取消不提示。 */ (failure /* failure 是读取选项失败原因。 */) => { if (!controller.signal.aborted && !isAbort(failure)) setOptions(/* previous 是失败前的选项状态。 */ previous => ({ ...previous, itemGroupsLoaded: false, error: libraryErrorMessage(failure, '读取发货选项失败') })); });
     return /* 清理时取消未完成请求。 */ () => { controller.abort(); cardsRequest.current?.abort(); };
   }, [enabled]);
   // reloadCards 取消上一次刷新后只重读卡密组，每次调用恰好一次平台无关的本地请求。

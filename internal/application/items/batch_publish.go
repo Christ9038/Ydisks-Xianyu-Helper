@@ -42,8 +42,8 @@ type BatchRow struct {
 	// AutomationJSON 是发布后自动化配置的 JSON。
 	AutomationJSON string
 	// ItemGroupID 是发布成功后把新商品写入的商品分组标识，空串表示不分组；
-	// 由批次明细 raw_json 的 item_group_id 还原，成功检查点写入后 raw_json 被平台结果覆盖，
-	// 因此归组必须发生在保存成功检查点之前。
+	// 由批次明细 raw_json 的 item_group_id 还原，远端检查点保留该字段供重试归组；
+	// 成功落库后 raw_json 只含平台结果，因此归组必须发生在标记成功之前。
 	ItemGroupID string
 	// SpecsJSON 是多规格快照 JSON，空串表示单规格。
 	SpecsJSON string

@@ -6,7 +6,7 @@ import type { LibraryCategoryFieldProps } from '../types';
 import { TemplateEditorDialog } from './TemplateEditorDialog';
 
 // options 是含两个账号的自动化可选项，类目推荐账号默认取第一个。
-const options: AutomationOptions = { cards: [], deliveryTemplates: [], accounts: [{ id: 'a1', label: '店铺1' }, { id: 'a2', label: '店铺2' }], itemGroups: [], error: '' };
+const options: AutomationOptions = { cards: [], deliveryTemplates: [], accounts: [{ id: 'a1', label: '店铺1' }, { id: 'a2', label: '店铺2' }], itemGroups: [], itemGroupsLoaded: true, error: '' };
 
 // seen 记录注入的类目字段最近一次收到的属性。
 let seen: LibraryCategoryFieldProps | null = null;
