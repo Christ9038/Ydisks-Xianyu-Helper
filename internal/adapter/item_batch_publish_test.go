@@ -47,7 +47,7 @@ func TestItemBatchPublishPortPersistsRemoteCheckpoint(t *testing.T) {
 	// batch 保存待发布的批次配置。
 	batch := &db.ItemPublishBatch{ID: "batch-remote-port", UserID: admin.ID, DefaultCookieID: "cid", UploadDir: t.TempDir(), LocationJSON: string(locationJSON), Status: "pending"}
 	// rows 保存待发布的单条明细。
-	rows := []db.ItemPublishBatchRow{{RowNo: 1, CookieID: "cid", Title: "批量商品", Description: "批量描述", Price: "12.50", Quantity: 2, PostageMode: "free", ImagesJSON: `["a.png"]`, CategoryJSON: `{"cat_id":"1","cat_name":"类目","channel_cat_id":"2"}`, Status: "pending"}}
+	rows := []db.ItemPublishBatchRow{{RowNo: 1, CookieID: "cid", Title: "批量商品", Description: "批量描述", Price: "12.50", Quantity: 2, PostageMode: "free", ImagesJSON: `["a.png"]`, CategoryJSON: `{"cat_id":"1","cat_name":"类目","channel_cat_id":"2"}`, Status: "pending", RawJSON: `{"item_group_id":"group-1"}`}}
 	// createErr 保存批次写入错误。
 	if createErr := store.PublishBatches.Create(ctx, batch, rows); createErr != nil {
 		t.Fatalf("创建测试批次失败: %v", createErr)
@@ -80,7 +80,7 @@ func TestItemBatchPublishPortPersistsRemoteCheckpoint(t *testing.T) {
 		if request.Location == nil || *request.Location != location {
 			t.Fatalf("平台请求未携带完整发货地: location=%+v want=%+v", request.Location, location)
 		}
-		return &mtop.PublishItemResult{ItemID: "remote-item", ItemURL: "https://example.test/item/remote-item", Title: "批量商品", PriceText: "12.50", Quantity: 2, UpdatedCookies: "unb=2; _m_h5_tk=next"}, nil
+		return &mtop.PublishItemResult{ItemID: "remote-item", ItemURL: "https://example.test/item/remote-item", Title: "批量商品", PriceText: "12.50", Quantity: 2, CategoryID: "cat-9", CategoryName: "类目九", ImageURL: "https://example.test/a.png", RawData: map[string]any{"platform": "ok"}, UpdatedCookies: "unb=2; _m_h5_tk=next"}, nil
 	}}
 	// port 是绑定测试数据库、平台替身和图片回调的批量远端适配器。
 	port := NewItemBatchPublishPort(store, func() mtop.Client { return client }, nil, nil, nil,
@@ -98,6 +98,10 @@ func TestItemBatchPublishPortPersistsRemoteCheckpoint(t *testing.T) {
 	if savedErr != nil || len(savedRows) != 1 || savedRows[0].ItemID != "remote-item" || savedRows[0].FailureKind != "post_publish" {
 		t.Fatalf("远端检查点未保存: rows=%+v err=%v", savedRows, savedErr)
 	}
+	// 远端检查点改写 raw_json 后仍须还原目标分组，否则重试会跳过归组并标记成功。
+	if groupID := batchRowApplicationModel(savedRows[0]).ItemGroupID; groupID != "group-1" {
+		t.Fatalf("远端检查点丢失目标分组: group=%q raw=%s", groupID, savedRows[0].RawJSON)
+	}
 	// cookieValue、cookieErr 保存平台响应 Cookie 的持久化结果。
 	cookieValue, cookieErr := store.Cookies.GetValue(ctx, "cid")
 	if cookieErr != nil || cookieValue != "unb=2; _m_h5_tk=next" {
@@ -110,6 +114,20 @@ func TestItemBatchPublishPortPersistsRemoteCheckpoint(t *testing.T) {
 	checkpointOutcome, checkpointErr := checkpointPort.PublishRemoteRow(ctx, admin.ID, batchRowApplicationModel(savedRows[0]), "worker-remote", nil)
 	if checkpointErr != nil || checkpointOutcome.Result == nil || checkpointOutcome.Result.ItemID != "remote-item" {
 		t.Fatalf("远端检查点重试异常: outcome=%+v err=%v", checkpointOutcome, checkpointErr)
+	}
+	// restored 是重试从检查点还原的结果，缺失类目或主图会把本地商品字段覆盖为空。
+	restored := checkpointOutcome.Result
+	if restored.CategoryID != "cat-9" || restored.CategoryName != "类目九" || restored.ImageURL == "" || len(restored.RawData) != 1 {
+		t.Fatalf("检查点还原结果异常: %+v", restored)
+	}
+	// dropErr 是在有效租约下清除目标分组的错误。
+	if dropErr := NewItemBatchRepository(store).DropItemGroupTarget(ctx, batchRowApplicationModel(savedRows[0]), "worker-remote"); dropErr != nil {
+		t.Fatalf("清除目标分组失败: %v", dropErr)
+	}
+	// droppedRows、droppedErr 是清除后的明细行。
+	droppedRows, droppedErr := store.PublishBatches.Rows(ctx, batch.ID)
+	if droppedErr != nil || batchRowApplicationModel(droppedRows[0]).ItemGroupID != "" || batchPublishResultFromRow(batchRowApplicationModel(droppedRows[0])).CategoryID != "cat-9" {
+		t.Fatalf("清除目标分组后检查点异常: %+v err=%v", droppedRows, droppedErr)
 	}
 	if publishCalls != 1 {
 		t.Fatalf("远端检查点重试不应再次调用平台: calls=%d", publishCalls)

@@ -130,7 +130,7 @@ export const TemplateEditorDialog = ({ template, busy, options, categoryField: C
                 <select aria-label="发布后商品分组" className={`${fieldClass} mt-1`} value={draft.itemGroupId} onChange={/* 选择发布后要写入的商品分组，空串表示不分组。 */ event => patch({ itemGroupId: event.target.value })}>
                   <option value="">不分组</option>
                   {draft.itemGroupId && !options.itemGroups.some(/* group 判断已绑定分组是否仍在可选列表中。 */ group => group.id === draft.itemGroupId) && (
-                    <option value={draft.itemGroupId}>已绑定的分组（不存在，发布时该行会报错）</option>
+                    <option value={draft.itemGroupId}>{options.itemGroupsLoaded ? '已绑定的分组（不存在，发布时该行会报错）' : '已绑定的分组（分组列表未读取到）'}</option>
                   )}
                   {options.itemGroups.map(/* group 是一个可选的分组。 */ group => (
                     <option key={group.id} value={group.id}>{group.name || '未命名分组'}</option>

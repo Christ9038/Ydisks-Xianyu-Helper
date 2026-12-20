@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,8 +163,8 @@ func (p *ItemBatchPublishPort) PublishRemoteRow(ctx context.Context, userID int6
 	if result == nil {
 		return itemapp.BatchPublishOutcome{}, errors.New("发布商品接口未返回结果")
 	}
-	// rawJSON 保存远端原始结果，供重试恢复和本地详情持久化使用。
-	rawJSON, _ := json.Marshal(result.RawData)
+	// rawJSON 保存远端原始结果、发布元数据及目标分组，供重试恢复和本地详情持久化使用。
+	rawJSON, _ := json.Marshal(withItemGroupID(withPublishCheckpoint(result), row.ItemGroupID))
 	// saveCtx、saveCancel 限制远端结果检查点写入时间。
 	saveCtx, saveCancel := batchPublishStatusContext(ctx)
 	// saved、saveErr 保存远端结果检查点的写入结果。
@@ -273,14 +274,58 @@ func batchPublishResultFromMTOP(result *mtop.PublishItemResult) *itemapp.BatchPu
 	return &itemapp.BatchPublishResult{ItemID: result.ItemID, ItemURL: result.ItemURL, Title: result.Title, PriceText: result.PriceText, CategoryID: result.CategoryID, CategoryName: result.CategoryName, ImageURL: result.ImageURL, Quantity: result.Quantity, RawData: result.RawData}
 }
 
+// publishCheckpointKey 是远端检查点里保存发布元数据的字段名，不属于平台原始结果。
+const publishCheckpointKey = "publish_checkpoint"
+
+// publishCheckpoint 保存重试时写本地商品记录所需、且明细行本身没有的发布结果字段。
+type publishCheckpoint struct {
+	// Title 是平台返回的商品标题。
+	Title string `json:"title"`
+	// PriceText 是平台返回的价格文本。
+	PriceText string `json:"price_text"`
+	// CategoryID 是发布使用的类目标识。
+	CategoryID string `json:"category_id"`
+	// CategoryName 是发布使用的类目名称。
+	CategoryName string `json:"category_name"`
+	// ImageURL 是商品主图地址。
+	ImageURL string `json:"image_url"`
+}
+
+// withPublishCheckpoint 返回并入发布元数据的平台结果副本，不改动 result 持有的原始数据。
+func withPublishCheckpoint(result *mtop.PublishItemResult) map[string]any {
+	// merged 是检查点字段表。
+	merged := make(map[string]any, len(result.RawData)+1)
+	// key、value 是平台结果的字段名与字段值。
+	for key, value := range result.RawData {
+		merged[key] = value
+	}
+	merged[publishCheckpointKey] = publishCheckpoint{Title: result.Title, PriceText: result.PriceText,
+		CategoryID: result.CategoryID, CategoryName: result.CategoryName, ImageURL: result.ImageURL}
+	return merged
+}
+
 // batchPublishResultFromRow 将已有远端检查点转换为应用结果，避免重试重复调用平台。
+// 返回的 RawData 只含平台结果；旧检查点没有发布元数据时沿用明细行的标题与价格。
 func batchPublishResultFromRow(row itemapp.BatchRow) *itemapp.BatchPublishResult {
 	// rawData 保存已有远端结果的结构化 JSON。
 	rawData := map[string]any{}
+	// stored 接收检查点里的发布元数据。
+	var stored struct {
+		// Checkpoint 对应 publishCheckpointKey 字段。
+		Checkpoint publishCheckpoint `json:"publish_checkpoint"`
+	}
 	if strings.TrimSpace(row.RawJSON) != "" {
 		_ = json.Unmarshal([]byte(row.RawJSON), &rawData)
+		_ = json.Unmarshal([]byte(row.RawJSON), &stored)
 	}
-	return &itemapp.BatchPublishResult{ItemID: row.ItemID, ItemURL: row.ItemURL, Title: row.Title, PriceText: row.Price, Quantity: row.Quantity, RawData: rawData}
+	delete(rawData, publishCheckpointKey)
+	delete(rawData, "item_group_id")
+	// checkpoint 是还原出的发布元数据。
+	checkpoint := stored.Checkpoint
+	return &itemapp.BatchPublishResult{ItemID: row.ItemID, ItemURL: row.ItemURL,
+		Title: cmp.Or(checkpoint.Title, row.Title), PriceText: cmp.Or(checkpoint.PriceText, row.Price),
+		CategoryID: checkpoint.CategoryID, CategoryName: checkpoint.CategoryName, ImageURL: checkpoint.ImageURL,
+		Quantity: row.Quantity, RawData: rawData}
 }
 
 // batchPublishLocation 解析批次级别的发货地配置。

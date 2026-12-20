@@ -20,6 +20,28 @@ describe('useAutomationOptions.reloadCards', /* 只刷新卡密，且丢弃过�
     vi.mocked(api.listItemGroupOptions).mockResolvedValue([]);
   });
 
+  test('分组选项仅在读取成功后标记为已读取', /* 空列表只有读取成功后才能说明分组不存在。 */ async () => {
+    // loaded 是读取成功的 Hook。
+    const loaded = renderHook(/* 创建 Hook。 */ () => useAutomationOptions(true));
+    expect(loaded.result.current.itemGroupsLoaded).toBe(false);
+    await waitFor(/* 等待首次加载。 */ () => expect(loaded.result.current.itemGroupsLoaded).toBe(true));
+    vi.mocked(api.listItemGroupOptions).mockRejectedValue(new Error('读取失败'));
+    // failed 是分组读取失败的 Hook。
+    const failed = renderHook(/* 创建 Hook。 */ () => useAutomationOptions(true));
+    await waitFor(/* 等待错误写入。 */ () => expect(failed.result.current.error).not.toBe(''));
+    expect(failed.result.current.itemGroupsLoaded).toBe(false);
+  });
+
+  test('重新读取失败时撤销已读取标记', /* 旧分组列表不能再用来判定分组不存在。 */ async () => {
+    // hook 支持切换启用状态以触发重读。
+    const hook = renderHook(/* enabled 控制是否读取。 */ ({ enabled }) => useAutomationOptions(enabled), { initialProps: { enabled: true } });
+    await waitFor(/* 等待首次加载。 */ () => expect(hook.result.current.itemGroupsLoaded).toBe(true));
+    vi.mocked(api.listItemGroupOptions).mockRejectedValue(new Error('读取失败'));
+    hook.rerender({ enabled: false });
+    hook.rerender({ enabled: true });
+    await waitFor(/* 等待失败写入。 */ () => expect(hook.result.current.itemGroupsLoaded).toBe(false));
+  });
+
   test('刷新后出现新卡密，其余选项不变', /* 成功路径。 */ async () => {
     // hook 是被测 Hook。
     const hook = renderHook(/* 创建 Hook。 */ () => useAutomationOptions(true));
