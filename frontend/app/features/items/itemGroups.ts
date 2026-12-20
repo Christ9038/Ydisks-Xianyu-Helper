@@ -84,3 +84,18 @@ export const matchesItemGroupFilter = (
 /** itemSelectionKey 生成批量勾选的商品键（账号-商品），跨账号同标识商品互不冲突。 */
 export const itemSelectionKey = (item: Pick<Item, 'cookie_id' | 'item_id'>): string =>
   `${item.cookie_id}-${item.item_id}`;
+
+/** countItemsInOtherGroups 返回这批商品中已属于其他分组、改组会被移走的件数。 */
+export const countItemsInOtherGroups = (groups: ItemGroupSummary[], moving: ItemGroupMember[], targetGroupId: string): number =>
+  moving.filter(/* member 是待改组商品。 */ member => {
+    // ownerGroupId 是该商品当前所在分组。
+    const ownerGroupId = itemGroupIdForItem(groups, member.cookieId, member.itemId);
+    return ownerGroupId !== '' && ownerGroupId !== targetGroupId;
+  }).length;
+
+/** confirmItemGroupMove 在改组会移走其他分组商品时请用户确认；没有受影响商品时直接通过。 */
+export const confirmItemGroupMove = (groups: ItemGroupSummary[], moving: ItemGroupMember[], targetGroupId: string): boolean => {
+  // count 是会从其他分组移走的商品数。
+  const count = countItemsInOtherGroups(groups, moving, targetGroupId);
+  return count === 0 || window.confirm(`其中 ${count} 件商品已在其他分组，继续将从原分组移到目标分组。`);
+};

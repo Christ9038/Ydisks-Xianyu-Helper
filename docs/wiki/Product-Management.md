@@ -46,7 +46,7 @@ A single listing offers four modes: **free shipping**, **by distance**, **fixed 
 Groups let different products use different Agent replies (see [Automated Delivery and Replies](Automated-Delivery-and-Replies#a-separate-agent-per-product-group)).
 
 - The group tabs above the list filter by All / Ungrouped / one group. Creating a group only needs a name; rename or delete it from the tab menu.
-- Select products to add them to a group or remove them in bulk, up to 1000 at a time. A product belongs to at most one group, so adding it to another group moves it.
+- Select products to add them to a group or remove them in bulk; more than 1000 are submitted automatically in batches (if one batch fails, earlier batches have already applied). A product belongs to at most one group, and the page asks for confirmation before a bulk add moves products out of another group. Deleted products are not counted; if they are synced again they are still in their group.
 - One user's accounts can share a group. Deleting a group removes the group and its Agent configuration only; its products become ungrouped and nothing changes on Xianyu.
 - Group operations read and write local data only and make no Xianyu request.
 

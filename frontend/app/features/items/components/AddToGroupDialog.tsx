@@ -3,7 +3,7 @@ import React,{ useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Item,ItemGroupSummary } from '../api';
 import { assignItemsGroupBatch,itemErrorMessage } from '../api';
-import { applyItemGroupBatchAssignment,itemGroupIdForItem,itemSelectionKey } from '../itemGroups';
+import { applyItemGroupBatchAssignment,confirmItemGroupMove,itemGroupIdForItem,itemSelectionKey } from '../itemGroups';
 
 // AddToGroupDialogProps 描述「添加商品到分组」弹窗依赖的页面数据和回调。
 export interface AddToGroupDialogProps {
@@ -15,6 +15,8 @@ export interface AddToGroupDialogProps {
   group: ItemGroupSummary;
   /** 写入服务端确认后的分组列表。 */
   onGroupsChange: React.Dispatch<React.SetStateAction<ItemGroupSummary[]>>;
+  /** 重新读取服务端分组；失败时抛出。 */
+  onRefresh: () => Promise<void>;
   /** 返回账号展示名称。 */
   accountNickname: (cookieId: string) => string;
   /** 将价格转换为展示文本。 */
@@ -24,7 +26,7 @@ export interface AddToGroupDialogProps {
 }
 
 // AddToGroupDialog 搜索并勾选商品后批量加入目标分组；每次打开都从空搜索和空勾选开始。
-const AddToGroupDialog: React.FC<AddToGroupDialogProps> = ({ items, groups, group, onGroupsChange, accountNickname, formatPrice, onClose }) => {
+const AddToGroupDialog: React.FC<AddToGroupDialogProps> = ({ items, groups, group, onGroupsChange, onRefresh, accountNickname, formatPrice, onClose }) => {
   // addToGroupKeyword 是添加商品弹窗的标题搜索词，只过滤弹窗候选列表。
   const [addToGroupKeyword, setAddToGroupKeyword] = useState('');
   // addToGroupKeys 是添加商品弹窗中勾选的商品键集合（账号-商品），确定后批量加入当前分组。
@@ -54,6 +56,7 @@ const AddToGroupDialog: React.FC<AddToGroupDialogProps> = ({ items, groups, grou
       .filter(/* item 是待判断是否被弹窗勾选的商品。 */ item => addToGroupKeys.has(itemSelectionKey(item)))
       .map(/* item 是本批要加入当前分组的一件商品。 */ item => ({ cookieId: item.cookie_id, itemId: item.item_id }));
     if (moving.length === 0) return;
+    if (!confirmItemGroupMove(groups, moving, group.id)) return;
     setAddToGroupBusy(true);
     try {
       await assignItemsGroupBatch(moving, group.id);
@@ -61,6 +64,8 @@ const AddToGroupDialog: React.FC<AddToGroupDialogProps> = ({ items, groups, grou
       onClose();
     } catch (failure /* failure 是批量加入分组失败原因。 */) {
       alert(itemErrorMessage(failure, '加入分组失败，请重试'));
+      // 分批提交可能已部分生效，重读分组；重读失败时保留现有展示。
+      await onRefresh().catch(/* 归组失败已提示，忽略重读错误。 */ () => undefined);
     } finally {
       setAddToGroupBusy(false);
     }
@@ -95,6 +100,9 @@ const AddToGroupDialog: React.FC<AddToGroupDialogProps> = ({ items, groups, grou
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-300"><Box className="h-5 w-5" /></span>
                     )}
                     <span className="min-w-0 flex-1 truncate text-sm font-bold text-gray-800">{item.item_title || item.item_id}</span>
+                    {groups.filter(/* owner 是该商品当前所在的其他分组。 */ owner => owner.id === itemGroupIdForItem(groups, item.cookie_id, item.item_id)).map(/* owner 渲染原分组提示。 */ owner => (
+                      <span key={owner.id} className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-700">已在「{owner.name || '未命名分组'}」</span>
+                    ))}
                     <span className="shrink-0 text-xs font-bold text-gray-400">{accountNickname(item.cookie_id)}</span>
                     <span className="shrink-0 text-xs font-bold text-gray-400">{formatPrice(item.item_price)}</span>
                   </label>

@@ -1,8 +1,8 @@
 import { Edit,MoreHorizontal,Plus,Trash2 } from 'lucide-react';
-import React,{ useCallback,useState } from 'react';
+import React,{ useState } from 'react';
 import type { Item,ItemGroupSummary } from '../api';
-import { assignItemsGroupBatch,createItemGroup,deleteItemGroup,getItemGroups,itemErrorMessage,renameItemGroup } from '../api';
-import { applyItemGroupBatchAssignment,itemSelectionKey,matchesItemGroupFilter,type ItemGroupTabFilter } from '../itemGroups';
+import { assignItemsGroupBatch,createItemGroup,deleteItemGroup,itemErrorMessage,renameItemGroup } from '../api';
+import { applyItemGroupBatchAssignment,confirmItemGroupMove,itemSelectionKey,matchesItemGroupFilter,type ItemGroupTabFilter } from '../itemGroups';
 
 // ItemGroupToolbarProps 描述分组标签栏与批量操作条依赖的页面状态和回调。
 export interface ItemGroupToolbarProps {
@@ -16,6 +16,8 @@ export interface ItemGroupToolbarProps {
   groups: ItemGroupSummary[];
   /** 写入服务端确认后的分组列表。 */
   onGroupsChange: React.Dispatch<React.SetStateAction<ItemGroupSummary[]>>;
+  /** 重新读取服务端分组；失败时抛出。 */
+  onRefresh: () => Promise<void>;
   /** 当前分组标签筛选。 */
   tab: ItemGroupTabFilter;
   /** 切换分组标签筛选。 */
@@ -31,7 +33,7 @@ export interface ItemGroupToolbarProps {
 }
 
 // ItemGroupToolbar 渲染分组标签、分组增删改名与批量改组操作；请求结果经回调写回页面状态。
-const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems, visibleItems, groups, onGroupsChange, tab, onTabChange, selectedKeys, onSelectedKeysChange, onToggleItems, onAddItems }) => {
+const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems, visibleItems, groups, onGroupsChange, onRefresh: refreshItemGroups, tab, onTabChange, selectedKeys, onSelectedKeysChange, onToggleItems, onAddItems }) => {
   // batchTargetGroupId 是批量操作条选中的目标分组，空串表示尚未选择。
   const [batchTargetGroupId, setBatchTargetGroupId] = useState('');
   // batchAssigning 表示批量改组请求在途，期间禁用批量操作按钮防重复提交。
@@ -56,13 +58,6 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
   const effectiveBatchTargetGroupId = groups.some(/* group 是批量目标候选分组。 */ group => group.id === batchTargetGroupId) ? batchTargetGroupId : '';
   // allVisibleSelected 表示当前筛选出的商品已全部勾选，用于全选框状态。
   const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(/* item 是当前筛选出的一件商品。 */ item => selectedKeys.has(itemSelectionKey(item)));
-
-  // refreshItemGroups 重新读取分组并替换状态；失败时抛出，由调用方提示且不改展示。
-  const refreshItemGroups = useCallback(/* refreshGroupsCallback 读取分组并替换状态。 */ async () => {
-    // groups 是服务端最新确认的分组列表。
-    const groups = await getItemGroups();
-    onGroupsChange(groups);
-  }, []);
 
   // openCreateGroup 打开新建分组表单，只填组名，不选账号。
   const openCreateGroup = () => {
@@ -141,6 +136,7 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
     if (selectedItems.length === 0 || batchAssigning) return;
     // moving 是本批要改组的商品组合，账号与商品标识成对提交。
     const moving = selectedItems.map(/* item 是本批要改组的一件商品。 */ item => ({ cookieId: item.cookie_id, itemId: item.item_id }));
+    if (targetGroupId && !confirmItemGroupMove(groups, moving, targetGroupId)) return;
     setBatchAssigning(true);
     try {
       await assignItemsGroupBatch(moving, targetGroupId);
@@ -149,6 +145,8 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
       setBatchTargetGroupId('');
     } catch (failure /* failure 是批量改组失败原因。 */) {
       alert(itemErrorMessage(failure, '批量改组失败，请重试'));
+      // 分批提交可能已部分生效，重读分组；重读失败时保留现有展示。
+      await refreshItemGroups().catch(/* 改组失败已提示，忽略重读错误。 */ () => undefined);
     } finally {
       setBatchAssigning(false);
     }

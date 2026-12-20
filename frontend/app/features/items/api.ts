@@ -445,9 +445,9 @@ export const deleteItemGroup = async (groupId: string, options?: RequestControlO
     }), options);
 }
 
-// assignItemsGroupBatch 把多个商品批量移入指定分组，商品可跨账号，
+// assignItemsGroupChunk 提交不超过服务端单次上限的一批改组，商品可跨账号，
 // groupId 为空表示批量移出全部分组；返回服务端确认的改组结果。
-export const assignItemsGroupBatch = async (items: ItemGroupMember[], groupId: string, options?: RequestControlOptions): Promise<ItemGroupBatchAssignResult> => {
+const assignItemsGroupChunk = async (items: ItemGroupMember[], groupId: string, options?: RequestControlOptions): Promise<ItemGroupBatchAssignResult> => {
     // response 是批量改组结果的原始响应，字段缺失时按入参兜底。
     const response = await runContractRequest(/* signal 控制批量改组请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/items/group/batch', {
       body: {
@@ -465,3 +465,22 @@ export const assignItemsGroupBatch = async (items: ItemGroupMember[], groupId: s
       itemCount: typeof inner.item_count === 'number' ? inner.item_count : items.length,
     };
 }
+
+// ITEM_GROUP_BATCH_LIMIT 与服务端单次批量改组的商品数量上限一致。
+const ITEM_GROUP_BATCH_LIMIT = 1000;
+
+// assignItemsGroupBatch 把任意数量的商品按服务端上限分批、依次改组；某批失败即抛出，
+// 之前批次已经生效，调用方应重新读取分组。
+export const assignItemsGroupBatch = async (items: ItemGroupMember[], groupId: string, options?: RequestControlOptions): Promise<ItemGroupBatchAssignResult> => {
+    // itemCount 累计服务端确认改组的商品数。
+    let itemCount = 0;
+    // confirmedGroupId 是服务端确认的目标分组。
+    let confirmedGroupId = groupId;
+    for (let /* start 是当前批次首件下标。 */ start = 0; start === 0 || start < items.length; start += ITEM_GROUP_BATCH_LIMIT) {
+      // result 是当前批次的改组结果。
+      const result = await assignItemsGroupChunk(items.slice(start, start + ITEM_GROUP_BATCH_LIMIT), groupId, options);
+      itemCount += result.itemCount;
+      confirmedGroupId = result.groupId;
+    }
+    return { groupId: confirmedGroupId, itemCount };
+};

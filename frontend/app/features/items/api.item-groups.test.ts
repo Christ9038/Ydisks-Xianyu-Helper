@@ -85,4 +85,13 @@ describe('商品分组 API 适配器', /* itemGroupAPIAdapterSuite 验证分组�
     }));
     expect(result).toEqual({ groupId: '', itemCount: 2 });
   });
+
+  test('超过单次上限时分批依次提交并累计件数', /* chunkCase 验证分批边界。 */ async () => {
+    apiMocks.put.mockResolvedValueOnce({ data: { group_id: 'g1', item_count: 1000 } }).mockResolvedValueOnce({ data: { group_id: 'g1', item_count: 1 } });
+    // items 是超过上限一件的商品组合。
+    const items = Array.from({ length: 1001 }, /* index 是商品序号。 */ (_, index) => ({ cookieId: 'a', itemId: String(index) }));
+    await expect(assignItemsGroupBatch(items, 'g1')).resolves.toEqual({ groupId: 'g1', itemCount: 1001 });
+    expect(apiMocks.put).toHaveBeenCalledTimes(2);
+    expect(apiMocks.put.mock.calls[1][1].body.items).toHaveLength(1);
+  });
 });

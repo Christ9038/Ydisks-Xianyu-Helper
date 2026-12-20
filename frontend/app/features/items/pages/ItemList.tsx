@@ -1,16 +1,16 @@
 import { ArrowRight,Bot,Box,CheckCircle2,CircleDashed,Edit,Filter,Link2,LocateFixed,PackagePlus,Plus,RefreshCw,Save,Search,ShoppingBag,Trash2,UploadCloud,User,X } from 'lucide-react';
 import React,{ Suspense,useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,ItemGroupSummary,PublishLocation,ShippingRule } from '../api';
+import type { AccountDetail,Item,ItemAIOverride,ItemAISettings,PublishLocation,ShippingRule } from '../api';
 import {
 assignItemGroup,
 getAccountDetails,
-getItemGroups,
 getItemPublishBatches,
 getItems,
 getShippingRules,
 itemErrorMessage,
 } from '../api';
+import { useItemGroups } from '../useItemGroups';
 import { applyItemGroupAssignment,itemSelectionKey,matchesItemGroupFilter,type ItemGroupTabFilter } from '../itemGroups';
 import ItemGroupSelect from '../components/ItemGroupSelect';
 import { batchStatusClass,batchStatusText,toBatchFallbackCategory } from '../batchState';
@@ -69,10 +69,8 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
   const [items, setItems] = useState<Item[]>([]);
   // [shippingRules, 解构得到当前 Hook 返回的状态和操作函数。
   const [shippingRules, setShippingRules] = useState<ShippingRule[]>([]);
-  // itemGroups 是商品分组（含跨账号成员），标签栏与行内下拉共用一份；与商品列表分开加载，失败时不阻断列表。
-  const [itemGroups, setItemGroups] = useState<ItemGroupSummary[]>([]);
-  // itemGroupError 是分组加载失败提示；非空时分组列可能不准确，改组前应刷新页面。
-  const [itemGroupError, setItemGroupError] = useState('');
+  // itemGroups、itemGroupError 是分组与加载失败提示；写入与重读经 Hook 保证旧响应不覆盖新状态。
+  const { groups: itemGroups, error: itemGroupError, updateGroups: setItemGroups, refreshGroups: refreshItemGroups } = useItemGroups();
   // assigningItemKey 是正在改组的商品键（账号-商品），对应行下拉禁用防重复提交。
   const [assigningItemKey, setAssigningItemKey] = useState('');
   // groupTab 是分组标签栏当前筛选：全部商品、未分组或一个分组；与账号、规则筛选叠加。
@@ -252,21 +250,6 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
       active = false;
       controller.abort();
     };
-  }, []);
-
-  useEffect(/* 首屏读取商品分组，卸载时取消在途请求。 */ () => {
-    // controller 取消组件卸载前仍在执行的分组读取。
-    const controller = new AbortController();
-    void getItemGroups({ signal: controller.signal })
-      .then(/* groups 是服务端确认的分组列表。 */ groups => {
-        if (controller.signal.aborted) return;
-        setItemGroups(groups);
-        setItemGroupError('');
-      })
-      .catch(/* failure 是分组读取失败原因；只提示不阻断商品列表。 */ failure => {
-        if (!controller.signal.aborted) setItemGroupError(itemErrorMessage(failure, '读取商品分组失败，分组列可能不准确'));
-      });
-    return /* 清理时取消未完成的分组读取。 */ () => controller.abort();
   }, []);
 
   // handleAssignGroup 把商品移入目标分组（空串为移出），成功后本地同步成员展示，失败提示且不改展示。
@@ -500,13 +483,15 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
 
       <Suspense fallback={null}>
         <ItemGroupToolbar items={items} scopedItems={accountScopedItems} visibleItems={visibleItems} groups={itemGroups}
-          onGroupsChange={setItemGroups} tab={groupTab} onTabChange={changeGroupTab} selectedKeys={selectedItemKeys}
+          onGroupsChange={setItemGroups} onRefresh={refreshItemGroups} tab={groupTab} onTabChange={changeGroupTab} selectedKeys={selectedItemKeys}
           onSelectedKeysChange={setSelectedItemKeys} onToggleItems={toggleSelectItems} onAddItems={openAddToGroup} />
-        {addToGroupOpen && selectedGroup && (
-          <AddToGroupDialog items={items} groups={itemGroups} group={selectedGroup} onGroupsChange={setItemGroups}
-            accountNickname={accountNickname} formatPrice={formatItemPrice} onClose={closeAddToGroup} />
-        )}
       </Suspense>
+      {addToGroupOpen && selectedGroup && (
+        <Suspense fallback={null}>
+          <AddToGroupDialog items={items} groups={itemGroups} group={selectedGroup} onGroupsChange={setItemGroups} onRefresh={refreshItemGroups}
+            accountNickname={accountNickname} formatPrice={formatItemPrice} onClose={closeAddToGroup} />
+        </Suspense>
+      )}
 
       {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
       {viewMode === 'list' ? (

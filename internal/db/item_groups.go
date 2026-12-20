@@ -95,7 +95,7 @@ func scanItemGroup(scanner func(dest ...any) error) (ItemGroup, error) {
 }
 
 // attachItems 读取该用户分组的成员关系并填入各分组的 Items；groups 为空时不查询。
-// 成员可跨账号，按账号与商品标识排序保证列表稳定。
+// 成员可跨账号，按账号与商品标识排序保证列表稳定；已软删除的商品不返回，成员关系保留，商品恢复后仍在原组。
 func (g *ItemGroups) attachItems(ctx context.Context, userID int64, groups []ItemGroup) error {
 	if len(groups) == 0 {
 		return nil
@@ -112,6 +112,8 @@ func (g *ItemGroups) attachItems(ctx context.Context, userID int64, groups []Ite
 		   FROM item_group_items AS member
 		   JOIN item_groups AS grp ON grp.id = member.group_id
 		  WHERE grp.user_id = ?
+		    AND NOT EXISTS (SELECT 1 FROM item_info AS info
+		         WHERE info.cookie_id = member.cookie_id AND info.item_id = member.item_id AND info.deleted_at IS NOT NULL)
 		  ORDER BY member.cookie_id, member.item_id`, userID)
 	if err != nil {
 		return err
