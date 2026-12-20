@@ -12,7 +12,8 @@ test('通知渠道校验阻止缺少名称和必填配置',
   // 渠道表单测试验证名称、渠道凭据和成功保存请求体。
   () => {
     expect(validateNotificationForm(createForm({ name: '' }))).toBe('请填写渠道名称');
-    expect(validateNotificationForm(createForm({ config: {} }))).toContain('Bark 服务器');
+    expect(validateNotificationForm(createForm({ config: {} }))).toContain('Device Key');
+    expect(validateNotificationForm(createForm({ config: { device_key: 'device-key' } }))).toBe('');
     expect(validateNotificationForm(createForm())).toBe('');
     expect(buildNotificationPayload(createForm({ event_types: ['account_offline'] })).event_types).toEqual(['account_offline']);
   });
@@ -154,7 +155,7 @@ describe('Agent 事件渠道校验', /* 覆盖签名密钥长度边界。 */ () 
 test('渠道地址字段必须是 http(s) 地址',
   // 地址格式测试验证非 http 前缀被拦截，沿用配置时不校验。
   () => {
-    expect(validateNotificationForm(createForm({ config: { server_url: 'api.day.app', device_key: 'k' } }))).toBe('Bark 服务器 需要以 http:// 或 https:// 开头');
+    expect(validateNotificationForm(createForm({ config: { server_url: 'api.day.app', device_key: 'k' } }))).toBe('Bark 服务器（可选） 需要以 http:// 或 https:// 开头');
     expect(validateNotificationForm(createForm({ config: {}, preserveConfig: true }))).toBe('');
   });
 

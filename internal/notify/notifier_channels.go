@@ -167,8 +167,8 @@ func (n *Notifier) sendFeishuApp(cfg map[string]any, message string) error {
 // ---- Bark ----
 // sendBark 封装sendBark业务协调。
 func (n *Notifier) sendBark(cfg map[string]any, message string) error {
-	// server 用于本次流程后续判断的server
-	server := strings.TrimRight(strOr(cfg, "server_url", "https://api.day.app"), "/")
+	// server 是 Bark 服务端根地址；该项选填，缺失、空串或纯空白都回退到官方服务。
+	server := strings.TrimRight(fallback(strings.TrimSpace(strOr(cfg, "server_url", "")), "https://api.day.app"), "/")
 	// deviceKey 用于本次流程后续判断的deviceKey
 	deviceKey := strOr(cfg, "device_key", "")
 	if deviceKey == "" {

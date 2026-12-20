@@ -20,7 +20,7 @@ describe('通知设置缺少条件的提示', /* 验证用户看得见提示。 
     const view = render(<Notifications isAdmin />);
     fireEvent.click(screen.getByRole('button', { name: /新建渠道/ }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('请填写 Bark 服务器');
+    expect((await screen.findByRole('alert')).textContent).toBe('请填写 Device Key');
     // toast 是页面提示条，不能留在页面容器内。
     const toast = screen.getByRole('status');
     expect(view.container.contains(toast)).toBe(false);

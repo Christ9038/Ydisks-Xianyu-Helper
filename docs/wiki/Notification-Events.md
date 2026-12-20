@@ -61,7 +61,7 @@ Agent event channels subscribe to the same categories as above; the `type` field
 
 | Channel | Required | Optional |
 | --- | --- | --- |
-| Bark | Bark server (e.g. `https://api.day.app`), Device Key | title (defaults to the first line of the notification), sound (default `default`), group (default `xianyu`) |
+| Bark | Device Key | Bark server (leave empty for the official `https://api.day.app`), title (defaults to the first line of the notification), sound (default `default`), group (default `xianyu`) |
 | DingTalk bot | Webhook URL | signing secret (generated when "sign" is ticked, starts with `SEC`) |
 | Feishu bot | one of two connection methods: "Webhook link" needs a Webhook URL; "QR authorization" needs only a Feishu scan, no keys | for the Webhook method, the signature secret (generated when "signature verification" is chosen) |
 | WeCom bot | Webhook URL | — |

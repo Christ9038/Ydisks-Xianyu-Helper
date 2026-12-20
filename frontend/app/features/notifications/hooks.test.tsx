@@ -418,7 +418,7 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
     await waitFor(/* 等待 SMTP 配置读取。 */ () => expect(hook.result.current.smtp).toEqual(smtpFixture));
     act(/* 打开新建弹窗。 */ () => hook.result.current.openCreate());
     await act(/* 提交空表单。 */ async () => hook.result.current.handleSave());
-    expect(hook.result.current.formError).toBe('请填写 Bark 服务器');
+    expect(hook.result.current.formError).toBe('请填写 Device Key');
     expect(createChannelMock).not.toHaveBeenCalled();
     act(/* 修改表单。 */ () => hook.result.current.setForm(/* 写入名称。 */ current => ({ ...current, name: 'n' })));
     expect(hook.result.current.formError).toBe('');

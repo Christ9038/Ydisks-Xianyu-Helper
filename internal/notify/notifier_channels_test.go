@@ -1026,3 +1026,35 @@ func TestSend_DingTalkAlias(t *testing.T) {
 		t.Errorf("别名路由正文: %v", md["text"])
 	}
 }
+
+// recordingTransport 记录出站请求地址并返回固定成功响应，不访问真实外部服务。
+type recordingTransport struct{ url string }
+
+// RoundTrip 保存 req 的完整地址，返回空的 200 响应。
+func (t *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.url = req.URL.String()
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: http.Header{}, Request: req}, nil
+}
+
+// TestSendBark_DefaultServer 服务器地址缺失、空串或纯空白时都应发往官方服务。
+func TestSendBark_DefaultServer(t *testing.T) {
+	// cfg 是当前待验证的渠道配置。
+	for _, cfg := range []map[string]any{
+		{"device_key": "k"},
+		{"device_key": "k", "server_url": ""},
+		{"device_key": "k", "server_url": "   "},
+	} {
+		// transport 捕获本次发送的目标地址。
+		transport := &recordingTransport{}
+		// n 是使用本地记录传输层的通知器。
+		n := New("cid", nil, nil)
+		n.httpc = &http.Client{Transport: transport}
+		// err 是发送结果。
+		if err := n.sendBark(cfg, "x"); err != nil {
+			t.Fatalf("cfg=%v: %v", cfg, err)
+		}
+		if transport.url != "https://api.day.app/push" {
+			t.Fatalf("cfg=%v url=%s", cfg, transport.url)
+		}
+	}
+}

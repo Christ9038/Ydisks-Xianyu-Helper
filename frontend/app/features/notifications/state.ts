@@ -9,13 +9,13 @@ export const notificationChannelTypes: Record<NotificationChannelType, Notificat
   bark: {
     label: 'Bark', icon: Bell,
     fields: [
-      { key: 'server_url', label: 'Bark 服务器', placeholder: 'https://api.day.app', required: true },
+      { key: 'server_url', label: 'Bark 服务器（可选）', placeholder: '留空使用 https://api.day.app' },
       { key: 'device_key', label: 'Device Key', placeholder: '你的 Bark 设备 Key', required: true },
       { key: 'title', label: '标题（可选）', placeholder: 'Ydisks闲鱼助手' },
       { key: 'sound', label: '铃声（可选）', placeholder: 'default' },
       { key: 'group', label: '分组（可选）', placeholder: 'xianyu' },
     ],
-    guide: { steps: ['App Store 搜索并安装 Bark（免费）', '打开 Bark App，首页会显示一条测试 URL，形如 https://api.day.app/<key>/这是测试推送内容', 'URL 路径里 <key> 那一段就是 Device Key，复制填入', '服务器地址默认 https://api.day.app，自建服务端则填自建域名'], urlFormat: 'https://api.day.app/<你的key>/测试内容', note: '不需要 secret，Device Key 本身就是唯一凭证。' },
+    guide: { steps: ['App Store 搜索并安装 Bark（免费）', '打开 Bark App，首页会显示一条测试 URL，形如 https://api.day.app/<key>/这是测试推送内容', 'URL 路径里 <key> 那一段就是 Device Key，复制填入', '服务器地址可留空，默认使用官方 https://api.day.app；自建服务端则填自建域名'], urlFormat: 'https://api.day.app/<你的key>/测试内容', note: '不需要 secret，Device Key 本身就是唯一凭证。' },
   },
   dingtalk: {
     label: '钉钉机器人', icon: MessageCircle,
