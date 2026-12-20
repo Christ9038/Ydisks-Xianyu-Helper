@@ -150,6 +150,10 @@ func (s *Service) UpdateSettings(ctx context.Context, settings AccountTaskSettin
 	if len([]rune(settings.RateContent)) > 500 {
 		return AccountTaskSettings{}, errors.New("评价内容不能超过 500 个字符")
 	}
+	// 未启用擦亮时执行时间不参与调度，留空按默认时间保存，不阻止其他设置生效。
+	if !settings.AutoPolishEnabled && settings.PolishTime == "" {
+		settings.PolishTime = "03:00"
+	}
 	if !accountTaskTimePattern.MatchString(settings.PolishTime) {
 		return AccountTaskSettings{}, errors.New("擦亮时间格式必须为 HH:mm")
 	}

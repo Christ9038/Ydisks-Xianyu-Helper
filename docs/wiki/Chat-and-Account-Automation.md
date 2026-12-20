@@ -43,7 +43,7 @@ If a nickname or avatar is missing, click refresh in the conversation list. The 
 Go to Account Management → Automatic Reviews and Daily Refresh. This is an account-level switch, not separate copy per buyer:
 
 1. Enable Automatic Reviews (the dialog is titled "账号自动任务").
-2. Enter one uniform positive-review message, up to 500 characters (the default text is "不错的买家，交易愉快"; it cannot be saved with an empty message while enabled).
+2. Enter one uniform positive-review message, up to 500 characters (the default text is "不错的买家，交易愉快"; it cannot be saved with an empty message while enabled). Save results appear above the Save button, the buttons stay disabled until the settings have loaded, and when daily polishing is off an empty run time is saved as `03:00`.
 3. After saving, the backend continuously scans pending-review orders.
 4. Each order is processed idempotently by transaction order ID; handled orders are not reviewed twice.
 5. Each scan (including "Review Now") reviews at most 10 orders per account, one platform request per order with background pacing; the rest wait for the next scan. Automatic reviews run in their own loop, so a long review backlog never delays review gifts, delayed card or template actions, or review requests.

@@ -86,6 +86,33 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
     hook.unmount();
   });
 
+  test('读取完成前不提交保存或执行', /* 当前回调验证加载门禁。 */ async () => {
+    getSettingsMock.mockReturnValue(new Promise(/* 保持读取请求未完成。 */ () => {}));
+    // hook 是读取中的账号任务 Hook。
+    const hook = renderHook(renderAutomationHook);
+    await act(/* 读取中尝试保存和执行。 */ async () => { await hook.result.current.save(); await hook.result.current.run('auto_polish'); });
+    expect(updateSettingsMock).not.toHaveBeenCalled();
+    expect(runTaskMock).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  test('保存成功给出提示，修改草稿后提示与旧重试失效', /* 当前回调验证提示生命周期。 */ async () => {
+    // hook 是账号任务 Hook 的渲染结果。
+    const hook = renderHook(renderAutomationHook);
+    await waitFor(/* 等待设置读取。 */ () => expect(hook.result.current.loading).toBe(false));
+    await act(/* 保存成功。 */ async () => hook.result.current.save());
+    expect(hook.result.current.saved).toBe(true);
+    act(/* 修改草稿。 */ () => hook.result.current.setForm(/* 改文案。 */ current => ({ ...current, rate_content: '新文案' })));
+    expect(hook.result.current.saved).toBe(false);
+    updateSettingsMock.mockRejectedValueOnce(new Error('保存失败'));
+    await act(/* 保存失败。 */ async () => hook.result.current.save());
+    expect(hook.result.current.saved).toBe(false);
+    act(/* 再次修改草稿。 */ () => hook.result.current.setForm(/* 改时间。 */ current => ({ ...current, polish_time: '05:00' })));
+    expect(hook.result.current.error).toBe('');
+    expect(hook.result.current.retryAvailable).toBe(false);
+    hook.unmount();
+  });
+
   test('禁用账号不会发起立即执行请求', /* 当前回调验证账号运行门禁。 */ async () => {
     // disabledAccount 是不允许执行账号级计划任务的账号对象。
     const disabledAccount = { ...accountFixture, enabled: false };

@@ -20,7 +20,7 @@ const Toggle: React.FC<{/** checked 表示开关当前是否选中。 */ checked
 // AccountAutomationModal 渲染账号自动化设置弹窗。
 const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) => {
   // automationState 是账号任务 feature Hook 提供的表单和动作状态。
-  const { form, loading, saving, running, error, summary, retryAvailable, setForm, save, run, retry } = useAccountAutomation({ account, onSaved });
+  const { form, loading, saving, saved, running, error, summary, retryAvailable, setForm, save, run, retry } = useAccountAutomation({ account, onSaved });
 
   return (
     <div className="modal-overlay-centered">
@@ -53,7 +53,7 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                   className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm leading-6 text-slate-800 placeholder:text-slate-400 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-400">最近扫描：{form.last_rate_scan_at ? new Date(form.last_rate_scan_at * 1000).toLocaleString('zh-CN') : '尚未执行'}</span>
-                  <button type="button" disabled={running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_rate')}
+                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_rate')}
                     className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
                     {running === 'auto_rate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即评价
                   </button>
@@ -79,7 +79,7 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                     <input type="time" value={form.polish_time} onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setForm(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, polish_time: event.target.value }))}
                       className="mt-2 block rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 outline-none focus:border-sky-400" />
                   </label>
-                  <button type="button" disabled={running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_polish')}
+                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_polish')}
                     className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-extrabold text-amber-700 hover:bg-amber-100 disabled:opacity-50">
                     {running === 'auto_polish' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />}立即擦亮
                   </button>
@@ -101,7 +101,7 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                   <Toggle checked={form.auto_flower_enabled} onChange={/* 当前回调切换自动求小红花开关。 */ () => setForm(/* 当前回调基于上一状态翻转求花开关。 */ current => ({ ...current, auto_flower_enabled: !current.auto_flower_enabled }))} label="自动求小红花" />
                 </div>
                 <div className="mt-3 flex justify-end">
-                  <button type="button" disabled={running !== '' || !account.enabled} onClick={/* 当前回调立即执行一次求小红花任务。 */ () => void run('auto_flower')}
+                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调立即执行一次求小红花任务。 */ () => void run('auto_flower')}
                     className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50">
                     {running === 'auto_flower' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即求花
                   </button>
@@ -109,20 +109,23 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
               </div>
             </div>
           </section>
-
-          {summary && (
-            <div className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-              本次发现 {summary.found} 项，成功 {summary.success}，失败 {summary.failed}，跳过 {summary.skipped}。{summary.message || ''}
-            </div>
-          )}
-          {error && <div className="flex items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"><span>{error}</span>{retryAvailable && <button type="button" className="font-bold underline" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void retry()}>重试</button>}</div>}
         </div>
 
         <div className="modal-footer">
+          {/* 保存与执行结果固定在按钮上方，避免落在可滚动区域之外。 */}
+          <div className="mb-3 max-h-32 space-y-2 overflow-y-auto empty:hidden">
+          {summary && (
+            <div role="status" className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+              本次发现 {summary.found} 项，成功 {summary.success}，失败 {summary.failed}，跳过 {summary.skipped}。{summary.message || ''}
+            </div>
+          )}
+          {error && <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"><span>{error}</span>{retryAvailable && <button type="button" className="font-bold underline" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void retry()}>重试</button>}</div>}
+          {saved && <div role="status" className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">已保存</div>}
+          </div>
           <div className="flex w-full gap-3">
             <button type="button" onClick={onClose} disabled={saving || running !== ''}
               className="flex-1 rounded-xl bg-gray-100 px-6 py-3 font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50">关闭</button>
-            <button type="button" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void save()} disabled={saving || running !== '' || (form.auto_rate_enabled && !form.rate_content.trim())}
+            <button type="button" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void save()} disabled={loading || saving || running !== '' || (form.auto_rate_enabled && !form.rate_content.trim())}
               className="ios-btn-primary flex flex-1 items-center justify-center gap-2 rounded-xl px-6 py-3 font-bold disabled:opacity-50">
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}保存
             </button>

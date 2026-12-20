@@ -15,6 +15,8 @@ export type AccountAutomationOptions = {
 export type AccountAutomationState = {
   /** 账号任务设置草稿。 */
   form: AccountTaskSettings;
+  /** 最近一次手动保存已成功且草稿未再改动。 */
+  saved: boolean;
   /** 初始设置加载状态。 */
   loading: boolean;
   /** 保存设置状态。 */

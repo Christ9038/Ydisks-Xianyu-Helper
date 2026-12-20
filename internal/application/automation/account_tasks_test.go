@@ -85,6 +85,15 @@ func TestServiceUpdateSettings(t *testing.T) {
 	}
 }
 
+// TestServiceDefaultsEmptyPolishTimeWhenDisabled 验证未启用擦亮时空执行时间按默认值保存。
+func TestServiceDefaultsEmptyPolishTimeWhenDisabled(t *testing.T) {
+	// stored、err 是保存后读回的设置与错误。
+	stored, err := NewService(&accountTaskRepositoryFake{}, nil).UpdateSettings(context.Background(), AccountTaskSettings{CookieID: "a"})
+	if err != nil || stored.PolishTime != "03:00" {
+		t.Fatalf("设置=%+v err=%v", stored, err)
+	}
+}
+
 // TestServiceRejectsInvalidSettings 验证非法设置不会进入仓储。
 func TestServiceRejectsInvalidSettings(t *testing.T) {
 	// cases 保存需要拒绝的输入及稳定错误片段。
@@ -97,6 +106,7 @@ func TestServiceRejectsInvalidSettings(t *testing.T) {
 		want string
 	}{
 		{name: "missing content", settings: AccountTaskSettings{CookieID: "a", AutoRateEnabled: true, PolishTime: "03:00"}, want: "评价内容不能为空"},
+		{name: "empty time with polish enabled", settings: AccountTaskSettings{CookieID: "a", AutoPolishEnabled: true}, want: "格式必须"},
 		{name: "invalid time", settings: AccountTaskSettings{CookieID: "a", PolishTime: "3:00"}, want: "格式必须"},
 	}
 	// testCase 是当前待验证的非法账号任务设置分支。
