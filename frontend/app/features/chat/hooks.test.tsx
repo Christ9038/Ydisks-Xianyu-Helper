@@ -87,6 +87,28 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   });
 
+  test('已读上报失败时静默忽略，消息照常展示', /* 两处上报都必须自行接住拒绝。 */ async () => {
+    // catches 收集每次上报返回值上的 catch 调用监视；Vitest 会代为处理拒绝，只能直接断言调用方挂了 catch。
+    const catches: Array<ReturnType<typeof vi.spyOn>> = [];
+    markReadMock.mockImplementation(/* 返回失败的上报。 */ () => {
+      // rejected 是本次上报的失败结果。
+      const rejected = Promise.reject(new Error('Failed to fetch'));
+      catches.push(vi.spyOn(rejected, 'catch'));
+      return rejected;
+    });
+    // hook 是被测聊天 Hook。
+    const hook = renderHook(/* 创建聊天 Hook。 */ () => useChat());
+    await waitFor(/* 等待历史消息展示。 */ () => expect(hook.result.current.messages).toEqual([messageFixture]));
+    // callsBefore 是实时消息到达前的上报次数。
+    const callsBefore = catches.length;
+    expect(callsBefore).toBeGreaterThan(0);
+    await act(/* 发布一条实时入站消息，覆盖第二处上报。 */ async () => publishChatLiveMessage({ ...messageFixture, message_key: 'live-1' }));
+    expect(catches.length).toBeGreaterThan(callsBefore);
+    for (const /* caught 是单次上报的 catch 监视。 */ caught of catches) expect(caught).toHaveBeenCalled();
+    expect(hook.result.current.error).toBe('');
+    hook.unmount();
+  });
+
   test('加载账号、会话和消息后可以发送文字与图片', /* 当前回调验证聊天 Hook 成功加载和发送路径。 */ async () => {
     // hook 是聊天 Hook 的渲染结果。
     const hook = renderHook(
