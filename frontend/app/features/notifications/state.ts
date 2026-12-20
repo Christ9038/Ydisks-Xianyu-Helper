@@ -146,6 +146,15 @@ export const validateNotificationForm = (form: NotificationForm): string => {
     if (missingField) return `请填写 ${missingField.label}`;
   }
   if (!form.name.trim()) return '请填写渠道名称';
+  if (!form.preserveConfig) {
+    // invalidURLField 是填写了非 http(s) 地址的地址字段。
+    const invalidURLField = meta.fields.find(
+      // field 是当前渠道字段定义。
+      field => (field.key === 'webhook_url' || field.key === 'server_url')
+        && String(form.config[field.key] || '').trim() !== '' && !/^https?:\/\//i.test(String(form.config[field.key]).trim()),
+    );
+    if (invalidURLField) return `${invalidURLField.label} 需要以 http:// 或 https:// 开头`;
+  }
   if (form.type === 'agent_event' && !form.preserveConfig && String(form.config.secret || '').length < 16) return '签名密钥至少需要 16 个字符';
   if (form.type === 'email') {
     // config 是邮件渠道归一化后的提交配置。
@@ -164,6 +173,30 @@ export const validateNotificationForm = (form: NotificationForm): string => {
       if (missing) return `请填写 ${missing[1]}`;
     }
   }
+  return '';
+};
+
+// validateSmtpSettings 校验系统 SMTP 配置，返回缺少或错误项的提示，通过时为空串。
+// 服务器、发件邮箱、发件地址和手动输入的密码全为空视为清除配置，允许保存。
+export const validateSmtpSettings = (smtp: SystemSettings): string => {
+  // text 将配置值归一为去空白的文本。
+  const text = (value: unknown): string => String(value ?? '').trim();
+  // server、user、from 是当前填写的服务器、登录邮箱与发件地址。
+  const server = text(smtp.smtp_server), user = text(smtp.smtp_user), from = text(smtp.smtp_from_address);
+  // passwordEdited 表示用户本次改过密码框；未改动时沿用服务端已保存的密码。
+  const passwordEdited = Object.prototype.hasOwnProperty.call(smtp, 'smtp_password');
+  // typedPassword 是本次手动输入的密码。
+  const typedPassword = passwordEdited ? text(smtp.smtp_password) : '';
+  if (!server && !user && !from && !typedPassword) return '';
+  // hasPassword 表示保存后服务端会持有密码。
+  const hasPassword = passwordEdited ? typedPassword !== '' : Boolean(smtp.smtp_password_configured);
+  // missing 按页面顺序收集缺少的字段名称。
+  const missing = [!server && 'SMTP 服务器', !user && '发件邮箱', !hasPassword && '邮箱密码 / 授权码'].filter(Boolean);
+  if (missing.length > 0) return `请填写 ${missing.join('、')}`;
+  // port 是保存时使用的端口，未填写时取默认值。
+  const port = Number(smtp.smtp_port || 587);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return 'SMTP 端口需要在 1 到 65535 之间';
+  if (from && !from.includes('@')) return '发件邮箱地址格式不正确';
   return '';
 };
 

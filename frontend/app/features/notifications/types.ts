@@ -127,6 +127,10 @@ export interface NotificationState {
   accountsStatus: 'loading' | 'ready' | 'error';
   // reloadAccounts 重试加载账号选项与当前渠道的绑定。
   reloadAccounts: () => Promise<void>;
+  // formError 是渠道表单未通过校验的原因，修改表单后清空。
+  formError: string;
+  // smtpError 是系统 SMTP 未通过校验的原因，修改配置后清空。
+  smtpError: string;
   // setForm 更新渠道编辑表单。
   setForm: Dispatch<SetStateAction<NotificationForm>>;
   // setSmtp 更新系统 SMTP 配置表单。

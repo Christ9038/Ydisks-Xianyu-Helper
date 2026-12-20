@@ -81,6 +81,7 @@ After saving a channel, verify it with the "Test" button on the channel row. It 
 ## Email and SMTP
 
 - The system SMTP is saved by an administrator in "SMTP mail settings" at the bottom of the Notification Settings page (visible to administrators only) and is inherited in full by email channels by default; with "use separate SMTP" on, that channel uses only its own complete set, and the two sets are never mixed.
+- When saving the system SMTP, server, login and password/authorization code must be filled in together (a saved password need not be re-entered) and anything missing is listed above the button; clearing everything removes the configuration. The channel dialog shows next to Save when a required field is missing or an address does not start with `http://` or `https://`.
 - Sending needs at least an SMTP server, a login and a recipient; if no sender address is set, the login address is used as the sender. QQ Mail needs an authorization code, not the login password.
 - STARTTLS is on by default (typical for port 587); ticking "SSL/TLS direct" (typical for port 465) switches to direct TLS, and the two options are mutually exclusive. If STARTTLS is required but the server does not support it, the send fails.
 - Authentication prefers `PLAIN`; when the server offers only `LOGIN`, `LOGIN` is used automatically.

@@ -1,7 +1,8 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
+import type React from 'react';
 import type { NotificationAccountOption,NotificationChannel,SystemSettings } from './api';
 import { createNotificationChannel,deleteNotificationChannel,getMessageNotifications,getNotificationAccountOptions,getNotificationChannel,getNotificationChannels,getSystemSettings,setChannelAccounts,testNotificationChannel,updateNotificationChannel,updateSystemSettings } from './api';
-import { buildNotificationPayload,emptyNotificationForm,isCurrentNotificationRequest,normalizeNotificationForm,notificationErrorMessage,validateNotificationForm } from './state';
+import { buildNotificationPayload,emptyNotificationForm,isCurrentNotificationRequest,normalizeNotificationForm,notificationErrorMessage,validateNotificationForm,validateSmtpSettings } from './state';
 import type { NotificationForm,NotificationState } from './types';
 
 // useNotifications 统一管理通知渠道、事件订阅和系统 SMTP 的异步状态。
@@ -30,6 +31,20 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
   const [showChannelSmtpPassword, setShowChannelSmtpPassword] = useState(false);
   // form 保存渠道编辑弹窗的当前表单。
   const [form, setForm] = useState<NotificationForm>(emptyNotificationForm);
+  // formError 保存渠道表单的校验提示，供弹窗内展示。
+  const [formError, setFormError] = useState('');
+  // smtpError 保存系统 SMTP 的校验提示，供配置区内展示。
+  const [smtpError, setSmtpError] = useState('');
+  // updateForm 接收用户对渠道表单的修改并清除过时的校验提示。
+  const updateForm = useCallback(/* 写入表单。 */ (action: React.SetStateAction<NotificationForm>) => {
+    setFormError('');
+    setForm(action);
+  }, []);
+  // updateSmtp 接收用户对 SMTP 配置的修改并清除过时的校验提示。
+  const updateSmtp = useCallback(/* 写入配置。 */ (action: React.SetStateAction<SystemSettings>) => {
+    setSmtpError('');
+    setSmtp(action);
+  }, []);
   // accountOptions 保存可供渠道绑定的账号选项。
   const [accountOptions, setAccountOptions] = useState<NotificationAccountOption[]>([]);
   // accountsStatus 表示账号选项与当前绑定是否加载完成；失败时保存不会改动任何绑定，避免用空选择误清空。
@@ -219,6 +234,7 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
     editorAbort.current?.abort();
     setEditing(null);
     setForm(emptyNotificationForm());
+    setFormError('');
     setShowChannelSmtpPassword(false);
     setShowModal(true);
     void loadAccounts('');
@@ -244,6 +260,7 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
         // initialForm 是读取完成后一次性建立的表单，之后不再由该请求回填。
         const initialForm = normalizeNotificationForm(channel, smtp);
         setEditing(channel);
+        setFormError('');
         setForm(channel.type === 'email' ? {
           ...initialForm, preserveSMTP: true,
           config: { to_email: editor.to_email || '', use_custom_smtp: editor.use_custom_smtp === true },
@@ -281,6 +298,7 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
     async () => {
     // validationError 是渠道表单预检失败时的用户提示。
     const validationError = validateNotificationForm(form);
+    setFormError(validationError);
     if (validationError) {
       showToast('error', validationError);
       return;
@@ -421,6 +439,13 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
   const handleSaveSmtp = useCallback(
     // SMTP 保存回调提交系统邮件配置。
     async () => {
+    // validationError 是系统 SMTP 预检失败时的用户提示。
+    const validationError = validateSmtpSettings(smtp);
+    setSmtpError(validationError);
+    if (validationError) {
+      showToast('error', validationError);
+      return;
+    }
     // generation 标记当前 SMTP 保存动作的代次。
     const generation = ++smtpGeneration.current;
     smtpAbort.current?.abort();
@@ -454,7 +479,7 @@ export const useNotifications = (isAdmin: boolean): NotificationState => {
 
   return {
     channels, loading, showModal, editing, saving, testingId, toast, smtp, smtpSaving,
-    showSmtpPassword, showChannelSmtpPassword, form, accountOptions, accountsStatus, reloadAccounts, setForm, setSmtp, setShowSmtpPassword,
+    showSmtpPassword, showChannelSmtpPassword, form, accountOptions, accountsStatus, reloadAccounts, formError, smtpError, setForm: updateForm, setSmtp: updateSmtp, setShowSmtpPassword,
     setShowChannelSmtpPassword, loadChannels, openCreate, openEdit, closeModal, showToast,
     handleSave, handleDelete, handleToggleEnabled, handleTest, handleSaveSmtp,
   };
