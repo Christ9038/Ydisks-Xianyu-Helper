@@ -247,6 +247,14 @@ func TestManualFullDeliveryRequiresConfirmationAfterPriorDelivery(t *testing.T) 
 			if err != nil || result.FailedCount != 1 || result.Results[0].Status != ManualShipNeedsConfirmation || len(runtime.notifications) != 0 {
 				t.Fatalf("未确认时不应发货: %+v err=%v", result, err)
 			}
+			// wantMessage 是当前场景应展示的说明：读取失败不得声称已经发过货。
+			wantMessage := priorDeliveryMessage
+			if tc.recordsErr != nil {
+				wantMessage = priorDeliveryUnknownMessage
+			}
+			if result.Results[0].Message != wantMessage {
+				t.Fatalf("二次确认说明=%q want=%q", result.Results[0].Message, wantMessage)
+			}
 			result, err = service.ManualShip(context.Background(), ManualShipRequest{UserID: 7, OrderIDs: []string{"order-1"}, ShipMode: "full_delivery", ConfirmPriorDelivery: true})
 			if err != nil || result.SuccessCount != 1 {
 				t.Fatalf("确认后应执行完整发货: %+v err=%v", result, err)

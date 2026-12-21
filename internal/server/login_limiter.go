@@ -110,6 +110,18 @@ func (l *loginFailureLimiter) failure(ip, principal string, now time.Time) {
 	}
 }
 
+// passwordCheckPrincipal 返回“校验当前密码”专用的限流键；与登录分桶，避免持有会话的人借此把账号主人挡在登录页外。
+func passwordCheckPrincipal(username string) string {
+	return "password-check:" + strings.ToLower(strings.TrimSpace(username))
+}
+
+// clearPrincipal 只清除 principal 的失败计数，不影响同一 IP 的累计失败。
+func (l *loginFailureLimiter) clearPrincipal(principal string) {
+	l.mu.Lock()
+	delete(l.buckets, "principal:"+principal)
+	l.mu.Unlock()
+}
+
 // success 封装success业务协调。
 func (l *loginFailureLimiter) success(ip, principal string) {
 	l.mu.Lock()

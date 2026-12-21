@@ -37,7 +37,7 @@ const scopeOptions: APIAccessScopeOption[] = [
   { value: 'library:read', label: '资源库读取', description: '读取资源库图片列表和商品模板' },
   { value: 'library:manage', label: '资源库管理', description: '上传资源库图片、维护商品模板并生成发布预检；模板里的自动发货、确认发货、赠品和求评价消息设置会在发布后生效（会给买家发消息）' },
   { value: 'accounts:manage', label: '账号开关管理', description: '开关账号的自动发货与自动确认发货、设置自动化处理暂停时长与备注、启用或停用账号；不能读写登录凭据' },
-  { value: 'items:manage', label: '商品库存与发货开关', description: '修改闲鱼商品库存（会请求闲鱼）以及本地多规格、多数量发货开关' },
+  { value: 'items:manage', label: '商品库存与发货开关', description: '修改闲鱼商品库存（会请求闲鱼）以及本地多规格开关和已弃用的多数量发货标记' },
   { value: 'chat:manage', label: '买家备注与快捷回复', description: '维护买家备注和快捷回复，不包含向买家发送消息' },
   { value: 'analytics:read', label: '经营统计读取', description: '读取仪表盘、订单与销售统计及有效订单明细' },
   { value: 'notifications:read', label: '通知绑定读取', description: '读取账号与通知渠道的绑定摘要，不含渠道地址和密钥' },
@@ -135,7 +135,7 @@ const APIAccessTokensSection: React.FC = () => {
       <div className="ios-card rounded-xl p-6 bg-white space-y-5">
         <div className="space-y-2">
           <p className="text-sm text-gray-700">为 ChatGPT、Agent 或其他外部程序签发独立访问令牌。令牌只绑定当前 Ydisks 用户，不包含闲鱼 Cookie。</p>
-          <p className="text-xs text-gray-500">安全规则：服务端只保存 SHA-256 摘要；创建时展示一次；默认 90 天有效，最长 365 天；可单独撤销。API 令牌不能管理其他令牌、修改登录凭据或访问管理员设置。</p>
+          <p className="text-xs text-gray-500">安全规则：服务端只保存 SHA-256 摘要；创建时展示一次；默认 90 天有效，最长 365 天；可单独撤销；修改登录密码不会撤销已签发的令牌。API 令牌不能管理其他令牌、修改登录凭据或访问管理员设置。</p>
         </div>
 
         {createdToken && (

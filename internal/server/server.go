@@ -305,7 +305,7 @@ func (s *Server) mountDirSPA(r chi.Router) {
 	// /static/* 直接作为静态文件服务（assets/、favicon.svg 等）。
 	// StripPrefix("/static/") 后，URL /static/assets/x.js → WebDir/assets/x.js。
 	// staticFiles 用于本次流程后续判断的static文件列表
-	staticFiles := http.StripPrefix("/static/", http.FileServer(http.Dir(s.WebDir)))
+	staticFiles := http.StripPrefix("/static/", http.FileServer(noListingFS{base: http.Dir(s.WebDir)}))
 	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/" || r.URL.Path == "/static/index.html" {
 			setNoStore(w)
@@ -332,7 +332,7 @@ func (s *Server) mountDirSPA(r chi.Router) {
 // mountFSSPA 封装mountFSSPA业务协调。
 func (s *Server) mountFSSPA(r chi.Router, staticFS fs.FS) {
 	// staticFiles 用于本次流程后续判断的static文件列表
-	staticFiles := http.StripPrefix("/static/", http.FileServer(http.FS(staticFS)))
+	staticFiles := http.StripPrefix("/static/", http.FileServer(noListingFS{base: http.FS(staticFS)}))
 	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/" || r.URL.Path == "/static/index.html" {
 			setNoStore(w)

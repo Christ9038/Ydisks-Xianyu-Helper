@@ -143,4 +143,5 @@ Rules page → **Rule log** tab is an append-only audit of automation behaviour,
 - Filter by status (success, failed, queued, running, skipped, pending manual, cancelled), trigger type and order ID; open an order's **run timeline**.
 - Events cover skipping, queueing, run start, action success/failure, final state, free-group result and dead-lettered deferred tasks. Only summaries are stored, never card or message bodies; delivered cards are masked and loaded only on demand.
 - Events older than 90 days are cleaned daily.
+- When an account hits risk control or its session expires, its other queued deferred tasks cool down for 5 minutes without using up retries; tasks that run out of retries, or whose last attempt was interrupted, move to manual handling and send a notification.
 - Runs that need manual attention are listed in the "automation tasks needing manual handling" panel and trigger the separate **Manual intervention required** notification category; enable it in the channel's event filter (existing automation categories keep working).

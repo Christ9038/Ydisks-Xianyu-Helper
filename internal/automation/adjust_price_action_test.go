@@ -81,7 +81,7 @@ func TestAIBargainQuoteRetriesTransientBusy(t *testing.T) {
 	// center 是启用真实 AI 自动改价能力的自动化中心。
 	center := NewWithDependencies(store, nil, nil, CenterDependencies{MTop: fake})
 	// task 是包含 AI 报价匹配维度的买家拍下订单事实。
-	task := Task{AccountID: "cid", TriggerType: TriggerOrderCreated, OrderID: "order-retry", ChatID: "chat-retry", BuyerID: "buyer-retry", ItemID: "item-retry"}
+	task := Task{AccountID: "cid", TriggerType: TriggerOrderCreated, OrderID: "order-retry", ChatID: "chat-retry", BuyerID: "buyer-retry", ItemID: "item-retry", Quantity: "1"}
 	// err 是短暂失败被重试并最终成功后不应出现的处理错误。
 	if err := center.HandleTask(ctx, task); err != nil {
 		t.Fatal(err)

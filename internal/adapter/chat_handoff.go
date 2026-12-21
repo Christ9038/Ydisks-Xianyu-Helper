@@ -87,6 +87,9 @@ func (p chatHandoffProvider) Transfer(ctx context.Context, accountID, chatID, mo
 	if errors.Is(transferErr, engine.ErrHandoffConflict) {
 		transferErr = chatapp.ErrHandoffConflict
 	}
+	if errors.Is(transferErr, engine.ErrHandoffCapacity) {
+		transferErr = chatapp.ErrHandoffCapacity
+	}
 	return applicationHandoff(state), transferErr
 }
 

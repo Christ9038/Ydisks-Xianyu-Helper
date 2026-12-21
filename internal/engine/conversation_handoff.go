@@ -10,6 +10,9 @@ import (
 // ErrHandoffConflict 表示读到的会话版本已经被新的人工接管替换。
 var ErrHandoffConflict = errors.New("会话接管状态已变化，请刷新后重试")
 
+// ErrHandoffCapacity 表示同时显式接管的会话已达上限，刷新无效，必须先交回部分会话。
+var ErrHandoffCapacity = errors.New("同时接管的会话过多，请先交回部分会话")
+
 // ConversationHandoff 是账号运行时持有的非敏感会话门禁快照，不表示 Agent 已启用或承诺回复。
 type ConversationHandoff struct {
 	// Paused 表示本会话人工门禁当前是否暂停自动回复。
@@ -139,7 +142,7 @@ func (a *Account) TransferConversation(ctx context.Context, chatID, mode, expect
 		// 显式接管最多占用半数代际槽，剩余槽供自动人工标记使用；满载时拒绝新操作，不提前恢复现有会话。
 		if len(tracker.explicitHandoffs) >= maxManualMarkedChats/2 {
 			tracker.mu.Unlock()
-			return current, ErrHandoffConflict
+			return current, ErrHandoffCapacity
 		}
 		// until 为零表示显式接管只可手动恢复，不伪造默认期限。
 		var until time.Time
