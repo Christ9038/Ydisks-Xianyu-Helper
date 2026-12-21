@@ -25,8 +25,8 @@ type Handoff struct {
 
 // HandoffProvider 是本地账号运行时门禁端口；不得发送平台请求。
 type HandoffProvider interface {
-	// Read 返回 accountID、chatID 的内存门禁；账号未运行返回离线错误。
-	Read(ctx context.Context, accountID, chatID string) (Handoff, error)
+	// ReadMany 一次返回 accountID 下 chatIDs 的内存门禁（与 chatIDs 同序）；账号未运行返回离线错误。
+	ReadMany(ctx context.Context, accountID string, chatIDs []string) ([]Handoff, error)
 	// Transfer 仅修改指定双键门禁，mode 为 human/ai，version 防止清除新接管。
 	Transfer(ctx context.Context, accountID, chatID, mode, version string) (Handoff, error)
 }
@@ -78,17 +78,47 @@ func (s *Service) AttachHandoffs(ctx context.Context, sessions []Session) error 
 	if s.handoffs == nil {
 		return nil
 	}
+	// order 保存账号首次出现的顺序，保证对运行时的读取顺序确定。
+	var order []string
+	// indexes 按账号归集会话在分页中的位置，同账号会话共用一次批量读取。
+	indexes := map[string][]int{}
 	// index 是当前已授权分页中的会话位置。
 	for index := range sessions {
-		// state、err 来自该会话真实账号的运行时，不使用列表筛选值替代。
-		state, err := s.handoffs.Read(ctx, sessions[index].AccountID, sessions[index].ChatID)
+		// accountID 是该会话的真实账号，不使用列表筛选值替代。
+		accountID := sessions[index].AccountID
+		// seen 表示该账号此前是否已出现在本页。
+		if _, seen := indexes[accountID]; !seen {
+			order = append(order, accountID)
+		}
+		indexes[accountID] = append(indexes[accountID], index)
+	}
+	// accountID 是待读取的账号；每个账号只向运行时发起一次批量读取。
+	for _, accountID := range order {
+		// positions 是该账号会话在分页中的位置。
+		positions := indexes[accountID]
+		// chatIDs 是按 positions 顺序收集的会话标识，作为批量读取参数。
+		chatIDs := make([]string, len(positions))
+		// offset、position 分别是批内下标与分页位置。
+		for offset, position := range positions {
+			chatIDs[offset] = sessions[position].ChatID
+		}
+		// states、err 来自该账号运行时；离线账号省略门禁但不破坏历史会话读取。
+		states, err := s.handoffs.ReadMany(ctx, accountID, chatIDs)
 		if errors.Is(err, ErrOffline) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		sessions[index].Handoff = &state
+		if len(states) != len(positions) {
+			return errors.New("会话接管状态数量与请求不一致")
+		}
+		// offset、position 分别是批内下标与分页位置，用于把快照写回原会话。
+		for offset, position := range positions {
+			// state 是该会话的门禁快照，复制后取址避免共享循环变量。
+			state := states[offset]
+			sessions[position].Handoff = &state
+		}
 	}
 	return nil
 }

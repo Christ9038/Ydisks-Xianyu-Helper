@@ -32,7 +32,7 @@ func newChatHandoffProvider(manager *account.Manager) chatapp.HandoffProvider {
 
 // runtime 按 accountID 解析门禁窄能力，不发网络请求；缺少账号返回 ErrOffline。
 func (p chatHandoffProvider) runtime(accountID string) (interface {
-	ConversationHandoff(context.Context, string) (engine.ConversationHandoff, error)
+	ConversationHandoffs(context.Context, []string) ([]engine.ConversationHandoff, error)
 	TransferConversation(context.Context, string, string, string) (engine.ConversationHandoff, error)
 }, error) {
 	if p.manager == nil {
@@ -45,7 +45,7 @@ func (p chatHandoffProvider) runtime(accountID string) (interface {
 	}
 	// runtime、supported 是生产账号提供的可选门禁能力。
 	runtime, supported := instance.(interface {
-		ConversationHandoff(context.Context, string) (engine.ConversationHandoff, error)
+		ConversationHandoffs(context.Context, []string) ([]engine.ConversationHandoff, error)
 		TransferConversation(context.Context, string, string, string) (engine.ConversationHandoff, error)
 	})
 	if !supported {
@@ -54,16 +54,25 @@ func (p chatHandoffProvider) runtime(accountID string) (interface {
 	return runtime, nil
 }
 
-// Read 返回 accountID/chatID 的本地门禁，不调用平台客户端。
-func (p chatHandoffProvider) Read(ctx context.Context, accountID, chatID string) (chatapp.Handoff, error) {
+// ReadMany 一次返回 accountID 下 chatIDs 的本地门禁（同序），账号级配置只读一次，不调用平台客户端。
+func (p chatHandoffProvider) ReadMany(ctx context.Context, accountID string, chatIDs []string) ([]chatapp.Handoff, error) {
 	// runtime、err 是实际账号窄端口及离线错误。
 	runtime, err := p.runtime(accountID)
 	if err != nil {
-		return chatapp.Handoff{}, err
+		return nil, err
 	}
-	// state、readErr 是账号 tracker 快照与配置读取错误。
-	state, readErr := runtime.ConversationHandoff(ctx, chatID)
-	return applicationHandoff(state), readErr
+	// states、readErr 是账号 tracker 快照与配置读取错误。
+	states, readErr := runtime.ConversationHandoffs(ctx, chatIDs)
+	if readErr != nil {
+		return nil, readErr
+	}
+	// result 是转换后的应用层快照，与输入同序。
+	result := make([]chatapp.Handoff, 0, len(states))
+	// state 是单个会话的引擎快照。
+	for _, state := range states {
+		result = append(result, applicationHandoff(state))
+	}
+	return result, nil
 }
 
 // Transfer 修改唯一 tracker 的 mode 并按 version 防止旧请求恢复新接管。

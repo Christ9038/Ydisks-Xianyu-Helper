@@ -176,3 +176,40 @@ func TestConversationHandoffCancelsPendingWithoutReplay(t *testing.T) {
 		t.Fatal("接管和交回不得发送或重放")
 	}
 }
+
+// TestConversationHandoffsBatchMatchesSingleReads 验证批量读取与逐条读取结果一致、保持输入顺序，且读取失败时整体返回错误。
+func TestConversationHandoffsBatchMatchesSingleReads(t *testing.T) {
+	// fixture、account、ctx 使用隔离 SQLite、可控时钟及无网络账号。
+	fixture := newManualTakeoverFixture(t, 5, "ai")
+	// account 是无网络的测试账号。
+	account := handoffTestAccount(fixture)
+	// ctx 是本地读取上下文。
+	ctx := context.Background()
+	fixture.tracker.markManual("paused", fixture.clock.now())
+	// chatIDs 混合已人工标记与未标记的会话。
+	chatIDs := []string{"fresh", "paused", "other"}
+	// batch、err 是一次批量读取结果。
+	batch, err := account.ConversationHandoffs(ctx, chatIDs)
+	if err != nil || len(batch) != len(chatIDs) {
+		t.Fatalf("批量读取=%+v err=%v", batch, err)
+	}
+	// index、chatID 是批内位置及会话标识。
+	for index, chatID := range chatIDs {
+		// single、singleErr 是同一会话的逐条读取结果。
+		single, singleErr := account.ConversationHandoff(ctx, chatID)
+		if singleErr != nil || single != batch[index] {
+			t.Fatalf("会话 %s 批量=%+v 单条=%+v err=%v", chatID, batch[index], single, singleErr)
+		}
+	}
+	if batch[0].Paused || !batch[1].Paused || batch[2].Paused {
+		t.Fatalf("暂停状态错误=%+v", batch)
+	}
+	// canceled 是已取消的上下文，配置读取必须失败且不返回部分结果。
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	// partial 是取消后不应返回的部分结果。
+	// readErr 是配置读取失败错误。
+	if partial, readErr := account.ConversationHandoffs(canceled, chatIDs); readErr == nil || partial != nil {
+		t.Fatalf("取消后应整体失败：%+v err=%v", partial, readErr)
+	}
+}

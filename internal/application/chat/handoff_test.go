@@ -14,11 +14,28 @@ type handoffProviderFixture struct {
 	calls int
 	// failure 是门禁读取或切换注入的错误。
 	failure error
+	// readBatches 按顺序记录每次批量读取的账号，证明同账号会话只读一次。
+	readBatches []string
+	// short 为真时批量读取少返回一条，用于覆盖数量不一致保护。
+	short bool
 }
 
-// Read 按 accountID/chatID 返回本地快照，用于证明列表补充状态不借用筛选账号。
-func (p *handoffProviderFixture) Read(_ context.Context, accountID, chatID string) (Handoff, error) {
-	return Handoff{Version: accountID + ":" + chatID}, p.failure
+// ReadMany 按 accountID 与 chatIDs 返回同序本地快照，用于证明列表补充状态不借用筛选账号，并记录每个账号的读取批次。
+func (p *handoffProviderFixture) ReadMany(_ context.Context, accountID string, chatIDs []string) ([]Handoff, error) {
+	p.readBatches = append(p.readBatches, accountID)
+	if p.failure != nil {
+		return nil, p.failure
+	}
+	// states 与 chatIDs 同序；short 非零时故意少返回，模拟运行时返回数量异常。
+	states := make([]Handoff, 0, len(chatIDs))
+	// chatID 是批内当前会话标识。
+	for _, chatID := range chatIDs {
+		states = append(states, Handoff{Version: accountID + ":" + chatID})
+	}
+	if p.short && len(states) > 0 {
+		states = states[:len(states)-1]
+	}
+	return states, nil
 }
 
 // Transfer 记录 accountID/chatID/mode/version 的命令边界，仅返回内存状态。
@@ -94,5 +111,41 @@ func TestConversationHandoffLocalSummaries(t *testing.T) {
 	// err 是必须向上传播的本地读取故障。
 	if err := service.AttachHandoffs(context.Background(), sessions); err == nil {
 		t.Fatal("不应隐藏本地读取错误")
+	}
+}
+
+// TestAttachHandoffsBatchesPerAccount 验证同一账号的多个会话只向运行时发起一次批量读取，状态按原位置回填，数量异常时报错。
+func TestAttachHandoffsBatchesPerAccount(t *testing.T) {
+	// provider 是记录读取批次的本地门禁替身。
+	provider := &handoffProviderFixture{}
+	// service 只装配本地门禁，不具备平台能力。
+	service := WithHandoff(New(&fakeRepository{}), provider)
+	// sessions 交错包含两个账号的会话，验证归集后仍写回各自位置。
+	sessions := []Session{{AccountID: "a", ChatID: "1"}, {AccountID: "b", ChatID: "1"}, {AccountID: "a", ChatID: "2"}, {AccountID: "a", ChatID: "3"}}
+	// err 是交错分页的门禁附加结果。
+	if err := service.AttachHandoffs(context.Background(), sessions); err != nil {
+		t.Fatal(err)
+	}
+	// want 是每个位置应得的账号与会话版本。
+	want := []string{"a:1", "b:1", "a:2", "a:3"}
+	// index、version 是位置及其期望的账号会话版本。
+	for index, version := range want {
+		if sessions[index].Handoff == nil || sessions[index].Handoff.Version != version {
+			t.Fatalf("位置 %d 状态=%+v，期望 %s", index, sessions[index].Handoff, version)
+		}
+	}
+	if len(provider.readBatches) != 2 || provider.readBatches[0] != "a" || provider.readBatches[1] != "b" {
+		t.Fatalf("每个账号应只读取一次：%v", provider.readBatches)
+	}
+	provider.short = true
+	// err 是运行时返回数量与请求不一致时必须暴露的错误。
+	if err := service.AttachHandoffs(context.Background(), []Session{{AccountID: "a", ChatID: "1"}, {AccountID: "a", ChatID: "2"}}); err == nil {
+		t.Fatal("数量不一致不应被忽略")
+	}
+	// empty 验证空分页不触发任何读取。
+	provider.readBatches, provider.short = nil, false
+	// err 是空分页的附加结果。
+	if err := service.AttachHandoffs(context.Background(), nil); err != nil || len(provider.readBatches) != 0 {
+		t.Fatalf("空分页读取=%v err=%v", provider.readBatches, err)
 	}
 }

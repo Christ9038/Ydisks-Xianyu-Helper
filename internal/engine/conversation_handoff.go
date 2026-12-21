@@ -54,6 +54,23 @@ func (a *Account) ConversationHandoff(ctx context.Context, chatID string) (Conve
 	return a.outgoing.manualTakeover.handoffSnapshot(chatID, setting.Minutes, setting.Scope), nil
 }
 
+// ConversationHandoffs 一次读取同一账号多个 chatID 的人工门禁，返回与 chatIDs 等长且同序的快照。
+// 账号级暂停策略只读取一次本地配置，不发平台请求；读取失败时整体返回错误，不返回部分结果。
+func (a *Account) ConversationHandoffs(ctx context.Context, chatIDs []string) ([]ConversationHandoff, error) {
+	// setting、err 是账号已有人工暂停策略及本地读取错误，同一批会话共用。
+	setting, err := a.store.Cookies.GetManualTakeoverSetting(ctx, a.CookieID)
+	if err != nil {
+		return nil, err
+	}
+	// snapshots 按输入顺序保存每个会话的快照。
+	snapshots := make([]ConversationHandoff, 0, len(chatIDs))
+	// chatID 是当前批次中的一个会话标识。
+	for _, chatID := range chatIDs {
+		snapshots = append(snapshots, a.outgoing.manualTakeover.handoffSnapshot(chatID, setting.Minutes, setting.Scope))
+	}
+	return snapshots, nil
+}
+
 // handoffSnapshot 在 tracker 锁下读取 chatID 快照；minutes、scope 是现有账号自动接管策略。
 func (t *manualTakeoverTracker) handoffSnapshot(chatID string, minutes int, scope string) ConversationHandoff {
 	t.mu.Lock()
@@ -138,7 +155,7 @@ func (a *Account) TransferConversation(ctx context.Context, chatID, mode, expect
 	current = tracker.handoffSnapshotLocked(key, setting.Minutes, setting.Scope)
 	tracker.mu.Unlock()
 	if mode == "human" {
-		a.messageDispatcher.cancelPendingReply(chatID)
+		a.cancelPendingReply(chatID)
 	}
 	return current, nil
 }

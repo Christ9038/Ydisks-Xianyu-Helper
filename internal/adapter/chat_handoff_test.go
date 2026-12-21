@@ -29,11 +29,23 @@ type handoffRuntimeFixture struct {
 	state engine.ConversationHandoff
 	// failure 注入本地读取、冲突或其他应用失败。
 	failure error
+	// reads 是批量读取被调用的次数，用于证明一页会话只读一次账号配置。
+	reads int
 }
 
-// ConversationHandoff 返回 chatID 对应的测试快照，不访问网络。
-func (r *handoffRuntimeFixture) ConversationHandoff(context.Context, string) (engine.ConversationHandoff, error) {
-	return r.state, r.failure
+// ConversationHandoffs 为每个 chatID 返回同一份测试快照并记录批量读取次数，不访问网络。
+func (r *handoffRuntimeFixture) ConversationHandoffs(_ context.Context, chatIDs []string) ([]engine.ConversationHandoff, error) {
+	r.reads++
+	if r.failure != nil {
+		return nil, r.failure
+	}
+	// snapshots 与 chatIDs 同序，每个会话一份快照。
+	snapshots := make([]engine.ConversationHandoff, len(chatIDs))
+	// index 是快照在批内的位置。
+	for index := range snapshots {
+		snapshots[index] = r.state
+	}
+	return snapshots, nil
 }
 
 // TransferConversation 仅按 mode 改变门禁，version 保留为不透明快照字段。
@@ -54,9 +66,14 @@ func TestConversationHandoffAdapter(t *testing.T) {
 		t.Fatalf("转换=%+v err=%v", state, err)
 	}
 	// isolated、err 是另一账号相同会话 ID 的独立快照。
-	isolated, err := provider.Read(ctx, "b", "same")
-	if err != nil || isolated.Paused {
-		t.Fatalf("跨账号泄漏=%+v err=%v", isolated, err)
+	isolated, err := provider.ReadMany(ctx, "b", []string{"same", "other"})
+	if err != nil || len(isolated) != 2 || isolated[0].Paused || isolated[1].Paused || second.reads != 1 {
+		t.Fatalf("跨账号泄漏或未批量读取=%+v err=%v reads=%d", isolated, err, second.reads)
+	}
+	// batch、batchErr 验证已接管账号的多个会话在一次读取中同序返回。
+	batch, batchErr := provider.ReadMany(ctx, "a", []string{"x", "y", "z"})
+	if batchErr != nil || len(batch) != 3 || !batch[0].Paused || !batch[2].Explicit || first.reads != 1 {
+		t.Fatalf("批量读取=%+v err=%v reads=%d", batch, batchErr, first.reads)
 	}
 	first.failure = engine.ErrHandoffConflict
 	// conflict 必须转换为应用稳定错误，而不是暴露 engine 类型。
@@ -64,7 +81,7 @@ func TestConversationHandoffAdapter(t *testing.T) {
 		t.Fatalf("冲突映射=%v", conflict)
 	}
 	// missing 是不存在运行时的账号，读取和动作都不能创建新实例。
-	if _, missing := provider.Read(ctx, "missing", "same"); !errors.Is(missing, chatapp.ErrOffline) {
+	if _, missing := provider.ReadMany(ctx, "missing", []string{"same"}); !errors.Is(missing, chatapp.ErrOffline) {
 		t.Fatalf("离线读取=%v", missing)
 	}
 	// missing 说明动作也不得为离线账号构造运行时。
@@ -74,11 +91,11 @@ func TestConversationHandoffAdapter(t *testing.T) {
 	// unsupported 代表仍存在但不提供门禁能力的隔离实例。
 	unsupported := chatHandoffProvider{manager: handoffManagerFixture{"a": &struct{ automation.MessageSender }{}}}
 	// err 是不支持窄门禁能力时返回的离线错误。
-	if _, err := unsupported.Read(ctx, "a", "same"); !errors.Is(err, chatapp.ErrOffline) {
+	if _, err := unsupported.ReadMany(ctx, "a", []string{"same"}); !errors.Is(err, chatapp.ErrOffline) {
 		t.Fatalf("不支持门禁=%v", err)
 	}
 	// err 验证类型化 nil 不会导致接口方法解引用崩溃。
-	if _, err := newChatHandoffProvider(nil).Read(ctx, "a", "same"); !errors.Is(err, chatapp.ErrOffline) {
+	if _, err := newChatHandoffProvider(nil).ReadMany(ctx, "a", []string{"same"}); !errors.Is(err, chatapp.ErrOffline) {
 		t.Fatalf("未装配管理器=%v", err)
 	}
 	if newChatHandoffProvider(account.NewManager(nil, nil, nil)) == nil {
