@@ -16,7 +16,10 @@ import (
 	"xianyu-go/internal/xianyu/protocol"
 )
 
-// SoldOrdersStandardAPI 是个人号可用的通用已售订单列表端点。
+// SoldOrdersStandardAPI 是个人号可用的通用已售订单列表端点（mtop.taobao.idle.trade.sold.get/5.0/）。
+// 平台字段与状态码已由 v1.1.2 个人号实测确认（PR #189 作者回复，已脱敏）：
+// 响应为平铺订单数组 data.items，单条含 bizOrderId、auctionId、buyerId、totalFee、buyAmount、
+// createTime、endTime、orderStatus、orderStatusMsg、fastRefund；每页固定 10 条，按 offsetRow 步进。
 const SoldOrdersStandardAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.trade.sold.get/5.0/"
 
 // standardSoldOrdersReferer 是通用已售订单请求的来源页。
@@ -34,6 +37,8 @@ type StandardSoldOrderFetcher interface {
 var _ StandardSoldOrderFetcher = (*ClientImpl)(nil)
 
 // IsMerchantPermissionDeniedErr 判断错误是否明确表示账号无卖家工作台（merchant）接口权限。
+// 实测个人号请求 merchant 接口 mtop.taobao.idle.trade.merchant.sold.get/1.0/ 时，平台返回 HTTP 200 且
+// ret 为 ["PERMISSION_EXCEPTION::无权限访问"]，这是触发回退的确切错误；NO_PERMISSION 等为保守兼容匹配。
 // 仅匹配系统或业务层的权限拒绝，风控验证、Session 过期、Token 过期或网络故障一律返回 false，绝不触发回退。
 func IsMerchantPermissionDeniedErr(err error) bool {
 	if err == nil || IsRiskVerificationErr(err) || IsSessionExpiredErr(err) || IsMTopTokenExpiredErr(err) {
@@ -292,7 +297,8 @@ func parseStandardSoldOrder(raw json.RawMessage) (SoldOrder, bool) {
 	if orderID == "" {
 		return SoldOrder{}, false
 	}
-	// rawStatus 是平台数字状态码（1=待付款、2=待发货、3=已发货、4=交易成功、6=交易关闭）。
+	// rawStatus 是平台数字状态码，1=待付款、2=待发货、3=已发货、4=交易成功、6=交易关闭均已实测确认；
+	// 退款中没有独立状态码，通过 fastRefund 标记与 orderStatusMsg 文案识别；5、7、8 尚无真实样例。
 	rawStatus := strings.TrimSpace(mtopString(item["orderStatus"]))
 	// statusMsg 是平台状态文案，用于兜底状态与退款识别。
 	statusMsg := strings.TrimSpace(mtopString(item["orderStatusMsg"]))
@@ -371,6 +377,8 @@ func extractStandardReceiver(rawLogistics any) (name, phone, addr, city string) 
 }
 
 // normalizeStandardSoldOrderStatus 将通用已售订单接口的数字状态码与文案归一到本地订单状态。
+// 已实测的状态码为 1/2/3/4/6，退款中由 inRefund 优先判定；5、7、8 未经真实样例确认，
+// 仅按“已结束且非成功”保守归为 cancelled，待取得脱敏样例后再核对。
 func normalizeStandardSoldOrderStatus(raw, statusMsg string, inRefund bool) string {
 	if inRefund {
 		return "refunding"
