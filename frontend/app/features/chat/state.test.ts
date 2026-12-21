@@ -1,12 +1,23 @@
 import { expect,test } from 'vitest';
 import type { ChatMessage,ChatSession } from './api';
-import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
+import { aggregateChatSessions,collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeLiveMessage,mergeOlderMessages,messageTime,unreadBadgeClassName,unreadBadgeLabel } from './state';
 
 // sessionFixture 是覆盖搜索、未读筛选和联系人隔离的最小会话数据。
 const sessionFixture: ChatSession[] = [
   { account_id: 'a1', chat_id: 'c1', peer_user_id: 'b1', peer_name: '张三', item_title: '测试商品', last_message: '你好', last_message_at: 1, unread_count: 2 },
   { account_id: 'a1', chat_id: 'c2', peer_user_id: 'b2', peer_name: '李四', item_title: '另一个商品', last_message: '已发货', last_message_at: 2, unread_count: 0 },
 ];
+
+test('聚合会话保留跨账号同名会话并按活动时间与复合标识稳定排序', /* 聚合不改变原缓存或未读信息，分页到达顺序不影响同时间排序。 */ () => {
+  /** first、second 模拟两个账号具有相同平台会话标识和相同活动时间。 */
+  const first = { ...sessionFixture[0], account_id: 'a', last_message_at: 10 };
+  /** second 保留另一个账号的独立未读计数，不可因 chat_id 相同而丢失。 */
+  const second = { ...first, account_id: 'b', unread_count: 7 };
+  expect(aggregateChatSessions({ b: [second], a: [sessionFixture[1], first] })).toEqual([first, second, sessionFixture[1]]);
+  expect(aggregateChatSessions({ a: [first, sessionFixture[1]], b: [second] })).toEqual([first, second, sessionFixture[1]]);
+  expect(filterChatSessions(aggregateChatSessions({ a: [first], b: [second] }), '', true)).toHaveLength(2);
+  expect(aggregateChatSessions({})).toEqual([]);
+});
 
 // messageFixture 是覆盖消息去重和实时替换的最小消息数据。
 const messageFixture: ChatMessage = { id: 1, account_id: 'a1', chat_id: 'c1', message_key: 'm1', direction: 'incoming', sender_id: 'b1', sender_name: '张三', message_type: 'text', content: '旧消息', status: 'received', sent_at: 1 };

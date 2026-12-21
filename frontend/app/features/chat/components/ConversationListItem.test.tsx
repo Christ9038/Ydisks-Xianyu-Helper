@@ -14,7 +14,8 @@ describe('ConversationListItem', /* 当前测试组验证会话选择与悬停�
     const onSelect = vi.fn();
     // onDelete 记录删除确认框打开动作。
     const onDelete = vi.fn();
-    render(<ConversationListItem session={session} active={false} formatClock={/* 当前回调为测试提供稳定时间文本。 */ () => '15:04'} onSelect={onSelect} onDelete={onDelete} />);
+    render(<ConversationListItem session={session} accountLabel="测试店铺" active={false} formatClock={/* 当前回调为测试提供稳定时间文本。 */ () => '15:04'} onSelect={onSelect} onDelete={onDelete} />);
+    expect(screen.getByText('测试店铺')).toBeTruthy();
     // deleteButton 是默认透明、悬停或焦点时显示的小型红色垃圾桶按钮。
     const deleteButton = screen.getByRole('button', { name: '删除与测试买家的会话' });
     expect(deleteButton.className).toContain('text-red-500');

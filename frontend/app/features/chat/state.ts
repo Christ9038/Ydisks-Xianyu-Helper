@@ -43,6 +43,11 @@ export const filterChatSessions = (sessions: ChatSession[], search: string, unre
   });
 };
 
+/** aggregateChatSessions 合并各授权账号的本地会话；相同聊天 ID 不跨账号去重，同时间以账号和会话标识稳定排序。 */
+export const aggregateChatSessions = (sessionsByAccount: Record<string, ChatSession[]>): ChatSession[] =>
+  Object.values(sessionsByAccount).flat().sort(/* left、right 是两个账号各自拥有的会话，不可只比较 chat_id。 */ (left, right) =>
+    right.last_message_at - left.last_message_at || left.account_id.localeCompare(right.account_id) || right.chat_id.localeCompare(left.chat_id));
+
 /** 合并历史消息并按消息键去重。 */
 export const mergeOlderMessages = (current: ChatMessage[], older: ChatMessage[]): ChatMessage[] => {
   // keys keys，负责当前功能中的对应处理。
