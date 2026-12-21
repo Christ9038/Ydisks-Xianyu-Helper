@@ -71,6 +71,7 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "agent-replies", run: TestAgentReplyHandlersContract},
 		{name: "item-groups", run: TestItemGroupHandlersContract},
 		{name: "library", run: TestLibraryHandlersContract},
+		{name: "library-product-clone", run: TestCloneProductHTTPContract},
 		{name: "library-template-imports", run: TestLibraryTemplateImportHandlersContract},
 		{name: "automation-audit-events", run: TestAutomationAuditEventsEndpoint},
 		{name: "credential-verification", run: TestCredentialVerificationHandlersContract},

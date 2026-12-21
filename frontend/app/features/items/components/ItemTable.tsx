@@ -31,6 +31,8 @@ export interface ItemTableProps {
   onOpenStock?: (item: Item) => void;
   /** onEdit 打开商品编辑弹窗。 */
   onEdit: (item: Item) => void;
+  /** onCloneTemplate 打开只读复制为资源库模板的确认框。 */
+  onCloneTemplate?: (item: Item) => void;
   /** onDelete 删除商品。 */
   onDelete: (item: Item) => void;
   /** emptyText 是没有商品时的提示文案。 */
@@ -44,7 +46,7 @@ export interface ItemTableProps {
 }
 
 /** ItemTable 以表格形式展示商品，并逐列标出四类交易自动化规则的配置数量。 */
-const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groups, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onDelete, emptyText, selectedItemKeys, onToggleItemSelection, onToggleSelectAll }) => {
+const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, formatPrice, aiStatusText, groups, assigningItemKey, onAssignGroup, onConfigureDelivery, onOpenAISettings, onOpenStock, onEdit, onCloneTemplate, onDelete, emptyText, selectedItemKeys, onToggleItemSelection, onToggleSelectAll }) => {
   // selectionEnabled 表示父级传入了勾选状态与回调，此时才渲染勾选列。
   const selectionEnabled = selectedItemKeys !== undefined && onToggleItemSelection !== undefined;
   // allRowsSelected 表示当前页商品行已全部勾选，用于表头全选框状态。
@@ -105,6 +107,7 @@ const ItemTable: React.FC<ItemTableProps> = ({ items, rules, accountNickname, fo
               </td>
               <td className="px-4 py-3">
                 <div className="flex justify-end gap-1.5">
+                  {onCloneTemplate && <button type="button" onClick={/* 当前行是克隆源，不使用列表账号筛选代替归属。 */ () => onCloneTemplate(item)} className="rounded-lg px-2 py-1.5 font-bold text-gray-600 hover:bg-gray-100" title="存为资源库模板">存为模板</button>}
                   <button type="button" onClick={/* 点击打开该商品的发货规则配置。 */ () => onConfigureDelivery(item)} className="inline-flex items-center gap-1 rounded-lg bg-contrast px-2.5 py-1.5 font-bold text-on-contrast hover:bg-contrast/90"><Link2 className="h-3 w-3" />发货规则</button>
                   {onOpenStock && <button type="button" onClick={/* 点击打开该商品的库存调整。 */ () => onOpenStock(item)} className="rounded-lg bg-gray-100 px-2.5 py-1.5 font-bold text-gray-600 hover:bg-brand hover:text-white" aria-label={`调整库存：${item.item_title || item.item_id}`}>库存</button>}
                   <button type="button" onClick={/* 点击编辑商品。 */ () => onEdit(item)} className="rounded-lg bg-gray-100 p-1.5 text-gray-600 hover:bg-brand hover:text-white" title="编辑" aria-label="编辑"><Edit className="h-3.5 w-3.5" /></button>

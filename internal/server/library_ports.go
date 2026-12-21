@@ -9,6 +9,8 @@ import (
 
 // LibraryPort 定义本地资源库能力：图片库、商品模板、「模板 × 账号」发布预检，以及 Excel 导入商品模板的预检、分段提交与丢弃。
 type LibraryPort interface {
+	// CloneProduct 按 Context、用户标识、源账号、源商品、模板名称的顺序接收输入，返回新本地模板或错误，不发布。
+	CloneProduct(context.Context, int64, string, string, string) (libraryapp.Template, error)
 	ListImages(context.Context, int64) ([]libraryapp.Image, error)
 	UploadImages(context.Context, int64, []libraryapp.ImageUpload) ([]libraryapp.UploadResult, error)
 	ImageContent(context.Context, int64, int64) (libraryapp.Image, []byte, error)

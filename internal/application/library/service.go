@@ -1,15 +1,16 @@
 package library
 
-// Service 把图片库、商品模板、模板发布预检和 Excel 导入四个用例组合为一个应用入口，供传输层通过单一消费者端口使用。
-// 四个服务的方法名互不冲突，嵌入后各自的锁和依赖保持独立。
+// Service 组合图片、模板、发布预检、表格导入与商品克隆用例，各服务独立拥有其依赖和状态。
 type Service struct {
 	*ImageService
 	*TemplateService
 	*TemplatePublishService
 	*TemplateImportService
+	// ProductCloneService 只创建本地模板，不持有发布能力。
+	*ProductCloneService
 }
 
-// NewService 组合四个已构造完成的服务。
-func NewService(images *ImageService, templates *TemplateService, publish *TemplatePublishService, imports *TemplateImportService) *Service {
-	return &Service{ImageService: images, TemplateService: templates, TemplatePublishService: publish, TemplateImportService: imports}
+// NewService 组合已构造的 images 图片、templates 模板、publish 预检、imports 导入和 clone 克隆服务，无启动副作用。
+func NewService(images *ImageService, templates *TemplateService, publish *TemplatePublishService, imports *TemplateImportService, clone *ProductCloneService) *Service {
+	return &Service{ImageService: images, TemplateService: templates, TemplatePublishService: publish, TemplateImportService: imports, ProductCloneService: clone}
 }

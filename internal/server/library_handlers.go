@@ -52,6 +52,8 @@ func writeLibraryError(w http.ResponseWriter, r *http.Request, err error, fallba
 	// validation 保存可直接展示的校验错误。
 	var validation *libraryapp.ValidationError
 	switch {
+	case errors.Is(err, libraryapp.ErrCloneSourceNotFound):
+		writeErrRequest(w, r, http.StatusNotFound, "源商品不存在或无权访问")
 	case errors.As(err, &inUse):
 		writeErrDetails(w, http.StatusConflict, "conflict", "图片仍被模板、回复或卡密引用，请先移除引用后再删除", middleware.GetReqID(r.Context()),
 			map[string]any{"templates": inUse.Templates})

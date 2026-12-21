@@ -25,12 +25,19 @@ vi.mock('../../../shared/api-contract/client', /* contractClientModuleMockFactor
 }));
 
 import { contractClient } from '../../../shared/api-contract/client';
-import { publishItem } from './api';
+import { cloneProductTemplate, publishItem } from './api';
 
 // publishPostMock 是带有生成契约类型的 POST 方法替身。
 const publishPostMock = vi.mocked(contractClient.POST);
 
 describe('items publish API adapter', /* 商品发布 API 适配测试覆盖 multipart 类目字段映射。 */ () => {
+  test('克隆只提交源身份和模板名称，并只暴露新模板身份', /* 新 API 沿用契约客户端，不让源详情进入商品页状态。 */ async () => {
+    postMock.mockResolvedValueOnce({ data: { id: 9, name: '本地模板', extra: 'not-for-view' }, response: { status: 201 } });
+    /** created 是归一化后的最小成功反馈，不含平台原文。 */
+    const created = await cloneProductTemplate('actual-account', 'source-item', '本地模板');
+    expect(created).toEqual({ id: 9, name: '本地模板' });
+    expect(postMock).toHaveBeenLastCalledWith('/api/v1/library/product-templates/clone-product', expect.objectContaining({ body: { account_id: 'actual-account', item_id: 'source-item', name: '本地模板' }, signal: expect.any(AbortSignal) }));
+  });
   beforeEach(/* 当前回调重置商品发布契约请求替身。 */ () => {
     vi.clearAllMocks();
     publishPostMock.mockResolvedValue({ data: { success: true }, response: { status: 200 } } as never);

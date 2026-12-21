@@ -5284,6 +5284,74 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/library/product-templates/clone-product":
+    post:
+      operationId: cloneProductToLibraryTemplate
+      summary: 只读复制已有商品为本地资源库模板，不发布
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LibraryProductCloneRequest'
+      responses:
+        '201':
+          description: 创建本地模板成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LibraryTemplate'
+        '400':
+          description: 请求或源商品内容不符合模板要求
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '401':
+          description: 未登录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: 不支持访问令牌
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          description: 源商品不存在或无权访问
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '500':
+          description: 克隆失败
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '408':
+          description: 请求已取消
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          description: 账号凭证在读取期间发生变化
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '422':
+          description: 源商品不支持详情读取
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '502':
+          description: 平台读取失败、要求验证或会话失效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '504':
+          description: 克隆操作超时
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   "/api/v1/library/product-templates/publish-preview":
     post:
       operationId: postApiV1LibraryProductTemplatesPublishPreview
@@ -12597,6 +12665,13 @@ components:
         spec_image_ids:
           type: array
           items: {type: integer, format: int64}
+    LibraryProductCloneRequest:
+      type: object
+      required: [account_id, item_id]
+      properties:
+        account_id: {type: string, minLength: 1}
+        item_id: {type: string, minLength: 1}
+        name: {type: string, maxLength: 100}
     LibraryTemplateRequest:
       type: object
       required: [name, title, description, price, quantity, postage_mode, category, image_ids, specs, automation]

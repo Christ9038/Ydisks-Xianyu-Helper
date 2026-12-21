@@ -18,9 +18,17 @@ Library images can be chosen directly when publishing items and editing product 
 
 ## Product templates
 
+### Clone an Existing Product
+
+On Product Management, choose **Save as template** on a product card or table row, confirm the library name, then open the Resource Library to edit or reuse the result. This reads the source product but does not edit or publish it. Only products in your authorized accounts can be copied; this operation requires a signed-in session and is not available to access tokens.
+
+The helper reads the platform edit detail once, copies the supported title, description, price, stock, postage, category, images and complete SKU combinations, and imports image bytes through the existing outbound policy and image validation. Source product/SKU IDs and enabled automation are not copied. The existing publisher's spec and stock restrictions still apply; incomplete or unsupported content is rejected rather than guessed.
+
+Each operation allows up to 9 main images and 20 spec images, downloads one at a time, and shares a 90-second cancellation budget. Risk verification or session failure immediately stops source reading; nothing is automatically retried. If a later image or template step fails, no template is created, but already imported images remain reusable in the image library. Successful templates use the same editor and publish preflight as other library templates; publishing still requires a separate explicit action.
+
 A template holds everything needed to publish a product:
 
-- Template name, product title, description, price, stock, original price (optional) and postage (free / by distance / fixed / no shipping needed); the category is fixed to digital materials (电子资料) and the ship-from location uses each account's platform default.
+- Template name, product title, description, price, stock, original price (optional) and postage (free / by distance / fixed / no shipping needed); new templates default to digital materials (电子资料), while cloned templates retain the supported source category. The ship-from location uses each account's platform default.
 - **1-9 main images** (from the image library; the first one is the cover; reorder with the arrows) and optional images for each spec value.
 - Multi-spec configuration (SKU combinations with price and stock).
 - **Post-publish automation:** paid-delivery rules (card stock or delivery template, one per full spec combination), review-gift rules and review-request settings (hours after shipment, maximum sends, delay seconds, message). Multi-spec products must configure every spec combination. Next to every card-group dropdown (including the card variable bindings of a delivery-template action) there is a “New card group” button: it opens the same form as the Card Inventory page (bulk stock / text / image / API), and after creating the card group it is selected automatically while the template draft you are editing stays untouched.
