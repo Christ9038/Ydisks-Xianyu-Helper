@@ -1,6 +1,9 @@
 package db
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"xianyu-go/internal/orderspec"
+)
 
 // confirmedDeliveryRules 对 order_paid 的账号通用规则实施显式授权门禁；rules 为按优先级排列的候选。
 // 商品级及非付款规则保持既有范围；旧账号规则只有配置 allow_all_items=true 才可用于其他商品，解析失败拒绝兜底。
@@ -12,6 +15,12 @@ func confirmedDeliveryRules(rules []AutomationRule, triggerType string) []Automa
 	confirmed := make([]AutomationRule, 0, len(rules))
 	// rule 是待核验的一个候选规则。
 	for _, rule := range rules {
+		// condition、conditionErr 保存已匹配的名称条件，名称限定不是全商品授权。
+		condition, conditionErr := orderspec.ParseProductMatch(rule.ConfigJSON)
+		if conditionErr == nil && condition.Mode == "name" {
+			confirmed = append(confirmed, rule)
+			continue
+		}
 		if rule.ItemID != "" {
 			confirmed = append(confirmed, rule)
 			continue

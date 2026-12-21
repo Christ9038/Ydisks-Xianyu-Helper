@@ -149,7 +149,8 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
                       AND NOT (r.status='canceled' AND r.error_message LIKE '`+ObsoleteRunReasonMarker+`%'
                                AND r.action_started=0 AND r.sent_count=0 AND r.action_cursor=0 AND r.delivery_proof=''))
    AND EXISTS (SELECT 1 FROM automation_rules r2
-                WHERE r2.cookie_id=o.cookie_id AND r2.trigger_type='order_paid'
+                WHERE (r2.cookie_id=o.cookie_id OR r2.cookie_id IS NULL) AND r2.trigger_type='order_paid'
+                  AND EXISTS (SELECT 1 FROM cookies owner WHERE owner.id=o.cookie_id AND owner.user_id=r2.user_id)
                   AND r2.deleted_at IS NULL AND r2.enabled=1
                   AND (r2.item_id=o.item_id OR r2.item_id=''))`+cursorSQL+`
  ORDER BY o.order_id ASC
@@ -282,7 +283,8 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
                       AND active.trigger_type='order_paid'
                       AND active.status='running')
    AND EXISTS (SELECT 1 FROM automation_rules owner
-                WHERE owner.id=r.rule_id AND owner.cookie_id=o.cookie_id
+                WHERE owner.id=r.rule_id AND (owner.cookie_id=o.cookie_id OR owner.cookie_id IS NULL)
+                  AND EXISTS (SELECT 1 FROM cookies account_owner WHERE account_owner.id=o.cookie_id AND account_owner.user_id=owner.user_id)
                   AND owner.trigger_type='order_paid'
                   AND owner.deleted_at IS NULL AND owner.enabled=1)`+cursorSQL+`
  ORDER BY o.order_id ASC

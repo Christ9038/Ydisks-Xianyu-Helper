@@ -40,7 +40,7 @@ import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
 import type { CreatedCard } from '../../../../shared/ui/cardCreate';
-import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,statusPill,triggerMeta,triggerOrder,variantPatchForCreatedCard,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
+import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,parseJSONObject,statusPill,triggerMeta,triggerOrder,variantPatchForCreatedCard,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -146,7 +146,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
 
   // visibleAutomationRules 可见数据自动化规则列表，负责当前功能中的对应处理。
   const visibleAutomationRules = useMemo(
-    /* 当前回调处理集合中的单个元素。 */ () => automationRules.filter(/* 当前回调处理集合中的单个元素。 */ rule => !selectedAccountId || rule.cookie_id === selectedAccountId),
+    /* 当前回调保留当前账号及所属用户通用规则。 */ () => automationRules.filter(/* rule 是待展示的规则。 */ rule => !selectedAccountId || !rule.cookie_id || rule.cookie_id === selectedAccountId),
     [automationRules, selectedAccountId],
   );
 
@@ -189,8 +189,8 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
   // modalAccountItems modal账号商品列表，负责当前功能中的对应处理。
   const modalAccountItems = useMemo(/* 当前回调计算并缓存派生数据。 */ () => {
     // cookieID 账号凭证标识。
-    const cookieID = editingAutomationRule?.cookie_id || selectedAccountId;
-    return items.filter(/* 当前回调处理集合中的单个元素。 */ item => item.cookie_id === cookieID);
+    const cookieID = editingAutomationRule?.cookie_id;
+    return items.filter(/* 当前回调只按草稿账号筛选，未选账号时使用已授权的完整候选。 */ item => !cookieID || item.cookie_id === cookieID);
   }, [editingAutomationRule?.cookie_id, items, selectedAccountId]);
 
   // replyModalItems 是回复规则弹窗可关联的本地商品候选。
@@ -291,7 +291,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
           {activeTab !== 'greeting' && activeTab !== 'agent' && activeTab !== 'logs' && (
           <button
             onClick={activeTab === 'automation' ? /* 当前回调处理用户交互或异步状态变化。 */ () => openNewAutomationRule('order_paid') : activeTab === 'reply' ? handleAddReplyRule : /* 当前回调处理用户交互或异步状态变化。 */ () => void openDefaultReplyModal()}
-            disabled={!selectedAccountId}
+            disabled={activeTab !== 'automation' && !selectedAccountId}
             className="ios-btn-primary px-5 py-3 rounded-2xl text-sm font-extrabold flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
@@ -493,7 +493,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                           </div>
                           <div className="flex flex-wrap gap-2 text-xs font-bold">
                             <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600">{meta.label}</span>
-                            <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600">{rule.item_title || rule.item_id || '账号级规则'}</span>
+                            <span className="px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600">{rule.item_title || rule.item_id || (parseJSONObject(rule.config_json).product_match_mode === 'name' ? `名称包含：${parseJSONObject(rule.config_json).product_name}` : '全部商品')}</span>
                             {needsAllItemsConfirmation(rule) && <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800">需确认适用于全部商品 · 暂不发货</span>}
                             <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700">{actionSummary(rule)}</span>
                           </div>
@@ -837,24 +837,40 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                           })}
                           className="w-full ios-input px-4 py-3 rounded-xl"
                         >
-                          <option value="">选择账号</option>
+                          <option value="">全部所属账号</option>
                           {accounts.map(/* 当前回调处理集合中的单个元素。 */ account => (
                             <option key={account.id} value={account.id}>{accountLabel(account)}</option>
                           ))}
                         </select>
                       </div>
                       <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-2">关联商品</label>
+                        <label className="block text-sm font-bold text-gray-700 mb-2">商品匹配</label>
                         <select
-                          value={editingAutomationRule.item_id || ''}
+                          value={reviewConfig.product_match_mode === 'name' ? 'name' : 'product'}
+                          onChange={/* event 是用户选择的匹配方式；切换时清除商品选择和全商品授权。 */ event => setEditingAutomationRule({ ...editingAutomationRule, item_id: '', item_title: '', config_json: JSON.stringify({ ...reviewConfig, product_match_mode: event.target.value === 'name' ? 'name' : undefined, product_name: '', product_spec: 'single', allow_all_items: false }) })}
+                          className="w-full ios-input px-4 py-3 rounded-xl mb-2"
+                        >
+                          <option value="product">选择商品／全部商品</option>
+                          <option value="name">商品名称包含</option>
+                        </select>
+                        {reviewConfig.product_match_mode === 'name' ? <div className="space-y-2">
+                          <input aria-label="商品名称包含" value={String(reviewConfig.product_name || '')} placeholder="商品名称（区分大小写）" className="w-full ios-input px-4 py-3 rounded-xl"
+                            onChange={/* event 是标题包含文本，配置草稿唯一归父 Hook 所有。 */ event => setEditingAutomationRule({ ...editingAutomationRule, config_json: JSON.stringify({ ...reviewConfig, product_name: event.target.value }) })} />
+                          <select aria-label="商品规格条件" value={String(reviewConfig.product_spec || 'single')} className="w-full ios-input px-4 py-3 rounded-xl"
+                            onChange={/* event 是按本地商品事实匹配的单、多规格条件。 */ event => setEditingAutomationRule({ ...editingAutomationRule, config_json: JSON.stringify({ ...reviewConfig, product_spec: event.target.value }) })}>
+                            <option value="single">单规格商品</option><option value="multi">多规格商品</option>
+                          </select>
+                        </div> :
+                        <select
+                          value={editingAutomationRule.item_id ? JSON.stringify([editingAutomationRule.cookie_id, editingAutomationRule.item_id]) : ''}
                           onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => handleAutomationItemChange(event.target.value)}
                           className="w-full ios-input px-4 py-3 rounded-xl"
                         >
                           <option value="">账号级规则（不限定商品）</option>
                           {modalAccountItems.map(/* 当前回调处理集合中的单个元素。 */ item => (
-                            <option key={`${item.cookie_id}-${item.item_id}`} value={item.item_id}>{item.item_title || item.item_id}</option>
+                            <option key={`${item.cookie_id}-${item.item_id}`} value={JSON.stringify([item.cookie_id, item.item_id])}>{item.item_title || item.item_id} ({item.cookie_id})</option>
                           ))}
-                        </select>
+                        </select>}
                       </div>
                     </div>
 
@@ -874,7 +890,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                     )}
                   </section>
 
-                  {currentTrigger === 'order_paid' && !editingAutomationRule.item_id ? (
+                  {currentTrigger === 'order_paid' && !editingAutomationRule.item_id && reviewConfig.product_match_mode !== 'name' ? (
                     <AllItemsConfirmation
                       confirmed={reviewConfig.allow_all_items === true}
                       onChange={

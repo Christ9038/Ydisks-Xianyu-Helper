@@ -213,7 +213,9 @@ export const useRuleActions = ({
     [editingAutomationRule?.cookie_id, editingAutomationRule?.item_id, items],
   );
   // isMultiSpecRule 表示当前商品是否需要填写规格名称和值。
-  const isMultiSpecRule = boolFlag(selectedRuleItem?.is_multi_spec);
+  const isMultiSpecRule = parseJSONObject(editingAutomationRule?.config_json).product_match_mode === 'name'
+    ? parseJSONObject(editingAutomationRule?.config_json).product_spec === 'multi'
+    : boolFlag(selectedRuleItem?.is_multi_spec);
   // currentTrigger 保存当前规则草稿的触发类型。
   const currentTrigger = (editingAutomationRule?.trigger_type || 'order_paid') as AutomationTriggerType;
   // currentMeta 保存当前触发类型的页面展示元数据。
@@ -303,13 +305,9 @@ export const useRuleActions = ({
 
   // openNewAutomationRule 创建指定类型的规则草稿并打开弹窗。
   const openNewAutomationRule = useCallback(/* openNewAction 创建新规则草稿。 */ (trigger: AutomationTriggerType = 'order_paid') => {
-    if (!selectedAccountId) {
-      alert('请先选择账号');
-      return;
-    }
     setEditingAutomationRule(buildAutomationDraft(trigger));
     setShowAutomationModal(true);
-  }, [buildAutomationDraft, selectedAccountId]);
+  }, [buildAutomationDraft]);
 
   // handleTriggerChange 切换规则触发类型并保留当前卡密组。
   const handleTriggerChange = useCallback(/* triggerAction 切换规则触发类型。 */ (trigger: AutomationTriggerType) => {
@@ -331,11 +329,11 @@ export const useRuleActions = ({
   const handleAutomationItemChange = useCallback(/* itemAction 切换规则绑定商品。 */ (itemID: string) => {
     if (!editingAutomationRule) return;
     // item 保存当前账号下选择的商品。
-    const item = items.find(/* 当前回调查找切换后的商品。 */ candidate => candidate.cookie_id === (editingAutomationRule.cookie_id || selectedAccountId) && candidate.item_id === itemID);
+    const item = items.find(/* 当前回调以双键定位选择项；旧内部调用仅在草稿明确账号时接受裸商品 ID。 */ candidate => JSON.stringify([candidate.cookie_id, candidate.item_id]) === itemID || (!!editingAutomationRule.cookie_id && candidate.cookie_id === editingAutomationRule.cookie_id && candidate.item_id === itemID));
     // itemLabel 保存商品名称或商品 ID。
-    const itemLabel = item?.item_title || itemID;
+    const itemLabel = item?.item_title || item?.item_id || '';
     setEditingAutomationRule({
-      ...editingAutomationRule, item_id: itemID, item_title: item?.item_title || '', item_keyword: itemLabel,
+      ...editingAutomationRule, cookie_id: item?.cookie_id || editingAutomationRule.cookie_id || '', item_id: item?.item_id || '', item_title: item?.item_title || '', item_keyword: itemLabel,
       config_json: withAllItemsConfirmation(editingAutomationRule.config_json, false),
       name: shouldReplaceGeneratedName(editingAutomationRule.name) ? defaultRuleName(currentTrigger, itemLabel) : editingAutomationRule.name,
     });
@@ -394,7 +392,7 @@ export const useRuleActions = ({
     if (!editingAutomationRule || automationSubmitState.submitting) return;
     // trigger 保存当前规则触发类型。
     const trigger = (editingAutomationRule.trigger_type || 'order_paid') as AutomationTriggerType;
-    if (!editingAutomationRule.cookie_id) return alert('请选择账号');
+    if (parseJSONObject(editingAutomationRule.config_json).product_match_mode === 'name' && !String(parseJSONObject(editingAutomationRule.config_json).product_name || '').trim()) return alert('请填写商品名称');
     // variants 保存当前规格列表。
     const variants = editingAutomationRule.variants?.length ? editingAutomationRule.variants : [];
     if (trigger !== 'review_missing_timeout' && trigger !== 'order_created') {

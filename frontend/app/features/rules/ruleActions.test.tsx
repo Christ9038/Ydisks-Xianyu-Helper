@@ -98,6 +98,27 @@ describe('useRuleActions', /* 当前回调验证规则页面动作协调器的�
 
   afterEach(/* 当前回调清理规则动作测试中的全局替身。 */ () => vi.unstubAllGlobals());
 
+  test('名称规则允许不选账号并保留多规格条件', /* 当前回调验证可选账号名称规则的实际提交。 */ async () => {
+    // hook 是拥有唯一表单草稿的真实 Hook 实例。
+    const hook = renderHook(/* 当前回调构造隔离表单状态。 */ () => useRuleActionsHarness());
+    act(/* 当前回调打开自动化编辑器。 */ () => hook.result.current.openNewAutomationRule());
+    act(/* 当前回调改为未指定账号的名称多规格规则。 */ () => hook.result.current.setEditingAutomationRule(/* current 是待合并的草稿。 */ current => ({ ...current, cookie_id: '', item_id: '', config_json: JSON.stringify({ product_match_mode: 'name', product_name: '会员', product_spec: 'multi' }), variants: [{ id: 'v', card_id: 7, spec_name: '版本', spec_value: '年度', delivery_count: 1, enabled: true }] })));
+    expect(hook.result.current.isMultiSpecRule).toBe(true);
+    await act(/* 当前回调提交名称规则。 */ async () => hook.result.current.handleSaveAutomationRule());
+    expect(updateShippingMock).toHaveBeenCalledWith(expect.objectContaining({ cookie_id: '', config_json: expect.stringContaining('product_match_mode'), variants: [expect.objectContaining({ spec_name: '版本', spec_value: '年度' })] }));
+    hook.unmount();
+  });
+
+  test('未选账号时选择商品保留实际账号和双键', /* 当前回调验证跨账号候选选择不丢失账号。 */ () => {
+    // hook 是实际运行商品选择处理器的状态实例。
+    const hook = renderHook(/* 当前回调建立隔离状态。 */ () => useRuleActionsHarness());
+    act(/* 当前回调打开编辑器。 */ () => hook.result.current.openNewAutomationRule());
+    act(/* 当前回调清空账号筛选。 */ () => hook.result.current.setEditingAutomationRule(/* current 是待清空账号的草稿。 */ current => ({ ...current, cookie_id: '' })));
+    act(/* 当前回调传入选择器的复合商品身份。 */ () => hook.result.current.handleAutomationItemChange(JSON.stringify(['account-1', 'item-1'])));
+    expect(hook.result.current.editingAutomationRule).toEqual(expect.objectContaining({ cookie_id: 'account-1', item_id: 'item-1' }));
+    hook.unmount();
+  });
+
   test('创建并保存自动化规则时归一化规格和刷新数据', /* 当前回调验证自动化规则草稿与保存边界。 */ async () => {
     // hook 是规则动作 Hook 的真实 React 状态实例。
     const hook = renderHook(() => useRuleActionsHarness());

@@ -3097,13 +3097,14 @@ export interface components {
             };
         };
         AutomationRuleRequest: {
+            /** @description 空字符串表示当前用户所属账号；指定商品时须携带商品实际所属账号。跨账号改价仍遵守实际账号既有的 AI 议价优先门禁。 */
             cookie_id: string;
             item_id: string;
             name: string;
             trigger_type: string;
             enabled: boolean;
             priority: number;
-            /** @description 规则 JSON 配置；账号级 order_paid 仅在 allow_all_items 为布尔 true 时允许全商品兜底，省略或 false 均不授权。 */
+            /** @description 规则 JSON 配置；product_match_mode=name 时 product_name 为区分大小写的标题包含文本（忽略输入首尾空白），product_spec 必须为 single 或 multi，且 item_id 必须为空。匹配使用实际账号和商品双键的本地事实，事实缺失不匹配。其他旧配置保持原义；全商品 order_paid 仅在 allow_all_items=true 时允许兜底。 */
             config_json: string;
             actions: components["schemas"]["AutomationActionRequest"][];
         };

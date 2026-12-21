@@ -28,7 +28,7 @@ SELECT COUNT(*)
 	}
 	// rows 保存规则基础字段游标；动作在游标关闭后分阶段加载，避免小连接池嵌套查询死锁。
 	rows, err := a.DB.QueryContext(ctx, `
-SELECT r.id,r.user_id,r.cookie_id,r.item_id,COALESCE(i.item_title,''),r.name,r.trigger_type,r.enabled,
+SELECT r.id,r.user_id,COALESCE(r.cookie_id,''),r.item_id,COALESCE(i.item_title,''),r.name,r.trigger_type,r.enabled,
        r.priority,r.config_json,r.sku_migration_status,r.created_at,r.updated_at
   FROM automation_rules r
 	  LEFT JOIN item_info i ON i.cookie_id=r.cookie_id AND i.item_id=r.item_id AND i.deleted_at IS NULL
@@ -79,6 +79,7 @@ func (a *AutomationRules) CountEnabledRulesByTrigger(ctx context.Context, cookie
 	var count int
 	// err 是统计查询错误。
 	err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_rules
-		WHERE cookie_id=? AND trigger_type=? AND enabled=1 AND deleted_at IS NULL`, cookieID, triggerType).Scan(&count)
+		WHERE (cookie_id=? OR cookie_id IS NULL) AND trigger_type=? AND enabled=1 AND deleted_at IS NULL
+		  AND EXISTS (SELECT 1 FROM cookies owner WHERE owner.id=? AND owner.user_id=automation_rules.user_id)`, cookieID, triggerType, cookieID).Scan(&count)
 	return count, err
 }
