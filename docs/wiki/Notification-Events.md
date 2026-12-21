@@ -86,12 +86,13 @@ After saving a channel, verify it with the "Test" button on the channel row. It 
 - STARTTLS is on by default (typical for port 587); ticking "SSL/TLS direct" (typical for port 465) switches to direct TLS, and the two options are mutually exclusive. If STARTTLS is required but the server does not support it, the send fails.
 - Authentication prefers `PLAIN`; when the server offers only `LOGIN`, `LOGIN` is used automatically.
 - With SendCloud, enter `API_USER` as the SMTP login and the matching `API_KEY` as the password; the sender address is entered separately.
-- The subject is always "闲鱼自动发货通知" and the body is plain text.
+- The subject is always "闲鱼自动发货通知" and the body is plain text, and carries `Date` and `Message-ID` headers.
 
 ## Delivery, retries and "uncertain" notifications
 
-Business notifications are first written to the database outbox, then a background worker claims a batch (up to 20) every 2 seconds and sends it, so order and account handling never wait for the external network.
+Business notifications are first written to the database outbox, then every 2 seconds a background worker claims a batch (up to 20) for each idle channel and sends it, so order and account handling never wait for the external network.
 
+- Each channel sends independently and in parallel, one message at a time within a channel; a slow or failing channel does not affect the others.
 - A failed send is retried at intervals starting at 5 seconds and doubling each time (capped at 640 seconds); if the 10th attempt still fails the message is marked failed (`dead`) and is not retried.
 - Automation end-state notifications use "run ID + end state" as an idempotency key, so the same end state is never queued twice.
 - When the external channel accepted the message but the local confirmation write failed, the notification is quarantined as *uncertain* and is **not re-sent automatically**, to avoid duplicate pushes. Administrators can list them through the admin API, see [Admin API](Admin-API).

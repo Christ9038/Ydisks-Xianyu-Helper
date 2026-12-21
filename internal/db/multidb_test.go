@@ -1499,8 +1499,13 @@ func TestMultiDB_Notifications(t *testing.T) {
 			err := s.Notifications.EnqueueOutbox(ctx, []NotificationOutboxInput{{ChannelID: chID, EventType: "test", Body: "body"}}); err != nil {
 				t.Fatalf("EnqueueOutbox: %v", err)
 			}
-			// messages、err 用于本次流程后续判断的messages、err
-			messages, err := s.Notifications.ClaimOutbox(ctx, "worker", time.Now(), 10)
+			// due、err 保存三方言到期渠道查询结果。
+			due, err := s.Notifications.DueOutboxChannels(ctx, time.Now())
+			if err != nil || len(due) != 1 || due[0] != chID {
+				t.Fatalf("DueOutboxChannels: channels=%v err=%v", due, err)
+			}
+			// messages、err 保存限定渠道的领取结果。
+			messages, err := s.Notifications.ClaimOutbox(ctx, "worker", time.Now(), 10, chID)
 			if err != nil || len(messages) != 1 {
 				t.Fatalf("ClaimOutbox: messages=%+v err=%v", messages, err)
 			}

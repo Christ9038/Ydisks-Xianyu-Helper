@@ -325,3 +325,77 @@ func TestNotificationUncertainOutboxScope(t *testing.T) {
 		}
 	}
 }
+
+// TestNotificationOutboxClaimsByIDPerChannel 验证按 id 领取（到期重试不会被新消息排到后面），且可按渠道限定领取。
+func TestNotificationOutboxClaimsByIDPerChannel(t *testing.T) {
+	// store、cleanup 保存测试数据库及其关闭责任。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// ctx 是本测试使用的根上下文。
+	ctx := context.Background()
+	// ok、err 保存测试用户创建结果和数据库错误。
+	ok, err := store.Users.Create(ctx, "notify-order", "notify-order@example.com", "pw")
+	if err != nil || !ok {
+		t.Fatalf("create owner: ok=%v err=%v", ok, err)
+	}
+	// owner、err 保存渠道所属用户和查询错误。
+	owner, err := store.Users.GetByUsername(ctx, "notify-order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// addChannel 创建一个测试渠道并返回主键。
+	addChannel := func(name string) int64 {
+		// result、insertErr 保存渠道插入结果和数据库错误。
+		result, insertErr := store.DB.ExecContext(ctx, `INSERT INTO notification_channels (name,type,config,enabled,user_id) VALUES (?,?,?,1,?)`, name, "webhook", `{}`, owner.ID)
+		if insertErr != nil {
+			t.Fatal(insertErr)
+		}
+		// id、idErr 保存渠道主键和读取错误。
+		id, idErr := result.LastInsertId()
+		if idErr != nil {
+			t.Fatal(idErr)
+		}
+		return id
+	}
+	// first、second 是两个相互独立的渠道。
+	first, second := addChannel("first"), addChannel("second")
+	// enqueue 向指定渠道写入一条待发送消息。
+	enqueue := func(channelID int64, body string) {
+		// enqueueErr 保存入队错误。
+		if enqueueErr := store.Notifications.EnqueueOutbox(ctx, []NotificationOutboxInput{{ChannelID: channelID, EventType: "test", Body: body}}); enqueueErr != nil {
+			t.Fatal(enqueueErr)
+		}
+	}
+	// now 是固定的测试时刻。
+	now := time.Unix(1000, 0)
+	enqueue(first, "old")
+	// old、err 保存首次领取的旧消息。
+	old, err := store.Notifications.ClaimOutbox(ctx, "w1", now, 1)
+	if err != nil || len(old) != 1 {
+		t.Fatalf("claim old: %+v %v", old, err)
+	}
+	// err 保存重试写入错误。
+	if _, err := store.Notifications.RetryOutbox(ctx, old[0].ID, "w1", "boom", now.Unix(), false); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(first, "new")
+	enqueue(second, "other")
+	// due、err 保存到期渠道列表。
+	due, err := store.Notifications.DueOutboxChannels(ctx, now)
+	if err != nil || len(due) != 2 {
+		t.Fatalf("due channels: %v %v", due, err)
+	}
+	// body 是按领取顺序期望得到的正文；第一个渠道按 id 先旧后新，且不会带出其他渠道。
+	for _, body := range []string{"old", "new"} {
+		// claimed、claimErr 保存限定渠道的单条领取结果。
+		claimed, claimErr := store.Notifications.ClaimOutbox(ctx, "w2", now, 1, first)
+		if claimErr != nil || len(claimed) != 1 || claimed[0].Body != body {
+			t.Fatalf("want %q got %+v %v", body, claimed, claimErr)
+		}
+	}
+	// due、err 在第一个渠道全部领取后只应剩第二个渠道。
+	due, err = store.Notifications.DueOutboxChannels(ctx, now)
+	if err != nil || len(due) != 1 || due[0] != second {
+		t.Fatalf("remaining channels: %v %v", due, err)
+	}
+}

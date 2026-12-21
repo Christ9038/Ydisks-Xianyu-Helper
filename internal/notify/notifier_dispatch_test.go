@@ -61,14 +61,39 @@ func (r *scriptedOutboxRepository) EnqueueOutbox(context.Context, []db.Notificat
 }
 
 // ClaimOutbox 返回一次可控的 outbox 消息并模拟领取后不再重复领取。
-func (r *scriptedOutboxRepository) ClaimOutbox(context.Context, string, time.Time, int) ([]db.NotificationOutboxMessage, error) {
+func (r *scriptedOutboxRepository) ClaimOutbox(_ context.Context, _ string, _ time.Time, _ int, channelIDs ...int64) ([]db.NotificationOutboxMessage, error) {
 	if r.claimErr != nil {
 		return nil, r.claimErr
 	}
-	// messages 保存本次领取的消息，并在返回前清空替身队列以模拟一次性领取。
-	messages := r.pending
-	r.pending = nil
+	// messages 保存本次领取的消息；rest 保存不属于该渠道、仍留在替身队列中的消息，用于模拟一次性领取。
+	var messages, rest []db.NotificationOutboxMessage
+	// message 是当前待分拣消息。
+	for _, message := range r.pending {
+		if len(channelIDs) == 0 || message.ChannelID == channelIDs[0] {
+			messages = append(messages, message)
+		} else {
+			rest = append(rest, message)
+		}
+	}
+	r.pending = rest
 	return messages, nil
+}
+
+// DueOutboxChannels 返回待领取消息涉及的渠道；预置领取故障时直接返回该故障。
+func (r *scriptedOutboxRepository) DueOutboxChannels(context.Context, time.Time) ([]int64, error) {
+	if r.claimErr != nil {
+		return nil, r.claimErr
+	}
+	// channelIDs 按出现顺序收集不重复的渠道；seen 用于去重。
+	channelIDs, seen := []int64{}, map[int64]bool{}
+	// message 是当前待领取消息。
+	for _, message := range r.pending {
+		if !seen[message.ChannelID] {
+			seen[message.ChannelID] = true
+			channelIDs = append(channelIDs, message.ChannelID)
+		}
+	}
+	return channelIDs, nil
 }
 
 // GetChannel 返回 worker 发送所需的测试渠道。

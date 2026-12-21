@@ -134,6 +134,11 @@ func TestRepositoriesReturnRowsIterationErrors(t *testing.T) {
 			_, err := automation.ClaimDueDeferredTasks(ctx, 10)
 			return err
 		}},
+		{name: "DueOutboxChannels", call: func() error {
+			// err 是到期渠道查询遇到行流中断后的返回值。
+			_, err := notifications.DueOutboxChannels(ctx, time.Now())
+			return err
+		}},
 		{name: "ClaimOutbox", call: func() error {
 			// err 是通知发件箱领取遇到行流中断后的返回值。
 			_, err := notifications.ClaimOutbox(ctx, "worker", time.Now(), 10)
