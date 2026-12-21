@@ -9,23 +9,44 @@ import Toast from './Toast';
 const AGENT_REPLY_TOAST_MS = 2500;
 
 // AGENT_PROTOCOL_EXAMPLE 是配置页展示的协议示例，只包含占位数据，不含任何真实凭证。
-const AGENT_PROTOCOL_EXAMPLE = `请求（POST JSON，可选 Authorization: Bearer <令牌>）：
-{"version":1,"event":"message","turn_id":"a1b2","sequence":1,
- "account_id":"账号","chat_id":"会话","item_id":"商品",
- "item":{"id":"商品","title":"标题","price":"标价"}, // 可选，来自本地商品记录
- "buyer":{"user_id":"买家","name":"昵称"},
- "message":{"id":"消息","type":"text","text":"在吗","image_url":""}}
-// 买家发图片时 type 为 "image"，image_url 为公网地址；仍在处理时助手会用 event:"poll" 继续查询（不带 message）。
+const AGENT_PROTOCOL_EXAMPLE = `方向：助手向你配置的 Agent/工作流地址发起出站 POST JSON；工作流同步返回回复，不需要反向调用助手发送 API。
+可选认证头：Authorization: Bearer <由你设置的令牌>。不要将闲鱼 Cookie 或助手登录凭据发送给工作流。
 
-响应：
-{"handled":true,"working":false,
- "replies":[{"text":"在的","image_url":""}],"poll_after_ms":2000}
-// handled:false 表示不接手，交给 AI / 默认回复；working:true 表示仍在处理，助手稍后继续 poll。`;
+文字请求示例：
+{"version":1,"event":"message","turn_id":"fixture-turn","sequence":1,
+ "account_id":"fixture-account","chat_id":"fixture-chat","item_id":"fixture-item",
+ "buyer":{"user_id":"fixture-buyer","name":"示例买家"},
+ "message":{"id":"fixture-message","type":"text","text":"在吗"},
+ "messages":[{"id":"fixture-message","type":"text","text":"在吗"}]}
+
+买家图片消息使用 {"id":"fixture-image","type":"image","text":"[图片]","image_url":"https://images.example/buyer.png"}。
+请求字段：version 固定 1；event 为 message/poll/ping；turn_id、sequence 关联轮次。
+account_id/chat_id 是实际发送账号和会话，不是全局配置标识。item_id 可为空。
+message 是兼容单条形态，messages 是按到达顺序合并的消息，应优先读取；不提供历史。
+可选 item={id,title,price} 来自本地缓存，order_context={orders:[{stage,quantity,spec_name,spec_value}]} 仅开启订单阶段后携带。
+replaces_turn_id 表示新消息顶替的旧任务，应丢弃旧任务，不能重复返回已经发出的回复。
+
+同时回复文字和图片（返回 2xx JSON）：
+{"handled":true,"working":false,"replies":[{"text":"在的"},{"image_url":"https://images.example/reply.png"}],"poll_after_ms":2000}
+一条 reply 支持 text、image_url（至少一个非空）；两者同时存在时先发图片，再发文字。
+图片必须是可下载的 http(s) 图片，助手使用原有出站限制、下载校验、实际账号上传与聊天发送链路；单图最多 10 MiB。
+handled 默认为 true；false 表示未接手，可交给下一层回复。working=true 时助手继续 POST event=poll（无新 message/messages），下一次仅返回新增回复。
+poll_after_ms 以毫秒计，运行时限制为 1000–10000；不填使用 2000。测试连接发送 event=ping，不携带买家消息或发送买家回复。
+
+上限和错误：单次响应最多 256 KiB；单轮最多 60 次请求、10 条回复、3 张图片，并受配置超时限制。
+非 2xx、超时、无效 JSON/字段或出站策略拒绝均视为调用失败。接手前失败可交给后续 AI/默认回复；接手后、发送失败或结果不确定只终止本轮，不重发、不重复降级。
+新消息会取消尚未提交的旧轮次，人工接管和账号停止同样遵循既有取消规则。
+
+管理 API 方向相反：浏览器通过登录会话 GET/PUT /api/v1/global-agent-reply，POST /api/v1/global-agent-reply/test；只管理当前登录者，不接受目标用户。
+保存沿用 enabled、endpoint_url、protocol、model、system_prompt、request_timeout_seconds、max_session_seconds、order_context_enabled 和 token={action:retain/replace/clear,value}。
+摘要只有 token_configured，不返回令牌；cookie_id 固定为空。访问令牌不能调用个人配置 API，工作流无需调用这些管理接口。`;
 
 /** AgentReplyPanelProps 描述 Agent 回复面板需要的账号上下文。 */
 interface AgentReplyPanelProps {
   /** accountID 是规则页当前选择的账号；空串表示全部账号，此时不能配置。 */
   accountID: string;
+  /** personal 为真时编辑当前登录者的同一份个人配置，不依赖规则页所选账号。 */
+  personal?: boolean;
 }
 
 // testResultText 把连接测试的诊断结果转换为一行用户可读文案。
@@ -49,9 +70,11 @@ const testResultText = (result: AgentReplyTestResult, protocol: AgentReplyProtoc
 };
 
 /** AgentReplyPanel 配置“把买家消息转发给自建 Agent”的账号级回复：地址、令牌、超时与连接测试。 */
-const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
+const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID: selectedAccountID, personal = false }) => {
+  /** accountID 是表单请求隔离键；个人范围仅作为本地状态键，不发送到后端，不代表平台账号。 */
+  const accountID = personal ? 'personal' : selectedAccountID;
   // agent 汇总配置、表单草稿和异步动作；所有请求都由 Hook 负责取消与过期丢弃。
-  const agent = useAgentReply(accountID);
+  const agent = useAgentReply(accountID, personal ? 'personal' : 'account');
   // form、settings、toast 是编辑中的草稿、服务端确认的配置与操作提示。
   const { form, settings, toast, dismissToast } = agent;
 
@@ -74,7 +97,7 @@ const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
       <div className="flex items-start gap-2 text-sm text-blue-700 bg-blue-50 px-4 py-2 rounded-xl">
         <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
         <span>
-          开启后，没有命中关键词的买家消息（文字或图片）会转发给你自己的 Agent 或大模型服务，并把回复发回给买家。
+          {personal ? '个人全局 Agent 默认关闭，仅覆盖你有权限的账号；分组、账号 Agent 或关键词已处理时不会重复回复。' : '开启后，没有命中关键词的买家消息（文字或图片）会转发给你自己的 Agent 或大模型服务，并把回复发回给买家。'}
           优先级：商品首次回复 → 关键词 → Agent → AI → 默认回复。Agent 不接手或请求失败时，会继续走 AI 与默认回复。Agent 的回复不会触发自动改价。
           选择 Dify、FastGPT、OpenAI 兼容或 Anthropic 时，每批（合并后的）买家消息只发起一次请求（不轮询、最多回复一条文字），买家图片会随请求发送，平台不支持图片时降级为纯文字。
         </span>
@@ -94,8 +117,8 @@ const AgentReplyPanel: React.FC<AgentReplyPanelProps> = ({ accountID }) => {
             form={form}
             tokenConfigured={tokenConfigured}
             disabled={agent.loading}
-            idPrefix="agent"
-            enabledLabel="启用 Agent 回复"
+            idPrefix={personal ? 'personal-agent' : 'agent'}
+            enabledLabel={personal ? '启用个人全局 Agent' : '启用 Agent 回复'}
             onUpdate={agent.updateForm}
             onTokenValueChange={agent.setTokenValue}
             onBeginReplaceToken={agent.beginReplaceToken}

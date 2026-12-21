@@ -29,6 +29,22 @@ describe('agentReply API adapter', /* 当前回调验证 Agent 回复适配器�
     postMock.mockReset();
   });
 
+  test('个人范围使用同一契约但不向管理 API 发送账号或用户标识', /* 验证全局配置三个入口的固定路径与共享字段。 */ async () => {
+    getMock.mockResolvedValue({ data: { cookie_id: '', enabled: false } });
+    putMock.mockResolvedValue({ data: { cookie_id: '', enabled: true } });
+    postMock.mockResolvedValue({ data: { status: 'ok', reply_count: 0 } });
+    await getAgentReplySettings('local-state-key', undefined, 'personal');
+    await saveAgentReplySettings('local-state-key', payload, 'personal');
+    await testAgentReplyConnection('local-state-key', payload, undefined, 'personal');
+    expect(getMock.mock.calls[0][0]).toBe('/api/v1/global-agent-reply');
+    expect(putMock.mock.calls[0][0]).toBe('/api/v1/global-agent-reply');
+    expect(postMock.mock.calls[0][0]).toBe('/api/v1/global-agent-reply/test');
+    expect(getMock.mock.calls[0][1]).not.toHaveProperty('params');
+    expect(putMock.mock.calls[0][1].body).not.toHaveProperty('user_id');
+    expect(putMock.mock.calls[0][1].body).not.toHaveProperty('cookie_id');
+    expect(postMock.mock.calls[0][1].body.token).toEqual({ action: 'retain', value: '' });
+  });
+
   test('读取配置使用账号路径并归一缺失字段', /* 当前回调执行该行为用例。 */ async () => {
     getMock.mockResolvedValueOnce({ data: { cookie_id: 'a1', enabled: true, endpoint_url: 'https://a.example.com', token_configured: true, request_timeout_seconds: 8, max_session_seconds: 90, order_context_enabled: true } });
     await expect(getAgentReplySettings('a1')).resolves.toEqual({ cookie_id: 'a1', enabled: true, endpoint_url: 'https://a.example.com', token_configured: true, request_timeout_seconds: 8, max_session_seconds: 90, order_context_enabled: true, protocol: 'v1', model: '', system_prompt: '' });

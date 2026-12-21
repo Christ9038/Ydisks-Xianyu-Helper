@@ -73,19 +73,39 @@ func NewAgentReplier(cookieID string, store *db.Store, delivery ReplyDelivery, l
 // Reply 实现 APIReplier：返回 nil 表示不接手；返回 Skip 表示已接手且已自行发送。
 //
 // 配置选择：按 (账号, 商品) 查所属分组，分组已配置 Agent（启用且地址非空）时使用分组配置；
-// 分组未配置、商品未分组或消息无商品标识时回退账号级配置（per-account agent_reply_settings）。
+// 分组未配置、商品未分组或消息无商品标识时回退账号级配置；精确配置未接手时才尝试实际账号属主的个人全局配置。
 func (a *AgentReplier) Reply(ctx context.Context, m ChatMessage) (*ReplyResult, error) {
 	if a == nil || a.store == nil || a.store.AgentReply == nil || a.delivery == nil || m.ChatID == "" {
 		return nil, nil
 	}
 	// cfg、err 保存包含已解密令牌的运行时配置；未配置返回 nil 让后续规则接管。
 	cfg, err := a.runtimeConfig(ctx, m)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return nil, err
 	}
+	if err == nil && cfg.Enabled && strings.TrimSpace(cfg.EndpointURL) != "" {
+		// result、replyErr 是精确分组/账号 Agent 的处理结果；已接手、发送不确定或返回错误都不再尝试全局 Agent。
+		result, replyErr := a.replyWithConfig(ctx, m, cfg)
+		if result != nil || replyErr != nil || m.Turn.Superseded() {
+			return result, replyErr
+		}
+	}
+	if a.store.GlobalAgentReply == nil {
+		return nil, nil
+	}
+	// global、globalErr 只按本回复器实际账号属主选择个人配置，不信任消息携带的身份。
+	global, globalErr := a.store.GlobalAgentReply.RuntimeForAccount(ctx, a.cookieID)
+	if errors.Is(globalErr, db.ErrNotFound) {
+		return nil, nil
+	}
+	if globalErr != nil {
+		return nil, globalErr
+	}
+	return a.replyWithConfig(ctx, m, global)
+}
+
+// replyWithConfig 按 cfg 运行既有协议与投递链路；m 的真实会话和 a 的实际账号不因个人配置改变。
+func (a *AgentReplier) replyWithConfig(ctx context.Context, m ChatMessage, cfg db.AgentReplyRuntime) (*ReplyResult, error) {
 	if !cfg.Enabled || strings.TrimSpace(cfg.EndpointURL) == "" {
 		return nil, nil
 	}

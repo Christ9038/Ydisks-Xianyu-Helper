@@ -101,7 +101,7 @@ describe('frontend navigation routing', () => {
     expect(app).toContain('const { isLoggedIn, isAdmin, signOut } = useSession();');
     expect(sessionProvider).toContain('setIsAdmin(response.is_admin === true)');
     expect(app).toContain("activeRoute === 'settings'");
-    expect(shell).toContain("case 'settings': return isAdmin ? <Settings /> : <Dashboard />;");
+    expect(shell).toContain("case 'settings': return isAdmin ? <Settings globalAgentPanel={<AgentReplyPanel accountID=\"\" personal />} /> : <Dashboard />;");
     expect(shell).toContain("case 'api-access': return <APIAccessTokensPage />;");
     expect(sidebar).toContain('isAdmin = false');
     expect(sidebar).toContain("{ id: 'api-access', icon: KeyRound, label: 'API 管理' }");

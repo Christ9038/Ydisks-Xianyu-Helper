@@ -372,6 +372,10 @@ type AgentReplyPort interface {
 	Get(context.Context, int64, string) (agentreplyapp.Settings, error)
 	Update(context.Context, int64, string, agentreplyapp.Draft) (agentreplyapp.Settings, error)
 	Test(context.Context, int64, string, agentreplyapp.TestInput) (agentreplyapp.TestResult, error)
+	// GetGlobal、UpdateGlobal、TestGlobal 仅使用认证用户，不接收目标账号或目标用户标识。
+	GetGlobal(context.Context, int64) (agentreplyapp.Settings, error)
+	UpdateGlobal(context.Context, int64, agentreplyapp.Draft) (agentreplyapp.Settings, error)
+	TestGlobal(context.Context, int64, agentreplyapp.TestInput) (agentreplyapp.TestResult, error)
 }
 
 // KeywordsPort 定义关键词与指定商品回复能力。

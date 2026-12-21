@@ -724,6 +724,10 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
 
       {activeTab === 'agent' && (
         <div className="space-y-5">
+          <details className="ios-card rounded-xl p-5">
+            <summary className="cursor-pointer font-bold">个人全局 Agent</summary>
+            <AgentReplyPanel accountID="" personal />
+          </details>
           <AgentReplyPanel accountID={selectedAccountId} />
           {ItemGroupPanel && <Suspense fallback={null}><ItemGroupPanel /></Suspense>}
         </div>

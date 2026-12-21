@@ -20,7 +20,7 @@ import { NetworkAccessSection } from '../components/NetworkAccessSection';
 import { AIBackupSection } from '../components/AIBackupSection';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 // Settings 展示系统配置、AI 模型和登录凭据编辑页面。
-const Settings: React.FC = () => {
+const Settings: React.FC<{ /** globalAgentPanel 由应用壳注入本用户个人 Agent，与规则入口共用配置；不赋予普通用户系统设置权限。 */ globalAgentPanel?: React.ReactNode }> = ({ globalAgentPanel }) => {
   // featureState 是 Settings Hook 提供的状态与动作集合。
   const {
     settings, loading, loadError, saving, saveError, aiModels, modelsLoading, modelError, modelDropdownOpen,
@@ -154,7 +154,9 @@ const Settings: React.FC = () => {
                 </div>
                 AI 智能回复配置
             </h3>
-
+            {globalAgentPanel}
+            <details>
+              <summary className="cursor-pointer text-sm font-bold text-gray-600">旧模型兼容配置</summary>
             <div className="ios-card rounded-xl p-6 bg-white space-y-6">
               <div className="space-y-3">
                 <label htmlFor="ai-protocol" className="block text-sm font-bold text-gray-800">接口协议</label>
@@ -331,14 +333,9 @@ const Settings: React.FC = () => {
 
               <AIBackupSection settings={settings} onChange={setSettings} />
 
-              <div className="p-3 bg-blue-50 rounded-xl text-xs text-blue-700">
-                <strong>常见 AI 服务:</strong>
-                <ul className="list-disc list-inside mt-1 space-y-0.5">
-                  <li>阿里云通义千问: https://dashscope.aliyuncs.com/compatible-mode/v1</li>
-                  <li>OpenAI: https://api.openai.com/v1</li>
-                </ul>
-              </div>
+              <p className="text-xs text-gray-500">旧模型仍供原有 AI 与砍价功能使用，不会启用个人全局 Agent。</p>
             </div>
+            </details>
           </section>
         </div>
 

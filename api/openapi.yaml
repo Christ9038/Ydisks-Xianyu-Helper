@@ -8557,6 +8557,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/global-agent-reply":
+    get:
+      operationId: getApiV1GlobalAgentReply
+      summary: 读取当前登录者个人全局 Agent；默认关闭，cookie_id 固定为空
+      security: [{cookieAuth: []}]
+      responses:
+        '200':
+          description: 无令牌的通用 Agent 摘要
+          headers: {Cache-Control: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/AgentReplySettingsResponse'}}}
+        '400': {description: 无效请求, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 不允许访问令牌, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '408': {description: 请求取消, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 内部故障, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 能力未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+    put:
+      operationId: putApiV1GlobalAgentReply
+      summary: 保存当前登录者个人全局 Agent；不修改旧 AI 或账号配置
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AgentReplySettingsRequest'}}}
+      responses:
+        '200':
+          description: 保存后无令牌摘要
+          headers: {Cache-Control: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/AgentReplySettingsResponse'}}}
+        '400': {description: 配置错误, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 不允许访问令牌, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '408': {description: 请求取消, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 内部故障, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 能力未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/global-agent-reply/test":
+    post:
+      operationId: postApiV1GlobalAgentReplyTest
+      summary: 使用个人 Agent 草稿测试通用协议，不发送买家消息
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AgentReplyTestRequest'}}}
+      responses:
+        '200':
+          description: 仅返回诊断摘要，不含正文或凭据
+          headers: {Cache-Control: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/AgentReplyTestResponse'}}}
+        '400': {description: 配置错误, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 未登录, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 不允许访问令牌, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '408': {description: 请求取消, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 内部故障, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '503': {description: 能力未装配, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/item-groups":
     get:
       operationId: getApiV1ItemGroups

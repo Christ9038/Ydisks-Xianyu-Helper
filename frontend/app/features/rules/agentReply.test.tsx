@@ -41,6 +41,24 @@ describe('useAgentReply', /* 当前回调覆盖 Agent 回复 Hook 的加载、�
     testMock.mockResolvedValue(okResult);
   });
 
+  test('个人全局 Agent 两入口共用记录和草稿工作流，不依赖账号选择', /* 模拟规则入口保存后重新进入设置入口，必须重新读取同一 API 而不是本地副本。 */ async () => {
+    loadMock.mockResolvedValueOnce({ ...settingsFixture, cookie_id: '', enabled: false });
+    /** first 是规则入口实例，个人开关不继承账号或历史 AI。 */
+    const first = renderHook(/* 首次读取当前用户的个人配置。 */ () => useAgentReply('personal', 'personal'));
+    await waitFor(/* 等待服务端默认关闭值填入表单。 */ () => expect(first.result.current.settings?.enabled).toBe(false));
+    act(/* 用户明确开启而不是自动迁移旧设置。 */ () => first.result.current.updateForm({ enabled: true }));
+    await act(/* 保存复用同一令牌、校验和错误工作流。 */ async () => { await first.result.current.save(); });
+    expect(saveMock).toHaveBeenLastCalledWith('personal', expect.objectContaining({ enabled: true }), 'personal');
+    first.unmount();
+    /** second 是随后进入设置区域的同一表单实例，不能保留第一入口的独立配置副本。 */
+    const second = renderHook(/* 从服务端重新加载同一个人的已保存记录。 */ () => useAgentReply('personal', 'personal'));
+    await waitFor(/* 等待同一记录回填开启状态。 */ () => expect(second.result.current.form.enabled).toBe(true));
+    await act(/* 通用 ping 也必须使用个人范围，不借用选中账号的令牌。 */ async () => { await second.result.current.test(); });
+    expect(testMock).toHaveBeenLastCalledWith('personal', expect.any(Object), expect.objectContaining({ signal: expect.any(AbortSignal) }), 'personal');
+    expect(loadMock).toHaveBeenLastCalledWith('personal', expect.objectContaining({ signal: expect.any(AbortSignal) }), 'personal');
+    second.unmount();
+  });
+
   test('加载配置填充表单，失败时暴露错误并可重试', /* 当前回调执行该行为用例。 */ async () => {
     // result 提供被测 Hook 的最新返回值。
     const { result } = renderHook(/* 当前回调渲染被测 Hook。 */ () => useAgentReply('a1'));
