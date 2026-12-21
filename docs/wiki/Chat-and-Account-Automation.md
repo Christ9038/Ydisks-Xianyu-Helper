@@ -6,6 +6,10 @@
 
 Open Chat to see an account tab at the top. Each account has an isolated conversation list and message state. The lower area uses a standard two-column layout: conversations on the left and the current message window on the right.
 
+The **All Accounts** tab combines the local conversation caches of all accounts authorized to the current user, including disabled accounts. Each row identifies its account. Conversations sort by most recent activity, with stable account/conversation tie-breakers; identical conversation IDs from different accounts remain separate. Selection, unread receipts and sends always use the conversation's actual account. Disabled accounts remain read-only until enabled and connected.
+
+In All Accounts, loading more contacts reads one account's next local cache page per click and never refreshes Xianyu accounts in a batch. For a platform refresh, switch to the relevant individual account tab. Live events update the combined list without changing the selected conversation.
+
 Chat supports:
 
 - Contact, avatar, nickname, user ID, product summary, and unread count; conversations are ordered by the last Xianyu message.

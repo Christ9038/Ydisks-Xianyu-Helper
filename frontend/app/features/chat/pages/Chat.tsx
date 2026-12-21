@@ -27,16 +27,16 @@ const composerIconClass = 'h-4 w-4 sm:h-5 sm:w-5';
 const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initialChatLink }) => {
   // chatState 是 Chat feature Hook 提供的状态、引用和交互动作。
   const {
-    accounts, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions,
+    accounts, allAccounts, setAllAccounts, selectSession, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions,
     messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading,
     hasMoreContacts, emojiOpen, sending, error, sendNotice, liveState, pendingImage, scrollRef, imageInputRef, setActiveAccountID,
-    setActiveChatID, setSearch, setUnreadOnly, setDraft, setEmojiOpen, reloadSessions, loadMoreContacts,
+    setSearch, setUnreadOnly, setDraft, setEmojiOpen, reloadSessions, loadMoreContacts,
     loadOlderMessages, handleMessageScroll, showJumpToBottom, scrollToBottom, handleSend, handleQuickReply, handleQuickReplyImage, handleLibraryImage, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, retrySend, retryAvailable,
     deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount, emojiURL, xianyuEmojis, renderXianyuText, formatClock, messageTime,
   } = useChat(initialChatLink);
 
-  // mobilePane 保存移动端当前显示的单栏面板；openChat 在选中会话后进入消息详情，showList 在返回、切换账号或删除后回到列表。
-  const { mobilePane, openChat, showList } = useChatMobilePane(activeAccountID, activeChatID);
+  // mobilePane 保存窄屏面板；聚合范围内切换真实账号不重置消息面板，只有切换列表范围才回到列表。
+  const { mobilePane, openChat, showList } = useChatMobilePane(allAccounts ? 'all-accounts' : activeAccountID, activeChatID);
   // deepLinkOpenedRef 记录深链会话是否已经自动切入移动端消息面板，避免后续渲染覆盖用户手动返回列表。
   const deepLinkOpenedRef = React.useRef(false);
 
@@ -113,9 +113,10 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
           </div>
         </div>
         <div className="flex gap-1 overflow-x-auto pb-0" role="tablist" aria-label="聊天账号">
+          <button type="button" role="tab" aria-selected={allAccounts} onClick={/* 聚合切换只改变列表范围，不同步平台。 */ () => { setAllAccounts(true); showList(); }} className={`shrink-0 border-b-2 px-3 text-sm font-extrabold ${allAccounts ? 'border-sky-500 text-sky-700' : 'border-transparent text-slate-500'}`}>全部账号</button>
           {accounts.map(/* 当前回调处理集合中的单个元素。 */ account => {
             // active 当前状态。
-            const active = account.id === activeAccountID;
+            const active = !allAccounts && account.id === activeAccountID;
             // unread unread，负责当前功能中的对应处理。
             const unread = unreadForAccount(account.id);
             // unreadLabel 保存账号未读徽标的展示文本。
@@ -123,7 +124,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
             // online 响应当前用户操作（line）。
             const online = account.runtime_state === 'online';
             return (
-              <button key={account.id} type="button" role="tab" aria-selected={active} onClick={/* 当前回调切换账号并回到移动端会话列表，避免把旧账号的消息面板带到新账号。 */ () => { setActiveAccountID(account.id); showList(); }}
+              <button key={account.id} type="button" role="tab" aria-selected={active} onClick={/* 当前回调切换账号并回到移动端会话列表，避免把旧账号的消息面板带到新账号。 */ () => { setAllAccounts(false); setActiveAccountID(account.id); showList(); }}
                 className={`relative flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-xs font-extrabold transition-colors sm:h-11 sm:gap-2 sm:px-3 sm:text-sm ${active ? 'border-sky-500 text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-900'}`}>
                 <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-slate-300'}`} />
                 <span className="max-w-36 truncate">{account.nickname || account.remark || account.id}</span>
@@ -137,8 +138,8 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
       {accounts.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center text-center">
           <MessageCircleMore className="h-12 w-12 text-slate-300" />
-          <h3 className="mt-4 font-black text-slate-800">暂无启用账号</h3>
-          <p className="mt-1 text-sm text-slate-500">先在账号管理中启用账号，聊天会话会自动出现。</p>
+          <h3 className="mt-4 font-black text-slate-800">暂无账号</h3>
+          <p className="mt-1 text-sm text-slate-500">添加账号后即可查看聊天会话。</p>
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 overflow-hidden grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)]">
@@ -154,16 +155,16 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                   className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${unreadOnly ? 'bg-sky-100 text-sky-700' : 'text-slate-500 hover:bg-slate-100'}`}>
                   {unreadOnly ? '只看未读' : '全部会话'}
                 </button>
-                <button type="button" title="刷新会话" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void reloadSessions(activeAccountID)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                <button type="button" title="刷新当前会话所属账号" disabled={allAccounts} onClick={/* 仅单账号模式允许手动触发平台刷新，避免聚合扇出。 */ () => void reloadSessions(activeAccountID)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40">
                   <RefreshCw className="h-4 w-4" />
                 </button>
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {filteredSessions.map(/* 当前回调处理集合中的单个元素。 */ session => (
-				<ConversationListItem key={session.chat_id} session={session} active={session.chat_id === activeChatID} formatClock={formatClock} onSelect={/* 当前回调选中会话并进入移动端消息面板。 */ () => { setActiveChatID(session.chat_id); openChat(); }} onDelete={/* 当前回调打开会话删除确认框且不触发选择按钮。 */ () => openDeleteDialog(session)} deleteDisabled={sending && session.chat_id === activeChatID} />
+				<ConversationListItem key={JSON.stringify([session.account_id, session.chat_id])} session={session} accountLabel={allAccounts ? accounts.find(/* account 是该会话实际归属的授权账号。 */ account => account.id === session.account_id)?.nickname || session.account_id : undefined} active={session.account_id === activeAccountID && session.chat_id === activeChatID} formatClock={formatClock} onSelect={/* 同时选择真实账号和会话，不改变聚合范围。 */ () => { selectSession(session); openChat(); }} onDelete={/* 当前回调打开会话删除确认框且不触发选择按钮。 */ () => openDeleteDialog(session)} deleteDisabled={sending && session.account_id === activeAccountID && session.chat_id === activeChatID} />
               ))}
-              {filteredSessions.length === 0 && <div className="px-6 py-16 text-center text-sm text-slate-400">当前账号暂无匹配会话</div>}
+              {filteredSessions.length === 0 && <div className="px-6 py-16 text-center text-sm text-slate-400">暂无匹配会话</div>}
               {hasMoreContacts && !search && !unreadOnly && <div className="flex justify-center p-4">
                 <button type="button" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void loadMoreContacts()} disabled={contactsLoading}
                   className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-500 shadow-sm hover:border-sky-200 hover:text-sky-600 disabled:opacity-50">

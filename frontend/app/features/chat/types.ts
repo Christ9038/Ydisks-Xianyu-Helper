@@ -31,7 +31,7 @@ export interface ChatReadReceipt {
 
 /** Chat Hook 的状态与交互能力。 */
 export type ChatFeatureState = {
-  /** 当前启用账号列表。 */
+  /** 当前用户授权账号列表，停用账号仍可查看本地历史。 */
   accounts: AccountDetail[];
   /** 当前选中的账号 ID。 */
   activeAccountID: string;

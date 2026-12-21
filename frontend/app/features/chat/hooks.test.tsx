@@ -109,6 +109,33 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
     hook.unmount();
   });
 
+  test('全部账号的同 ID 会话按实际账号发送和已读，分页只读本地', /* 聚合只改变列表范围，不能用会话 ID 替代账号归属。 */ async () => {
+    /** secondAccount 是另一个授权账号；secondSession 具有相同聊天 ID，用于检查跨账号隔离。 */
+    const secondAccount = { ...accountFixture, id: 'account-2' };
+    /** secondSession 与另一账号共用聊天 ID，未读计数必须独立。 */
+    const secondSession = { ...sessionFixture, account_id: secondAccount.id, last_message_at: 100, unread_count: 5 };
+    getDetailsMock.mockResolvedValue([accountFixture, secondAccount]);
+    getSessionPageMock.mockImplementation(/* accountID 决定返回哪个账号的缓存，禁止聚合模式远程刷新。 */ async accountID => ({ sessions: [accountID === secondAccount.id ? secondSession : sessionFixture], has_more: true, stored_has_more: true, platform_has_more: true, next_stored_cursor: 'local-next' }));
+    getMessagePageMock.mockImplementation(/* accountID 是历史读取和已读的真实账号。 */ async accountID => ({ messages: [], has_more: false, session: accountID === secondAccount.id ? secondSession : sessionFixture }));
+    /** hook 管理测试中的聊天状态和异步取消。 */
+    const hook = renderHook(/* 为本测试创建独立聊天状态。 */ () => useChat());
+    await waitFor(/* 等待账号和缓存初次加载完成。 */ () => expect(hook.result.current.loading).toBe(false));
+    await act(/* 聚合范围不会改变当前实际会话。 */ () => hook.result.current.setAllAccounts(true));
+    getSessionPageMock.mockClear();
+    await act(/* 选中第二个账号下的同 ID 会话。 */ () => hook.result.current.selectSession(secondSession));
+    await waitFor(/* 确认历史加载已完成。 */ () => expect(hook.result.current.messagesLoading).toBe(false));
+    expect(hook.result.current.activeAccountID).toBe(secondAccount.id);
+    expect(hook.result.current.filteredSessions).toHaveLength(2);
+    expect(hook.result.current.allAccounts).toBe(true);
+    expect(markReadMock).toHaveBeenLastCalledWith(secondAccount.id, secondSession.chat_id, [], expect.anything());
+    await act(/* 文字必须发往选中的真实账号。 */ async () => hook.result.current.handleQuickReply('回复'));
+    expect(sendMessageMock).toHaveBeenLastCalledWith(expect.objectContaining({ account_id: secondAccount.id, chat_id: secondSession.chat_id }), expect.anything());
+    await act(/* 聚合分页只读一个账号的一页本地缓存。 */ async () => hook.result.current.loadMoreContacts());
+    expect(getSessionPageMock).toHaveBeenCalledTimes(1);
+    expect(getSessionPageMock).toHaveBeenLastCalledWith(expect.any(String), undefined, expect.anything(), false, 'local-next');
+    hook.unmount();
+  });
+
   test('加载账号、会话和消息后可以发送文字与图片', /* 当前回调验证聊天 Hook 成功加载和发送路径。 */ async () => {
     // hook 是聊天 Hook 的渲染结果。
     const hook = renderHook(
