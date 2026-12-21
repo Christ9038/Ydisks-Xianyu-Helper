@@ -408,9 +408,21 @@ func (s *RefreshService) Refresh(ctx context.Context, userID int64, cookieID, st
 	summary := RefreshSummary{}
 	// results 保存逐账号或逐订单结果。
 	results := make([]RefreshOrderResult, 0)
+	// enabledIDs 保存当前启用中的账号集合；nil 表示仓储不支持或读取失败，保持原有全量尝试行为。
+	enabledIDs := s.enabledAccountSet(ctx, userID)
 	if s.runtime.SoldAvailable() {
 		// currentCookieID 是当前执行订单发现的账号标识。
 		for _, currentCookieID := range cookieIDs {
+			if enabledIDs != nil {
+				// enabled 表示当前账号是否处于启用状态；停用账号不向平台发起请求，也不计入失败。
+				if _, enabled := enabledIDs[currentCookieID]; !enabled {
+					results = append(results, RefreshOrderResult{
+						CookieID: currentCookieID, Stage: "discover", Success: true,
+						Message: "账号已停用，已跳过同步",
+					})
+					continue
+				}
+			}
 			// discovered、updated、discoveryResult、discoveryErr 保存账号发现结果。
 			discovered, updated, discoveryResult, discoveryErr := s.discoverAccount(ctx, userID, currentCookieID)
 			summary.Discovered += discovered
@@ -446,6 +458,34 @@ func (s *RefreshService) Refresh(ctx context.Context, userID int64, cookieID, st
 		results = append(results, RefreshOrderResult{Stage: "discover", Message: "当前 MTop 客户端不支持订单列表发现"})
 	}
 	return finishOrderRefresh(summary, results, fmt.Sprintf("订单列表同步完成，发现 %d 个新订单", summary.Discovered)), nil
+}
+
+// enabledAccountLister 是可选仓储端口：能直接列出已启用账号时，批量同步跳过停用账号。
+// 使用可选接口避免既有实现和测试替身全部改写。
+type enabledAccountLister interface {
+	// ListOwnedEnabledIDs 返回指定用户当前启用中的账号标识。
+	ListOwnedEnabledIDs(ctx context.Context, userID int64) ([]string, error)
+}
+
+// enabledAccountSet 读取用户已启用账号集合；仓储不支持或读取失败时返回 nil，保持原有行为。
+func (s *RefreshService) enabledAccountSet(ctx context.Context, userID int64) map[string]struct{} {
+	// lister、ok 表示仓储是否具备已启用账号列表查询能力。
+	lister, ok := s.repository.(enabledAccountLister)
+	if !ok {
+		return nil
+	}
+	// ids、err 保存已启用账号列表及查询错误。
+	ids, err := lister.ListOwnedEnabledIDs(ctx, userID)
+	if err != nil {
+		return nil
+	}
+	// set 是便于按账号标识常数时间判定的集合。
+	set := make(map[string]struct{}, len(ids))
+	// id 是当前已启用账号标识。
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return set
 }
 
 // refreshDiscoveryResult 保存单账号发现阶段的内部结果。

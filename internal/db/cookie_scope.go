@@ -389,3 +389,31 @@ func (c *Cookies) GetCookieMetadata(ctx context.Context, cookieID string) (strin
 	}
 	return metadata, nil
 }
+
+// ListOwnedEnabledIDs 返回指定用户拥有的、当前启用中的账号标识。
+// 没有 cookie_status 记录的账号按启用处理，与 Cookies.GetStatus 语义一致。
+// 停用账号不应参与批量订单同步，避免向平台发起多余请求。
+func (c *Cookies) ListOwnedEnabledIDs(ctx context.Context, userID int64) ([]string, error) {
+	// ownerErr 表示用户 ID 未通过正数所有权校验的原因。
+	if ownerErr := validateCookieOwnerID(userID); ownerErr != nil {
+		return nil, ownerErr
+	}
+	// rows 保存只返回启用账号 ID 的所有权查询结果集。
+	rows, err := c.DB.QueryContext(ctx, `SELECT c.id FROM cookies c LEFT JOIN cookie_status s ON s.cookie_id=c.id WHERE c.user_id=? AND COALESCE(s.enabled,1)=1 ORDER BY c.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// cookieIDs 保存当前用户已启用账号的标识列表。
+	cookieIDs := make([]string, 0)
+	for rows.Next() {
+		// cookieID 是当前结果行的账号标识。
+		var cookieID string
+		// scanErr 表示当前账号 ID 无法从数据库行读取的原因。
+		if scanErr := rows.Scan(&cookieID); scanErr != nil {
+			return nil, scanErr
+		}
+		cookieIDs = append(cookieIDs, cookieID)
+	}
+	return cookieIDs, rows.Err()
+}
