@@ -171,7 +171,7 @@ func (o *Orders) RecoverSoldOwnership(ctx context.Context, userID int64, cookieI
 		return err
 	}
 	// err 保存卖家事实合并错误，金额等校验失败也会回滚已经写入的审计。
-	if err := upsertOrder(ctx, transaction, o.Dialect, expected.OrderID, options); err != nil {
+	if _, err := upsertOrder(ctx, transaction, o.Dialect, expected.OrderID, options); err != nil {
 		return err
 	}
 	return transaction.Commit()

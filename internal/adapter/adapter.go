@@ -186,6 +186,8 @@ type RuntimeBundleOptions struct {
 	SoldItemRelist func(ctx context.Context, accountID, itemID, orderID string)
 	// Egress 是进程级账号代理路由表；非空时账号运行时的 WebSocket 与续期按绑定的代理出站。
 	Egress *egress.Registry
+	// LifecycleContext 是运行时根上下文；用于派生订单状态变更等后台通知超时，空值回退为 context.Background()。
+	LifecycleContext context.Context
 }
 
 // NewRuntimeBundle 在进程启动前一次性完成运行时闭环装配，禁止通过运行期 setter 补齐必需依赖。
@@ -242,6 +244,7 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	runtimeAdapter.chat = chatService
 	runtimeAdapter.automation = autoCenter
 	runtimeAdapter.notifier = notifier
+	store.Orders.SetStatusObserver(NewOrderRefundObserver(bundleOptions.LifecycleContext, store, notifier, logger))
 	return &RuntimeBundle{
 		Adapter:         runtimeAdapter,
 		Manager:         manager,
