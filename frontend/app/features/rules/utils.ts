@@ -139,6 +139,7 @@ export const buildReviewConfig = (raw?: string, patch: Record<string, number | s
     ...lookback,
     ...basis,
     ...dailyOnce,
+    ...(current.product_match_mode === 'name' ? { product_match_mode: 'name', product_name: current.product_name, product_spec: current.product_spec } : {}),
     ...patch,
   });
 };
@@ -271,7 +272,7 @@ export const withBuyerDailyOnce = (raw: string | undefined, enabled: boolean): s
 
 /** needsAllItemsConfirmation 判断 rule 是否为尚未确认的账号级付款发货规则，用于列表提示和避免误认已启用。 */
 export const needsAllItemsConfirmation = (rule: Partial<ShippingRule>): boolean =>
-  (rule.trigger_type || 'order_paid') === 'order_paid' && !rule.item_id && parseJSONObject(rule.config_json).allow_all_items !== true;
+  (rule.trigger_type || 'order_paid') === 'order_paid' && !rule.item_id && parseJSONObject(rule.config_json).product_match_mode !== 'name' && parseJSONObject(rule.config_json).allow_all_items !== true;
 
 // variantPatchForCreatedCard 生成把新建卡密回填到发货规格的字段补丁；variableKey 非空时回填模板变量绑定，否则回填卡密库存。
 export const variantPatchForCreatedCard = (variant: ShippingVariant, cardId: number, variableKey?: string): Partial<ShippingVariant> => {

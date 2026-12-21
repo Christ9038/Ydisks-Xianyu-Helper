@@ -281,16 +281,21 @@ func TestRuleMatcherCoversRunSnapshotAndNormalLookup(t *testing.T) {
 	// matcher 保存使用本地数据库的规则匹配组件。
 	matcher := newRuleMatcher(store)
 	// snapshotRules、snapshotErr 保存恢复运行快照匹配结果。
-	snapshotRules, snapshotErr := matcher.match(ctx, Task{Raw: map[string]any{"automation_run_id": runID}})
+	snapshotRules, snapshotErr := matcher.match(ctx, Task{AccountID: "matcher-account", Raw: map[string]any{"automation_run_id": runID}})
 	if snapshotErr != nil || len(snapshotRules) != 1 || snapshotRules[0].ID != ruleID {
 		t.Fatalf("运行快照匹配异常 rules=%+v err=%v", snapshotRules, snapshotErr)
+	}
+	// foreignRules、foreignErr 验证恢复运行不能替换实际账号身份，即使携带有效运行 ID。
+	foreignRules, foreignErr := matcher.match(ctx, Task{AccountID: "another-account", Raw: map[string]any{"automation_run_id": runID}})
+	if foreignErr != nil || len(foreignRules) != 0 {
+		t.Fatal("恢复运行不应接受错误账号身份")
 	}
 	// err 保存把规则标记为待重配的测试更新错误。
 	if _, err := database.ExecContext(ctx, `UPDATE automation_rules SET sku_migration_status='needs_reconfiguration' WHERE id=?`, ruleID); err != nil {
 		t.Fatal(err)
 	}
 	// blockedRules、blockedErr 保存不可执行 SKU 状态规则的恢复匹配结果。
-	blockedRules, blockedErr := matcher.match(ctx, Task{Raw: map[string]any{"automation_run_id": runID}})
+	blockedRules, blockedErr := matcher.match(ctx, Task{AccountID: "matcher-account", Raw: map[string]any{"automation_run_id": runID}})
 	if blockedErr != nil || blockedRules != nil {
 		t.Fatalf("待重配规则不应恢复执行 rules=%+v err=%v", blockedRules, blockedErr)
 	}
@@ -299,7 +304,7 @@ func TestRuleMatcherCoversRunSnapshotAndNormalLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	// missingRules、missingErr 保存不存在运行快照的匹配结果。
-	missingRules, missingErr := matcher.match(ctx, Task{Raw: map[string]any{"automation_run_id": runID + 99999}})
+	missingRules, missingErr := matcher.match(ctx, Task{AccountID: "matcher-account", Raw: map[string]any{"automation_run_id": runID + 99999}})
 	if missingErr == nil || missingRules != nil {
 		t.Fatalf("不存在运行快照结果异常 rules=%+v err=%v", missingRules, missingErr)
 	}
@@ -308,7 +313,7 @@ func TestRuleMatcherCoversRunSnapshotAndNormalLookup(t *testing.T) {
 		t.Fatal(finishErr)
 	}
 	// stoppedRules、stoppedErr 保存非运行状态快照匹配结果。
-	stoppedRules, stoppedErr := matcher.match(ctx, Task{Raw: map[string]any{"automation_run_id": runID}})
+	stoppedRules, stoppedErr := matcher.match(ctx, Task{AccountID: "matcher-account", Raw: map[string]any{"automation_run_id": runID}})
 	if stoppedErr != nil || stoppedRules != nil {
 		t.Fatalf("非运行快照结果异常 rules=%+v err=%v", stoppedRules, stoppedErr)
 	}
@@ -327,7 +332,7 @@ func TestRuleMatcherCoversRunSnapshotAndNormalLookup(t *testing.T) {
 		t.Fatal(deleteRuleErr)
 	}
 	// deletedRuleRules、deletedRuleErr 保存运行快照找不到规则时的匹配结果。
-	deletedRuleRules, deletedRuleErr := matcher.match(ctx, Task{Raw: map[string]any{"automation_run_id": secondRunID}})
+	deletedRuleRules, deletedRuleErr := matcher.match(ctx, Task{AccountID: "matcher-account", Raw: map[string]any{"automation_run_id": secondRunID}})
 	if deletedRuleErr == nil || deletedRuleRules != nil {
 		t.Fatalf("删除规则快照结果异常 rules=%+v err=%v", deletedRuleRules, deletedRuleErr)
 	}

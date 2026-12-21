@@ -189,7 +189,7 @@ func automationRuleWhere(f AutomationRuleListFilter) (string, []any) {
 	// args 用于本次流程后续判断的args
 	args := []any{f.UserID}
 	if f.CookieID != "" {
-		where = append(where, "r.cookie_id=?")
+		where = append(where, "(r.cookie_id=? OR r.cookie_id IS NULL)")
 		args = append(args, f.CookieID)
 	}
 	if f.TriggerType != "" {
@@ -252,27 +252,6 @@ SELECT r.trigger_type, COUNT(*)
 	return counts, rows.Err()
 }
 
-// Match 查询某事件可触发的规则。商品级规则存在时只返回商品级规则；
-// 没有商品级规则时才回退到账号级规则；付款发货还要求账号级规则显式确认适用于全部商品。
-// ctx 控制查询取消，cookieID、itemID 和 triggerType 限定范围；返回最高优先级的安全候选和数据库错误。
-func (a *AutomationRules) Match(ctx context.Context, cookieID, itemID, triggerType string) ([]AutomationRule, error) {
-	// out、err 保存按账号和商品隔离的候选及查询错误。
-	out, err := a.matchScope(ctx, cookieID, itemID, triggerType)
-	if err != nil || len(out) > 0 || itemID == "" {
-		return highestPriorityRule(confirmedDeliveryRules(out, triggerType)), err
-	}
-	out, err = a.matchScope(ctx, cookieID, "", triggerType)
-	return highestPriorityRule(confirmedDeliveryRules(out, triggerType)), err
-}
-
-// highestPriorityRule 封装highest优先级规则业务协调。
-func highestPriorityRule(rules []AutomationRule) []AutomationRule {
-	if len(rules) <= 1 {
-		return rules
-	}
-	return rules[:1]
-}
-
 // Get 返回指定规则及其动作。
 func (a *AutomationRules) Get(ctx context.Context, ruleID int64) (*AutomationRule, error) {
 	// rule 用于本次流程后续判断的规则
@@ -281,7 +260,7 @@ func (a *AutomationRules) Get(ctx context.Context, ruleID int64) (*AutomationRul
 	var enabled int
 	// err 用于本次流程后续判断的err
 	err := a.DB.QueryRowContext(ctx, `
-SELECT r.id,r.user_id,r.cookie_id,r.item_id,COALESCE(i.item_title,''),r.name,r.trigger_type,r.enabled,
+SELECT r.id,r.user_id,COALESCE(r.cookie_id,''),r.item_id,COALESCE(i.item_title,''),r.name,r.trigger_type,r.enabled,
        r.priority,r.config_json,r.sku_migration_status,r.created_at,r.updated_at
   FROM automation_rules r
 	  LEFT JOIN item_info i ON i.cookie_id=r.cookie_id AND i.item_id=r.item_id AND i.deleted_at IS NULL
@@ -296,60 +275,6 @@ SELECT r.id,r.user_id,r.cookie_id,r.item_id,COALESCE(i.item_title,''),r.name,r.t
 	rule.Enabled = enabled != 0
 	rule.Actions, err = a.Actions(ctx, rule.ID)
 	return &rule, err
-}
-
-// matchScope 封装matchScope业务协调。
-func (a *AutomationRules) matchScope(ctx context.Context, cookieID, itemID, triggerType string) ([]AutomationRule, error) {
-	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := a.DB.QueryContext(ctx, `
-SELECT r.id,r.user_id,r.cookie_id,r.item_id,COALESCE(i.item_title,''),r.name,r.trigger_type,r.enabled,
-       r.priority,r.config_json,r.sku_migration_status,r.created_at,r.updated_at
-  FROM automation_rules r
-  LEFT JOIN item_info i ON i.cookie_id=r.cookie_id AND i.item_id=r.item_id AND i.deleted_at IS NULL
- WHERE r.deleted_at IS NULL
-   AND r.enabled=1
-	AND r.cookie_id=?
-	AND r.trigger_type=?
-	AND r.item_id=?
-	AND r.sku_migration_status='ready'
-	ORDER BY r.priority ASC, r.id ASC`, cookieID, triggerType, itemID)
-	if err != nil {
-		return nil, err
-	}
-	// out 保存游标关闭后再加载动作的规则基础字段。
-	out := []AutomationRule{}
-	for rows.Next() {
-		// r 用于本次流程后续判断的r
-		var r AutomationRule
-		// enabled 用于本次流程后续判断的启用状态
-		var enabled int
-		if // err 用于本次流程后续判断的err
-		err := rows.Scan(&r.ID, &r.UserID, &r.CookieID, &r.ItemID, &r.ItemTitle, &r.Name, &r.TriggerType,
-			&enabled, &r.Priority, &r.ConfigJSON, &r.SKUMigrationStatus, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		r.Enabled = enabled != 0
-		out = append(out, r)
-	}
-	// rowsErr 保存规则匹配游标遍历错误。
-	rowsErr := rows.Err()
-	// closeErr 保存规则匹配游标关闭错误。
-	closeErr := rows.Close()
-	if rowsErr != nil {
-		return nil, rowsErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	for /* index 表示当前待加载动作的规则位置。 */ index := range out {
-		// acts、err 保存当前匹配规则的动作列表及加载错误。
-		acts, err := a.Actions(ctx, out[index].ID)
-		if err != nil {
-			return nil, err
-		}
-		out[index].Actions = acts
-	}
-	return out, nil
 }
 
 // Create 创建规则和动作。
@@ -396,7 +321,7 @@ func (a *AutomationRules) Update(ctx context.Context, userID, ruleID int64, in A
 	// res、err 用于本次流程后续判断的res、err
 	res, err := tx.ExecContext(ctx, `
 UPDATE automation_rules
-   SET cookie_id=?,item_id=?,name=?,trigger_type=?,enabled=?,priority=?,config_json=?,sku_migration_status=?,updated_at=CURRENT_TIMESTAMP
+   SET cookie_id=NULLIF(?,''),item_id=?,name=?,trigger_type=?,enabled=?,priority=?,config_json=?,sku_migration_status=?,updated_at=CURRENT_TIMESTAMP
 	 WHERE id=? AND user_id=? AND deleted_at IS NULL`,
 		in.CookieID, in.ItemID, in.Name, in.TriggerType, boolToInt(in.Enabled), in.Priority, validJSON(in.ConfigJSON), readySKUMigrationStatus(in.SKUMigrationStatus), ruleID, userID)
 	if err != nil {

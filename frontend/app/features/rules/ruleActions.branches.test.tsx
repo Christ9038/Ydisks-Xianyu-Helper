@@ -88,14 +88,15 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
   });
   afterEach(/* 当前回调还原全局替身与计时器。 */ () => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
-  test('未选账号时不能新建规则，保存缺少账号时提示', /* 当前回调覆盖账号前置校验。 */ async () => {
+  test('未选账号可新建规则，保存仍须校验发货内容', /* 当前回调覆盖可选账号且不跳过内容校验。 */ async () => {
     // hook 是未选账号的规则动作。
     const hook = setup({ account: '' });
     act(/* 当前回调尝试新建规则。 */ () => hook.result.current.openNewAutomationRule());
-    expect(alertMock).toHaveBeenCalledWith('请先选择账号');
+    expect(hook.result.current.showAutomationModal).toBe(true);
+    expect(alertMock).not.toHaveBeenCalled();
     act(/* 当前回调写入无账号草稿。 */ () => hook.result.current.setEditingAutomationRule({ trigger_type: 'order_paid', variants: [] }));
     await act(/* 当前回调保存无账号草稿。 */ async () => hook.result.current.handleSaveAutomationRule());
-    expect(alertMock).toHaveBeenCalledWith('请选择账号');
+    expect(alertMock).toHaveBeenCalledWith('请选择发货卡密库存或发货模板');
     hook.unmount();
   });
 

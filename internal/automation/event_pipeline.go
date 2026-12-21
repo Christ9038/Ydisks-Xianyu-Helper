@@ -102,6 +102,9 @@ func (m ruleMatcher) match(ctx context.Context, task Task) ([]db.AutomationRule,
 		if run.Status != "running" {
 			return nil, nil
 		}
+		if run.CookieID != task.AccountID {
+			return nil, nil
+		}
 		// rule、err 用于本次流程后续判断的rule、err
 		rule, err := m.store.Automation.Get(ctx, run.RuleID)
 		if err != nil {
@@ -109,6 +112,14 @@ func (m ruleMatcher) match(ctx context.Context, task Task) ([]db.AutomationRule,
 		}
 		// 规则被管理员停用后，不得再按冻结计划继续执行外部动作；恢复链路 runRecoveryTasks 已有同样的停用检查。
 		if rule == nil || !rule.Enabled || rule.SKUMigrationStatus != "ready" {
+			return nil, nil
+		}
+		// owned、ownerErr 复核恢复运行的实际账号仍属于规则用户，避免账号转移后重放跨用户动作。
+		owned, ownerErr := m.store.Cookies.ExistsOwned(ctx, rule.UserID, task.AccountID)
+		if ownerErr != nil {
+			return nil, ownerErr
+		}
+		if !owned || (rule.CookieID != "" && rule.CookieID != task.AccountID) {
 			return nil, nil
 		}
 		return []db.AutomationRule{*rule}, nil

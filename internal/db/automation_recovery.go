@@ -531,7 +531,8 @@ WHERE (o.system_shipped=1 OR COALESCE(o.completed_at,'')<>'')
    AND COALESCE(o.buyer_reviewed_at,'')=''
    AND COALESCE(o.chat_id,'')<>''
    AND EXISTS (SELECT 1 FROM automation_rules r
-                WHERE r.cookie_id=o.cookie_id AND r.trigger_type='review_missing_timeout'
+                WHERE (r.cookie_id=o.cookie_id OR r.cookie_id IS NULL) AND r.trigger_type='review_missing_timeout'
+                  AND EXISTS (SELECT 1 FROM cookies owner WHERE owner.id=o.cookie_id AND owner.user_id=r.user_id)
                   AND r.deleted_at IS NULL AND r.enabled=1
                   AND (r.item_id=o.item_id OR r.item_id=''))`+cursorSQL+`
  ORDER BY o.order_id ASC
@@ -653,7 +654,7 @@ func createAutomationRuleTx(ctx context.Context, tx *sql.Tx, dialect Dialect, in
 	// id、err 用于本次流程后续判断的id、err
 	id, err := insertReturningID(ctx, tx, dialect, `
 INSERT INTO automation_rules (user_id,cookie_id,item_id,name,trigger_type,enabled,priority,config_json,sku_migration_status)
-VALUES (?,?,?,?,?,?,?,?,?)`,
+VALUES (?,NULLIF(?,''),?,?,?,?,?,?,?)`,
 		in.UserID, in.CookieID, in.ItemID, in.Name, in.TriggerType, boolToInt(in.Enabled), in.Priority, validJSON(in.ConfigJSON), readySKUMigrationStatus(in.SKUMigrationStatus))
 	if err != nil {
 		return 0, err
