@@ -51,6 +51,7 @@ func (s *Server) chatApplication() ChatPort {
 
 // listChatSessions 封装list聊天Sessions业务协调。
 func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	// sess 保存当前认证用户，用于本地会话归属过滤。
 	sess := auth.SessionFromContext(r.Context())
 	// accountID 保存请求目标的闲鱼账号标识。
@@ -120,6 +121,11 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 	nextStoredCursor, encodeErr := encodeChatSessionCursor(page.NextCursor)
 	if encodeErr != nil {
 		writeInternalErr(w, r, http.StatusInternalServerError, "生成本地会话游标失败", encodeErr)
+		return
+	}
+	// handoffErr 是已分页本地会话的门禁附加错误，不触发平台刷新或扩大分页。
+	if handoffErr := s.chatApplication().AttachHandoffs(r.Context(), rows); handoffErr != nil {
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取会话接管状态失败", handoffErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, chatSessionPageResponse{

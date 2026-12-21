@@ -105,6 +105,12 @@ var commands = []command{
 		{flag: "scope", name: "manual_takeover_scope"},
 		{flag: "merge_seconds", name: "reply_merge_seconds", number: true},
 	}},
+	{name: "chat handoff", method: http.MethodPut, path: "/api/v1/chat/sessions/handoff", body: bodyFields, scope: "chat:takeover", help: "按真实账号和会话转 human 或 ai；不发送消息", fields: []bodyField{
+		{flag: "account_id", name: "account_id", required: true},
+		{flag: "chat_id", name: "chat_id", required: true},
+		{flag: "mode", name: "mode", required: true},
+		{flag: "version", name: "version", required: true},
+	}},
 
 	{name: "items list", method: http.MethodGet, path: "/api/v1/items", query: []string{"cookie_id"}, scope: "items:read", help: "本地商品列表"},
 	{name: "items get", method: http.MethodGet, path: "/api/v1/items/{cookie_id}/{item_id}", scope: "items:read", help: "商品详情"},

@@ -100,6 +100,7 @@ func TestRequests(t *testing.T) {
 		{[]string{"orders", "get", "a/b"}, "GET", "/api/v1/orders/a%2Fb", ""},
 		{[]string{"chat", "send", "--account_id", "a", "--chat_id", "c", "--peer_user_id", "p", "--text", "hi", "--yes"}, "POST", "/api/v1/chat/messages", `"text":"hi"`},
 		{[]string{"chat", "takeover", "a", "--minutes", "5", "--scope", "ai"}, "PUT", "/api/v1/chat/manual-takeover/a", `"manual_takeover_minutes":5`},
+		{[]string{"chat", "handoff", "--account_id", "a", "--chat_id", "same", "--mode", "human", "--version", "0"}, "PUT", "/api/v1/chat/sessions/handoff", `"mode":"human"`},
 		{[]string{"automation", "rules", "create", "--file", payload}, "POST", "/api/v1/automation-rules", `{"name":"a"}`},
 		{[]string{"automation", "resolve", "run", "7", "--yes"}, "POST", "/api/v1/automation-runs/7/resolve", `{}`},
 		{[]string{"items", "publish", "--field", "title=t", "--attach", "images=" + payload, "--yes"}, "POST", "/api/v1/items/publish", `filename="rule.json"`},

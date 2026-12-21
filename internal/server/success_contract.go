@@ -60,6 +60,8 @@ type mutationIDResponse struct {
 
 // chatSessionDTO 是聊天会话对外暴露的非敏感 DTO，不直接复用数据库模型。
 type chatSessionDTO struct {
+	// Handoff 仅在会话本地列表及切换响应中返回，nil 代表账号运行时不可用。
+	Handoff *chatHandoffDTO `json:"handoff,omitempty"`
 	// AccountID 是账号稳定标识。
 	AccountID string `json:"account_id"`
 	// ChatID 是平台聊天会话标识。
@@ -96,12 +98,18 @@ type chatSessionDTO struct {
 
 // newChatSessionDTOFromApplication 将应用层聊天会话转换为 HTTP DTO。
 func newChatSessionDTOFromApplication(session chatapp.Session) chatSessionDTO {
+	// handoff 是不含运行时引用的具名传输快照。
+	var handoff *chatHandoffDTO
+	if session.Handoff != nil {
+		handoff = &chatHandoffDTO{Paused: session.Handoff.Paused, Explicit: session.Handoff.Explicit, ResumeAt: session.Handoff.ResumeAt, Version: session.Handoff.Version, Scope: session.Handoff.Scope}
+	}
 	// accountRole 将尚未识别的零值统一输出为契约允许的 unknown。
 	accountRole := session.AccountRole
 	if accountRole != "seller" && accountRole != "buyer" {
 		accountRole = "unknown"
 	}
 	return chatSessionDTO{
+		Handoff:   handoff,
 		AccountID: session.AccountID, ChatID: session.ChatID, PeerUserID: session.PeerUserID,
 		PeerName: session.PeerName, PeerAvatar: session.PeerAvatar, AccountRole: accountRole,
 		BuyerUserID: session.BuyerUserID, SellerUserID: session.SellerUserID, RoleItemID: session.RoleItemID, RoleSource: session.RoleSource, ItemID: session.ItemID,

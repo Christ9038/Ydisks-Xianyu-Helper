@@ -3518,6 +3518,63 @@ paths:
         '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/chat/sessions/handoff":
+    put:
+      operationId: putApiV1ChatSessionHandoff
+      summary: 显式转人工或交回 AI（不发送或重放消息）
+      description: >-
+        需要登录会话或 chat:takeover Bearer 权限，并校验账号与会话归属。
+        mode=human 暂停该会话全部自动回复；沿用账号人工暂停时长，0 时手动恢复。
+        mode=ai 只清除该会话人工门禁，不启用 Agent 或解除其他安全暂停。
+        version 来自 GET /api/v1/chat/sessions 的 handoff；冲突返回 409。
+        状态仅存运行时内存，重建或重启清除；已提交不可中断的投递可能完成。
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChatHandoffRequest'}
+      responses:
+        '200':
+          description: 返回相同会话摘要与最新门禁，重复同目标操作不延长暂停
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChatHandoffResponse'}
+        '400':
+          description: 参数或 mode 无效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '401':
+          description: 未登录或令牌无效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '403':
+          description: 缺少 chat:takeover 或账号不属于当前用户
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          description: 该账号下会话不存在
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          description: 版本冲突，必须读取当前状态后明确重试
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          description: 账号运行时不可用，未修改状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '500':
+          description: 本地存储读取失败
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   "/api/v1/chat/manual-takeover/{cookie_id}":
     put:
       operationId: putApiV1ChatManualTakeoverBycookie_id
@@ -11932,10 +11989,33 @@ components:
           - type: string
           - type: number
           - type: boolean
+    ChatHandoff:
+      type: object
+      required: [paused, explicit, resume_at, version, scope]
+      properties:
+        paused: {type: boolean}
+        explicit: {type: boolean}
+        resume_at: {type: integer, format: int64, description: 'Unix 秒，暂停且为 0 时手动恢复'}
+        version: {type: string, description: 进程内不透明版本，必须原样提交}
+        scope: {type: string, enum: ['', ai, all]}
+    ChatHandoffRequest:
+      type: object
+      required: [account_id, chat_id, mode, version]
+      properties:
+        account_id: {type: string, minLength: 1}
+        chat_id: {type: string, minLength: 1}
+        mode: {type: string, enum: [human, ai]}
+        version: {type: string, minLength: 1}
+    ChatHandoffResponse:
+      type: object
+      required: [session]
+      properties:
+        session: {$ref: '#/components/schemas/ChatSession'}
     ChatSession:
       type: object
       required: [account_id, chat_id, peer_user_id, peer_name, account_role, buyer_user_id, seller_user_id, role_item_id, role_source, last_message, last_message_at, unread_count]
       properties:
+        handoff: {$ref: '#/components/schemas/ChatHandoff'}
         account_id: {type: string}
         chat_id: {type: string}
         peer_user_id: {type: string}

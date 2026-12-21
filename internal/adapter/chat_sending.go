@@ -49,7 +49,7 @@ func NewChatSendingApplication(domainService *domainchat.Service, store *db.Stor
 	if libraryImages, libraryErr := NewLibraryImageSource(store); libraryErr == nil {
 		service = chatapp.WithLibraryImages(service, libraryImages.ReadLibraryImage)
 	}
-	return chatapp.WithPlatformReadReporter(chatapp.WithChatItemCatalog(service, NewChatItemCatalog(store, clientProvider, manager)), readReporter)
+	return chatapp.WithHandoff(chatapp.WithPlatformReadReporter(chatapp.WithChatItemCatalog(service, NewChatItemCatalog(store, clientProvider, manager)), readReporter), newChatHandoffProvider(manager))
 }
 
 // chatReadReporter 将账号运行时的可选已读上报能力适配为聊天应用端口。

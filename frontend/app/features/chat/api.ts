@@ -57,6 +57,16 @@ export const getChatSessions = async (accountId: string, options?: RequestContro
 	(await getChatSessionPage(accountId, undefined, options)).sessions;
 
 /** 在本机隐藏指定会话并物理清空其展示消息。 */
+/** 切换 accountId/chatId 的人工门禁；mode 为 human/ai，version 防止恢复较新的接管，不发送消息。 */
+export const transferChatConversation = async (accountId: string, chatId: string, mode: 'human' | 'ai', version: string, options?: RequestControlOptions): Promise<ChatSession> => {
+  // response 使用公开版本化契约，返回与本地列表相同的会话摘要。
+  const response = await runContractRequest(/* signal 取消过期选择的请求等待，不承诺撤销服务端已提交操作。 */ signal => contractClient.PUT('/api/v1/chat/sessions/handoff', {
+    body: { account_id: accountId, chat_id: chatId, mode, version }, signal,
+  }), options);
+  return response.session;
+};
+
+/** 在本机隐藏指定会话并物理清空其展示消息。 */
 export const deleteChatSession = async (accountId: string, chatId: string, options?: RequestControlOptions): Promise<OperationResponse> =>
   runContractRequest(/* signal 是本次会话删除请求的超时与取消控制信号。 */ signal => contractClient.DELETE('/api/v1/chat/sessions', {
     params: { query: { account_id: accountId, chat_id: chatId } },

@@ -87,6 +87,8 @@ func orderScope(method, path string) (string, bool) {
 // 不开放 WebSocket、图片与商品卡片发送、已读回执和会话删除。
 func chatScope(method, path string) (string, bool) {
 	switch {
+	case method == http.MethodPut && path == "/api/v1/chat/sessions/handoff":
+		return apikey.ScopeChatTakeover, true
 	case method == http.MethodGet && (path == "/api/v1/chat/sessions" || path == "/api/v1/chat/messages" || path == "/api/v1/chat/items" || path == "/api/v1/chat/quick-replies" || exactPathSegments(path, "/api/v1/chat/buyer-notes/", 1)):
 		return apikey.ScopeChatRead, true
 	case method == http.MethodPost && path == "/api/v1/chat/messages":

@@ -58,6 +58,8 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
       向买家发送一条文字消息 [chat:send]
   chat takeover <cookie_id> [--minutes] [--scope] [--merge_seconds]
       调整账号级人工介入暂停设置 [chat:takeover]
+  chat handoff --account_id --chat_id --mode --version
+      按真实账号和会话转 human 或 ai；不发送消息 [chat:takeover]
   items list [--cookie_id]
       本地商品列表 [items:read]
   items get <cookie_id> <item_id>

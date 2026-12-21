@@ -251,6 +251,8 @@ const (
 
 // Account 单账号运行时。
 type Account struct {
+	// handoffMu 串行化显式切换与待回复取消，锁内只做本地配置读取和内存操作，不执行平台 I/O；不由自动回复获取。
+	handoffMu sync.Mutex
 	// CookieID 是账号在数据库中的稳定标识。
 	CookieID string
 	// accountRuntimeComponents 统一拥有该账号的可变运行状态与任务生命周期。

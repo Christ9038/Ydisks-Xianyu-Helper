@@ -69,6 +69,8 @@ export interface AccountDetail {
 
 /** 由当前 feature adapter 归一后的 ChatSession UI 模型；不直接暴露 HTTP DTO。 */
 export interface ChatSession {
+	/** 仅本地列表及切换操作提供的服务器人工门禁快照；缺失代表不可操作。 */
+	handoff?: ConversationHandoff;
 	/** 账号稳定标识。 */
 	account_id: string;
 	/** 会话稳定标识。 */
@@ -101,6 +103,15 @@ export interface ChatSession {
 	last_message_at: number;
 	/** 未读消息数量。 */
 	unread_count: number;
+}
+
+/** 会话人工门禁；未暂停不等于已启用 Agent，不替代账号连接及规则状态。 */
+export interface ConversationHandoff {
+  /** 是否人工暂停。 */ paused: boolean;
+  /** 是否由显式动作暂停全部回复。 */ explicit: boolean;
+  /** Unix 秒截止，0 表示手动恢复或未暂停。 */ resume_at: number;
+  /** 原样回传的进程内版本。 */ version: string;
+  /** 生效范围。 */ scope: string;
 }
 
 /** 由当前 feature adapter 归一后的 ChatMessage UI 模型；不直接暴露 HTTP DTO。 */

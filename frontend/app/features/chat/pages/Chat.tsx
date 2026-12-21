@@ -6,6 +6,7 @@ import React from 'react';
 import Lightbox from 'yet-another-react-lightbox';
 import 'yet-another-react-lightbox/styles.css';
 import { AudioMessage } from '../components/AudioMessage';
+import { ConversationHandoff } from '../components/conversationHandoff';
 import BrowserNotificationToggle from '../components/BrowserNotificationToggle';
 import { ChatItemPickerDialog } from '../components/ChatItemPickerDialog';
 import ChatMetadataFeature from '../components/ChatMetadataFeature';
@@ -27,7 +28,7 @@ const composerIconClass = 'h-4 w-4 sm:h-5 sm:w-5';
 const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initialChatLink }) => {
   // chatState 是 Chat feature Hook 提供的状态、引用和交互动作。
   const {
-    accounts, allAccounts, setAllAccounts, selectSession, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions,
+    accounts, allAccounts, setAllAccounts, selectSession, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions, handoffCommands,
     messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading,
     hasMoreContacts, emojiOpen, sending, error, sendNotice, liveState, pendingImage, scrollRef, imageInputRef, setActiveAccountID,
     setSearch, setUnreadOnly, setDraft, setEmojiOpen, reloadSessions, loadMoreContacts,
@@ -189,6 +190,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     {activeAccount?.runtime_state === 'online' ? '账号在线' : '账号离线'}
                   </span>
                 </div>
+                <ConversationHandoff session={selectedSession} account={activeAccount} commands={handoffCommands} />
                 {/* 备注与快捷回复控件跟随会话标题渲染：移动端备注进入正常文档流，桌面端仍绝对定位在标题行右侧。 */}
                 <ChatMetadataFeature activeAccountID={activeAccountID} selectedSession={selectedSession} quickReplyPanelOpen={quickReplyPanelOpen} closeQuickReplyPanel={/* 当前回调收起右侧快捷回复抽屉。 */ () => setQuickReplyPanelOpen(false)} sendQuickReply={handleQuickReply} sendQuickReplyImage={handleQuickReplyImage} libraryImageChooser={LibraryChooser} sending={sending} accountOnline={activeAccount?.runtime_state === 'online'} />
                 <div className="relative flex min-h-0 flex-1 flex-col">
