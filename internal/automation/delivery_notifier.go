@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 
 	"xianyu-go/internal/db"
 )
@@ -12,6 +14,8 @@ import (
 type deliveryNotifier struct {
 	// current 返回构造期固定的通知器实例；为空时不发送外部通知。
 	current func() Notifier
+	// itemTitle 按账号与商品标识返回本地商品标题；为空或查询失败时成功通知回退到默认格式。
+	itemTitle func(ctx context.Context, accountID, itemID string) string
 	// logger 记录自动化终态通知是否进入统一通知器；不记录通知正文或渠道凭据。
 	logger *slog.Logger
 }
@@ -69,8 +73,18 @@ func (n deliveryNotifier) notifyResult(ctx context.Context, task Task, runID int
 		notifier.NotifyAutomationRun(ctx, runID, task.AccountID, task.BuyerID, task.ItemID, status, notificationMessage, task.ChatID)
 	}
 	if status == "success" {
-		// message 是成功通知正文。
+		// title 保存可选的本地商品标题；未注入回调或查询失败时为空并回退原格式。
+		title := ""
+		if n.itemTitle != nil {
+			title = strings.TrimSpace(n.itemTitle(ctx, task.AccountID, task.ItemID))
+		}
+		// summary 保存由商品标题、订单规格与实际成交金额拼接的摘要。
+		summary := formatDeliveryOrderSummary(title, task.SpecValue, task.Amount)
+		// message 是成功通知正文；保留触发器名、订单号与发送条数，摘要为空时回退原格式。
 		message := fmt.Sprintf("✅ %s成功（订单 %s，已发送 %d 条）", triggerName, task.OrderID, sent)
+		if summary != "" {
+			message = fmt.Sprintf("✅ %s成功：%s（订单 %s，已发送 %d 条）", triggerName, summary, task.OrderID, sent)
+		}
 		notifyForTrigger(message)
 		return
 	}
@@ -129,4 +143,45 @@ func (n deliveryNotifier) prepareRunNeedsReviewOutbox(ctx context.Context, run d
 	body := fmt.Sprintf("🚨 %s失败（订单 %s）：%s", "付款发货", run.OrderID, "需要人工核对："+reason)
 	messages, err = preparer.PrepareAutomationRunOutbox(ctx, run.TriggerType, run.ID, run.CookieID, run.BuyerID, run.ItemID, "needs_review", body, run.ChatID)
 	return messages, true, err
+}
+
+// formatDeliveryOrderSummary 将商品标题、订单规格与实际成交金额拼成发货成功通知摘要。
+// 商品标题为空时返回空串，由调用方回退到默认格式；规格与成交金额仅在有效时附加。
+func formatDeliveryOrderSummary(title, spec, amount string) string {
+	// summary 以去空白后的商品标题为起点，避免生成缺少商品名的残缺摘要。
+	summary := strings.TrimSpace(title)
+	if summary == "" {
+		return ""
+	}
+	// normalizedSpec 保存去空白后的订单规格文本。
+	if normalizedSpec := strings.TrimSpace(spec); normalizedSpec != "" {
+		summary += " · " + normalizedSpec
+	}
+	// formattedAmount 保存规范化后的订单实际成交金额。
+	if formattedAmount := displayOrderAmount(amount); formattedAmount != "" {
+		summary += " · " + formattedAmount
+	}
+	return summary
+}
+
+// displayOrderAmount 把订单成交金额规范成通知展示用的「¥金额」字符串。
+// 金额可能是纯数字、带货币前缀或千分位；空值与非数字返回空串，避免污染通知正文。
+func displayOrderAmount(raw string) string {
+	// amount 是去首尾空白后的原始成交金额。
+	amount := strings.TrimSpace(raw)
+	if amount == "" {
+		return ""
+	}
+	// hasSymbol 标记是否已带货币符号，避免重复添加 ¥ 前缀。
+	hasSymbol := strings.HasPrefix(amount, "¥") || strings.HasPrefix(amount, "￥")
+	if !hasSymbol {
+		// plain 保存剔除千分位分隔符后的金额字符串，用于数值合法性检查。
+		plain := strings.ReplaceAll(amount, ",", "")
+		// err 保存浮点数解析错误；非数字输入返回空串。
+		if _, err := strconv.ParseFloat(plain, 64); err != nil {
+			return ""
+		}
+		amount = "¥" + amount
+	}
+	return amount
 }
