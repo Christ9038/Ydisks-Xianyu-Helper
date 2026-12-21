@@ -26,6 +26,8 @@ type OrderWriteTransaction struct {
 	orders *Orders
 	// items 保存商品写入仓储。
 	items *Items
+	// changes 收集本事务内产生的订单状态迁移事实，仅在事务提交成功后才通知观察者，回滚时丢弃。
+	changes []OrderStatusChange
 }
 
 // newOrderWriteUnitOfWork 使用同一数据库连接池和两个窄仓储构造订单写入事务实现。
@@ -66,6 +68,10 @@ func (unit *OrderWriteUnitOfWork) WithTransaction(ctx context.Context, work func
 		return commitErr
 	}
 	committed = true
+	// change 是已提交的状态迁移事实；订单同步、导入和手动更新都经此路径，提交后统一通知。
+	for _, change := range writeTransaction.changes {
+		unit.orders.notifyOrderStatusChange(change)
+	}
 	return nil
 }
 
@@ -93,7 +99,15 @@ func (transaction *OrderWriteTransaction) UpsertOrder(ctx context.Context, order
 	if transaction == nil || transaction.transaction == nil || transaction.orders == nil {
 		return errors.New("订单写入事务未初始化")
 	}
-	return transaction.orders.UpsertTx(ctx, transaction.transaction, orderID, options)
+	// change、err 是单条写入产生的状态迁移事实及错误；事实暂存，等事务提交后再通知。
+	change, err := upsertOrder(ctx, transaction.transaction, transaction.orders.Dialect, orderID, options)
+	if err != nil {
+		return err
+	}
+	if change != nil {
+		transaction.changes = append(transaction.changes, *change)
+	}
+	return nil
 }
 
 // UpsertOrders 在当前事务中以最多两条多值 UPSERT 写入订单详情分片。
@@ -102,5 +116,11 @@ func (transaction *OrderWriteTransaction) UpsertOrders(ctx context.Context, rows
 	if transaction == nil || transaction.transaction == nil || transaction.orders == nil {
 		return errors.New("订单写入事务未初始化")
 	}
-	return transaction.orders.UpsertManyTx(ctx, transaction.transaction, rows)
+	// changes、err 是批量写入产生的状态迁移事实及错误；事实暂存，等事务提交后再通知。
+	changes, err := upsertManyOrders(ctx, transaction.transaction, transaction.orders.Dialect, rows)
+	if err != nil {
+		return err
+	}
+	transaction.changes = append(transaction.changes, changes...)
+	return nil
 }

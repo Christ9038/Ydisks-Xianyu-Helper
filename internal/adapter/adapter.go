@@ -176,6 +176,8 @@ type RuntimeBundle struct {
 	ChatApplication *chatapp.Service
 	// OrderDetails 是自动发货和管理端订单刷新共用的限流与去重协调器。
 	OrderDetails *OrderDetailCoordinator
+	// OrderRefunds 分发订单退款/取消通知；必须由组合根登记为生命周期组件（Start 注入根 Context，关闭时 Join）。
+	OrderRefunds *OrderRefundDispatcher
 }
 
 // RuntimeBundleOptions 是运行时装配的可选配置；可变参数只读取第一项，兼容既有四参数调用方。
@@ -242,6 +244,9 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	runtimeAdapter.chat = chatService
 	runtimeAdapter.automation = autoCenter
 	runtimeAdapter.notifier = notifier
+	// orderRefunds 随运行时一并构造，由组合根登记为生命周期组件（Start 注入根 Context，关闭时 Join）。
+	orderRefunds := NewOrderRefundDispatcher(store, notifier, logger)
+	store.Orders.SetStatusObserver(orderRefunds.Observe)
 	return &RuntimeBundle{
 		Adapter:         runtimeAdapter,
 		Manager:         manager,
@@ -250,6 +255,7 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 		Chat:            chatService,
 		ChatApplication: chatApplication,
 		OrderDetails:    orderDetails,
+		OrderRefunds:    orderRefunds,
 	}, nil
 }
 

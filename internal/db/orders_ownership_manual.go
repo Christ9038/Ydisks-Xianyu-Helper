@@ -190,7 +190,7 @@ func (o *Orders) RecoverApprovedOwnership(ctx context.Context, userID int64, coo
 		return err
 	}
 	if // err 保存卖家事实合并错误。
-	err := upsertOrder(ctx, transaction, o.Dialect, expected.OrderID, options); err != nil {
+	_, err := upsertOrder(ctx, transaction, o.Dialect, expected.OrderID, options); err != nil {
 		return err
 	}
 	if // err 保存确认消费错误；确认只能使用一次。

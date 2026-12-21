@@ -58,7 +58,7 @@ func TestOrdersBatchConcurrentInsertCannotSteal(t *testing.T) {
 		}
 	}}
 	// err 必须明确拒绝冲突，不能让上层将未写入订单计为成功。
-	err := upsertManyOrders(ctx, execer, DialectSQLite, []BatchOrderUpsert{{OrderID: "race-order", Options: OrderUpsertOpts{CookieID: "seller", OrderStatus: "paid"}}})
+	_, err := upsertManyOrders(ctx, execer, DialectSQLite, []BatchOrderUpsert{{OrderID: "race-order", Options: OrderUpsertOpts{CookieID: "seller", OrderStatus: "paid"}}})
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("并发插入必须拒绝归属抢占，实际错误=%v", err)
 	}
@@ -96,7 +96,7 @@ func TestOrdersBatchConcurrentOwnershipChange(t *testing.T) {
 		}
 	}}
 	// err 保存原账号基于过期归属写入的结果，不能将冲突作为成功返回。
-	err := upsertManyOrders(ctx, execer, DialectSQLite, []BatchOrderUpsert{{OrderID: expected.OrderID, Options: OrderUpsertOpts{CookieID: expected.CookieID, Amount: "999"}}})
+	_, err := upsertManyOrders(ctx, execer, DialectSQLite, []BatchOrderUpsert{{OrderID: expected.OrderID, Options: OrderUpsertOpts{CookieID: expected.CookieID, Amount: "999"}}})
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("过期账号写入没有被拒绝: %v", err)
 	}

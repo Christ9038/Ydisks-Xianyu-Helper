@@ -101,6 +101,7 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 	for _, component := range []lifecycle.NamedComponent{
 		// egress 必须先于账号运行时启动：路由载入失败时整个启动失败，避免绑定了代理的账号以本机 IP 连接（失败即停）。
 		{Name: "egress", Component: lifecycle.FuncComponent{StartFunc: egressRuntime.reloader.Start, CloseFunc: egressRuntime.reloader.Close}},
+		{Name: "order-refund-notifications", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.OrderRefunds.Start, CloseFunc: runtimeBundle.OrderRefunds.WaitContext}},
 		{Name: "notifier", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { runtimeBundle.Notifier.Start(ctx); return nil }, CloseFunc: runtimeBundle.Notifier.WaitContext}},
 		{Name: "account-manager", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.Manager.StartAll, CloseFunc: runtimeBundle.Manager.StopAllContext}},
 		{Name: "automation-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go automationScheduler.Run(ctx); return nil }, CloseFunc: automationScheduler.WaitContext}},
