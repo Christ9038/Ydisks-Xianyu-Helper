@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -634,6 +635,19 @@ func TestSendEmail_Success(t *testing.T) {
 	if !strings.Contains(body, "Subject:") || !strings.Contains(body, "邮件正文") {
 		t.Errorf("邮件内容异常: %s", body)
 	}
+	// parsed、parseErr 保存按 RFC 5322 解析出的邮件及错误。
+	parsed, parseErr := mail.ReadMessage(strings.NewReader(body))
+	if parseErr != nil {
+		t.Fatalf("解析邮件: %v", parseErr)
+	}
+	// dateErr 保存 Date 头解析错误。
+	if _, dateErr := parsed.Header.Date(); dateErr != nil {
+		t.Errorf("Date 头无效: %v", dateErr)
+	}
+	// messageID 是邮件的全局标识头。
+	if messageID := parsed.Header.Get("Message-ID"); !strings.HasPrefix(messageID, "<") || !strings.HasSuffix(messageID, "@e.com>") {
+		t.Errorf("Message-ID 无效: %q", messageID)
+	}
 }
 
 // TestSendEmail_DefaultFrom 缺省 smtp_from 时回退为 smtp_user。
@@ -1055,6 +1069,36 @@ func TestSendBark_DefaultServer(t *testing.T) {
 		}
 		if transport.url != "https://api.day.app/push" {
 			t.Fatalf("cfg=%v url=%s", cfg, transport.url)
+		}
+	}
+}
+
+// TestSendEmail_MessageIDUsesASCIIDomain 验证国际化域名的发件地址不会把非 ASCII 字符写入 Message-ID。
+func TestSendEmail_MessageIDUsesASCIIDomain(t *testing.T) {
+	// addr、received 保存本地 SMTP 服务地址和收到的邮件内容。
+	addr, received := fakeSMTPServer(t)
+	// host、port 是 SMTP 服务的主机与端口。
+	host, port, _ := strings.Cut(addr, ":")
+	// cfg 使用 IDN 发件域名。
+	cfg := map[string]any{
+		"smtp_server": host, "smtp_port": port, "smtp_user": "u@e.com", "smtp_password": "pw",
+		"smtp_use_tls": false, "smtp_from_address": "bot@例え.jp", "to_email": "to@e.com",
+	}
+	// sendErr 保存发送错误。
+	if sendErr := New("cid", nil, nil).sendEmail(cfg, "x"); sendErr != nil {
+		t.Fatal(sendErr)
+	}
+	// parsed、err 保存解析出的邮件及错误。
+	parsed, err := mail.ReadMessage(strings.NewReader(received.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// messageID 是邮件的全局标识头，必须是纯 ASCII。
+	messageID := parsed.Header.Get("Message-ID")
+	// r 是 Message-ID 中的当前字符。
+	for _, r := range messageID {
+		if r > 127 {
+			t.Fatalf("Message-ID 含非 ASCII 字符: %q", messageID)
 		}
 	}
 }

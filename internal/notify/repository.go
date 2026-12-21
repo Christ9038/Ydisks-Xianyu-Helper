@@ -14,8 +14,10 @@ type Repository interface {
 	AccountChannels(ctx context.Context, cookieID string) ([]db.NotificationChannel, error)
 	// EnqueueOutbox 将待发送通知追加到持久化 outbox。
 	EnqueueOutbox(ctx context.Context, messages []db.NotificationOutboxInput) error
-	// ClaimOutbox 抢占一批可发送的 outbox 消息。
-	ClaimOutbox(ctx context.Context, workerToken string, now time.Time, limit int) ([]db.NotificationOutboxMessage, error)
+	// DueOutboxChannels 返回当前有到期消息的渠道 ID。
+	DueOutboxChannels(ctx context.Context, now time.Time) ([]int64, error)
+	// ClaimOutbox 抢占一批可发送的 outbox 消息；channelIDs 非空时只领取这些渠道。
+	ClaimOutbox(ctx context.Context, workerToken string, now time.Time, limit int, channelIDs ...int64) ([]db.NotificationOutboxMessage, error)
 	// GetChannel 查询通知渠道的完整配置。
 	GetChannel(ctx context.Context, channelID int64) (*db.NotificationChannel, error)
 	// CompleteOutbox 确认当前 worker 已完成 outbox 消息。
@@ -52,9 +54,14 @@ func (r storeRepository) EnqueueOutbox(ctx context.Context, messages []db.Notifi
 	return r.store.Notifications.EnqueueOutbox(ctx, messages)
 }
 
+// DueOutboxChannels 委托到期渠道查询。
+func (r storeRepository) DueOutboxChannels(ctx context.Context, now time.Time) ([]int64, error) {
+	return r.store.Notifications.DueOutboxChannels(ctx, now)
+}
+
 // ClaimOutbox 委托通知 outbox 抢占。
-func (r storeRepository) ClaimOutbox(ctx context.Context, workerToken string, now time.Time, limit int) ([]db.NotificationOutboxMessage, error) {
-	return r.store.Notifications.ClaimOutbox(ctx, workerToken, now, limit)
+func (r storeRepository) ClaimOutbox(ctx context.Context, workerToken string, now time.Time, limit int, channelIDs ...int64) ([]db.NotificationOutboxMessage, error) {
+	return r.store.Notifications.ClaimOutbox(ctx, workerToken, now, limit, channelIDs...)
 }
 
 // GetChannel 委托通知渠道查询。

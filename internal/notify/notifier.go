@@ -5,8 +5,6 @@ package notify
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,6 +85,12 @@ type Notifier struct {
 	done       chan struct{}
 	// publicBaseURL 是已去除首尾空白和尾部斜杠的管理后台对外根地址；为空表示消息通知不生成查看链接。
 	publicBaseURL string
+	// sendingMu 保护 sending。
+	sendingMu sync.Mutex
+	// sending 记录正在发送中的渠道 ID；这些渠道在发送结束前不再领取新消息。
+	sending map[int64]bool
+	// senders 跟踪各渠道的发送 goroutine；outbox worker 退出前等待它们结束。
+	senders sync.WaitGroup
 }
 
 // newOutboundHTTPClient 用于本次流程后续判断的newOutboundHTTPClient
@@ -472,124 +476,6 @@ func buildOutboxMessages(eligible []db.NotificationChannel, ev NotificationEvent
 		messages = append(messages, db.NotificationOutboxInput{ChannelID: ch.ID, EventType: ev.Type, Body: channelBody(ch, ev, full, idempotencyKey), IdempotencyKey: idempotencyKey})
 	}
 	return messages
-}
-
-// runOutbox 封装运行Outbox业务协调。
-func (n *Notifier) runOutbox(ctx context.Context) {
-	n.drainOutbox(ctx)
-	// ticker 用于本次流程后续判断的ticker
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			n.drainOutbox(ctx)
-		}
-	}
-}
-
-// drainOutbox 封装drainOutbox业务协调。
-func (n *Notifier) drainOutbox(ctx context.Context) {
-	// workerToken、err 用于本次流程后续判断的工作器Token、err
-	workerToken, err := notificationWorkerToken()
-	if err != nil {
-		n.logger.Error("生成通知 worker token 失败", "err", err)
-		return
-	}
-	// messages、err 用于本次流程后续判断的messages、err
-	messages, err := n.repository.ClaimOutbox(ctx, workerToken, time.Now(), 20)
-	if err != nil {
-		if ctx.Err() == nil {
-			n.logger.Warn("领取通知 outbox 失败", "err", err)
-		}
-		return
-	}
-	// message 表示当前遍历过程中的消息
-	for _, message := range messages {
-		// channel、getErr 用于本次流程后续判断的channel、getErr
-		channel, getErr := n.repository.GetChannel(ctx, message.ChannelID)
-		if getErr != nil {
-			n.retryOutbox(ctx, message, workerToken, getErr)
-			continue
-		}
-		if channel == nil {
-			// completed、completeErr 保存无效渠道消息的清理结果和数据库错误。
-			completed, completeErr := n.repository.CompleteOutbox(ctx, message.ID, workerToken)
-			if completeErr != nil {
-				n.logger.Warn("清理无效通知渠道消息失败", "outbox_id", message.ID, "err", logsafe.Error(completeErr))
-			} else if !completed {
-				n.logger.Warn("清理无效通知渠道消息时租约已转移", "outbox_id", message.ID)
-			}
-			continue
-		}
-		if // sendErr 用于本次流程后续判断的sendErr
-		sendErr := n.send(*channel, message.Body); sendErr != nil {
-			n.logger.Error("发送通知失败", "channel", channel.Type, "event_type", message.EventType, "attempt", message.AttemptCount, "err", logsafe.ExternalError(sendErr))
-			n.retryOutbox(ctx, message, workerToken, sendErr)
-			continue
-		}
-		// completionCtx 脱离 worker 取消但保留有界超时，确保外部成功后本地确认仍有机会完成。
-		completionCtx, completionCancel := notifierCompletionContext(ctx)
-		if // completed、completeErr 用于本次流程后续判断的completed、completeErr
-		completed, completeErr := n.repository.CompleteOutbox(completionCtx, message.ID, workerToken); completeErr != nil {
-			completionCancel()
-			// uncertain、uncertainErr 保存发送成功后的隔离结果和隔离失败错误。
-			uncertainCtx, uncertainCancel := notifierCompletionContext(ctx)
-			// uncertain 和 uncertainErr 保存不确定隔离写入结果及基础设施错误。
-			uncertain, uncertainErr := n.repository.MarkOutboxUncertain(uncertainCtx, message.ID, workerToken, completeErr.Error())
-			uncertainCancel()
-			if uncertainErr != nil {
-				n.logger.Error("确认通知投递完成失败且无法隔离消息", "outbox_id", message.ID, "err", logsafe.Error(errors.Join(completeErr, uncertainErr)))
-			} else if !uncertain {
-				n.logger.Warn("确认通知投递完成失败且租约已转移", "outbox_id", message.ID, "err", logsafe.Error(completeErr))
-			} else {
-				n.logger.Warn("通知已发送但本地确认失败，消息已隔离", "outbox_id", message.ID, "err", logsafe.Error(completeErr))
-			}
-		} else if !completed {
-			completionCancel()
-			n.logger.Warn("通知 outbox 租约已转移", "outbox_id", message.ID)
-		} else {
-			completionCancel()
-			n.logger.Info("通知 outbox 发送成功", "outbox_id", message.ID, "channel_id", message.ChannelID, "channel", channel.Type, "event_type", message.EventType, "attempt", message.AttemptCount)
-		}
-	}
-}
-
-// notifierCompletionContext 为外部通知已经成功后的本地 outbox 收口创建独立的有界上下文。
-func notifierCompletionContext(parent context.Context) (context.Context, context.CancelFunc) {
-	// base 是脱离 worker 取消但仍受本地超时限制的上下文根；调用方必须传入 worker 上下文。
-	base := context.WithoutCancel(parent)
-	return context.WithTimeout(base, 5*time.Second)
-}
-
-// retryOutbox 封装重试Outbox业务协调。
-func (n *Notifier) retryOutbox(ctx context.Context, message db.NotificationOutboxMessage, workerToken string, cause error) {
-	// permanent 用于本次流程后续判断的permanent
-	permanent := message.AttemptCount >= 10
-	// shift 用于本次流程后续判断的shift
-	shift := min(max(message.AttemptCount-1, 0), 7)
-	// delay 用于本次流程后续判断的延迟
-	delay := 5 * time.Second * time.Duration(1<<shift)
-	// updated、err 用于本次流程后续判断的updated、err
-	updated, err := n.repository.RetryOutbox(ctx, message.ID, workerToken, logsafe.ExternalError(cause), time.Now().Add(delay).Unix(), permanent)
-	if err != nil {
-		n.logger.Warn("更新通知重试状态失败", "outbox_id", message.ID, "err", err)
-	} else if !updated {
-		n.logger.Warn("通知重试状态未更新，租约可能已转移", "outbox_id", message.ID)
-	}
-}
-
-// notificationWorkerToken 封装通知工作器令牌业务协调。
-func notificationWorkerToken() (string, error) {
-	// raw 用于本次流程后续判断的原始
-	raw := make([]byte, 16)
-	if // err 用于本次流程后续判断的err
-	_, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw), nil
 }
 
 // SendToChannel 直接向指定渠道发送一条消息（用于前端“测试发送”）。
