@@ -731,18 +731,18 @@ const normalizeAgentReplySettings = (raw: unknown, accountID: string): AgentRepl
 const agentReplyTokenBody = (payload: AgentReplyPayload) => ({ action: payload.token_action, value: payload.token_action === 'replace' ? payload.token_value : '' });
 
 // getAgentReplySettings 读取账号的 Agent 回复配置；未保存过时服务端返回默认关闭值。
-export const getAgentReplySettings = async (accountID: string, options?: RequestControlOptions): Promise<AgentReplySettings> => {
+export const getAgentReplySettings = async (accountID: string, options?: RequestControlOptions, scope: 'account' | 'personal' = 'account'): Promise<AgentReplySettings> => {
   // response 保存配置读取接口的成功响应。
-  const response = await runContractRequest(/* signal 控制 Agent 配置读取的取消和超时。 */ signal => contractClient.GET('/api/v1/agent-replies/{cookie_id}', { params: { path: { cookie_id: accountID } }, signal }), options) as unknown;
+  const response = await runContractRequest(/* signal 控制读取取消；scope 只选择固定 API，个人接口不发送用户或账号标识。 */ signal => scope === 'personal'
+    ? contractClient.GET('/api/v1/global-agent-reply', { signal })
+    : contractClient.GET('/api/v1/agent-replies/{cookie_id}', { params: { path: { cookie_id: accountID } }, signal }), options) as unknown;
   return normalizeAgentReplySettings(response, accountID);
 };
 
 // saveAgentReplySettings 保存账号的 Agent 回复配置，返回服务端确认的配置（不含令牌）。
-export const saveAgentReplySettings = async (accountID: string, payload: AgentReplyPayload): Promise<AgentReplySettings> => {
-  // response 保存配置写入接口返回的配置摘要。
-  const response = await runContractRequest(/* signal 控制 Agent 配置保存请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/agent-replies/{cookie_id}', {
-    params: { path: { cookie_id: accountID } },
-    body: {
+export const saveAgentReplySettings = async (accountID: string, payload: AgentReplyPayload, scope: 'account' | 'personal' = 'account'): Promise<AgentReplySettings> => {
+  // body 是两个配置范围共用的通用协议，不含用户归属字段。
+  const body = {
       enabled: payload.enabled,
       endpoint_url: payload.endpoint_url,
       request_timeout_seconds: payload.request_timeout_seconds,
@@ -752,20 +752,22 @@ export const saveAgentReplySettings = async (accountID: string, payload: AgentRe
       model: payload.model,
       system_prompt: payload.system_prompt,
       token: agentReplyTokenBody(payload),
-    },
-    signal,
-  })) as unknown;
+  };
+  // response 保存配置写入接口返回的无令牌摘要，个人范围不发送账号标识。
+  const response = await runContractRequest(/* signal 绑定共用表单保存的请求生命周期。 */ signal => scope === 'personal'
+    ? contractClient.PUT('/api/v1/global-agent-reply', { body, signal })
+    : contractClient.PUT('/api/v1/agent-replies/{cookie_id}', { params: { path: { cookie_id: accountID } }, body, signal })) as unknown;
   return normalizeAgentReplySettings(response, accountID);
 };
 
 // testAgentReplyConnection 用表单草稿向 Agent 发送一次 ping；retain 令牌时服务端使用已保存令牌。
-export const testAgentReplyConnection = async (accountID: string, payload: AgentReplyPayload, options?: RequestControlOptions): Promise<AgentReplyTestResult> => {
+export const testAgentReplyConnection = async (accountID: string, payload: AgentReplyPayload, options?: RequestControlOptions, scope: 'account' | 'personal' = 'account'): Promise<AgentReplyTestResult> => {
+  // body 沿用通用 Agent 测试契约，retain 令牌所属范围由固定 API 决定。
+  const body = { endpoint_url: payload.endpoint_url, request_timeout_seconds: payload.request_timeout_seconds, protocol: payload.protocol, model: payload.model, token: agentReplyTokenBody(payload) };
   // response 保存连接测试接口的诊断响应。
-  const response = await runContractRequest(/* signal 控制 Agent 连接测试的取消和超时。 */ signal => contractClient.POST('/api/v1/agent-replies/{cookie_id}/test', {
-    params: { path: { cookie_id: accountID } },
-    body: { endpoint_url: payload.endpoint_url, request_timeout_seconds: payload.request_timeout_seconds, protocol: payload.protocol, model: payload.model, token: agentReplyTokenBody(payload) },
-    signal,
-  }), options) as unknown;
+  const response = await runContractRequest(/* signal 控制连接测试取消，不会发送买家消息。 */ signal => scope === 'personal'
+    ? contractClient.POST('/api/v1/global-agent-reply/test', { body, signal })
+    : contractClient.POST('/api/v1/agent-replies/{cookie_id}/test', { params: { path: { cookie_id: accountID } }, body, signal }), options) as unknown;
   // dto 是待归一的诊断对象。
   const dto = (response && typeof response === 'object' ? response : {}) as Record<string, unknown>;
   // status 是校验后的诊断状态，未知值退回不可达。

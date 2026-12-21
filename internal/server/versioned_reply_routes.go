@@ -26,6 +26,10 @@ func (s *Server) mountVersionedReplyRoutes(r chi.Router) {
 		r.Post("/api/v1/reply-rules/greetings/clear-records/{cookie_id}", s.clearItemGreetingRecords)
 
 		// 账号外部 Agent 回复配置与连接测试。
+		// 个人全局 Agent 使用独立资源；只按登录用户选择记录，不放宽系统设置的管理员权限。
+		r.Get("/api/v1/global-agent-reply", s.getGlobalAgentReply)
+		r.Put("/api/v1/global-agent-reply", s.setGlobalAgentReply)
+		r.Post("/api/v1/global-agent-reply/test", s.testGlobalAgentReply)
 		r.Get("/api/v1/agent-replies/{cookie_id}", s.getAgentReply)
 		r.Put("/api/v1/agent-replies/{cookie_id}", s.setAgentReply)
 		r.Post("/api/v1/agent-replies/{cookie_id}/test", s.testAgentReply)

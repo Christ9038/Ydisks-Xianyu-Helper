@@ -122,7 +122,7 @@ func NewTransportApplicationServices(options TransportApplicationServiceOptions)
 		PublishAutomationRules: automationapp.NewPublishRuleService(automationRepository),
 		DefaultReplies:         defaultreplyapp.NewService(options.AutomationDependencies.NewDefaultReplyRepository()),
 		ItemGreetings:          itemgreetingapp.NewService(options.AutomationDependencies.NewItemGreetingRepository()),
-		AgentReplies:           agentreplyapp.NewService(options.AutomationDependencies.NewAgentReplyRepository(), NewAgentReplyTester()),
+		AgentReplies:           agentreplyapp.NewServiceWithGlobal(options.AutomationDependencies.NewAgentReplyRepository(), options.AutomationDependencies.NewGlobalAgentReplyRepository(), NewAgentReplyTester()),
 		ItemGroups:             agentreplyapp.NewGroupService(options.AutomationDependencies.NewItemGroupRepository()),
 		Keywords:               keywordsapp.NewService(options.AutomationDependencies.NewKeywordRepository()),
 		RuntimeLogs:            logsapp.NewService(options.RuntimeLogSource),

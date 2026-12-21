@@ -21,6 +21,15 @@ func platformSessionKey(cookieID, chatID string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// agentSessionIdentity 为个人配置隔离外部平台记忆；chatID 仍属于实际账号，换用户、地址或令牌后不沿用旧平台会话。
+// 返回值只含配置摘要与会话键，绝不把地址或令牌明文写入平台会话表；旧账号/分组配置保持原标识。
+func agentSessionIdentity(cfg db.AgentReplyRuntime, chatID string) string {
+	if cfg.SessionScope == "" {
+		return chatID
+	}
+	return opaqueChatID(cfg.SessionScope+"\x00"+cfg.EndpointURL+"\x00"+cfg.Token) + ":" + chatID
+}
+
 // replyViaPlatform 处理 dify/fastgpt 协议：把（合并后的）买家输入交给工作流 Agent 平台，并把文字回复发给买家。
 //
 // 与 replyViaModel 一样是单轮请求：不轮询、不产生改价提案、最多发送一条文字回复；
@@ -37,11 +46,14 @@ func (a *AgentReplier) replyViaPlatform(ctx context.Context, m ChatMessage, cfg 
 	// endpoint 是本次调用的目标平台；key 是稳定的会话派生标识。
 	endpoint := agentplatform.Endpoint{BaseURL: cfg.EndpointURL, Token: cfg.Token, HTTPClient: client}
 	// key 是由账号和会话号派生的稳定标识。
-	key := platformSessionKey(a.cookieID, m.ChatID)
+	key := platformSessionKey(a.cookieID, agentSessionIdentity(cfg, m.ChatID))
 	// item 是会话关联的商品信息，只读本地库；没有商品标识时为空。
 	item := a.itemContext(ctx, m)
 	// sessionChat 是 Dify 会话映射键：按买家会话加商品区分，换商品咨询时开新会话，避免沿用旧商品的 inputs。
 	sessionChat := difySessionChat(m.ChatID, item)
+	if cfg.SessionScope != "" {
+		sessionChat = agentSessionIdentity(cfg, sessionChat)
+	}
 	// sessionID 是本次请求使用的平台会话标识：FastGPT 的 chatId 直接取 key；Dify 的 conversation_id 由平台生成，需读取已保存的映射。
 	sessionID := key
 	if cfg.Protocol == db.AgentProtocolDify {

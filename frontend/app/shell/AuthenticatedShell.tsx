@@ -94,6 +94,8 @@ const PublishCategoryField = lazy(/* 类目字段随资源库模板编辑器按�
 const ResourceLibrary = lazy(/* ResourceLibrary 页面按路由激活时加载。 */ () => import('../features/library/pages/ResourceLibrary'));
 // Settings 是按需加载的系统设置页面，仅在管理员访问时加载。
 const Settings = lazy(/* Settings 页面按路由激活时加载。 */ () => import('../features/settings/pages/Settings'));
+/** AgentReplyPanel 经应用壳注入设置页，复用规则模块的个人配置表单，避免 feature 相互导入。 */
+const AgentReplyPanel = lazy(/* 个人配置仅在相应页面使用时加载。 */ () => import('../features/rules/components/AgentReplyPanel'));
 // APIAccessTokensPage 是独立路由页面，令牌管理代码仅在用户进入 API 管理时下载。
 const APIAccessTokensPage = lazy(/* 外部 API 管理页面按路由激活时加载。 */ () => import('../features/settings/pages/APIAccessTokensPage'));
 // Rules 是按需加载的自动化规则页面，避免首屏载入规则编辑器代码。
@@ -182,7 +184,7 @@ export const AppContent: React.FC<AppContentProps> = ({
       case 'library': return <ResourceLibrary onBatchStarted={onNavigateToItems} locationField={PublishLocationField} categoryField={PublishCategoryField} cardCreateDialog={CardCreateDialog} libraryImageChooser={LibraryImageChooser} />;
       case 'notifications': return <Notifications isAdmin={isAdmin} feishuBindingPanel={FeishuBindingPanel} />;
       case 'logs': return isAdmin ? <RuntimeLogs /> : <Dashboard />;
-      case 'settings': return isAdmin ? <Settings /> : <Dashboard />;
+      case 'settings': return isAdmin ? <Settings globalAgentPanel={<AgentReplyPanel accountID="" personal />} /> : <Dashboard />;
       case 'api-access': return <APIAccessTokensPage />;
       default: return <Dashboard />;
     }

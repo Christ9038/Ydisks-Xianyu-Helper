@@ -185,8 +185,13 @@ type AccountOwnership struct {
 
 // Repository 定义 Agent 配置用例所需的最小持久化能力。
 type Repository interface {
+	ConfigurationRepository
 	// CheckOwnership 查询账号所有者，不读取或解密任何凭证字段。
 	CheckOwnership(ctx context.Context, userID int64, cookieID string) (AccountOwnership, error)
+}
+
+// ConfigurationRepository 读写已由调用方确定授权范围的配置键；账号和个人配置分别注入独立仓储，不能混用。
+type ConfigurationRepository interface {
 	// Get 读取配置摘要；不存在返回 ErrConfigNotFound。
 	Get(ctx context.Context, cookieID string) (Settings, error)
 	// Save 保存配置并按 TokenAction 处理令牌。
@@ -221,6 +226,8 @@ type Service struct {
 	repository Repository
 	// tester 保存连接测试 Port；为空时测试返回 ErrUnavailable。
 	tester Tester
+	// global 是独立个人仓储的共用配置流程；旧账号专用构造器不提供个人用例。
+	global *configurationService
 }
 
 // NewService 创建 Agent 回复应用服务。
@@ -234,6 +241,19 @@ func (s *Service) Get(ctx context.Context, userID int64, cookieID string) (Setti
 	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
 		return Settings{}, err
 	}
+	return (&configurationService{repository: s.repository, tester: s.tester}).Get(ctx, cookieID)
+}
+
+// configurationService 共用配置读取、输入兼容、令牌换源限制和连接测试；不承担账号或个人身份授权。
+type configurationService struct {
+	// repository 只处理构造时指定的配置范围，授权由外层应用服务完成。
+	repository ConfigurationRepository
+	// tester 复用通用 Agent 出站连接测试，不读取平台账号凭证。
+	tester Tester
+}
+
+// Get 为已授权的 cookieID 配置键读取摘要；不存在时默认关闭。
+func (s *configurationService) Get(ctx context.Context, cookieID string) (Settings, error) {
 	// settings、err 保存读取结果；不存在时返回默认值而不是错误。
 	settings, err := s.repository.Get(ctx, cookieID)
 	if errors.Is(err, ErrConfigNotFound) {
@@ -248,6 +268,11 @@ func (s *Service) Update(ctx context.Context, userID int64, cookieID string, dra
 	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
 		return Settings{}, err
 	}
+	return (&configurationService{repository: s.repository, tester: s.tester}).Update(ctx, cookieID, draft)
+}
+
+// Update 对已授权的 cookieID 配置键执行与账号 Agent 相同的兼容补全、令牌限制和保存，返回无密钥摘要。
+func (s *configurationService) Update(ctx context.Context, cookieID string, draft Draft) (Settings, error) {
 	// normalized、err 保存规整后的草稿及校验错误。
 	normalized, err := normalizeDraft(draft)
 	if err != nil {
@@ -284,7 +309,7 @@ func (s *Service) Update(ctx context.Context, userID int64, cookieID string, dra
 	if err := s.repository.Save(ctx, cookieID, normalized); err != nil {
 		return Settings{}, err
 	}
-	return s.Get(ctx, userID, cookieID)
+	return s.Get(ctx, cookieID)
 }
 
 // Test 使用表单草稿向 Agent 发送一次 ping；retain 令牌时读取账号已保存令牌。
@@ -293,6 +318,11 @@ func (s *Service) Test(ctx context.Context, userID int64, cookieID string, input
 	if err := s.ensureOwned(ctx, userID, cookieID); err != nil {
 		return TestResult{}, err
 	}
+	return (&configurationService{repository: s.repository, tester: s.tester}).Test(ctx, cookieID, input)
+}
+
+// Test 对已授权的 cookieID 配置键执行单次无买家发送的连接测试；令牌不会离开测试端口。
+func (s *configurationService) Test(ctx context.Context, cookieID string, input TestInput) (TestResult, error) {
 	if s.tester == nil {
 		return TestResult{}, ErrUnavailable
 	}
@@ -330,7 +360,7 @@ func (s *Service) Test(ctx context.Context, userID int64, cookieID string, input
 
 // storedSettings 返回账号已保存的配置摘要；尚未保存配置时返回默认值。
 // 供未提交某些字段的旧客户端保存配置时沿用原值，避免把订单阶段开关、协议、模型或提示词意外重置。
-func (s *Service) storedSettings(ctx context.Context, cookieID string) (Settings, error) {
+func (s *configurationService) storedSettings(ctx context.Context, cookieID string) (Settings, error) {
 	// stored、err 保存账号已保存配置的非敏感摘要及读取错误。
 	stored, err := s.repository.Get(ctx, cookieID)
 	if errors.Is(err, ErrConfigNotFound) {
@@ -375,7 +405,7 @@ func validateProtocolFields(enabled bool, protocol, model, systemPrompt string) 
 // requireTokenReentry 阻止已保存的访问令牌被发往新的地址来源：令牌只对保存时的协议、主机和端口有效，
 // 更换来源后必须重新输入令牌或选择清除，否则拿到登录会话的人只需改地址再点“测试”就能把令牌发给自己的服务器。
 // 只在命令为 retain、账号已保存令牌、新地址非空且来源与已保存地址不同时拒绝；仅修改路径或查询参数不受影响。
-func (s *Service) requireTokenReentry(ctx context.Context, cookieID, endpointURL, tokenAction string) error {
+func (s *configurationService) requireTokenReentry(ctx context.Context, cookieID, endpointURL, tokenAction string) error {
 	if tokenAction != TokenRetain || endpointURL == "" {
 		return nil
 	}

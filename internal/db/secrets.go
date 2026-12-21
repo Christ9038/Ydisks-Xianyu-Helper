@@ -137,6 +137,10 @@ func (s *Store) EncryptLegacySecrets(ctx context.Context) error {
 	if err := migrateLegacyAgentReplyTokens(ctx, tx, codec); err != nil {
 		return err
 	}
+	// err 表示个人全局 Agent 访问令牌升级失败，失败时不提交任何敏感字段迁移。
+	if err := migrateLegacyGlobalAgentTokens(ctx, tx, codec); err != nil {
+		return err
+	}
 	// err 表示商品分组 Agent 访问令牌升级失败。
 	if err := migrateLegacyItemGroupTokens(ctx, tx, codec); err != nil {
 		return err

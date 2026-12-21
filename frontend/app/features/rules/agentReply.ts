@@ -131,7 +131,7 @@ export const agentReplyErrorMessage = (error: unknown): string => {
 
 // useAgentReply 管理账号 Agent 回复配置的加载、编辑、保存和连接测试。
 // accountID 为空表示尚未选择账号；加载与测试请求都带最新代次和取消信号，账号切换或卸载后到达的响应不会覆盖当前状态。
-export const useAgentReply = (accountID: string) => {
+export const useAgentReply = (accountID: string, scope: 'account' | 'personal' = 'account') => {
   // settings 是服务端最近一次确认的配置（不含令牌）；null 表示尚未加载。
   const [settings, setSettings] = useState<AgentReplySettings | null>(null);
   // form 是正在编辑的表单草稿。
@@ -153,6 +153,8 @@ export const useAgentReply = (accountID: string) => {
   // accountRef 保存最新账号，供异步回调判断响应是否仍属于当前账号。
   const accountRef = useRef(accountID);
   accountRef.current = accountID;
+  /** mounted 由配置生命周期拥有，卸载后保存结果不得再回填草稿或敏感输入。 */
+  const mounted = useRef(true);
   // savingRef 同步记录保存在途的账号集合，用于在同一账号上即时拒绝重复提交，不依赖异步的 React 状态。
   const savingRef = useRef<Set<string>>(new Set());
   // loadAbort、testAbort 取消被新请求取代的在途请求。
@@ -184,7 +186,7 @@ export const useAgentReply = (accountID: string) => {
     setLoading(true);
     try {
       // next 是服务端返回的配置。
-      const next = await getAgentReplySettings(key, { signal: controller.signal });
+      const next = scope === 'personal' ? await getAgentReplySettings(key, { signal: controller.signal }, scope) : await getAgentReplySettings(key, { signal: controller.signal });
       if (!isCurrentRequest(generation, loadGeneration.current, key, accountRef.current)) return;
       setSettings(next);
       setForm(agentReplyFormFromSettings(next));
@@ -195,11 +197,13 @@ export const useAgentReply = (accountID: string) => {
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
-  }, []);
+  }, [scope]);
 
   useEffect(/* 当前副作用在账号变化时重新加载配置，并在卸载时取消全部在途请求。 */ () => {
+    mounted.current = true;
     void reload();
     return /* 当前回调使卸载后到达的响应失效并取消请求。 */ () => {
+      mounted.current = false;
       loadGeneration.current = nextRequestGeneration(loadGeneration.current);
       testGeneration.current = nextRequestGeneration(testGeneration.current);
       loadAbort.current?.abort();
@@ -246,8 +250,8 @@ export const useAgentReply = (accountID: string) => {
     setSavingAccounts(/* current 是更新前的在途保存账号集合。 */ current => new Set(current).add(key));
     try {
       // saved 是服务端确认的配置。
-      const saved = await saveAgentReplySettings(key, agentReplyPayloadFromForm(form));
-      if (accountRef.current === key) {
+      const saved = scope === 'personal' ? await saveAgentReplySettings(key, agentReplyPayloadFromForm(form), scope) : await saveAgentReplySettings(key, agentReplyPayloadFromForm(form));
+      if (mounted.current && accountRef.current === key) {
         setSettings(saved);
         setForm(agentReplyFormFromSettings(saved));
         setTestResult(null);
@@ -255,18 +259,18 @@ export const useAgentReply = (accountID: string) => {
       }
       return true;
     } catch (/* error 表示保存失败的原因。 */ error) {
-      if (accountRef.current === key) setToast({ type: 'error', text: agentReplyErrorMessage(error) });
+      if (mounted.current && accountRef.current === key) setToast({ type: 'error', text: agentReplyErrorMessage(error) });
       return false;
     } finally {
       savingRef.current.delete(key);
-      setSavingAccounts(/* current 是更新前的在途保存账号集合。 */ current => {
+      if (mounted.current) setSavingAccounts(/* current 是更新前的在途保存账号集合。 */ current => {
         // next 是移除本次账号后的在途保存账号集合。
         const next = new Set(current);
         next.delete(key);
         return next;
       });
     }
-  }, [accountID, form]);
+  }, [accountID, form, scope]);
 
   // submitting 表示当前选中账号是否有保存在途；由在途集合派生，不单独存状态。
   const submitting = accountID !== '' && savingAccounts.has(accountID);
@@ -293,7 +297,7 @@ export const useAgentReply = (accountID: string) => {
     setTestResult(null);
     try {
       // result 是 Agent 的诊断结果。
-      const result = await testAgentReplyConnection(key, agentReplyPayloadFromForm(form), { signal: controller.signal });
+      const result = scope === 'personal' ? await testAgentReplyConnection(key, agentReplyPayloadFromForm(form), { signal: controller.signal }, scope) : await testAgentReplyConnection(key, agentReplyPayloadFromForm(form), { signal: controller.signal });
       if (!isCurrentRequest(generation, testGeneration.current, key, accountRef.current)) return;
       setTestResult(result);
     } catch (/* error 表示测试请求失败的原因。 */ error) {
@@ -302,7 +306,7 @@ export const useAgentReply = (accountID: string) => {
     } finally {
       if (generation === testGeneration.current) setTesting(false);
     }
-  }, [accountID, form]);
+  }, [accountID, form, scope]);
 
   // dismissToast 清除提示。
   const dismissToast = useCallback(/* 当前回调清除提示。 */ () => setToast(null), []);
