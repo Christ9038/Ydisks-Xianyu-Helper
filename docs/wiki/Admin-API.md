@@ -45,7 +45,7 @@ Authorization: Bearer ydk_live_…
 | --- | --- |
 | `accounts:read` | Read the current user's account IDs, non-sensitive summaries, and single-account details; Cookie and login passwords are excluded. |
 | `items:read` | Read items, sync item lists, read platform stock, request publish-category candidates, and read batch results. Syncing and stock reads call Xianyu. |
-| `items:publish` | Publish a single item, preview/start a batch, cancel a batch, and retry failed rows. |
+| `items:publish` | Publish a single item, preview/start a batch, cancel a batch, and retry failed rows. Remote image URLs in a batch are downloaded by the server and follow the "restrict outbound HTTP to public addresses" switch (off by default); enable it if you give this scope to an untrusted party. |
 | `items:unpublish` | Unlist an item owned by the current user on Xianyu; it does not delete the platform item or local record. |
 | `orders:read` | Read order lists and details, including stored recipient name, phone, and address; the delivered-card endpoint needs `cards:read`. |
 | `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. **Message text includes card secrets and delivery content already sent to buyers.** |

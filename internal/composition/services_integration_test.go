@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"xianyu-go/internal/application/accountproxy"
@@ -347,5 +348,43 @@ func TestRegisterQRSessionProxyNilService(t *testing.T) {
 	var service *accountLoginService
 	if service.RegisterQRSessionProxy("s", 1) {
 		t.Fatal("未初始化服务不应登记成功")
+	}
+}
+
+// TestDownloadImageURLFollowsOutboundPolicy 固定批量铺货远程图片的出站边界：
+// 出站公网开关关闭（默认）时允许访问本机或局域网图床，开启后拒绝，且请求不会到达目标服务；
+// 开关再次关闭后恢复可用，证明开关切换对后续下载立即生效。
+func TestDownloadImageURLFollowsOutboundPolicy(t *testing.T) {
+	// pngHeader 是足以被识别为 PNG 的最小图片字节。
+	pngHeader := []byte("\x89PNG\r\n\x1a\n\x00")
+	// hits 统计到达本机测试服务的请求数，用于证明被拒绝时请求没有发出。
+	var hits atomic.Int64
+	// server 是监听本机回环地址的图片服务，代表局域网图床或内网服务。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngHeader)
+	}))
+	t.Cleanup(server.Close)
+	// previous 保存测试前的全局出站策略，结束后恢复。
+	previous := netguard.DefaultPublicOnly()
+	t.Cleanup(func() { netguard.SetDefaultPublicOnly(previous) })
+	// ctx 是下载共用的上下文。
+	ctx := context.Background()
+
+	netguard.SetDefaultPublicOnly(false)
+	// err 保存本次下载错误，用于断言开关状态下的放行或拒绝。
+	if _, _, err := downloadImageURL(ctx, server.URL); err != nil || hits.Load() != 1 {
+		t.Fatalf("开关关闭时应允许访问局域网图床: err=%v hits=%d", err, hits.Load())
+	}
+	netguard.SetDefaultPublicOnly(true)
+	// err 保存本次下载错误，用于断言开关状态下的放行或拒绝。
+	if _, _, err := downloadImageURL(ctx, server.URL); err == nil || hits.Load() != 1 {
+		t.Fatalf("开关开启时应拒绝本机地址且不发出请求: err=%v hits=%d", err, hits.Load())
+	}
+	netguard.SetDefaultPublicOnly(false)
+	// err 保存本次下载错误，用于断言开关状态下的放行或拒绝。
+	if _, _, err := downloadImageURL(ctx, server.URL); err != nil || hits.Load() != 2 {
+		t.Fatalf("开关再次关闭后应恢复访问: err=%v hits=%d", err, hits.Load())
 	}
 }

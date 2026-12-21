@@ -704,14 +704,17 @@ func readBatchImageFile(uploadDir, reference string) ([]byte, string, string, er
 	return data, contentType, filepath.Base(relativePath), nil
 }
 
-// downloadImageURL 仅从公网地址下载受大小和媒体类型限制的发布图片。
+// downloadImageURL 下载批量铺货行引用的远程图片，受大小和媒体类型限制。
+// 出站范围遵循“限制用户配置的 HTTP 出站请求只能访问公网”开关：默认关闭，局域网部署可使用内网图床；
+// 开启后拒绝本机、内网、链路本地和云元数据地址（含重定向与 DNS 重新解析时的校验）。
+// 请求在状态码、大小和媒体类型校验之前发出，因此开关关闭时不要把 items:publish 令牌交给不可信方。
 func downloadImageURL(ctx context.Context, rawURL string) ([]byte, string, error) {
 	// request、requestErr 分别是受调用方取消控制的公网图片下载请求及其构造错误。
 	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if requestErr != nil || (request.URL.Scheme != "http" && request.URL.Scheme != "https") || request.URL.Hostname() == "" {
 		return nil, "", fmt.Errorf("图片 URL 无效: %s", rawURL)
 	}
-	// client 是限制内网访问的公网 HTTP 客户端；response、responseErr 是下载响应及其网络错误。
+	// client 是遵循出站策略开关的 HTTP 客户端，开关开启时只允许公网目标。
 	client := netguard.ConfiguredHTTPClient(30 * time.Second)
 	// response、responseErr 分别是远端图片响应及网络失败；正文必须在本函数返回前关闭。
 	response, responseErr := client.Do(request)
