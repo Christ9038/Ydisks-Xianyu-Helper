@@ -5,6 +5,7 @@ import { emojiURL,renderXianyuText,xianyuEmojis } from '../../../chatEmojis';
 import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
+import { useConversationHandoff } from './useConversationHandoff';
 import { collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime } from './state';
 import type { ChatFeatureState,ChatLiveState,SessionsByAccount } from './types';
 import type { ChatDeepLink } from '../../../shared/browser/chatDeepLink';
@@ -33,6 +34,10 @@ const reportChatRead = (...args: Parameters<typeof markChatRead>): void => {
 
 /** Chat Hook 对外暴露的状态、引用和交互动作。 */
 export type UseChatResult = ChatFeatureState & {
+  /** 列表生命周期拥有的接管命令，切换标题不会取消原命令。 */
+  handoffCommands: ReturnType<typeof useConversationHandoff>;
+  /** 接收动作确认后的同一账号会话门禁，不修改选择或发送消息。 */
+  acceptHandoffSession: (session: ChatSession) => void;
   /** 待确认发送的图片预览；URL 仅在当前预览会话内有效。 */
   pendingImage: PendingImagePreview | null;
   /** 当前选中的会话 ID。 */
@@ -464,7 +469,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       setMessages(page.messages);
       setHasOlder(page.has_more);
       setHistoryCursor(page.next_cursor);
-      if (page.session) setSessionsByAccount(/* 当前回调处理集合中的单个元素。 */ current => ({ ...current, [activeAccountID]: (current[activeAccountID] || []).map(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === page.session?.chat_id ? page.session! : session) }));
+      if (page.session) setSessionsByAccount(/* 消息响应不查询人工门禁，因此只合并展示字段并保留本地列表状态。 */ current => ({ ...current, [activeAccountID]: (current[activeAccountID] || []).map(/* session 是真实账号下正在合并的会话摘要。 */ session => session.chat_id === page.session?.chat_id ? { ...session, ...page.session } : session) }));
       setSessionsByAccount(/* 当前回调处理集合中的单个元素。 */ current => ({ ...current, [activeAccountID]: (current[activeAccountID] || []).map(/* 当前回调处理集合中的单个元素。 */ session => session.chat_id === activeChatID ? { ...session, unread_count: 0 } : session) }));
     }).catch(/* 当前回调处理用户交互或异步状态变化。 */ loadError => {
       if (isCurrentChatRequest(messageSequence.current, sequence, controller.signal) && !isChatAbortError(loadError)) setError(loadError instanceof Error ? loadError.message : '加载消息失败');
@@ -954,7 +959,24 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
 		setSendNotice(notice);
 	}, []);
 
+  /** 把已确认切换结果合并到同一账号同一会话；不允许旧选择改写当前选择。 */
+  const acceptHandoffSession = useCallback(/* session 是动作返回的服务器摘要。 */ (session: ChatSession): void => {
+    // 终止旧列表与追加页，避免动作确认后旧摘要把较新门禁覆盖；不改变已加载分页和当前选择。
+    sessionSequence.current += 1;
+    sessionController.current?.abort();
+    sessionReloadingRef.current = false;
+    contactSequence.current += 1;
+    contactController.current?.abort();
+    setContactsLoading(false);
+    setSessionsByAccount(/* current 是唯一会话状态容器，更新只覆盖门禁字段。 */ current => ({ ...current, [session.account_id]: (current[session.account_id] || []).map(/* candidate 是同一真实账号下的摘要。 */ candidate => candidate.chat_id === session.chat_id ? { ...candidate, handoff: session.handoff } : candidate) }));
+  }, []);
+
+  // handoffCommands 与唯一会话列表一起存活，晚到结果只更新响应中的账号会话，不改变当前选择。
+  const handoffCommands = useConversationHandoff(selectedSession, acceptHandoffSession);
+
   return {
+    handoffCommands,
+    acceptHandoffSession,
     accounts, activeAccountID, activeSessions, selectedSession, activeAccount, messages, search, unreadOnly, draft, loading, messagesLoading, olderLoading, hasOlder, contactsLoading, hasMoreContacts: platformHasMoreContacts[activeAccountID] === true || storedHasMoreContacts[activeAccountID] === true, emojiOpen, sending, error, sendNotice, liveState, pendingImage,
     activeChatID, filteredSessions, scrollRef, imageInputRef, setActiveAccountID, setActiveChatID, setSearch, setUnreadOnly, setDraft, setEmojiOpen,
 		reloadSessions, loadMoreContacts, loadOlderMessages, handleMessageScroll, showJumpToBottom, scrollToBottom, handleSend, handleQuickReply, handleQuickReplyImage, handleLibraryImage, handleImage, handlePastedImages, confirmSendImage, closeImagePreview, retrySend, retryAvailable: Boolean(retryText || retryImage), deletingChatID, deleteError, deleteConversation, clearDeleteError, acceptOutgoingMessage, unreadForAccount,

@@ -66,6 +66,8 @@ type Message struct {
 
 // Session 是聊天历史用例使用的会话摘要，不包含 Cookie 或其他秘密。
 type Session struct {
+	// Handoff 仅在本地会话列表或显式切换响应中携带，其他消息响应不读取门禁。
+	Handoff *Handoff
 	// AccountID 是会话所属账号标识。
 	AccountID string
 	// ChatID 是平台聊天会话标识。
@@ -242,6 +244,8 @@ type ReadMessageIDResolver interface {
 
 // Service 编排聊天历史查询，不持有 HTTP 请求或数据库连接。
 type Service struct {
+	// handoffs 是构造后只读的账号运行时门禁端口，状态不在应用层复制保存。
+	handoffs HandoffProvider
 	// repository 保存由调用方注入的最小持久化端口。
 	repository Repository
 	// outgoing 保存实时发送用例的本地消息写入端口。

@@ -13,6 +13,7 @@ func (s *Server) mountVersionedChatTaskRoutes(r chi.Router) {
 		r.Use(auth.RequireAuth)
 
 		r.Get("/api/v1/chat/sessions", s.listChatSessions)
+		r.Put("/api/v1/chat/sessions/handoff", s.transferChatConversation)
 		r.Delete("/api/v1/chat/sessions", s.deleteChatSession)
 		r.Get("/api/v1/chat/messages", s.listChatMessages)
 		r.Post("/api/v1/chat/messages", s.sendChatMessage)

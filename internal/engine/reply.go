@@ -193,7 +193,9 @@ func (r *ReplyService) loadManualTakeoverGate(ctx context.Context, chatID string
 	}
 	// window 是配置的暂停窗口时长。
 	window := time.Duration(setting.Minutes) * time.Minute
-	return manualTakeoverGate{paused: r.manualTakeover.isPaused(chatID, window), scopeAll: setting.Scope == db.ManualTakeoverScopeAll, window: window}
+	// explicit 表示用户主动暂停全部回复，独立于自动检测开关与范围。
+	explicit, _ := r.manualTakeover.explicitPause(chatID)
+	return manualTakeoverGate{paused: r.manualTakeover.isPaused(chatID, window), scopeAll: explicit || setting.Scope == db.ManualTakeoverScopeAll, window: window}
 }
 
 // requestManualReply 在命中“通知人工”关键词后让会话进入人工介入窗口，并在去重窗口内最多发送一次通知。

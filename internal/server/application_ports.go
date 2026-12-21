@@ -220,6 +220,8 @@ type AccountTasksPort interface {
 
 // ChatPort 定义聊天 HTTP 端点消费的会话、消息和平台投递能力。
 type ChatPort interface {
+	// chatHandoffPort 提供本地门禁读取与切换，不扩展聊天消息发送职责。
+	chatHandoffPort
 	SendingAvailable() bool
 	ImageUploadAvailable() bool
 	Subscribe(context.Context, int64) (<-chan chatapp.Event, func(), error)

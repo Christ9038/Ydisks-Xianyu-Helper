@@ -1,5 +1,15 @@
 # 管理 API
 
+## 会话接管（入站管理 API）
+
+产品内示例入口：**外部 API 管理 → 会话接管 API 文档**。查询复用 `GET /api/v1/chat/sessions?account_id=example-account`（`chat:read`），在原本地分页会话摘要的 `handoff` 中返回 `paused`、`explicit`、`scope`、`resume_at`（Unix 秒）和不透明 `version`；不增加专门 GET，不使用消息查询刷新门禁，不传 `refresh=1`，不会新增 MTOP 请求。必须按真实 `account_id + chat_id` 匹配；`handoff` 缺失表示运行时不可用。
+
+明确转人工和交回 AI 复用 `PUT /api/v1/chat/sessions/handoff`（`chat:takeover`），请求分别为 `{"account_id":"example-account","chat_id":"example-chat","mode":"human","version":"从查询原样取得"}` 和 `{"account_id":"example-account","chat_id":"example-chat","mode":"ai","version":"从最新响应原样取得"}`。两者均返回 `{"session":{...原会话摘要,"handoff":{"paused":true,"explicit":true,"scope":"all","resume_at":0,"version":"新版本"}}}`，交回后 `paused/explicit=false`、`scope=""`。完整可执行 JSON 示例在产品文档面板。
+
+沿用登录 Cookie 或 Bearer 令牌，只允许当前属主账号下的可见会话；重复 chat_id 不跨账号共享门禁。转人工暂停该会话全部自动回复，沿用账号暂停分钟数；0 只关闭自动触发，显式操作仍生效并显示“手动恢复”，到用户交回或账号运行时重建结束。状态只存内存，服务重启清除。交回只清除本会话人工门禁，不开启未配置或禁用的 Agent，不清除其他账号/安全暂停，不改变优先级，不发送或重放。未暂停不保证一定回复。
+
+尚未提交的轮次按原合同取消；已提交且不可中断的发送可能完成。请求建议等待最多 30 秒，超时或客户端取消不表示服务器未执行，应重新读取确认，不自动反向操作。400 参数无效、401 未认证、403 越权或缺少 scope、404 本账号会话不存在、409 版本变化、503 运行时不可用、500 本地读取失败；错误沿用统一 `error` 信封。409 必须读取新版本并由用户明确重试。此入站控制接口与现有 Agent 工作流协议方向不同，不替代其文档。
+
 [English](Admin-API) | 中文
 
 这些接口**没有对应的后台页面**，面向运维人员和脚本。唯一的契约来源是 `api/openapi.yaml`；调用前需要先通过 `POST /api/v1/session/login` 登录并携带会话 Cookie（`cookieAuth`），错误统一使用标准错误响应。未登录返回 401；除“只含调用者自己的渠道”的通知列表外，下表接口都要求管理员，非管理员返回 403。

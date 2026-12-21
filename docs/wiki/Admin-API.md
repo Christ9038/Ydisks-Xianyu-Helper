@@ -1,5 +1,15 @@
 # Admin API
 
+## Conversation handoff (inbound management API)
+
+Product documentation: **External API management → Conversation handoff API documentation**. Read `GET /api/v1/chat/sessions?account_id=example-account` with `chat:read`; the existing local paginated summaries add `handoff` containing `paused`, `explicit`, `scope`, `resume_at` (Unix seconds), and opaque `version`. Match the actual `account_id + chat_id`. Missing `handoff` means the runtime is unavailable. No separate status GET, message-history refresh, pagination expansion, or MTOP request is introduced; omit `refresh=1`.
+
+Both explicit operations use `PUT /api/v1/chat/sessions/handoff` with `chat:takeover`: `{"account_id":"example-account","chat_id":"example-chat","mode":"human","version":"copy from query"}` or `{"account_id":"example-account","chat_id":"example-chat","mode":"ai","version":"copy from latest response"}`. Both return `{"session":{...original summary,"handoff":{"paused":true,"explicit":true,"scope":"all","resume_at":0,"version":"new version"}}}`; handback returns `paused/explicit=false` and empty scope. Complete JSON request/response examples are visible in the product panel.
+
+Existing cookie authentication or Bearer authorization applies; only visible conversations owned by the caller are allowed, including duplicate chat IDs on different accounts. Human mode pauses all automatic replies for this conversation using the account timeout. Zero disables automatic detection only: explicit handoff requires manual recovery until handback or runtime reconstruction. State is memory-only and clears on restart. AI mode clears only this conversation's manual gate; it never enables an unconfigured/disabled Agent, clears other account/safety pauses, changes priorities, sends, or replays. Not paused does not promise a reply.
+
+Uncommitted turns are cancelled under the existing contract; already committed non-interruptible sends may complete. Use a 30-second client timeout; timeout/cancellation does not prove the server did not apply the operation, so read again rather than automatically reversing it. Errors use the existing error envelope: 400 invalid input, 401 unauthenticated, 403 ownership/scope, 404 conversation not found under this account, 409 changed version, 503 unavailable runtime, 500 local read failure. On 409, read a fresh version and require an explicit retry. These inbound control APIs do not replace the separately documented Agent workflow protocol.
+
 [中文](管理API.zh-CN) | English
 
 The admin endpoints in the first section have **no console page** and are meant for operators and scripts. The external API section below documents the separate console-managed, user-scoped API access tokens. The only contract source is `api/openapi.yaml`; every call needs a logged-in session cookie (`cookieAuth`) from `POST /api/v1/session/login`, and errors use the unified error envelope. Unauthenticated calls get 401; apart from the notification list restricted to the caller's own channels, every endpoint below requires an administrator and returns 403 to other users.

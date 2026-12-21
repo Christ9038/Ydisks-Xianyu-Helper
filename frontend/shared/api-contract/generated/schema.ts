@@ -1039,6 +1039,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/sessions/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 显式转人工或交回 AI（不发送或重放消息）
+         * @description 需要登录会话或 chat:takeover Bearer 权限，并校验账号与会话归属。 mode=human 暂停该会话全部自动回复；沿用账号人工暂停时长，0 时手动恢复。 mode=ai 只清除该会话人工门禁，不启用 Agent 或解除其他安全暂停。 version 来自 GET /api/v1/chat/sessions 的 handoff；冲突返回 409。 状态仅存运行时内存，重建或重启清除；已提交不可中断的投递可能完成。
+         */
+        put: operations["putApiV1ChatSessionHandoff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/manual-takeover/{cookie_id}": {
         parameters: {
             query?: never;
@@ -4173,7 +4193,31 @@ export interface components {
         SystemSettingsResponse: {
             [key: string]: string | number | boolean;
         };
+        ChatHandoff: {
+            paused: boolean;
+            explicit: boolean;
+            /**
+             * Format: int64
+             * @description Unix 秒，暂停且为 0 时手动恢复
+             */
+            resume_at: number;
+            /** @description 进程内不透明版本，必须原样提交 */
+            version: string;
+            /** @enum {string} */
+            scope: "" | "ai" | "all";
+        };
+        ChatHandoffRequest: {
+            account_id: string;
+            chat_id: string;
+            /** @enum {string} */
+            mode: "human" | "ai";
+            version: string;
+        };
+        ChatHandoffResponse: {
+            session: components["schemas"]["ChatSession"];
+        };
         ChatSession: {
+            handoff?: components["schemas"]["ChatHandoff"];
             account_id: string;
             chat_id: string;
             peer_user_id: string;
@@ -10356,6 +10400,93 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1ChatSessionHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatHandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description 返回相同会话摘要与最新门禁，重复同目标操作不延长暂停 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatHandoffResponse"];
+                };
+            };
+            /** @description 参数或 mode 无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 未登录或令牌无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 缺少 chat:takeover 或账号不属于当前用户 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 该账号下会话不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 版本冲突，必须读取当前状态后明确重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 本地存储读取失败 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 账号运行时不可用，未修改状态 */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
