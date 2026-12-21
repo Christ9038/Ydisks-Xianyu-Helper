@@ -12,6 +12,9 @@ import (
 
 // reviewRequestRuleDue 封装review请求规则Due业务协调。
 func reviewRequestRuleDue(order db.Order, rule db.AutomationRule) bool {
+	if db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus)) == "cancelled" {
+		return false
+	}
 	// cfg 用于本次流程后续判断的cfg
 	cfg := parseReviewRuleConfig(rule.ConfigJSON)
 	if cfg.MaxAttempts > 0 && order.ReviewRequestCount >= cfg.MaxAttempts {

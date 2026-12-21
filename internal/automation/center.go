@@ -299,6 +299,10 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	if task.TriggerType == "" || task.AccountID == "" {
 		return false, nil
 	}
+	// reviewErr 在事实回写和暂停入队前核对求评价订单，防止旧快照覆盖收件身份或已退款任务再次排队。
+	if reviewErr := c.runs.validateReviewRequestOrder(ctx, task); reviewErr != nil {
+		return false, reviewErr
+	}
 	// 简化付款消息只有会话标识，先从本账号待发货订单回填订单事实，再记录事件和匹配规则。
 	if // resolveErr 保存简化消息订单事实回填错误
 	resolvedTask, resolveErr := c.resolvePaidTaskOrder(ctx, task); resolveErr != nil {

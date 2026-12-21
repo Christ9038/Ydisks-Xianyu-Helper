@@ -58,8 +58,8 @@ func TestSchedulerReviewRequestCapsPerAccountPerScan(t *testing.T) {
 	for /* i 是订单序号，用于生成唯一订单号与会话号 */ i := range 30 {
 		if // err 保存该步骤的数据库或调度错误，非空即中断测试。
 		_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
-			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at)
-			VALUES (?,?,?,?,1,?,0,?)`, fmt.Sprintf("cap-%03d", i), "cid", "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
+			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at,order_status)
+			VALUES (?,?,?,?,1,?,0,?,'shipped')`, fmt.Sprintf("cap-%03d", i), "cid", "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -236,8 +236,8 @@ func TestSchedulerReviewRequestFailedAttemptsConsumeQuota(t *testing.T) {
 	for /* i 是订单序号，用于生成唯一订单号与会话号 */ i := range 20 {
 		if // err 是写入到期订单夹具的错误。
 		_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
-			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at)
-			VALUES (?,?,?,?,1,?,0,?)`, fmt.Sprintf("fail-%03d", i), "cid", "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
+			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at,order_status)
+			VALUES (?,?,?,?,1,?,0,?,'shipped')`, fmt.Sprintf("fail-%03d", i), "cid", "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
 			t.Fatal(err)
 		}
 	}
