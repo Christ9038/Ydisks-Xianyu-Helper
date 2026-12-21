@@ -315,8 +315,9 @@ func TestExecuteRuleGapBranches(t *testing.T) {
 			g.coord.notifyResult = func(_ context.Context, _ Task, _ int64, status string, _ int, _ string) {
 				notified = append(notified, status)
 			}
-			execGapSQL(t, g.store, `INSERT INTO orders (order_id, cookie_id, item_id, buyer_id, chat_id, system_shipped, shipped_at, review_request_count)
-				VALUES ('o-review-gap', 'gap-acc', 'item-uncertain', 'b', 'c', 1, '`+time.Now().UTC().Add(-2*time.Hour).Format("2006-01-02 15:04:05")+`', 0)`)
+			// 已发送计数故障场景需要明确的已发货状态；未知状态应在发送前被拦截。
+			execGapSQL(t, g.store, `INSERT INTO orders (order_id, cookie_id, item_id, buyer_id, chat_id, system_shipped, shipped_at, review_request_count, order_status)
+				VALUES ('o-review-gap', 'gap-acc', 'item-uncertain', 'b', 'c', 1, '`+time.Now().UTC().Add(-2*time.Hour).Format("2006-01-02 15:04:05")+`', 0, 'shipped')`)
 			execGapSQL(t, g.store, `CREATE TRIGGER gap_abort_orders BEFORE UPDATE OF review_request_count ON orders WHEN NEW.review_request_count>OLD.review_request_count BEGIN SELECT RAISE(FAIL, 'forced counter failure'); END`)
 			if withQuarantineFailure {
 				execGapSQL(t, g.store, abortReview)

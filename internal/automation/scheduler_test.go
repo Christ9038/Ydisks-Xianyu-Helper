@@ -469,8 +469,8 @@ func TestSchedulerScanExecutesDueThenSkipsOnMaxAttempts(t *testing.T) {
 	shipped := time.Now().UTC().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
 	if // err 用于本次流程后续判断的err
 	_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
-		(order_id, cookie_id, item_id, buyer_id, chat_id, system_shipped, shipped_at, review_request_count)
-		VALUES ('o-sched', 'cid', 'item-1', 'buyer-1', 'chat-1', 1, ?, 0)`, shipped); err != nil {
+		(order_id, cookie_id, item_id, buyer_id, chat_id, system_shipped, shipped_at, review_request_count, order_status)
+		VALUES ('o-sched', 'cid', 'item-1', 'buyer-1', 'chat-1', 1, ?, 0, 'shipped')`, shipped); err != nil {
 		t.Fatalf("insert order: %v", err)
 	}
 
@@ -525,8 +525,8 @@ func TestSchedulerWaitsForWebSocketBeforeCreatingRun(t *testing.T) {
 	shipped := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
 	if // err 用于本次流程后续判断的err
 	_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
-		(order_id,cookie_id,item_id,buyer_id,chat_id,system_shipped,shipped_at)
-		VALUES ('wait-ws-order','cid','item-ready','buyer','chat',1,?)`, shipped); err != nil {
+		(order_id,cookie_id,item_id,buyer_id,chat_id,system_shipped,shipped_at,order_status)
+		VALUES ('wait-ws-order','cid','item-ready','buyer','chat',1,?,'shipped')`, shipped); err != nil {
 		t.Fatal(err)
 	}
 	// sender 用于本次流程后续判断的sender
@@ -592,8 +592,8 @@ func TestSchedulerScansMoreThanOneReviewPage(t *testing.T) {
 		}
 		if // err 用于本次流程后续判断的err
 		_, err := store.DB.ExecContext(ctx, `INSERT INTO orders
-			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at)
-			VALUES (?,?,?,?,1,?,0,?)`, fmt.Sprintf("review-%03d", i), cookieID, "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
+			(order_id,cookie_id,buyer_id,chat_id,system_shipped,shipped_at,review_request_count,updated_at,order_status)
+			VALUES (?,?,?,?,1,?,0,?,'shipped')`, fmt.Sprintf("review-%03d", i), cookieID, "buyer", fmt.Sprintf("chat-%03d", i), shipped, shipped); err != nil {
 			t.Fatal(err)
 		}
 	}

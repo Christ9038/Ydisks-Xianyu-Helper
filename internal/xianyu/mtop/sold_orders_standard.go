@@ -370,7 +370,8 @@ func extractStandardReceiver(rawLogistics any) (name, phone, addr, city string) 
 		city
 }
 
-// normalizeStandardSoldOrderStatus 将通用已售订单接口的数字状态码与文案归一到本地订单状态。
+// normalizeStandardSoldOrderStatus 将 raw 数字码与 statusMsg 文案归一到本地状态；inRefund 仍优先标记退款中。
+// 文案回退先识别退款成功和关闭，避免“退款成功”的成功二字被解释成买家确认收货；不产生 I/O。
 func normalizeStandardSoldOrderStatus(raw, statusMsg string, inRefund bool) string {
 	if inRefund {
 		return "refunding"
@@ -392,10 +393,10 @@ func normalizeStandardSoldOrderStatus(raw, statusMsg string, inRefund bool) stri
 		return "pending_ship"
 	case strings.Contains(statusMsg, "已发货"), strings.Contains(statusMsg, "发出"):
 		return "shipped"
-	case strings.Contains(statusMsg, "成功"), strings.Contains(statusMsg, "完成"):
-		return "completed"
 	case strings.Contains(statusMsg, "关闭"), strings.Contains(statusMsg, "退款成功"):
 		return "cancelled"
+	case strings.Contains(statusMsg, "成功"), strings.Contains(statusMsg, "完成"):
+		return "completed"
 	}
 	return "unknown"
 }

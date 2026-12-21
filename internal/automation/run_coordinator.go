@@ -233,6 +233,10 @@ func (r automationRunCoordinator) executeRuleReporting(ctx context.Context, task
 
 // prepareRuleRun 先补全任务事实和动作计划，再恢复既有运行或原子创建新的幂等运行；skipped 为 true 表示重复事件或已失效恢复任务无需执行。
 func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task, rule db.AutomationRule) (preparedTask Task, run *db.AutomationRun, skipped bool, err error) {
+	// reviewErr 阻止已退款或身份变化的旧任务创建、恢复求评价运行。
+	if reviewErr := r.validateReviewRequestOrder(ctx, task); reviewErr != nil {
+		return Task{}, nil, false, reviewErr
+	}
 	// AllowAllItems 固化当前规则的显式全商品授权；恢复历史运行时仍以当前有效规则授权为准，不从订单规格推断通配范围。
 	task.AllowAllItems = ruleAllowsAllItems(rule, task.TriggerType)
 	if len(task.ActionPlan) == 0 && task.TriggerType != TriggerOrderPaid {
@@ -653,7 +657,8 @@ func (r automationRunCoordinator) settlePendingUncertainty(ctx context.Context, 
 	return pending.sent, errors.Join(fmt.Errorf("%w: %v", errAutomationNeedsReview, pending.err), cause)
 }
 
-// executeActionNow 在动作真正触达外部系统前执行账号门禁，并把前序发卡动作的凭证传给当前动作。
+// executeActionNow 在动作触达外部系统前执行账号门禁；求评价还需核对最新本地订单，失败不调用外部动作。
+// ctx 控制读取与发送生命周期，task 和 action 指定收件身份与动作，proof 传递前序发卡凭证；返回执行结果或明确未执行错误。
 func (r automationRunCoordinator) executeActionNow(ctx context.Context, task Task, action db.AutomationAction, proof shipmentDeliveryProof) (actionExecutionResult, error) {
 	// allowed 表示账号当前是否允许继续执行自动化动作。
 	allowed, err := r.accountAutomationAllowed(ctx, task.AccountID)
@@ -665,6 +670,10 @@ func (r automationRunCoordinator) executeActionNow(ctx context.Context, task Tas
 	}
 	if actionNeedsOnlineSender(action) && r.accountSenderReady != nil && !r.accountSenderReady(task.AccountID) {
 		return actionExecutionResult{}, fmt.Errorf("%w: 账号 %s 的 WebSocket 尚未就绪，未执行消息或卡密动作", ErrMessageNotSent, task.AccountID)
+	}
+	// reviewErr 在每次实际发送前重读订单，不能信任入队、延迟任务或重试快照中的旧状态。
+	if reviewErr := r.validateReviewRequestOrder(ctx, task); reviewErr != nil {
+		return actionExecutionResult{}, reviewErr
 	}
 	return r.executeAction(ctx, task, action, proof)
 }

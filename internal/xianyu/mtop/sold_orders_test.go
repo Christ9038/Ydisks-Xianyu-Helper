@@ -395,3 +395,20 @@ func TestSoldOrderCreatedAtChecksNestedAndInvalidValues(t *testing.T) {
 		t.Fatalf("invalid normalized time=%q", parsedInvalid)
 	}
 }
+
+// TestStandardSoldRefundSuccessNotCompleted 验证文本回退优先识别明确退款终态，普通交易成功与数字状态、退款中优先级不变。
+func TestStandardSoldRefundSuccessNotCompleted(t *testing.T) {
+	// message、want 分别是平台状态文案与归一化后的本地状态。
+	for message, want := range map[string]string{"退款成功": "cancelled", "退款成功，交易关闭": "cancelled", "交易关闭": "cancelled", "交易成功": "completed", "交易完成": "completed", "未识别": "unknown"} {
+		// got 验证无可识别数字码时的文案回退，不发起平台请求。
+		if got := normalizeStandardSoldOrderStatus("", message, false); got != want {
+			t.Fatalf("message=%s got=%s want=%s", message, got, want)
+		}
+	}
+	if normalizeStandardSoldOrderStatus("", "退款成功", true) != "refunding" {
+		t.Fatal("inRefund priority changed")
+	}
+	if normalizeStandardSoldOrderStatus("4", "退款成功", false) != "completed" {
+		t.Fatal("authoritative numeric status priority changed")
+	}
+}
