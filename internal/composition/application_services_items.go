@@ -6,6 +6,7 @@ import (
 
 	"xianyu-go/internal/adapter"
 	itemapp "xianyu-go/internal/application/items"
+	libraryapp "xianyu-go/internal/application/library"
 )
 
 // itemBatchServices 是批量发布运行时、预检和本地收口服务的完整不可变组合结果。
@@ -89,6 +90,8 @@ func buildItemBatchServices(dependencies Dependencies, sessionRecovery adapter.S
 
 // itemCatalogServices 是商品目录、发布和预检持久化服务的完整组合结果。
 type itemCatalogServices struct {
+	// cloneSource 复用平台端口，只允许归属校验后的商品只读详情查询。
+	cloneSource libraryapp.ProductCloneSource
 	// catalog 提供商品查询服务。
 	catalog *itemapp.CatalogService
 	// mutation 提供商品写入服务。
@@ -170,5 +173,5 @@ func buildItemCatalogServices(dependencies Dependencies, sessionRecovery adapter
 	if itemSinglePublishErr != nil {
 		return itemCatalogServices{}, fmt.Errorf("构造单商品发布服务失败: %w", itemSinglePublishErr)
 	}
-	return itemCatalogServices{catalog: itemCatalog, mutation: itemCatalogMutation, aiSettings: itemAISettings, categoryRecommendation: itemCategoryRecommendation, previewPersistence: itemBatchPreviewPersistence, singlePublish: itemSinglePublish, platformLifecycle: itemPlatformLifecycle, stock: itemStock, autoRelist: autoRelist}, nil
+	return itemCatalogServices{cloneSource: itemPublishPort, catalog: itemCatalog, mutation: itemCatalogMutation, aiSettings: itemAISettings, categoryRecommendation: itemCategoryRecommendation, previewPersistence: itemBatchPreviewPersistence, singlePublish: itemSinglePublish, platformLifecycle: itemPlatformLifecycle, stock: itemStock, autoRelist: autoRelist}, nil
 }

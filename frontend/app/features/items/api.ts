@@ -26,6 +26,13 @@ import type { PublishSkuRow, PublishSpec } from '../../../shared/ui/publish/publ
 export type * from './models';
 import { getPublishLocations as queryPublishLocations,type PublishLocationRequestOptions } from './amapLocation';
 
+/** cloneProductTemplate 返回新建本地模板的身份；请求只读源商品，不发布，取消随 options.signal 传递。 */
+export const cloneProductTemplate = async (accountId: string, itemId: string, name: string, options?: RequestControlOptions): Promise<{ /** id 是资源库模板主键。 */ id: number; /** name 是资源库备注名。 */ name: string }> => {
+  /** response 是经过共享契约客户端读取的模板 DTO，商品页只保留成功结果身份。 */
+  const response = await runContractRequest(/* signal 控制单次商品克隆的取消与最长等待。 */ signal => contractClient.POST('/api/v1/library/product-templates/clone-product', { body: { account_id: accountId, item_id: itemId, name }, signal }), { timeoutMs: 120_000, ...options });
+  return { id: response.id, name: response.name };
+};
+
 /** 商品账号筛选器读取非敏感账号摘要。 */
 export const getAccountDetails = async (options?: RequestControlOptions): Promise<AccountDetail[]> => runContractRequest(/* signal 控制商品页账号摘要请求的取消和超时。 */ signal => contractClient.GET('/api/v1/accounts/details', { signal }), options);
 

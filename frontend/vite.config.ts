@@ -133,6 +133,10 @@ export default defineConfig({
           ) {
             return 'item-location-picker';
           }
+          // 商品模板克隆表单与状态形成独立业务分片，避免将可选编辑交互堆入商品列表入口分片。
+          if (modulePath.includes('/app/features/items/useProductClone.') || modulePath.includes('/app/features/items/components/productCloneDialog.')) {
+            return 'item-template-clone';
+          }
           if (!modulePath.includes('/node_modules/')) {
             return undefined;
           }

@@ -20,6 +20,8 @@ import { ManualLocationPicker } from '../components/ManualLocationPicker';
 import { consumeSelectedFile } from '../../../../shared/browser/fileInput';
 import { useItemPublishBatch } from '../hooks';
 import { useItemActions } from '../itemActions';
+import { useProductClone } from '../useProductClone';
+import { ProductCloneDialog } from '../components/productCloneDialog';
 import { matchesRuleCoverageFilter,paginateItems,TRADE_AUTOMATION_TRIGGERS,type RuleCoverageFilter } from '../ruleCoverage';
 import type { ItemListProps } from '../types';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
@@ -63,6 +65,8 @@ const itemAIStatusClass: Record<ItemAIOverride, string> = {
 
 // ItemList 渲染商品列表组件。
 const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: ItemTable, itemGroupToolbar: ItemGroupToolbar, addToGroupDialog: AddToGroupDialog, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
+  /** productClone 独占单个源商品的模板克隆表单及请求，不与列表筛选或发布草稿共享状态。 */
+  const productClone = useProductClone();
   // libraryPickerOpen 表示单品发布的图片库选择器是否打开，属于瞬时 UI 状态。
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   // [items, 解构得到当前 Hook 返回的状态和操作函数。
@@ -494,6 +498,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
       )}
 
       {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
+      {productClone.createdId && <div role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">模板已保存。<a href="/app/library" className="ml-2 font-bold underline">查看资源库</a></div>}
       {viewMode === 'list' ? (
         <div className="space-y-4">
           <Suspense fallback={null}>
@@ -510,6 +515,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
             onOpenAISettings={setItemAISettingsTarget}
             onOpenStock={ItemStockModal ? setItemStockTarget : undefined}
             onEdit={handleEdit}
+            onCloneTemplate={productClone.open}
             onDelete={handleDelete}
             emptyText={emptyItemsText}
             selectedItemKeys={selectedItemKeys}
@@ -543,7 +549,8 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
                       onChange={/* event 是卡片勾选框变化事件，checked 为该商品勾选后的状态。 */ event => toggleItemSelection(item, event.target.checked)} className="h-4 w-4" />
                     选择
                   </label>
-                  <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                  <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-sm:opacity-100 transition-opacity z-10">
+                      <button type="button" onClick={/* 从当前商品行创建模板，先确认资源库名称。 */ () => productClone.open(item)} title="存为资源库模板" aria-label={`存为模板：${item.item_title || item.item_id}`} className="rounded-lg bg-white/90 p-1.5 text-gray-600 shadow-md hover:bg-gray-100"><Save className="h-3.5 w-3.5" /></button>
                       <button
                         onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => handleEdit(item)}
                         className="p-1.5 bg-white/90 backdrop-blur rounded-lg shadow-md text-gray-600 hover:bg-brand hover:text-white transition-colors"
@@ -1235,6 +1242,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
           />
         </Suspense>
       )}
+      <ProductCloneDialog clone={productClone} />
       {ItemStockModal && itemStockTarget && (
         <Suspense fallback={null}>
           <ItemStockModal

@@ -12,6 +12,21 @@ var ErrImageNotFound = errors.New("图片不存在")
 // ErrTemplateNotFound 表示商品模板不存在或不属于当前用户。
 var ErrTemplateNotFound = errors.New("商品模板不存在")
 
+// ErrCloneSourceNotFound 表示源商品不存在或不属于当前用户，不透露其他用户的商品身份。
+var ErrCloneSourceNotFound = errors.New("源商品不存在或无权访问")
+
+// CloneSourceReadError 标识平台读取阶段失败，与本地仓储故障区分；Error 不暴露平台正文或地址。
+type CloneSourceReadError struct {
+	// Cause 仅供错误分类和取消传播，不直接进入 HTTP 响应。
+	Cause error
+}
+
+// Error 返回平台读取失败的固定文案，不包含 Cause 的不可信内容。
+func (*CloneSourceReadError) Error() string { return "源商品平台读取失败" }
+
+// Unwrap 保留取消、风控与会话错误分类，不改变其重试语义。
+func (failure *CloneSourceReadError) Unwrap() error { return failure.Cause }
+
 // ValidationError 表示可直接展示给用户的输入校验失败，不含任何敏感信息。
 type ValidationError struct {
 	// Message 是面向用户的失败原因。

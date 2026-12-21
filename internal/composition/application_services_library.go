@@ -15,7 +15,8 @@ import (
 
 // buildLibraryService 构造本地资源库应用服务：图片库、商品模板和「模板 × 账号」发布预检。
 // 发布预检直接复用批量铺货的预检校验与批次落库，因此模板发布后的 worker、进度和重试与表格导入完全一致。
-func buildLibraryService(dependencies Dependencies, batchPreview *itemapp.BatchPreviewService, previewPersistence *itemapp.BatchPreviewPersistenceService) (*libraryapp.Service, error) {
+// dependencies 提供仓储；batchPreview 与 previewPersistence 负责预检；cloneSource 提供授权后的只读商品详情。返回完整服务或构造错误，不启动任务。
+func buildLibraryService(dependencies Dependencies, batchPreview *itemapp.BatchPreviewService, previewPersistence *itemapp.BatchPreviewPersistenceService, cloneSource libraryapp.ProductCloneSource) (*libraryapp.Service, error) {
 	// fileStore 把图片字节保存在上传根目录的 library 子目录；上传根目录与批量铺货共用同一个已持久化位置。
 	fileStore, fileStoreErr := adapter.NewLibraryFileStore(uploadroot.Dir())
 	if fileStoreErr != nil {
@@ -50,7 +51,12 @@ func buildLibraryService(dependencies Dependencies, batchPreview *itemapp.BatchP
 	if importsErr != nil {
 		return nil, fmt.Errorf("构造模板导入服务失败: %w", importsErr)
 	}
-	return libraryapp.NewService(images, templates, publish, imports), nil
+	// clone 复用图片与模板服务，构造失败时不暴露半初始化服务。
+	clone, cloneErr := libraryapp.NewProductCloneService(cloneSource, adapter.NewLibraryRemoteImageFetcher(), images, templates)
+	if cloneErr != nil {
+		return nil, fmt.Errorf("构造商品模板克隆服务失败: %w", cloneErr)
+	}
+	return libraryapp.NewService(images, templates, publish, imports, clone), nil
 }
 
 // newLibraryImportID 生成 Excel 导入任务标识；随机源不可用时退化为时间戳。
@@ -83,7 +89,7 @@ func buildCatalogAndLibrary(dependencies Dependencies, sessionRecovery adapter.S
 		return itemCatalogServices{}, nil, catalogErr
 	}
 	// libraryService、libraryErr 是本地资源库应用服务及其构造错误。
-	libraryService, libraryErr := buildLibraryService(dependencies, batchPreview, catalogServices.previewPersistence)
+	libraryService, libraryErr := buildLibraryService(dependencies, batchPreview, catalogServices.previewPersistence, catalogServices.cloneSource)
 	if libraryErr != nil {
 		return itemCatalogServices{}, nil, libraryErr
 	}

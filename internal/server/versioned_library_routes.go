@@ -19,6 +19,7 @@ func (s *Server) mountVersionedLibraryRoutes(r chi.Router) {
 
 		r.Get("/api/v1/library/product-templates", s.listLibraryTemplates)
 		r.Post("/api/v1/library/product-templates", s.createLibraryTemplate)
+		r.Post("/api/v1/library/product-templates/clone-product", s.cloneLibraryProduct)
 		r.Post("/api/v1/library/product-templates/publish-preview", s.previewLibraryTemplatePublish)
 		r.Get("/api/v1/library/product-templates/{template_id}", s.getLibraryTemplate)
 		r.Put("/api/v1/library/product-templates/{template_id}", s.updateLibraryTemplate)
