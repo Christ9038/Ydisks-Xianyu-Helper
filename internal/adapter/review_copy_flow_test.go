@@ -170,7 +170,7 @@ func TestReviewRequestRunThroughProductionWiring(t *testing.T) {
 	}
 	// shipped 是回拨两小时的发货时间。
 	shipped := time.Now().UTC().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
-	if _, err = store.DB.ExecContext(ctx, `INSERT INTO orders (order_id,cookie_id,item_id,buyer_id,chat_id,system_shipped,shipped_at) VALUES ('order-wiring','cid','item-wiring','buyer-9','chat-9',1,?)`, shipped); err != nil {
+	if _, err = store.DB.ExecContext(ctx, `INSERT INTO orders (order_id,cookie_id,item_id,buyer_id,chat_id,system_shipped,shipped_at,order_status) VALUES ('order-wiring','cid','item-wiring','buyer-9','chat-9',1,?,'shipped')`, shipped); err != nil {
 		t.Fatal(err)
 	}
 	// sender 记录发出的消息。
