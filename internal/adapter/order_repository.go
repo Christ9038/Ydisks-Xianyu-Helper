@@ -29,6 +29,11 @@ func (r OrderRepository) ListOwnedIDs(ctx context.Context, userID int64) ([]stri
 	return r.store.Cookies.ListOwnedIDs(ctx, userID)
 }
 
+// ListOwnedEnabledIDs 委托已启用账号列表查询；批量订单同步据此跳过停用账号。
+func (r OrderRepository) ListOwnedEnabledIDs(ctx context.Context, userID int64) ([]string, error) {
+	return r.store.Cookies.ListOwnedEnabledIDs(ctx, userID)
+}
+
 // ListOrdersForUser 委托用户订单列表查询。
 func (r OrderRepository) ListOrdersForUser(ctx context.Context, filter orderapp.ListFilter) ([]orderapp.OrderRow, int, error) {
 	// rows、total、err 是数据库订单列表查询结果及其错误。
