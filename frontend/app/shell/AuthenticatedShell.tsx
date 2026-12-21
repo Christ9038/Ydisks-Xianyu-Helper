@@ -138,6 +138,8 @@ export interface AppContentProps {
   onDeliveryTargetHandled: () => void;
   // onNavigateToItems 在模板批次启动后跳转到商品页查看批量铺货进度。
   onNavigateToItems?: () => void;
+  // onNavigateToLibrary 在商品页保存模板后经应用路由进入资源库。
+  onNavigateToLibrary?: () => void;
   // onOpenChat 负责在账号页点击“进入聊天”时记录目标账号并切换到聊天页。
   onOpenChat: (accountID: string) => void;
 }
@@ -151,6 +153,7 @@ export const AppContent: React.FC<AppContentProps> = ({
   onConfigureDelivery,
   onDeliveryTargetHandled,
   onNavigateToItems,
+  onNavigateToLibrary,
   onOpenChat,
 }) => {
   // handleConfigureDelivery 将商品页面对象转换成路由壳使用的最小联动载荷。
@@ -171,7 +174,7 @@ export const AppContent: React.FC<AppContentProps> = ({
       case 'orders': return <OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />;
       case 'sales': return <SalesStats />;
       case 'cards': return <CardList libraryImageChooser={LibraryImageChooser} />;
-      case 'items': return <ItemList onConfigureDelivery={handleConfigureDelivery} itemTable={ItemTable} itemGroupToolbar={ItemGroupToolbar} addToGroupDialog={AddToGroupDialog} publishSpecsEditor={PublishSpecsEditor} publishImagesEditor={PublishImagesEditor} itemAISettingsModal={ItemAISettingsModal} itemStockModal={ItemStockModal} libraryImagePicker={LibraryImagePicker} itemExportButton={ItemExportButton} />;
+      case 'items': return <ItemList onConfigureDelivery={handleConfigureDelivery} onOpenLibrary={onNavigateToLibrary} itemTable={ItemTable} itemGroupToolbar={ItemGroupToolbar} addToGroupDialog={AddToGroupDialog} publishSpecsEditor={PublishSpecsEditor} publishImagesEditor={PublishImagesEditor} itemAISettingsModal={ItemAISettingsModal} itemStockModal={ItemStockModal} libraryImagePicker={LibraryImagePicker} itemExportButton={ItemExportButton} />;
       case 'rules': return <Rules
         initialDeliveryTarget={deliveryRuleTarget}
         onDeliveryTargetHandled={onDeliveryTargetHandled}
@@ -273,6 +276,7 @@ const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({
           onConfigureDelivery={onConfigureDelivery}
           onDeliveryTargetHandled={onDeliveryTargetHandled}
           onNavigateToItems={/* 批次启动后进入商品页查看进度。 */ () => onNavigate('items')}
+          onNavigateToLibrary={/* 模板保存后进入资源库查看。 */ () => onNavigate('library')}
           onOpenChat={handleOpenChatAccount}
         />
       </div>

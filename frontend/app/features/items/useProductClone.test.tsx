@@ -47,3 +47,14 @@ test('切换商品、关闭和卸载取消请求，迟到成功不能覆盖新�
   expect(hook.result.current.name).toBe('');
   hook.unmount();
 });
+
+test('用户可手动关闭保存成功提示，且不影响后续克隆', /* 验证提示不会一直停留。 */ async () => {
+  /** hook 是本测试独占的克隆状态。 */
+  const hook = renderHook(/* 创建真实克隆 Hook。 */ () => useProductClone());
+  act(/* 打开确认框。 */ () => hook.result.current.open(source));
+  await act(/* 确认保存成功。 */ async () => hook.result.current.submit());
+  expect(hook.result.current.createdId).toBe(10);
+  act(/* 用户点击关闭提示。 */ () => hook.result.current.dismissCreated());
+  expect(hook.result.current.createdId).toBeNull();
+  hook.unmount();
+});

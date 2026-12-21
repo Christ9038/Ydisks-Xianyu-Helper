@@ -61,5 +61,7 @@ export const useProductClone = () => {
       }
     }
   };
-  return { target, name, setName, busy, error, createdId, open, close, submit };
+  /** dismissCreated 由用户关闭成功提示，只清除反馈，不影响已创建的模板。 */
+  const dismissCreated = (): void => setCreatedId(null);
+  return { target, name, setName, busy, error, createdId, open, close, submit, dismissCreated };
 };

@@ -64,7 +64,7 @@ const itemAIStatusClass: Record<ItemAIOverride, string> = {
 };
 
 // ItemList 渲染商品列表组件。
-const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: ItemTable, itemGroupToolbar: ItemGroupToolbar, addToGroupDialog: AddToGroupDialog, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
+const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, onOpenLibrary, itemTable: ItemTable, itemGroupToolbar: ItemGroupToolbar, addToGroupDialog: AddToGroupDialog, publishImagesEditor: ImagesEditor, publishSpecsEditor: SpecsEditor, itemAISettingsModal: ItemAISettingsModal, itemStockModal: ItemStockModal, libraryImagePicker: LibraryPicker, itemExportButton: ItemExportButton }) => {
   /** productClone 独占单个源商品的模板克隆表单及请求，不与列表筛选或发布草稿共享状态。 */
   const productClone = useProductClone();
   // libraryPickerOpen 表示单品发布的图片库选择器是否打开，属于瞬时 UI 状态。
@@ -498,7 +498,12 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, itemTable: Ite
       )}
 
       {itemGroupError && <div role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{itemGroupError}</div>}
-      {productClone.createdId && <div role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">模板已保存。<a href="/app/library" className="ml-2 font-bold underline">查看资源库</a></div>}
+      {productClone.createdId && <div role="status" className="flex items-center rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><span>模板已保存。</span>
+        {onOpenLibrary
+          ? <button type="button" onClick={/* 应用内路由跳转到资源库，保留单页状态。 */ onOpenLibrary} className="ml-2 font-bold underline">查看资源库</button>
+          : <a href="/app/library" className="ml-2 font-bold underline">查看资源库</a>}
+        <button type="button" aria-label="关闭提示" onClick={/* 手动清除已保存提示。 */ productClone.dismissCreated} className="ml-3 font-bold">×</button>
+      </div>}
       {viewMode === 'list' ? (
         <div className="space-y-4">
           <Suspense fallback={null}>

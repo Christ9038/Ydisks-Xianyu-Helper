@@ -3,6 +3,7 @@ package mtop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -138,5 +139,148 @@ func TestCloneContentPostageRoundTrip(t *testing.T) {
 		if cloneErr != nil || content.PostageMode != mode || mode == "fixed" && content.PostageCents != 450 {
 			t.Fatalf("运费模式未保留：%s", mode)
 		}
+	}
+}
+
+// TestCloneContentOutOfStockAndEmptySpecImage 验证售罄商品返回明确原因，且空规格图对象回退到 propertyImageList。
+func TestCloneContentOutOfStockAndEmptySpecImage(t *testing.T) {
+	// single 是库存为零的合法单规格快照，应返回售罄专用错误而非通用不可用错误。
+	var single map[string]any
+	// err 是单规格本地夹具解析错误。
+	if err := json.Unmarshal([]byte(itemEditSingleDetail), &single); err != nil {
+		t.Fatal(err)
+	}
+	// err 是售罄快照的克隆结果，应为售罄专用错误。
+	if _, err := (&ItemEditDetail{Quantity: 0, raw: single}).CloneContent(); !errors.Is(err, ErrItemCloneOutOfStock) {
+		t.Fatalf("售罄商品应返回 ErrItemCloneOutOfStock：%v", err)
+	}
+	// multi 是规格值携带空 propertyValueImg 对象的多规格快照，图片应取自 propertyImageList。
+	var multi map[string]any
+	// err 是多规格本地夹具解析错误。
+	if err := json.Unmarshal([]byte(itemEditMultiDetail), &multi); err != nil {
+		t.Fatal(err)
+	}
+	multi["imageInfoDOList"] = []any{map[string]any{"url": "https://example.com/main.png"}}
+	multi["itemPostFeeDTO"] = map[string]any{"canFreeShipping": true}
+	multi["propertyImageList"] = []any{map[string]any{"property": map[string]any{"propertyText": "颜色", "valueText": "红"}, "url": "https://example.com/red.png"}}
+	// rows 为每种颜色补齐第二个尺码，满足每个规格维度至少两个值的发布约束。
+	rows := multi["itemSkuList"].([]any)
+	// row 是原有 S 码组合，用于派生 M 码组合。
+	for _, row := range append([]any{}, rows...) {
+		// fields 是该组合的协议对象。
+		fields := mapFromAny(row)
+		// props 是该组合的规格项列表。
+		props := fields["propertyList"].([]any)
+		rows = append(rows, map[string]any{"priceInCent": fields["priceInCent"], "quantity": fields["quantity"], "propertyList": []any{props[0], map[string]any{"propertyText": "尺码", "valueText": "M"}}})
+	}
+	multi["itemSkuList"] = rows
+	// properties 是由原规格行还原的维度，随后给每个规格值补空图片对象。
+	properties := rebuildItemProperties(rows)
+	// property 是当前规格维度。
+	for _, property := range properties {
+		// value 是该维度的规格值，被补上空图片对象。
+		for _, value := range mapFromAny(property)["propertyValues"].([]any) {
+			mapFromAny(value)["propertyValueImg"] = map[string]any{}
+		}
+	}
+	multi["itemProperties"] = properties
+	// content、err 是含空规格图对象快照的克隆结果。
+	content, err := (&ItemEditDetail{MultiSpec: true, Quantity: 12, raw: multi}).CloneContent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(content.SpecImages) != 1 {
+		t.Fatalf("空规格图对象应回退到 propertyImageList：%d", len(content.SpecImages))
+	}
+}
+
+// TestCloneContentEmptyImageURLAndDefaultSKU 验证空主图地址在下载前被整体拒绝，单规格商品附带的默认 SKU 行被忽略。
+func TestCloneContentEmptyImageURLAndDefaultSKU(t *testing.T) {
+	// raw 是合法单规格本地夹具；先追加一行默认 SKU，克隆应成功且不产生规格。
+	var raw map[string]any
+	// decodeErr 是夹具解析错误。
+	if decodeErr := json.Unmarshal([]byte(itemEditSingleDetail), &raw); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	raw["itemSkuList"] = []any{map[string]any{"priceInCent": "100", "quantity": "3", "propertyList": []any{}}}
+	// content、cloneErr 是带默认 SKU 行的单规格克隆结果。
+	content, cloneErr := (&ItemEditDetail{Quantity: 5, raw: raw}).CloneContent()
+	if cloneErr != nil || len(content.Specs) != 0 || len(content.SKUs) != 0 {
+		t.Fatalf("单规格默认 SKU 应被忽略：%v", cloneErr)
+	}
+	raw["imageInfoDOList"] = []any{map[string]any{"url": "https://example.com/a.png"}, map[string]any{"url": ""}}
+	// emptyErr 是含空主图地址的克隆结果，必须拒绝整个源。
+	if _, emptyErr := (&ItemEditDetail{Quantity: 5, raw: raw}).CloneContent(); !errors.Is(emptyErr, ErrItemEditDetailUnusable) {
+		t.Fatalf("空主图地址应被拒绝：%v", emptyErr)
+	}
+}
+
+// TestCloneContentRejectsLossyMultiSpecAndBrokenSpecImage 验证带实际规格组合却缺规格维度的商品，以及带空地址的规格图对象，不会被静默降级复制。
+func TestCloneContentRejectsLossyMultiSpecAndBrokenSpecImage(t *testing.T) {
+	// raw 是合法单规格夹具，追加带实际规格组合的 SKU 行但不声明规格维度，克隆必须拒绝而不是丢弃 SKU。
+	var raw map[string]any
+	// decodeErr 是夹具解析错误。
+	if decodeErr := json.Unmarshal([]byte(itemEditSingleDetail), &raw); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	raw["itemSkuList"] = []any{map[string]any{"priceInCent": "100", "quantity": "3", "propertyList": []any{map[string]any{"propertyText": "颜色", "valueText": "红"}}}}
+	// lossyErr 是带规格组合但无维度（且不经 MultiSpec 重建）的克隆结果。
+	if _, lossyErr := (&ItemEditDetail{Quantity: 5, raw: raw}).CloneContent(); !errors.Is(lossyErr, ErrItemEditDetailUnusable) {
+		t.Fatalf("带规格组合缺维度的商品不得降级为单规格模板：%v", lossyErr)
+	}
+	// multi 是带完整规格维度的多规格快照，用于验证规格图对象的三种形态。
+	var multi map[string]any
+	// decodeErr 是多规格夹具解析错误。
+	if decodeErr := json.Unmarshal([]byte(itemEditSingleDetail), &multi); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	multi["itemSkuList"] = []any{
+		map[string]any{"priceInCent": "100", "quantity": "3", "propertyList": []any{map[string]any{"propertyText": "颜色", "valueText": "红"}}},
+		map[string]any{"priceInCent": "100", "quantity": "3", "propertyList": []any{map[string]any{"propertyText": "颜色", "valueText": "蓝"}}},
+	}
+	// image、wantErr 分别是规格图 JSON 文本及其是否应被拒绝。
+	for image, wantErr := range map[string]bool{`{"url":""}`: true, `"x"`: true, `{}`: false} {
+		// red 为带图片字段的红色规格值。
+		red := map[string]any{"propertyValue": "红"}
+		// decoded 是由 image 文本解码出的规格图取值。
+		var decoded any
+		// decodeErr 是规格图文本解码错误。
+		if decodeErr := json.Unmarshal([]byte(image), &decoded); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		red["propertyValueImg"] = decoded
+		multi["itemProperties"] = []any{map[string]any{"propertyName": "颜色", "propertyValues": []any{red, map[string]any{"propertyValue": "蓝"}}}}
+		// content、cloneErr 是当前规格图形态下的克隆结果。
+		content, cloneErr := (&ItemEditDetail{MultiSpec: true, Quantity: 6, raw: multi}).CloneContent()
+		if wantErr {
+			if !errors.Is(cloneErr, ErrItemEditDetailUnusable) {
+				t.Fatalf("规格图 %s 应被拒绝：%v", image, cloneErr)
+			}
+			continue
+		}
+		if cloneErr != nil || len(content.SpecImages) != 0 {
+			t.Fatalf("完全空的规格图对象应视为未提供：%+v %v", content.SpecImages, cloneErr)
+		}
+	}
+}
+
+// TestCloneContentDefaultSKUThroughRealParser 验证经真实解析器得到的带默认 SKU 行的商品（MultiSpec 为真、无规格维度）可被克隆为单规格模板。
+func TestCloneContentDefaultSKUThroughRealParser(t *testing.T) {
+	// raw 是合法单规格夹具，追加无规格组合的默认 SKU 行。
+	var raw map[string]any
+	// decodeErr 是夹具解析错误。
+	if decodeErr := json.Unmarshal([]byte(itemEditSingleDetail), &raw); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	raw["itemSkuList"] = []any{map[string]any{"skuId": "9001", "priceInCent": "100", "quantity": "3", "propertyList": []any{}}}
+	// detail、parseErr 是真实解析器的输出，此时 MultiSpec 为真。
+	detail, parseErr := parseItemEditDetail(map[string]any{"data": raw})
+	if parseErr != nil || !detail.MultiSpec {
+		t.Fatalf("夹具应经解析器得到 MultiSpec：%v", parseErr)
+	}
+	// content、cloneErr 是克隆结果：忽略默认行，保持单规格并沿用库存。
+	content, cloneErr := detail.CloneContent()
+	if cloneErr != nil || len(content.Specs) != 0 || len(content.SKUs) != 0 || content.Quantity != 3 {
+		t.Fatalf("默认 SKU 行应被忽略：%+v %v", content, cloneErr)
 	}
 }

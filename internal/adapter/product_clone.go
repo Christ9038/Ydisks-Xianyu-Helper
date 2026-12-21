@@ -8,6 +8,7 @@ import (
 	itemapp "xianyu-go/internal/application/items"
 	libraryapp "xianyu-go/internal/application/library"
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/xianyu/mtop"
 )
 
@@ -34,7 +35,7 @@ func (port *ItemPublishPort) ReadCloneSource(ctx context.Context, userID int64, 
 	var snapshot libraryapp.ProductCloneSnapshot
 	// platformFailed 仅由同步回调记录读取阶段，避免把归属、凭证或数据库故障误报为上游 502。
 	platformFailed := false
-	// persistErr、callErr 是凭证写回和只读请求结果；凭证写回失败时不创建可误重试的模板。
+	// persistErr、callErr 是凭证写回和只读请求结果；凭证被并发替换时不创建可误重试的模板，其他写回失败只记录日志。
 	persistErr, callErr := port.runStockCall(ctx, userID, accountID, 30*time.Second /* callCtx、client、cookies 仅在已通过归属核对的单次平台读取内存在，禁止记录 cookies。 */, func(callCtx context.Context, client mtop.ItemStockClient, cookies string) (string, error) {
 		// detail、detailErr 是单次编辑详情查询结果。
 		detail, detailErr := client.FetchItemEditDetail(callCtx, cookies, itemID)
@@ -47,6 +48,9 @@ func (port *ItemPublishPort) ReadCloneSource(ctx context.Context, userID int64, 
 		}
 		// content、contentErr 是协议层白名单字段和完整规格的解析结果。
 		content, contentErr := detail.CloneContent()
+		if errors.Is(contentErr, mtop.ErrItemCloneOutOfStock) {
+			return detail.UpdatedCookies, &libraryapp.ValidationError{Message: "源商品库存为 0，无法存为模板，请先补充库存后重试"}
+		}
 		if contentErr != nil {
 			return detail.UpdatedCookies, &libraryapp.ValidationError{Message: "源商品详情缺少可复用内容或规格，请核对商品后重试"}
 		}
@@ -59,8 +63,15 @@ func (port *ItemPublishPort) ReadCloneSource(ctx context.Context, userID int64, 
 		}
 		return libraryapp.ProductCloneSnapshot{}, callErr
 	}
-	if persistErr != nil {
+	if errors.Is(persistErr, itemapp.ErrStockCredentialChanged) {
+		// 读取期间账号凭证已被替换，旧快照的内容不能交给模板创建，必须让用户重试。
 		return libraryapp.ProductCloneSnapshot{}, persistErr
+	}
+	if persistErr != nil {
+		// 其他回写失败时内容已成功读取，只记录；与库存读取一致，不让用户为同一内容重复请求平台。
+		if port.logger != nil {
+			port.logger.WarnContext(ctx, "读取商品克隆内容后保存账号会话失败", "account", logsafe.ID(accountID), "error", logsafe.Error(persistErr))
+		}
 	}
 	return snapshot, nil
 }

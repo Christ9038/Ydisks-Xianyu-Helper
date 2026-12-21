@@ -14,6 +14,8 @@ import type { ItemTableProps } from './components/ItemTable';
 export interface ItemListProps {
   // onConfigureDelivery 打开指定商品的自动化发货规则编辑器。
   onConfigureDelivery: (item: Item) => void;
+  // onOpenLibrary 通过应用路由切换到资源库页面，避免整页刷新丢失商品列表状态。
+  onOpenLibrary?: () => void;
   // itemTable 是应用壳按需注入的列表视图表格。
   itemTable: ComponentType<ItemTableProps>;
   // itemGroupToolbar 是应用壳按需注入的分组标签栏与批量操作条。

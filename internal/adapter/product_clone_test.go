@@ -151,3 +151,34 @@ func TestCloneSourceRepositoryFailures(t *testing.T) {
 		t.Fatal("归属仓储故障被吞掉")
 	}
 }
+
+// TestCloneSourceOutOfStockMessage 验证库存为零的源商品返回明确的校验提示，而不是平台读取失败或通用不可用错误。
+func TestCloneSourceOutOfStockMessage(t *testing.T) {
+	// store、cleanup 提供隔离 SQLite 与伪造账号。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// seedErr 创建授权的本地源商品。
+	if seedErr := store.Items.Upsert(t.Context(), &db.ItemInfoRow{CookieID: "cid", ItemID: "source", ItemTitle: "已售罄商品"}); seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	// server 返回库存为 0 的合法单规格详情，仅为本地协议替身。
+	server := httptest.NewServer(http.HandlerFunc( /* writer、request 是本地协议响应与请求，不记录凭证头。 */ func(writer http.ResponseWriter, request *http.Request) {
+		http.SetCookie(writer, &http.Cookie{Name: "_m_h5_tk", Value: "reply_soldout"})
+		_, _ = writer.Write([]byte(`{"ret":["SUCCESS::调用成功"],"data":{"itemId":"source","quantity":"0","itemTextDTO":{"title":"已售罄商品","desc":"描述"},"itemPriceDTO":{"priceInCent":"1250"},"itemPostFeeDTO":{"canFreeShipping":"true"},"imageInfoDOList":[{"url":"https://fixture.invalid/main.png"}]}}`))
+	}))
+	defer server.Close()
+	// client 通过生产构造器获取，仅把编辑详情地址指向本地替身。
+	client := mtop.NewClient()
+	client.ItemEditDetailURL = server.URL
+	// port 使用真实账号凭证快照与写回协调器。
+	port := NewItemPublishPort(store /* 每次返回同一账号节流客户端。 */, func() mtop.Client { return client }, nil, nil, nil)
+	// sourceErr 应是带“库存为 0”提示的校验错误，且不属于平台读取失败。
+	_, sourceErr := port.ReadCloneSource(t.Context(), 1, "cid", "source")
+	// validation 接收校验错误以核对提示文案。
+	var validation *libraryapp.ValidationError
+	// upstream 用于确认该错误不是平台读取失败。
+	var upstream *libraryapp.CloneSourceReadError
+	if !errors.As(sourceErr, &validation) || errors.As(sourceErr, &upstream) || validation.Message != "源商品库存为 0，无法存为模板，请先补充库存后重试" {
+		t.Fatalf("售罄提示错误：%v", sourceErr)
+	}
+}
