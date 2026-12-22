@@ -130,7 +130,7 @@ func (repository *fakeRepository) ListAudit(_ context.Context, userID int64, key
 	return []AuditEntry{{ID: 1, Method: "POST", Path: "/x", Status: 200}}, nil
 }
 
-// TestWriteLimitAndAudit 覆盖写预算默认值、越界拒绝和审计读取的归属与条数收敛。
+// TestWriteLimitAndAudit 覆盖写预算默认值、不限、冲突、越界拒绝和审计读取。
 func TestWriteLimitAndAudit(t *testing.T) {
 	// repository 记录写入与查询参数。
 	repository := &fakeRepository{}
@@ -150,6 +150,15 @@ func TestWriteLimitAndAudit(t *testing.T) {
 		} else if createErr != nil || created.Summary.WriteLimitPerHour != want {
 			t.Errorf("limit %d: %+v %v", limit, created.Summary, createErr)
 		}
+	}
+	// unlimited、createErr 是显式选择不限时的签发结果和错误。
+	unlimited, createErr := service.Create(context.Background(), 1, CreateInput{Name: "不限", Scopes: []string{ScopeItemsRead}, UnlimitedWrites: true})
+	if createErr != nil || unlimited.Summary.WriteLimitPerHour != 0 || repository.records[len(repository.records)-1].WriteLimitPerHour != 0 {
+		t.Fatalf("unlimited write budget: %+v %v", unlimited.Summary, createErr)
+	}
+	// createErr 是同时提交固定上限和不限选项时的校验错误。
+	if _, createErr = service.Create(context.Background(), 1, CreateInput{Name: "冲突", Scopes: []string{ScopeItemsRead}, UnlimitedWrites: true, WriteLimitPerHour: 60}); !errors.Is(createErr, ErrInvalidInput) {
+		t.Errorf("conflicting write budget: %v", createErr)
 	}
 	// entries、auditErr 是审计读取结果。
 	entries, auditErr := service.Audit(context.Background(), 7, " key ", 0)
