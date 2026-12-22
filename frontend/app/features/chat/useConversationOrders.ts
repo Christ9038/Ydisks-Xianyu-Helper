@@ -70,9 +70,12 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
   // loading 表示当前会话有在途读取。
   const loading = loadingKey === key && key !== '';
 
+  useEffect(/* 切换或重新打开会话时重置自动重读次数。 */ () => {
+    pollCountRef.current = { key, count: 0 };
+  }, [key]);
+
   useEffect(/* 退款回调进行中时定时重读，结论落库后自动显示，有次数上限。 */ () => {
     if (!key || !refundPending || loading) return undefined;
-    if (pollCountRef.current.key !== key) pollCountRef.current = { key, count: 0 };
     if (pollCountRef.current.count >= REFUND_POLL_MAX) return undefined;
     // timer 是下一次重读的定时器。
     const timer = window.setTimeout(/* 到时后计数并触发重读。 */ () => {

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ConversationOrder, RefundCheckResult } from './models';
 import {
   PENDING_SYNC, UNKNOWN_QUANTITY, formatYuan, isRefundRequestMessage, itemPageURL, maskPhone, orderStatusLabel, orderTimeLabel, quantityLabel,
-  refundCheckReason, refundDecision, refundDecisionView, refundMessageStatusLabel, refundNoticeOrders, resolveSelectedOrderID, sellerRefundURL, specLabel,
+  refundCheckReason, refundDecision, refundDecisionView, refundMessageStatusLabel, messageSeconds, refundNoticeOrders, resolveSelectedOrderID, sellerRefundURL, specLabel,
 } from './orderSummary';
 
 /** makeOrder 构造带默认空字段的会话订单，覆盖字段用于具体用例。 */
@@ -14,7 +14,7 @@ const makeOrder = (patch: Partial<ConversationOrder>): ConversationOrder => ({
 
 /** makeCheck 构造指定状态的退款回调结论。 */
 const makeCheck = (status: RefundCheckResult['status'], patch: Partial<RefundCheckResult> = {}): RefundCheckResult => ({
-  card_id: 1, status, message: '', message_status: '', http_status: 0, error_reason: '', attempts: 1, updated_at: 0, ...patch,
+  card_id: 1, event_key: '', status, message: '', message_status: '', http_status: 0, error_reason: '', attempts: 1, updated_at: 0, ...patch,
 });
 
 describe('会话订单摘要格式化', /* 验证缺失字段提示与格式化。 */ () => {
@@ -99,21 +99,28 @@ describe('多笔订单选择', /* 验证订单选择与退款提示的订单范�
     expect(resolveSelectedOrderID([], 'b')).toBe('');
   } /* 断言选择保持与回退。 */);
 
-  test('退款提示按消息时间匹配订单，旧消息不借用新结论', () => {
-    // sentAt 是退款申请消息的 Unix 秒。
+  test('退款提示优先按消息 ID 对应订单，否则按毫秒消息时间匹配，旧消息不借用新结论', () => {
+    // sentAt 是退款申请消息的 Unix 秒；聊天消息实际以毫秒下发。
     const sentAt = 1_800_000_000;
-    // orders 是一笔无结论、一笔在消息后回调的订单，以及一笔消息之后才下单的订单。
+    // sentAtMs 是同一时间的毫秒值。
+    const sentAtMs = sentAt * 1000;
+    // orders 是一笔无结论、一笔在消息后回调的订单，一笔消息之后才下单的订单，以及一笔回调明确指向另一条消息的订单。
     const orders = [
       makeOrder({ order_id: 'a', created_at: '2026-01-01T00:00:00Z' }),
       makeOrder({ order_id: 'b', api_delivered: true, refund_checks: [makeCheck('refundable', { updated_at: sentAt + 5 })] }),
       makeOrder({ order_id: 'later', created_at: new Date((sentAt + 3600) * 1000).toISOString(), refund_checks: [makeCheck('refundable', { updated_at: sentAt + 5 })] }),
+      makeOrder({ order_id: 'keyed', refund_checks: [makeCheck('not_refundable', { event_key: 'pnm-2', updated_at: sentAt + 5 })] }),
     ];
     // ids 提取结果订单号。
     const ids = (result: ConversationOrder[]) => result.map(/* order 是结果订单。 */ order => order.order_id);
-    expect(ids(refundNoticeOrders(orders, 'a', sentAt, false))).toEqual(['b']);
-    expect(ids(refundNoticeOrders(orders, 'a', sentAt - 86_400, false))).toEqual([]);
-    expect(ids(refundNoticeOrders(orders, 'a', sentAt - 86_400, true))).toEqual(['b']);
-    expect(ids(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'a', sentAt, true))).toEqual(['a']);
-    expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'x', sentAt, true)).toEqual([]);
+    expect(ids(refundNoticeOrders(orders, 'a', 'pnm-2', sentAtMs, false))).toEqual(['keyed']);
+    expect(ids(refundNoticeOrders(orders, 'a', 'pnm-1', sentAtMs, false))).toEqual(['b']);
+    expect(ids(refundNoticeOrders(orders, 'a', 'pnm-1', sentAt, false))).toEqual(['b']);
+    expect(ids(refundNoticeOrders(orders, 'a', 'pnm-0', sentAtMs - 86_400_000, false))).toEqual([]);
+    expect(ids(refundNoticeOrders(orders, 'a', 'pnm-0', sentAtMs - 86_400_000, true))).toEqual(['b', 'keyed']);
+    expect(ids(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'a', '', sentAtMs, true))).toEqual(['a']);
+    expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'x', '', sentAtMs, true)).toEqual([]);
+    expect(messageSeconds(sentAtMs)).toBe(sentAt);
+    expect(messageSeconds(sentAt)).toBe(sentAt);
   } /* 断言退款提示的订单选择。 */);
 });

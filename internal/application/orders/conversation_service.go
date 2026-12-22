@@ -37,6 +37,8 @@ type ConversationQuery struct {
 type RefundCheck struct {
 	// CardID 是回调所属的 API 卡密组。
 	CardID int64
+	// EventKey 是触发回调的退款卡片平台消息 ID，聊天页用它把结论对应到具体的退款消息。
+	EventKey string
 	// Status 取 pending、refundable、not_refundable、failed。
 	Status string
 	// Message 是退款 API 返回给买家的文案。
@@ -198,7 +200,8 @@ func (s *ConversationService) cachedItem(ctx context.Context, cache map[string]*
 
 // conversationMatch 判断订单与当前会话的关联方式：会话一致优先，其次商品一致，否则只按买家匹配。
 func conversationMatch(order Order, chatID, itemID string) string {
-	if chatID != "" && strings.TrimSpace(order.ChatID) == chatID {
+	// 会话 ID 历史上有带 @goofish 后缀和裸值两种写法，比较前统一去掉后缀。
+	if chatID != "" && strings.TrimSuffix(strings.TrimSpace(order.ChatID), "@goofish") == strings.TrimSuffix(chatID, "@goofish") {
 		return ConversationMatchChat
 	}
 	if itemID != "" && strings.TrimSpace(order.ItemID) == itemID {

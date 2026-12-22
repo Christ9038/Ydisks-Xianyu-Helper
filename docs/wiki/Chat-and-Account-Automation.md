@@ -33,7 +33,7 @@ The top of a conversation shows the linked item card (image, title, listed price
 
 - Orders are matched by the current seller account and the other party; orders whose recorded conversation or item matches come first. When a buyer has several orders you can switch between them, and their amounts and quantities are never combined.
 - Only data already synced locally is shown; no extra Xianyu request is made. Unsynced fields show "待同步", a missing quantity shows "未知", and the quantity never defaults to 1.
-- A buyer's refund request is highlighted. If the order was delivered by an API card with a refund API, the notice shows the refund API result (refundable, not refundable, cannot decide) and the message it returned. The "去鱼小铺退货" button appears only for a clear refundable answer and opens the order in Yu Xiaopu, where the seller completes the refund by hand. The refund message carries no order number, so the notice always shows it; when the buyer has several orders, results are matched by callback time, and an older refund message never borrows a newer result.
+- A buyer's refund request is highlighted. If the order was delivered by an API card with a refund API, the notice shows the refund API result (refundable, not refundable, cannot decide) and the message it returned. The "去鱼小铺退货" button appears only for a clear refundable answer and opens the order in Yu Xiaopu, where the seller completes the refund by hand. The refund message carries no order number, so the notice always shows it; results are matched to the refund message that triggered the call, falling back to callback time, and an older refund message never borrows a newer result. A refund message shows up in an open chat as soon as it arrives.
 
 ### Official-message recognition
 

@@ -123,17 +123,20 @@ func (c *apiRefundChecker) Handle(ctx context.Context, task automation.Task) {
 		cardIDs = append(cardIDs, cardID)
 	}
 	sort.Slice(cardIDs /* 按卡密组标识升序；i、j 是待比较的两个下标。 */, func(i, j int) bool { return cardIDs[i] < cardIDs[j] })
+	// replied 记录本次退款事件已回复买家的文案；多个卡密组返回相同文案时只发一次。
+	replied := map[string]bool{}
 	// cardID 是当前需要回调的卡密组标识。
 	for _, cardID := range cardIDs {
 		if ctx.Err() != nil {
 			return
 		}
-		c.checkCard(ctx, task, *order, ownerID, cardID, contents[cardID])
+		c.checkCard(ctx, task, *order, ownerID, cardID, contents[cardID], replied)
 	}
 }
 
 // checkCard 对单个卡密组领取并执行一次退款回调，保存结论后按需回复买家。
-func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, order db.Order, ownerID, cardID int64, delivered []string) {
+// replied 是本次事件已发给买家的文案集合，用于跨卡密组去重。
+func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, order db.Order, ownerID, cardID int64, delivered []string, replied map[string]bool) {
 	// card、err 是发货专用读取的完整卡密组配置；必须仍属于同一用户且仍是 API 卡。
 	card, err := c.store.Cards.GetForDelivery(ctx, cardID)
 	if err != nil || card == nil || card.UserID != ownerID || card.Type != "api" {
@@ -146,8 +149,9 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 	}
 	// claim 是 (订单, 卡密组) 的领取参数。
 	claim := db.APIRefundCheck{OrderID: order.OrderID, CardID: cardID, UserID: ownerID, CookieID: order.CookieID, EventKey: refundEventKey(task.Raw)}
+	claim.ClaimedAt = c.now().Unix()
 	// claimed 表示本次事件是否拿到回调权；已有明确结论或正在处理时不再回调。
-	claimed, err := c.store.RefundChecks.Claim(ctx, claim, c.now().Unix())
+	claimed, err := c.store.RefundChecks.Claim(ctx, claim, claim.ClaimedAt)
 	if err != nil {
 		c.logger.WarnContext(ctx, "退款回调领取记录失败", "order_id", logsafe.ID(order.OrderID), "card_id", cardID, "err", err)
 		return
@@ -161,8 +165,14 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 	// finishCtx 在事件 Context 取消后仍允许短时间写回结论，避免记录停留在 pending。
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err = c.store.RefundChecks.Finish(finishCtx, claim, c.now().Unix()); err != nil {
+	// finished 表示结论确实写到了本次领取上；被更新的领取取代时不再回复买家，避免两次调用都回复。
+	finished, err := c.store.RefundChecks.Finish(finishCtx, claim, c.now().Unix())
+	if err != nil {
 		c.logger.WarnContext(ctx, "退款回调保存结论失败", "order_id", logsafe.ID(order.OrderID), "card_id", cardID, "err", err)
+		return
+	}
+	if !finished {
+		c.logger.InfoContext(ctx, "退款回调结论未写入：记录已被新的领取取代", "order_id", logsafe.ID(order.OrderID), "card_id", cardID)
 		return
 	}
 	c.logger.InfoContext(ctx, "退款 API 回调完成", "order_id", logsafe.ID(order.OrderID), "card_id", cardID, "status", result.status,
@@ -170,11 +180,18 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 	if result.message == "" || result.status == db.RefundCheckFailed {
 		return
 	}
-	c.replyBuyer(ctx, finishCtx, task, order, cardID, result.message)
+	if replied[result.message] {
+		// 同一事件里其他卡密组已发过相同文案，买家已收到，直接记为已回复。
+		c.saveMessageStatus(ctx, claim, db.RefundMessageSent)
+		return
+	}
+	replied[result.message] = true
+	c.replyBuyer(ctx, task, order, claim, result.message)
 }
 
 // replyBuyer 把退款 API 返回的文案通过聊天发给买家，并记录一次发送结果；失败不重发，留给卖家人工处理。
-func (c *apiRefundChecker) replyBuyer(ctx, finishCtx context.Context, task automation.Task, order db.Order, cardID int64, message string) {
+// claim 携带领取凭证，发送结果只写到本次领取上。
+func (c *apiRefundChecker) replyBuyer(ctx context.Context, task automation.Task, order db.Order, claim db.APIRefundCheck, message string) {
 	// chatID、buyerID 优先使用订单事实，缺失时回退退款卡片携带的会话与买家。
 	chatID := firstNonEmptyString(order.ChatID, task.ChatID)
 	// buyerID 是回复接收方。
@@ -187,12 +204,20 @@ func (c *apiRefundChecker) replyBuyer(ctx, finishCtx context.Context, task autom
 		if sendErr == nil {
 			status = db.RefundMessageSent
 		} else {
-			c.logger.WarnContext(ctx, "退款 API 回复买家失败", "order_id", logsafe.ID(order.OrderID), "card_id", cardID, "err", logsafe.ExternalError(sendErr))
+			c.logger.WarnContext(ctx, "退款 API 回复买家失败", "order_id", logsafe.ID(order.OrderID), "card_id", claim.CardID, "err", logsafe.ExternalError(sendErr))
 		}
 	}
+	c.saveMessageStatus(ctx, claim, status)
+}
+
+// saveMessageStatus 用独立的短超时写入发送结果；发送本身可能等待平台确认数秒，不能复用写结论时的 Context。
+func (c *apiRefundChecker) saveMessageStatus(ctx context.Context, claim db.APIRefundCheck, status string) {
+	// statusCtx 在事件 Context 取消后仍允许短时间写回发送结果。
+	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	// err 是发送状态写入错误。
-	if err := c.store.RefundChecks.SetMessageStatus(finishCtx, order.OrderID, cardID, status, c.now().Unix()); err != nil {
-		c.logger.WarnContext(ctx, "退款回复状态保存失败", "order_id", logsafe.ID(order.OrderID), "card_id", cardID, "err", err)
+	if err := c.store.RefundChecks.SetMessageStatus(statusCtx, claim, status, c.now().Unix()); err != nil {
+		c.logger.WarnContext(ctx, "退款回复状态保存失败", "order_id", logsafe.ID(claim.OrderID), "card_id", claim.CardID, "err", err)
 	}
 }
 
@@ -417,15 +442,22 @@ const refundEventKeyMaxLen = 191
 // refundEventKey 返回退款卡片的平台消息 ID（WS 帧 1.3）；同一卡片重复推送时 ID 不变，用于区分新的退款申请。
 // 帧里没有可用 ID 时返回空字符串，此时只按 (订单, 卡密组) 去重。
 func refundEventKey(raw map[string]any) string {
-	// envelope 是平台消息主体。
-	envelope, _ := raw["1"].(map[string]any)
-	if envelope == nil {
-		return ""
+	// idValue 是平台消息 ID 字段的原始值：常规帧在 1.3；新版卡片帧（字段 4 为对象、无字段 3 对象）的字段 1 本身就是消息 ID。
+	var idValue any
+	if // envelope 是常规帧的平台消息主体。
+	envelope, ok := raw["1"].(map[string]any); ok {
+		idValue = envelope["3"]
+	} else if // hasCard 表示字段 4 是新版卡片对象。
+	_, hasCard := raw["4"].(map[string]any); hasCard {
+		if // hasNotice 表示字段 3 是简化提醒对象，此时字段 1 不是消息 ID。
+		_, hasNotice := raw["3"].(map[string]any); !hasNotice {
+			idValue = raw["1"]
+		}
 	}
 	// key 是去除空白后的消息 ID 文本。
 	var key string
-	switch // value 是平台消息 ID 字段的原始值，按实际类型转为文本。
-	value := envelope["3"].(type) {
+	switch // value 是消息 ID 的原始值，按实际类型转为文本。
+	value := idValue.(type) {
 	case string:
 		key = strings.TrimSpace(value)
 	case json.Number:

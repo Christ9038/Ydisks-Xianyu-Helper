@@ -3842,6 +3842,8 @@ export interface components {
         };
         ChatOrderRefundCheck: {
             card_id: number;
+            /** @description 触发本次回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同；为空表示卡片没有可用 ID。 */
+            event_key: string;
             /**
              * @description failed 表示超时、网络错误、非 2xx 或格式不符，只能视为无法判断。
              * @enum {string}
@@ -3851,8 +3853,11 @@ export interface components {
             /** @enum {string} */
             message_status: "" | "sent" | "failed";
             http_status: number;
-            /** @enum {string} */
-            error_reason: "" | "timeout" | "network" | "http_status" | "invalid_response" | "config_invalid";
+            /**
+             * @description interrupted 表示回调在进程中断等情况下超过 5 分钟仍未结束，按无法判断展示。
+             * @enum {string}
+             */
+            error_reason: "" | "timeout" | "network" | "http_status" | "invalid_response" | "config_invalid" | "interrupted";
             attempts: number;
             updated_at: number;
         };

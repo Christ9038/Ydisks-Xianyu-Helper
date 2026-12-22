@@ -413,9 +413,14 @@ func (r OrderRepository) ListRefundChecks(ctx context.Context, userID int64, ord
 	}
 	// grouped 按订单号保存转换后的结论。
 	grouped := make(map[string][]orderapp.RefundCheck, len(orderIDs))
+	// staleBefore 是 pending 记录被视为中断的时间点；进程崩溃后记录会一直停在 pending，界面不能永远显示“正在查询”。
+	staleBefore := time.Now().Unix() - db.RefundCheckStaleSeconds
 	// row 是当前转换的回调记录。
 	for _, row := range rows {
-		grouped[row.OrderID] = append(grouped[row.OrderID], orderapp.RefundCheck{CardID: row.CardID, Status: row.Status, Message: row.Message,
+		if row.Status == db.RefundCheckPending && row.UpdatedAt <= staleBefore {
+			row.Status, row.ErrorReason = db.RefundCheckFailed, "interrupted"
+		}
+		grouped[row.OrderID] = append(grouped[row.OrderID], orderapp.RefundCheck{CardID: row.CardID, EventKey: row.EventKey, Status: row.Status, Message: row.Message,
 			MessageStatus: row.MessageStatus, HTTPStatus: row.HTTPStatus, ErrorReason: row.ErrorReason, Attempts: row.Attempts, UpdatedAt: row.UpdatedAt})
 	}
 	return grouped, nil

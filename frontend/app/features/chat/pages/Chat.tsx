@@ -201,7 +201,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     {activeAccount?.runtime_state === 'online' ? '账号在线' : '账号离线'}
                   </span>
                 </div>
-                <ConversationOrderPanel session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder} />
+                <ConversationOrderPanel key={selectedSession ? `${selectedSession.account_id}:${selectedSession.chat_id}` : "none"} session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder} />
                 <ConversationHandoff session={selectedSession} account={activeAccount} commands={handoffCommands} />
                 {/* 备注与快捷回复控件跟随会话标题渲染：移动端备注进入正常文档流，桌面端仍绝对定位在标题行右侧。 */}
                 <ChatMetadataFeature activeAccountID={activeAccountID} selectedSession={selectedSession} quickReplyPanelOpen={quickReplyPanelOpen} closeQuickReplyPanel={/* 当前回调收起右侧快捷回复抽屉。 */ () => setQuickReplyPanelOpen(false)} sendQuickReply={handleQuickReply} sendQuickReplyImage={handleQuickReplyImage} libraryImageChooser={LibraryChooser} sending={sending} accountOnline={activeAccount?.runtime_state === 'online'} />
@@ -220,7 +220,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     // system 系统。
                     const system = message.message_type === 'system';
                     if (system && isRefundRequestMessage(message.content)) {
-                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.sent_at, message.message_key === latestRefundMessageKey)} />;
+                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.message_key, message.sent_at, message.message_key === latestRefundMessageKey)} />;
                     }
                     if (system) {
                       return (

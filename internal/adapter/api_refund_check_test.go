@@ -16,6 +16,7 @@ import (
 
 	cardsapp "xianyu-go/internal/application/cards"
 	"xianyu-go/internal/automation"
+	"xianyu-go/internal/chat"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/engine"
 )
@@ -26,11 +27,16 @@ type fakeRefundReplies struct {
 	sent []engine.ReplyMessage
 	// err 是每次发送返回的错误。
 	err error
+	// delay 模拟等待平台确认的发送耗时。
+	delay time.Duration
 }
 
 // SendReply 记录一次回复并返回预设错误。
 func (f *fakeRefundReplies) SendReply(_ context.Context, message engine.ReplyMessage) (engine.ReplySendResult, error) {
 	f.sent = append(f.sent, message)
+	if f.delay > 0 {
+		time.Sleep(f.delay)
+	}
 	if f.err != nil {
 		return engine.ReplySendResult{}, f.err
 	}
@@ -317,14 +323,23 @@ func TestHandleSystemEventRoutesRefundToChecker(t *testing.T) {
 	defer cleanup()
 	// adapter 是只装配退款处理器、未装配自动化中心的适配器。
 	adapter := New(s, nil, nil)
+	adapter.SetChatService(chat.New(s))
 	adapter.refundChecker = newAPIRefundChecker(s, &fakeRefundReplies{}, nil)
 	adapter.refundChecker.client = server.Client()
+	// task 是带平台消息 ID 与交易卡片类型的退款事件。
+	task := refundTask()
+	task.Raw = map[string]any{"1": map[string]any{"3": "pnm-refund-1", "10": map[string]any{"reminderContent": "[我发起了退款申请]", "extJson": `{"contentType":"26"}`}}}
 	if // err 是退款事件处理错误。
-	err := adapter.HandleSystemEvent(context.Background(), refundTask()); err != nil {
+	err := adapter.HandleSystemEvent(context.Background(), task); err != nil {
 		t.Fatalf("退款事件处理不应返回错误: %v", err)
 	}
 	if atomic.LoadInt32(&calls) != 1 {
 		t.Fatalf("退款事件应回调一次，实际 %d", calls)
+	}
+	// stored、err 是按平台消息 ID 读取的聊天记录。
+	stored, err := s.Chats.GetMessageByKey(context.Background(), "cid", "pnm-refund-1")
+	if err != nil || stored == nil || stored.MessageType != "system" || stored.Content != "[我发起了退款申请]" {
+		t.Fatalf("退款卡片应以系统消息实时写入聊天记录: %+v err=%v", stored, err)
 	}
 }
 
@@ -353,8 +368,17 @@ func TestAPIRefundCheckerNewRefundCardCallsAgain(t *testing.T) {
 	first, second := refundTask(), refundTask()
 	first.Raw = map[string]any{"1": map[string]any{"3": "msg-1"}}
 	second.Raw = map[string]any{"1": map[string]any{"3": "msg-2"}}
+	// clock 是可推进的当前时间，用于跨过重新回调的最小间隔。
+	clock := time.Unix(1_800_000_000, 0)
+	checker.now = func() time.Time { return clock }
 	checker.Handle(context.Background(), first)
 	checker.Handle(context.Background(), first)
+	// 间隔内另一条消息 ID 的通知视为同一次申请，不重新回调。
+	checker.Handle(context.Background(), second)
+	if atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("间隔内的不同消息 ID 不应重新回调，实际 %d 次", calls)
+	}
+	clock = clock.Add(time.Duration(db.RefundCheckRenewGapSeconds+1) * time.Second)
 	checker.Handle(context.Background(), second)
 
 	if atomic.LoadInt32(&calls) != 2 {
@@ -385,6 +409,10 @@ func TestRefundEventKeyAndHTTPClient(t *testing.T) {
 	if // got 是提取出的消息 ID。
 	got := refundEventKey(map[string]any{"1": map[string]any{"3": strings.Repeat("a", 300)}}); len(got) != refundEventKeyMaxLen {
 		t.Fatalf("超长 ID 应截断: %d", len(got))
+	}
+	if // got 是新版卡片帧的消息 ID。
+	got := refundEventKey(map[string]any{"1": "card-msg-9", "4": map[string]any{}}); got != "card-msg-9" {
+		t.Fatalf("新版卡片帧应以字段 1 作为消息 ID: %q", got)
 	}
 	if refundEventKey(nil) != "" || refundEventKey(map[string]any{"1": "x"}) != "" {
 		t.Fatal("缺少消息主体时应返回空")
@@ -420,5 +448,54 @@ func TestOrderRefundAPIStatusCountsCardGroups(t *testing.T) {
 	status, statusErr := NewOrderRepository(s).OrderRefundAPIStatus(ctx, admin.ID, "cid", "order-r1")
 	if statusErr != nil || !status.APIDelivered || !status.RefundConfigured || status.APIGroups != 2 || status.RefundConfiguredGroups != 1 {
 		t.Fatalf("应识别两组 API 卡中只有一组配置退款: %+v err=%v", status, statusErr)
+	}
+}
+
+// TestAPIRefundCheckerDedupesMessagesAndKeepsStatusAfterSlowSend 验证两组卡密返回相同文案只回复一次，且发送耗时超过 5 秒也能记下发送结果。
+func TestAPIRefundCheckerDedupesMessagesAndKeepsStatusAfterSlowSend(t *testing.T) {
+	if testing.Short() {
+		t.Skip("包含 5 秒以上的慢发送模拟")
+	}
+	// server 是两组卡密共用、返回相同文案的退款接口。
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write([]byte(`{"refundable":true,"message":"同意退款"}`))
+	}))
+	defer server.Close()
+	// refundJSON 是两组卡密共用的退款配置。
+	refundJSON := fmt.Sprintf(`,"refund":{"enabled":true,"url":%q}`, server.URL)
+	// s、cleanup 是带第一组售出记录的夹具。
+	s, cleanup, _ := refundFixture(t, refundJSON)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// admin 是卡密组所有者。
+	admin, _ := s.Users.GetByUsername(ctx, "admin")
+	// secondID、err 是同样配置了退款 API 的第二组卡。
+	secondID, err := s.Cards.Create(ctx, &db.CardFull{Name: "API 卡 2", Type: "api", APIConfig: `{"url":"https://example.com/card2","method":"GET","timeout_seconds":5` + refundJSON + `}`, Enabled: true, UserID: admin.ID})
+	if err != nil {
+		t.Fatalf("create card: %v", err)
+	}
+	if _, err = s.Cards.RecordAPISale(ctx, secondID, db.CardSaleMeta{CookieID: "cid", OrderID: "order-r1", ItemID: "item-1", BuyerID: "buyer-1"}, "KEY-3", db.SaleStatusSold); err != nil {
+		t.Fatalf("record sale: %v", err)
+	}
+	// replies 是发送耗时 5.2 秒的回复替身。
+	replies := &fakeRefundReplies{delay: 5200 * time.Millisecond}
+	// checker 是使用本地测试服务器客户端的退款处理器。
+	checker := newAPIRefundChecker(s, replies, nil)
+	checker.client = server.Client()
+	checker.Handle(ctx, refundTask())
+	if len(replies.sent) != 1 {
+		t.Fatalf("相同文案只应回复买家一次: %+v", replies.sent)
+	}
+	// checks 是两组卡密的回调记录。
+	checks, err := s.RefundChecks.ListByOrders(ctx, admin.ID, []string{"order-r1"})
+	if err != nil || len(checks) != 2 {
+		t.Fatalf("list: %+v err=%v", checks, err)
+	}
+	// check 是当前核对的回调记录。
+	for _, check := range checks {
+		if check.MessageStatus != db.RefundMessageSent {
+			t.Fatalf("慢发送后仍应记下已回复: %+v", check)
+		}
 	}
 }

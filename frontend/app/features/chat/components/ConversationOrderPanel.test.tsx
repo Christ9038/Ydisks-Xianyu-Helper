@@ -58,7 +58,7 @@ describe('ConversationOrderPanel', /* 验证商品卡、订单摘要、详情展
 describe('RefundRequestNotice', /* 验证退款申请的醒目展示与跳转按钮。 */ () => {
   test('只有退款 API 明确可退时显示去鱼小铺退货按钮', /* 验证按钮门槛与地址。 */ () => {
     // refundable 是可退订单。
-    const refundable = makeOrder({ order_id: '4410', api_delivered: true, refund_api_configured: true, api_card_groups: 1, refund_configured_groups: 1, refund_checks: [{ card_id: 1, status: 'refundable', message: '卡密未使用', message_status: 'sent', http_status: 200, error_reason: '', attempts: 1, updated_at: 0 }] });
+    const refundable = makeOrder({ order_id: '4410', api_delivered: true, refund_api_configured: true, api_card_groups: 1, refund_configured_groups: 1, refund_checks: [{ card_id: 1, event_key: '', status: 'refundable', message: '卡密未使用', message_status: 'sent', http_status: 200, error_reason: '', attempts: 1, updated_at: 0 }] });
     // view 是可退场景渲染结果。
     const view = render(<RefundRequestNotice content="[我发起了退款申请]" time="12/21 11:34" orders={[refundable]} />);
     expect(screen.getByText(/订单 4410.*退款 API：可以退款/)).toBeTruthy();
@@ -66,7 +66,7 @@ describe('RefundRequestNotice', /* 验证退款申请的醒目展示与跳转按
     expect(screen.getByText('已回复买家')).toBeTruthy();
     expect(screen.getByRole('link', { name: /去鱼小铺退货/ }).getAttribute('href')).toBe('https://seller.goofish.com/?site=COMMONPRO&spm=a21107h.42826273.0.0#/seller-trade/order-manage/order-detail?orderId=4410');
     // failed 是回调失败订单，结论未知时不显示按钮。
-    const failed = makeOrder({ order_id: '4411', api_delivered: true, refund_api_configured: true, api_card_groups: 1, refund_configured_groups: 1, refund_checks: [{ card_id: 1, status: 'failed', message: '', message_status: '', http_status: 502, error_reason: 'http_status', attempts: 1, updated_at: 0 }] });
+    const failed = makeOrder({ order_id: '4411', api_delivered: true, refund_api_configured: true, api_card_groups: 1, refund_configured_groups: 1, refund_checks: [{ card_id: 1, event_key: '', status: 'failed', message: '', message_status: '', http_status: 502, error_reason: 'http_status', attempts: 1, updated_at: 0 }] });
     view.rerender(<RefundRequestNotice content="[我发起了退款申请]" time="" orders={[failed]} />);
     expect(screen.getByText(/订单 4411.*退款 API：无法判断/)).toBeTruthy();
     expect(screen.getByText('失败原因：接口返回错误状态（HTTP 502）')).toBeTruthy();

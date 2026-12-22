@@ -108,7 +108,7 @@ export const refundDecisionView = (decision: RefundDecision): RefundDecisionView
 
 // refundReasonLabels 把固定失败类别映射为中文说明。
 const refundReasonLabels: Record<string, string> = {
-  timeout: '请求超时', network: '网络连接失败', http_status: '接口返回错误状态', invalid_response: '返回格式不符', config_invalid: '退款配置无效',
+  timeout: '请求超时', network: '网络连接失败', interrupted: '回调中断（超过 5 分钟未完成）', http_status: '接口返回错误状态', invalid_response: '返回格式不符', config_invalid: '退款配置无效',
 };
 
 /** 返回单次回调失败原因的中文说明，含 HTTP 状态码。 */
@@ -147,6 +147,9 @@ const refundCheckWindowBefore = 120;
 // refundCheckWindowAfter 是消息之后仍视为同一次申请的秒数。
 const refundCheckWindowAfter = 600;
 
+/** 把聊天消息时间统一为 Unix 秒：消息时间是毫秒，历史旧数据可能是秒，按数值大小兼容。 */
+export const messageSeconds = (sentAt: number): number => (sentAt >= 10_000_000_000 ? Math.floor(sentAt / 1000) : sentAt);
+
 // orderCreatedAtSeconds 把订单下单时间解析为 Unix 秒；无法解析时返回 null。
 const orderCreatedAtSeconds = (value: string): number | null => {
   // parsed 是解析出的毫秒时间戳。
@@ -154,21 +157,26 @@ const orderCreatedAtSeconds = (value: string): number | null => {
   return Number.isNaN(parsed) ? null : Math.floor(parsed / 1000);
 };
 
-/** 返回某条退款申请消息应展示的订单。消息本身不带订单号，因此：
- *  1. 排除下单时间晚于消息的订单；
- *  2. 优先取回调结论时间落在该消息附近的订单（同一次申请触发的回调）；
+/** 返回某条退款申请消息应展示的订单。退款消息本身不带订单号，因此：
+ *  1. 回调记录的退款卡片消息 ID 与这条消息的 message_key 相同时，直接对应；
+ *  2. 否则排除下单时间晚于消息的订单，取回调结论时间落在该消息附近的订单；
  *  3. 只有最新一条退款申请消息才回退到“有结论的订单”或当前选中订单，旧消息不借用新结论；
- *  订单号总是显示，多笔候选时各自列出，不合并金额。 */
-export const refundNoticeOrders = (orders: ConversationOrder[], selected: string, messageSentAt: number, latest: boolean): ConversationOrder[] => {
+ *  订单号总是显示，多笔候选时各自列出，不合并金额。sentAt 是消息时间（毫秒或秒均可）。 */
+export const refundNoticeOrders = (orders: ConversationOrder[], selected: string, messageKey: string, sentAt: number, latest: boolean): ConversationOrder[] => {
+  // keyed 是回调记录明确指向这条消息的订单。
+  const keyed = messageKey ? orders.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.some(/* check 是当前比较消息 ID 的回调结论。 */ check => check.event_key === messageKey)) : [];
+  if (keyed.length > 0) return keyed;
+  // messageSentAt 是消息的 Unix 秒。
+  const messageSentAt = messageSeconds(sentAt);
   // candidates 是下单时间不晚于消息的订单；下单时间未同步时保留。
   const candidates = orders.filter(/* order 是当前判断的订单。 */ order => {
     // createdAt 是订单下单的 Unix 秒。
     const createdAt = orderCreatedAtSeconds(order.created_at);
     return createdAt === null || !messageSentAt || createdAt <= messageSentAt + refundCheckWindowBefore;
   });
-  // matched 是回调结论时间落在消息附近的订单。
+  // matched 是回调结论时间落在消息附近、且没有明确指向别的消息的订单。
   const matched = messageSentAt ? candidates.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.some(/* check 是当前比较时间的回调结论。 */ check =>
-    check.updated_at >= messageSentAt - refundCheckWindowBefore && check.updated_at <= messageSentAt + refundCheckWindowAfter)) : [];
+    !check.event_key && check.updated_at >= messageSentAt - refundCheckWindowBefore && check.updated_at <= messageSentAt + refundCheckWindowAfter)) : [];
   if (matched.length > 0) return matched;
   if (!latest) return [];
   // checked 是已有退款回调结论的订单。

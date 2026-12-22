@@ -69,7 +69,7 @@ test('退款回调进行中时定时重读，结论到达后停止', /* 验证 p
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     // pending、done 是回调进行中与已出结论的订单。
-    const pending: ConversationOrder = { ...makeOrder('a'), api_delivered: true, refund_checks: [{ card_id: 1, status: 'pending', message: '', message_status: '', http_status: 0, error_reason: '', attempts: 1, updated_at: 1 }] };
+    const pending: ConversationOrder = { ...makeOrder('a'), api_delivered: true, refund_checks: [{ card_id: 1, event_key: '', status: 'pending', message: '', message_status: '', http_status: 0, error_reason: '', attempts: 1, updated_at: 1 }] };
     // done 是回调结束后的订单。
     const done: ConversationOrder = { ...pending, refund_checks: [{ ...pending.refund_checks[0], status: 'refundable' }] };
     vi.mocked(getConversationOrders).mockResolvedValueOnce({ orders: [pending] }).mockResolvedValue({ orders: [done] });

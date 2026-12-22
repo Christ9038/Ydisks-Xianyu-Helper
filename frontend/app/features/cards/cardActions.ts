@@ -151,7 +151,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
         ...current, api_url: config.url, api_method: config.method, api_timeout: config.timeout_seconds,
         api_content_type: config.content_type, api_headers: config.headers, api_params: config.params,
         api_body: config.body, api_response_path: config.response_path || '', api_retry_enabled: config.retry_enabled,
-        api_refund: refundDraftFromEditor(config.refund), api_refund_dirty: false,
+        // 加载期间用户若已改动退款设置，保留其草稿，不用服务端配置覆盖。
+        ...(current.api_refund_dirty ? {} : { api_refund: refundDraftFromEditor(config.refund), api_refund_dirty: false }),
       }));
     } catch {
       if (!request.signal.aborted) setEditError('读取配置失败，请重试');

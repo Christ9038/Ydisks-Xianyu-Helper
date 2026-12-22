@@ -142,7 +142,7 @@ export interface ChatMessage {
 	read_status?: number;
 	/** 平台确认已读的 Unix 秒时间戳；未确认时省略。 */
 	read_at?: number;
-	/** 消息发送时间的 Unix 秒。 */
+	/** 消息发送时间的 Unix 毫秒时间戳；历史旧数据可能是秒。 */
 	sent_at: number;
 }
 
@@ -227,6 +227,7 @@ export interface ConversationItem {
 /** 一次 API 卡退款回调结论；failed 只表示无法判断，绝不代表可以退款。 */
 export interface RefundCheckResult {
   /** 回调所属 API 卡密组。 */ card_id: number;
+  /** 触发回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同；为空表示卡片没有可用 ID。 */ event_key: string;
   /** 回调状态。 */ status: 'pending' | 'refundable' | 'not_refundable' | 'failed';
   /** 退款 API 返回、回复买家的文案。 */ message: string;
   /** 回复买家的发送状态，空字符串表示无需回复。 */ message_status: '' | 'sent' | 'failed';

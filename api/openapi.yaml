@@ -11354,14 +11354,15 @@ components:
           items: {$ref: '#/components/schemas/ChatOrderRefundCheck'}
     ChatOrderRefundCheck:
       type: object
-      required: [card_id, status, message, message_status, http_status, error_reason, attempts, updated_at]
+      required: [card_id, event_key, status, message, message_status, http_status, error_reason, attempts, updated_at]
       properties:
         card_id: {type: integer}
+        event_key: {type: string, description: 触发本次回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同；为空表示卡片没有可用 ID。}
         status: {type: string, enum: [pending, refundable, not_refundable, failed], description: failed 表示超时、网络错误、非 2xx 或格式不符，只能视为无法判断。}
         message: {type: string}
         message_status: {type: string, enum: ['', sent, failed]}
         http_status: {type: integer}
-        error_reason: {type: string, enum: ['', timeout, network, http_status, invalid_response, config_invalid]}
+        error_reason: {type: string, enum: ['', timeout, network, http_status, invalid_response, config_invalid, interrupted], description: interrupted 表示回调在进程中断等情况下超过 5 分钟仍未结束，按无法判断展示。}
         attempts: {type: integer}
         updated_at: {type: integer}
     OrderDeliveredCardsResponse:

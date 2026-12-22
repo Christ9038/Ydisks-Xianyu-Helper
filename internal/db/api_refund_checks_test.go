@@ -43,21 +43,31 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 			if claimed, err = s.RefundChecks.Claim(ctx, check, 1001); err != nil || claimed {
 				t.Fatalf("pending 未过期时不得重复领取 claimed=%v err=%v", claimed, err)
 			}
-			// failed 是第一次回调超时的结论。
-			failed := check
-			failed.Status, failed.ErrorReason = RefundCheckFailed, "timeout"
-			if err = s.RefundChecks.Finish(ctx, failed, 1002); err != nil {
-				t.Fatalf("finish failed: %v", err)
+			// finish 用指定领取凭证写入结论，返回是否写到了该次领取上。
+			finish := func(base APIRefundCheck, claimedAt int64, status, reason string, now int64) bool {
+				base.ClaimedAt, base.Status, base.ErrorReason = claimedAt, status, reason
+				// finished、finishErr 是写入结果与错误。
+				finished, finishErr := s.RefundChecks.Finish(ctx, base, now)
+				if finishErr != nil {
+					t.Fatalf("finish: %v", finishErr)
+				}
+				return finished
+			}
+			if !finish(check, 1000, RefundCheckFailed, "timeout", 1002) {
+				t.Fatal("第一次回调结论应写入")
 			}
 			if claimed, err = s.RefundChecks.Claim(ctx, check, 1003); err != nil || !claimed {
-				t.Fatalf("失败结果应允许新事件重领 claimed=%v err=%v", claimed, err)
+				t.Fatalf("失败结果应允许同一卡片重领 claimed=%v err=%v", claimed, err)
 			}
 			// stale 模拟进程中断遗留的 pending：超过遗留阈值后允许第三次领取。
 			if claimed, err = s.RefundChecks.Claim(ctx, check, 1003+RefundCheckStaleSeconds); err != nil || !claimed {
 				t.Fatalf("遗留 pending 应允许重领 claimed=%v err=%v", claimed, err)
 			}
-			if err = s.RefundChecks.Finish(ctx, failed, 2000); err != nil {
-				t.Fatalf("finish failed again: %v", err)
+			if finish(check, 1003, RefundCheckRefundable, "", 1400) {
+				t.Fatal("被遗留重领取代的旧调用不得写入结论")
+			}
+			if !finish(check, 1003+RefundCheckStaleSeconds, RefundCheckFailed, "timeout", 2000) {
+				t.Fatal("当前领取的结论应写入")
 			}
 			if claimed, err = s.RefundChecks.Claim(ctx, check, 2001); err != nil || claimed {
 				t.Fatalf("达到次数上限后不得再领取 claimed=%v err=%v", claimed, err)
@@ -70,23 +80,24 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 			}
 			// done 是退款 API 返回的明确结论。
 			done := second
-			done.Status, done.Message, done.HTTPStatus = RefundCheckRefundable, "已核实未使用，可以退款", 200
-			if err = s.RefundChecks.Finish(ctx, done, 3001); err != nil {
-				t.Fatalf("finish refundable: %v", err)
+			done.ClaimedAt, done.Status, done.Message, done.HTTPStatus = 3000, RefundCheckRefundable, "已核实未使用，可以退款", 200
+			if // finished、finishErr 是写结论结果与错误。
+			finished, finishErr := s.RefundChecks.Finish(ctx, done, 3001); finishErr != nil || !finished {
+				t.Fatalf("finish refundable: finished=%v err=%v", finished, finishErr)
 			}
-			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, RefundMessageSent, 3002); err != nil {
+			if err = s.RefundChecks.SetMessageStatus(ctx, done, RefundMessageSent, 3002); err != nil {
 				t.Fatalf("set message status: %v", err)
 			}
-			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, RefundMessageFailed, 3003); err != nil {
+			if err = s.RefundChecks.SetMessageStatus(ctx, done, RefundMessageFailed, 3003); err != nil {
 				t.Fatalf("second set message status: %v", err)
 			}
 			if claimed, err = s.RefundChecks.Claim(ctx, second, 9000); err != nil || claimed {
-				t.Fatalf("明确结论后不得再领取 claimed=%v err=%v", claimed, err)
+				t.Fatalf("明确结论后同一卡片不得再领取 claimed=%v err=%v", claimed, err)
 			}
-			if err = s.RefundChecks.Finish(ctx, APIRefundCheck{OrderID: orderID, CardID: 8, Status: "bogus"}, 1); err == nil {
+			if _, err = s.RefundChecks.Finish(ctx, APIRefundCheck{OrderID: orderID, CardID: 8, Status: "bogus"}, 1); err == nil {
 				t.Fatal("非法结论状态应被拒绝")
 			}
-			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, "bogus", 1); err == nil {
+			if err = s.RefundChecks.SetMessageStatus(ctx, done, "bogus", 1); err == nil {
 				t.Fatal("非法发送状态应被拒绝")
 			}
 			if _, err = s.RefundChecks.Claim(ctx, APIRefundCheck{OrderID: orderID}, 1); err == nil {
@@ -101,7 +112,7 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 			if checks[0].CardID != 7 || checks[0].Status != RefundCheckFailed || checks[0].Attempts != RefundCheckMaxAttempts || checks[0].ErrorReason != "timeout" {
 				t.Fatalf("第一张卡记录不符: %+v", checks[0])
 			}
-			if checks[1].Status != RefundCheckRefundable || checks[1].Message != "已核实未使用，可以退款" || checks[1].MessageStatus != RefundMessageSent || checks[1].HTTPStatus != 200 {
+			if checks[1].Status != RefundCheckRefundable || checks[1].Message != "已核实未使用，可以退款" || checks[1].MessageStatus != RefundMessageSent || checks[1].HTTPStatus != 200 || checks[1].ClaimedAt != 3000 {
 				t.Fatalf("第二张卡记录不符: %+v", checks[1])
 			}
 			// foreign 是其他用户读取的结果，必须为空。
@@ -115,25 +126,34 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 				t.Fatalf("空订单列表应返回空 len=%d err=%v", len(empty), err)
 			}
 
-			// renewed 模拟买家撤销后再次发起退款：新的卡片消息 ID 让已结束记录重新回调，次数和发送状态归零。
+			// renewed 模拟同一退款的另一条通知（消息 ID 不同）：间隔不足时视为同一次申请，不得重新回调。
 			renewed := second
 			renewed.EventKey = "msg-2"
-			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 9100); err != nil || !claimed {
-				t.Fatalf("新的退款卡片应重新领取 claimed=%v err=%v", claimed, err)
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 3001+RefundCheckRenewGapSeconds-1); err != nil || claimed {
+				t.Fatalf("间隔内的不同消息 ID 不得重新领取 claimed=%v err=%v", claimed, err)
 			}
-			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 9101); err != nil || claimed {
+			// renewAt 是间隔足够后买家再次发起退款的时间。
+			renewAt := int64(3002 + RefundCheckRenewGapSeconds)
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, renewAt); err != nil || !claimed {
+				t.Fatalf("间隔足够后新的退款卡片应重新领取 claimed=%v err=%v", claimed, err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, renewAt+1); err != nil || claimed {
 				t.Fatalf("同一卡片重复推送不得再次领取 claimed=%v err=%v", claimed, err)
 			}
 			// other 是回调进行中又到达的另一张卡片，不得打断正在进行的回调。
 			other := second
 			other.EventKey = "msg-3"
-			if claimed, err = s.RefundChecks.Claim(ctx, other, 9102); err != nil || claimed {
+			if claimed, err = s.RefundChecks.Claim(ctx, other, renewAt+2); err != nil || claimed {
 				t.Fatalf("进行中的回调不得被新卡片打断 claimed=%v err=%v", claimed, err)
+			}
+			// late 是上一轮领取迟到的发送状态，不得落到新的领取上。
+			if err = s.RefundChecks.SetMessageStatus(ctx, done, RefundMessageFailed, renewAt+3); err != nil {
+				t.Fatalf("late set message status: %v", err)
 			}
 			// exhausted 是第一张卡在次数用尽后收到的新退款卡片，应重新获得回调次数。
 			exhausted := check
 			exhausted.EventKey = "msg-2"
-			if claimed, err = s.RefundChecks.Claim(ctx, exhausted, 9103); err != nil || !claimed {
+			if claimed, err = s.RefundChecks.Claim(ctx, exhausted, renewAt); err != nil || !claimed {
 				t.Fatalf("次数用尽后新的退款卡片应可领取 claimed=%v err=%v", claimed, err)
 			}
 			// renewedChecks 是重新领取后的记录。
@@ -144,7 +164,7 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 			// renewedCheck 是当前核对的重新领取记录。
 			for _, renewedCheck := range renewedChecks {
 				if renewedCheck.Status != RefundCheckPending || renewedCheck.Attempts != 1 || renewedCheck.EventKey != "msg-2" ||
-					renewedCheck.MessageStatus != "" || renewedCheck.Message != "" {
+					renewedCheck.MessageStatus != "" || renewedCheck.Message != "" || renewedCheck.ClaimedAt != renewAt {
 					t.Fatalf("重新领取后应重置为新的 pending 记录: %+v", renewedCheck)
 				}
 			}
@@ -201,7 +221,7 @@ func TestMultiDB_OrdersListByCookieBuyer(t *testing.T) {
 				// created 是平台创建时间。
 				created string
 			}{
-				{"a", cid, "buyer1", "2026-12-01 10:00:00"},
+				{"a", cid, "buyer1@goofish", "2026-12-01 10:00:00"},
 				{"b", cid, "buyer1", "2026-12-03 10:00:00"},
 				{"c", cid, "buyer2", "2026-12-04 10:00:00"},
 				{"d", other, "buyer1", "2026-12-05 10:00:00"},
@@ -223,6 +243,11 @@ func TestMultiDB_OrdersListByCookieBuyer(t *testing.T) {
 			}
 			if len(orders) != 2 || orders[0].OrderID != prefix+"b" || orders[1].OrderID != prefix+"a" {
 				t.Fatalf("应只返回同账号同买家未删除订单并倒序: %+v", orders)
+			}
+			// suffixed 是用带 @goofish 后缀的买家 ID 读取的结果，应与裸 ID 一致。
+			suffixed, err := s.Orders.ListByCookieBuyer(ctx, cid, "buyer1@goofish", 0)
+			if err != nil || len(suffixed) != 2 {
+				t.Fatalf("带后缀的买家 ID 应匹配两种历史写法: %+v err=%v", suffixed, err)
 			}
 			if orders[0].Amount == "" || orders[0].Quantity != "5" {
 				t.Fatalf("完整字段应随订单返回: %+v", orders[0])

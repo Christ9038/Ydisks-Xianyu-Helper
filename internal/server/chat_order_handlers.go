@@ -35,6 +35,8 @@ type chatOrderItemDTO struct {
 type chatOrderRefundCheckDTO struct {
 	// CardID 是回调所属 API 卡密组。
 	CardID int64 `json:"card_id"`
+	// EventKey 是触发回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同。
+	EventKey string `json:"event_key"`
 	// Status 取 pending、refundable、not_refundable、failed。
 	Status string `json:"status"`
 	// Message 是退款 API 返回、回复给买家的文案。
@@ -163,7 +165,7 @@ func newChatOrdersResponse(result orderapp.ConversationResult) chatOrdersRespons
 		}
 		// check 是当前转换的退款结论。
 		for _, check := range entry.RefundChecks {
-			dto.RefundChecks = append(dto.RefundChecks, chatOrderRefundCheckDTO{CardID: check.CardID, Status: check.Status, Message: check.Message,
+			dto.RefundChecks = append(dto.RefundChecks, chatOrderRefundCheckDTO{CardID: check.CardID, EventKey: check.EventKey, Status: check.Status, Message: check.Message,
 				MessageStatus: check.MessageStatus, HTTPStatus: check.HTTPStatus, ErrorReason: check.ErrorReason, Attempts: check.Attempts, UpdatedAt: check.UpdatedAt})
 		}
 		response.Orders = append(response.Orders, dto)

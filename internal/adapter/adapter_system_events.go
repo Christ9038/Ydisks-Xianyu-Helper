@@ -11,6 +11,8 @@ func (a *Adapter) HandleSystemEvent(ctx context.Context, task automation.Task) e
 	// 退款申请不进入规则匹配，只回调 API 卡退款接口；它不会发卡、改价或确认发货。
 	if task.TriggerType == automation.TriggerRefundRequested {
 		a.logger.Info("收到买家退款申请系统事件", "account", task.AccountID, "order_id", task.OrderID)
+		// 先把退款卡片写进聊天记录并推送，聊天页立即出现醒目提示，再执行可能耗时的退款回调。
+		a.recordRefundNotice(ctx, task)
 		a.refundChecker.Handle(ctx, task)
 		return nil
 	}

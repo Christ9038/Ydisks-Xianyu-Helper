@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/db"
 )
@@ -31,13 +32,16 @@ func TestChatOrdersEndpoint(t *testing.T) {
 	if _, err = fixture.store.Cards.RecordAPISale(ctx, cardID, db.CardSaleMeta{CookieID: "acc1", OrderID: "order-api", BuyerID: "buyer-1"}, "KEY", db.SaleStatusSold); err != nil {
 		t.Fatal(err)
 	}
+	// claimedAt 是本次领取的时间，作为写结论的领取凭证。
+	claimedAt := time.Now().Unix()
 	// claimed 是退款记录领取结果。
-	claimed, err := fixture.store.RefundChecks.Claim(ctx, db.APIRefundCheck{OrderID: "order-api", CardID: cardID, UserID: admin.ID, CookieID: "acc1"}, 100)
+	claimed, err := fixture.store.RefundChecks.Claim(ctx, db.APIRefundCheck{OrderID: "order-api", CardID: cardID, UserID: admin.ID, CookieID: "acc1", EventKey: "pnm-9"}, claimedAt)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)
 	}
-	if err = fixture.store.RefundChecks.Finish(ctx, db.APIRefundCheck{OrderID: "order-api", CardID: cardID, Status: db.RefundCheckRefundable, Message: "可退", HTTPStatus: 200}, 101); err != nil {
-		t.Fatal(err)
+	if // finished、finishErr 是写结论结果与错误。
+	finished, finishErr := fixture.store.RefundChecks.Finish(ctx, db.APIRefundCheck{OrderID: "order-api", CardID: cardID, EventKey: "pnm-9", ClaimedAt: claimedAt, Status: db.RefundCheckRefundable, Message: "可退", HTTPStatus: 200}, claimedAt); finishErr != nil || !finished {
+		t.Fatalf("finish: %v %v", finished, finishErr)
 	}
 
 	// recorder、request 是会话订单请求及响应。
@@ -56,7 +60,7 @@ func TestChatOrdersEndpoint(t *testing.T) {
 	}
 	// first 是会话关联的 API 发货订单。
 	first := result.Orders[0]
-	if !first.APIDelivered || !first.RefundAPIConfigured || len(first.RefundChecks) != 1 || first.RefundChecks[0].Status != "refundable" || first.RefundChecks[0].Message != "可退" ||
+	if !first.APIDelivered || !first.RefundAPIConfigured || len(first.RefundChecks) != 1 || first.RefundChecks[0].Status != "refundable" || first.RefundChecks[0].Message != "可退" || first.RefundChecks[0].EventKey != "pnm-9" ||
 		first.Quantity != "5" || first.Amount != "4.40" || first.ReceiverPhone != "13800000000" || first.SpecValue != "月卡" {
 		t.Fatalf("API 发货订单字段错误: %+v", first)
 	}

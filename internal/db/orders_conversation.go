@@ -12,7 +12,8 @@ const ConversationOrderLimit = 20
 // ListByCookieBuyer 读取 cookieID 账号下买家 buyerID 的未删除订单，按创建时间倒序，最多 limit 条（不超过 ConversationOrderLimit）。
 // 只读本地数据库，不访问平台；cookieID 或 buyerID 为空时返回空切片，避免退化为全表扫描。
 func (o *Orders) ListByCookieBuyer(ctx context.Context, cookieID, buyerID string, limit int) ([]Order, error) {
-	cookieID, buyerID = strings.TrimSpace(cookieID), strings.TrimSpace(buyerID)
+	// 订单表历史上同时存在裸买家 ID 和带 @goofish 后缀的写法，两种都要匹配。
+	cookieID, buyerID = strings.TrimSpace(cookieID), strings.TrimSuffix(strings.TrimSpace(buyerID), "@goofish")
 	if cookieID == "" || buyerID == "" {
 		return []Order{}, nil
 	}
@@ -21,8 +22,8 @@ func (o *Orders) ListByCookieBuyer(ctx context.Context, cookieID, buyerID string
 	}
 	// rows 是订单号游标；完整字段随后复用 Get 的扫描逻辑读取，保证字段口径一致。
 	rows, err := o.DB.QueryContext(ctx, `SELECT order_id FROM orders
-		WHERE cookie_id=? AND buyer_id=? AND deleted_at IS NULL
-		ORDER BY created_at DESC, order_id DESC LIMIT ?`, cookieID, buyerID, limit)
+		WHERE cookie_id=? AND buyer_id IN (?,?) AND deleted_at IS NULL
+		ORDER BY created_at DESC, order_id DESC LIMIT ?`, cookieID, buyerID, buyerID+"@goofish", limit)
 	if err != nil {
 		return nil, err
 	}
