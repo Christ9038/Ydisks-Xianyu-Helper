@@ -19,24 +19,53 @@ func (s *Scheduler) scanDeferredTasks(ctx context.Context) {
 	}
 }
 
+// deferredHoldRecheck 是被暂停任务再次检查本地阻断状态的间隔；到点只核对阻断是否解除，不会因此请求平台。
+const deferredHoldRecheck = 5 * time.Minute
+
+// expireExhaustedDeferredTasks 把次数用尽且租约已过期（例如第 5 次执行时进程崩溃）的延迟任务转为死信并逐条通知人工处理。
+// 只更新本地状态，不重放任务，也不产生平台请求；返回清扫的数据库错误。
+func (s *Scheduler) expireExhaustedDeferredTasks(ctx context.Context) error {
+	// expired、err 是本轮转为死信的任务及清扫错误；出错时已转换的任务仍需通知。
+	expired, err := s.center.store.Automation.ExpireExhaustedDeferredTasks(ctx, 100)
+	// pending 是当前转为死信的任务。
+	for _, pending := range expired {
+		// task 只用于补全通知中的订单上下文；快照损坏时仍按账号和触发类型通知。
+		var task Task
+		// decodeErr 表示任务快照损坏，此时丢弃部分解析结果，避免通知携带错误信息。
+		if decodeErr := json.Unmarshal([]byte(pending.TaskJSON), &task); decodeErr != nil {
+			task = Task{}
+		}
+		s.center.logger.Warn("延迟任务已用尽重试次数且未正常收口，转人工处理", "task_id", pending.ID, "account", pending.CookieID, "trigger", pending.TriggerType)
+		s.notifyDeferredTaskNeedsReview(ctx, pending, task, db.DeferredTaskExhaustedReason)
+	}
+	if err != nil {
+		return fmt.Errorf("清扫次数用尽的延迟任务: %w", err)
+	}
+	return nil
+}
+
 // runDeferredTasks 封装运行Deferred任务列表业务协调。
 func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 	// resultErr 汇总延迟任务最终状态写入失败，避免领取成功后状态异常被静默吞掉。
 	var resultErr error
+	// exhaustedErr 保存清扫次数用尽且租约过期任务的错误；清扫失败不影响本轮正常领取。
+	if exhaustedErr := s.expireExhaustedDeferredTasks(ctx); exhaustedErr != nil {
+		resultErr = errors.Join(resultErr, exhaustedErr)
+	}
 	// tasks、err 用于本次流程后续判断的tasks、err
 	tasks, err := s.center.store.Automation.ClaimDueDeferredTasks(ctx, 100)
 	if err != nil {
 		s.center.logger.Warn("扫描暂停期间自动化事件失败", "err", err)
-		return err
+		return errors.Join(resultErr, err)
 	}
-	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号；这些账号的剩余任务不再请求平台，
-	// 已领取但被跳过的任务保持 running，租约到期后才会被重新领取，形成天然冷却。
+	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号，本轮不再请求平台；
+	// 跨扫描的阻断由 deferredBlocked 保持，凭证变化（风控还须满最短时长）或用户手动执行任务后才放行。
 	blockedAccounts := map[string]struct{}{}
 	// pending 表示当前遍历过程中的pending
 	for _, pending := range tasks {
-		// blocked 表示该延迟任务所属账号本轮已被平台阻断，其任务保持 running 直到租约到期。
-		if _, blocked := blockedAccounts[pending.CookieID]; blocked {
-			s.center.logger.Info("账号本轮已触发平台阻断，跳过其余延迟任务", "task_id", pending.ID, "account", pending.CookieID)
+		// blocked 表示账号本轮刚被平台阻断；未执行的任务必须归还领取次数，否则会在阻断期间耗尽重试。
+		if _, blocked := blockedAccounts[pending.CookieID]; blocked || s.deferredAccountHeld(ctx, pending.CookieID) {
+			resultErr = errors.Join(resultErr, s.releaseHeldDeferredTask(ctx, pending))
 			continue
 		}
 		// task 用于本次流程后续判断的任务
@@ -83,10 +112,13 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			task.Raw = map[string]any{}
 		}
 		task.Raw["automation_deferred_replay"] = true
+		// fingerprintBefore 是执行前的凭证指纹，用于识别执行中已完成的续期。
+		fingerprintBefore := s.center.taskRunner.deferredCredentialFingerprint(ctx, pending.CookieID)
 		// deferredAgain、runErr 用于本次流程后续判断的deferredAgain、runErr
 		deferredAgain, runErr := s.center.handleTask(ctx, task)
 		if isPlatformBlockErr(runErr) {
 			blockedAccounts[pending.CookieID] = struct{}{}
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, fingerprintBefore, runErr)
 		}
 		if deferredAgain {
 			// handleTask 已按新的 paused_until 重置同一任务；当前 claim 不再删除。

@@ -35,6 +35,8 @@ type accountTaskRiskBlock struct {
 	fingerprint string
 	// blockedAt 是进入阻断的时间，用于计算最短保持时长。
 	blockedAt time.Time
+	// minHold 是解除前必须保持的最短时长；风控为 accountTaskRiskMinHold，会话类失效为零，只等待凭证变化。
+	minHold time.Duration
 }
 
 // errAccountTaskCredentialRenewed 表示本轮任务因凭证已续期而提前结束，等待后续扫描使用新凭证重试。
@@ -102,6 +104,9 @@ type accountTaskCoordinator struct {
 	// riskBlocked 保存遇到平台风控验证的账号（accountID → accountTaskRiskBlock），阻止调度扫描继续为该账号发起评价、擦亮请求。
 	// 该表只在内存中维护，由 sync.Map 自身保证并发安全；进程重启后清空，届时最多再探测一次。
 	riskBlocked sync.Map
+	// deferredBlocked 保存延期任务重放时遇到平台阻断的账号，登记与解除方式同 riskBlocked；
+	// 两者分开登记，避免擦亮等后台任务触发风控时连带暂停付款发货的续跑。
+	deferredBlocked sync.Map
 }
 
 // noteAccountTaskRisk 在账号任务返回平台风控验证错误时登记账号级阻断；其他错误不做任何处理。
@@ -116,21 +121,27 @@ func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accoun
 	if fingerprintErr != nil {
 		fingerprint = ""
 	}
-	c.riskBlocked.Store(accountID, accountTaskRiskBlock{fingerprint: fingerprint, blockedAt: time.Now()})
+	c.riskBlocked.Store(accountID, accountTaskRiskBlock{fingerprint: fingerprint, blockedAt: time.Now(), minHold: accountTaskRiskMinHold})
 	c.logger.Warn("账号任务命中平台风控验证，已暂停该账号的自动评价与擦亮；请通过验证并更新 Cookie，或在确认恢复后手动执行任务", "account", accountID)
 }
 
 // accountTaskRiskBlocked 判断账号是否仍因平台风控验证被暂停后台批量任务。
 // 只有同时满足“凭证已变化”和“超过最短保持时长”才解除阻断；读取凭证失败时保持阻断并返回错误。
 func (c *accountTaskCoordinator) accountTaskRiskBlocked(ctx context.Context, accountID string) (bool, error) {
-	// stored、found 是该账号登记的风控阻断事实；未登记表示没有阻断。
-	stored, found := c.riskBlocked.Load(accountID)
+	return c.platformHoldActive(ctx, &c.riskBlocked, accountID)
+}
+
+// platformHoldActive 判断 holds 中登记的账号阻断是否仍有效；满足最短时长且凭证已变化时删除登记并放行。
+// holds 只能是本协调器持有的阻断表；凭证指纹不可读时保持阻断。
+func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *sync.Map, accountID string) (bool, error) {
+	// stored、found 是该账号登记的阻断事实；未登记表示没有阻断。
+	stored, found := holds.Load(accountID)
 	if !found {
 		return false, nil
 	}
 	// block 是登记时保存的凭证指纹与阻断时间。
 	block := stored.(accountTaskRiskBlock)
-	if block.fingerprint == "" || time.Since(block.blockedAt) < accountTaskRiskMinHold {
+	if block.fingerprint == "" || time.Since(block.blockedAt) < block.minHold {
 		return true, nil
 	}
 	// current、fingerprintErr 是当前凭证指纹及读取错误；无法确认凭证变化时不得放行。
@@ -141,7 +152,7 @@ func (c *accountTaskCoordinator) accountTaskRiskBlocked(ctx context.Context, acc
 	if current == block.fingerprint {
 		return true, nil
 	}
-	c.riskBlocked.Delete(accountID)
+	holds.Delete(accountID)
 	return false, nil
 }
 
@@ -179,6 +190,7 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	}
 	// 手动执行是用户明确发起的单次操作，视为用户已确认风控解除；若平台仍要求验证，本次执行会重新登记阻断。
 	c.riskBlocked.Delete(accountID)
+	c.deferredBlocked.Delete(accountID)
 	// settings、err 用于本次流程后续判断的settings、err
 	settings, err := c.repository.Get(ctx, accountID)
 	if err != nil {

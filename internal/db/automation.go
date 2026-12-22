@@ -397,6 +397,7 @@ SELECT a.id,a.rule_id,a.action_type,COALESCE(a.card_id,0),COALESCE(c.name,''),a.
 		err := rows.Scan(&act.ID, &act.RuleID, &act.ActionType, &act.CardID, &act.CardName,
 			&act.DeliveryCount, &act.MessageTemplate, &act.DelaySeconds, &act.ConfigJSON, &enabled,
 			&act.SortOrder, &act.DeliveryTemplateID, &act.DeliveryTemplateName); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		act.Enabled = enabled != 0

@@ -61,6 +61,14 @@ func loginPrincipal(username, email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// limiterKeys 返回本次计数涉及的桶；ip 为空表示只按账号限制，不建立任何共享 IP 桶。
+func limiterKeys(ip, principal string) []string {
+	if ip == "" {
+		return []string{"principal:" + principal}
+	}
+	return []string{"ip:" + ip, "principal:" + principal}
+}
+
 // allow 封装allow业务协调。
 func (l *loginFailureLimiter) allow(ip, principal string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
@@ -68,7 +76,7 @@ func (l *loginFailureLimiter) allow(ip, principal string, now time.Time) (bool, 
 	// retry 用于本次流程后续判断的重试
 	var retry time.Duration
 	// key 表示当前遍历过程中的key
-	for _, key := range []string{"ip:" + ip, "principal:" + principal} {
+	for _, key := range limiterKeys(ip, principal) {
 		// bucket、ok 用于本次流程后续判断的bucket、ok
 		bucket, ok := l.buckets[key]
 		if !ok || !now.Before(bucket.expires) {
@@ -91,7 +99,7 @@ func (l *loginFailureLimiter) failure(ip, principal string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// key 表示当前遍历过程中的key
-	for _, key := range []string{"ip:" + ip, "principal:" + principal} {
+	for _, key := range limiterKeys(ip, principal) {
 		// bucket 用于本次流程后续判断的bucket
 		bucket := l.buckets[key]
 		if !now.Before(bucket.expires) {

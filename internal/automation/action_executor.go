@@ -767,23 +767,16 @@ func classifyMessageSendError(err error) error {
 
 // renderTemplate 替换自动化消息模板中的订单字段。
 func renderTemplate(tpl string, task Task) string {
-	// out 是经过字段替换后的模板文本。
-	out := tpl
-	// repl 保存模板占位符与订单字段的映射。
-	repl := map[string]string{
-		"{order_id}":     task.OrderID,
-		"{item_id}":      task.ItemID,
-		"{buyer_id}":     task.BuyerID,
-		"{chat_id}":      task.ChatID,
-		"{trigger_type}": task.TriggerType,
-		"{spec_name}":    task.SpecName,
-		"{spec_value}":   task.SpecValue,
-		"{quantity}":     task.Quantity,
-		"{amount}":       task.Amount,
-	}
-	// key 和 value 分别表示当前占位符及其替换值。
-	for key, value := range repl {
-		out = strings.ReplaceAll(out, key, value)
-	}
-	return out
+	// 单次扫描原模板完成替换：字段值里即使含有其他占位符也原样保留，结果不依赖替换顺序。
+	return strings.NewReplacer(
+		"{order_id}", task.OrderID,
+		"{item_id}", task.ItemID,
+		"{buyer_id}", task.BuyerID,
+		"{chat_id}", task.ChatID,
+		"{trigger_type}", task.TriggerType,
+		"{spec_name}", task.SpecName,
+		"{spec_value}", task.SpecValue,
+		"{quantity}", task.Quantity,
+		"{amount}", task.Amount,
+	).Replace(tpl)
 }

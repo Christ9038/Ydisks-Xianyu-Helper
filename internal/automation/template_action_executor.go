@@ -301,7 +301,7 @@ func (e *automationActionExecutor) restoreTemplateReservations(ctx context.Conte
 		// unlock 保存当前卡密组的并发保护释放函数。
 		unlock := e.lockCard(entry.cardID)
 		// err 保存当前卡密正文恢复错误。
-		err := e.store.Cards.ReleaseBatchData(ctx, entry.cardID, entry.recordID, entry.content)
+		err := e.releaseReservedCard(ctx, entry.cardID, entry.recordID, entry.content)
 		unlock()
 		if err != nil {
 			restoreErr = errors.Join(restoreErr, err)

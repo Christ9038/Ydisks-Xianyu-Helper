@@ -80,6 +80,12 @@ func TestConversationHandoffAdapter(t *testing.T) {
 	if _, conflict := provider.Transfer(ctx, "a", "same", "ai", "old"); !errors.Is(conflict, chatapp.ErrHandoffConflict) {
 		t.Fatalf("冲突映射=%v", conflict)
 	}
+	first.failure = engine.ErrHandoffCapacity
+	// capacity 是容量上限错误经适配后的应用层错误，不得与版本冲突混淆。
+	if _, capacity := provider.Transfer(ctx, "a", "same", "human", "old"); !errors.Is(capacity, chatapp.ErrHandoffCapacity) {
+		t.Fatalf("容量错误映射异常: %v", capacity)
+	}
+
 	// missing 是不存在运行时的账号，读取和动作都不能创建新实例。
 	if _, missing := provider.ReadMany(ctx, "missing", []string{"same"}); !errors.Is(missing, chatapp.ErrOffline) {
 		t.Fatalf("离线读取=%v", missing)

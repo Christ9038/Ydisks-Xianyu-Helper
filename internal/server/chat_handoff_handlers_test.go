@@ -118,7 +118,7 @@ func TestConversationHandoffHandlerContract(t *testing.T) {
 		// failure 是当前应用错误，status 是统一 HTTP 映射。
 		failure error
 		status  int
-	}{{chatapp.ErrInvalidInput, 400}, {chatapp.ErrSessionForbidden, 403}, {chatapp.ErrChatSessionNotFound, 404}, {chatapp.ErrHandoffConflict, 409}, {chatapp.ErrOffline, 503}, {chatapp.ErrSessionUnavailable, 503}, {errors.New("本地读取故障"), 500}} {
+	}{{chatapp.ErrInvalidInput, 400}, {chatapp.ErrSessionForbidden, 403}, {chatapp.ErrChatSessionNotFound, 404}, {chatapp.ErrHandoffConflict, 409}, {chatapp.ErrHandoffCapacity, 409}, {chatapp.ErrOffline, 503}, {chatapp.ErrSessionUnavailable, 503}, {errors.New("本地读取故障"), 500}} {
 		srv.applications.chat = handoffContractPort{failure: scenario.failure}
 		// request、response 分别是带登录态的动作与失败信封捕获器。
 		request := httptest.NewRequest(http.MethodPut, "/api/v1/chat/sessions/handoff", strings.NewReader(`{"account_id":"a","chat_id":"same","mode":"ai","version":"0"}`))

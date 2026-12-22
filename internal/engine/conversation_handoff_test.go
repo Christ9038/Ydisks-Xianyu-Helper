@@ -126,7 +126,7 @@ func TestConversationHandoffBoundedVersions(t *testing.T) {
 		fixture.tracker.explicitHandoffs[strconv.Itoa(index)] = time.Time{}
 	}
 	// err 是容量满载的明确拒绝，不得恢复任何活动会话。
-	if _, err := account.TransferConversation(ctx, "overflow", "human", "0"); !errors.Is(err, ErrHandoffConflict) {
+	if _, err := account.TransferConversation(ctx, "overflow", "human", "0"); !errors.Is(err, ErrHandoffCapacity) {
 		t.Fatalf("容量失败=%v", err)
 	}
 	// canceled、cancel 验证已取消的本地读取不改变任何运行时状态。

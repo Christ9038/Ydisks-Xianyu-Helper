@@ -42,7 +42,7 @@ func newAIPricingGapFixture(t *testing.T, fake *fakeMTop) aiPricingGapFixture {
 	return aiPricingGapFixture{
 		store:  store,
 		center: NewWithDependencies(store, nil, nil, CenterDependencies{MTop: fake}),
-		task:   Task{AccountID: "cid", TriggerType: TriggerOrderCreated, OrderID: "order-gap", ChatID: "chat-gap", BuyerID: "buyer-gap", ItemID: "item-gap"},
+		task:   Task{AccountID: "cid", TriggerType: TriggerOrderCreated, OrderID: "order-gap", ChatID: "chat-gap", BuyerID: "buyer-gap", ItemID: "item-gap", Quantity: "1"},
 	}
 }
 

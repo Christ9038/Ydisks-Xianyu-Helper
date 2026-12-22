@@ -270,7 +270,7 @@ func openBatch(ctx context.Context, target string, cfg Config, logger *slog.Logg
 
 	// 官网使用 Promise.race：第一条完成的连接无论成功或失败都会决定本轮
 	// batchConnect 的结果；不会在先收到失败后继续等待其他竞速连接。
-	// result 用于本次流程后续判断的结果
+	// result 是首个完成的竞速结果；与官网 Promise.race 一致不取消其余连接（TestOpenBatchFirstFailureWins 守护），迟到连接随后关闭。
 	result := <-results
 	go func() {
 		defer cancel()
