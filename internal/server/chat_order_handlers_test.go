@@ -25,7 +25,7 @@ func TestChatOrdersEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = fixture.store.Orders.Upsert(ctx, "order-api", db.OrderUpsertOpts{CookieID: "acc1", BuyerID: "buyer-1", ItemID: "item-2", ChatID: "chat-9",
-		Amount: "4.40", Quantity: "5", SpecName: "版本", SpecValue: "月卡", ReceiverPhone: "13800000000", CreatedAt: "2026-12-01T10:00:00Z"}); err != nil {
+		Amount: "4.40", Quantity: "5", SpecName: "版本", SpecValue: "月卡", ReceiverPhone: "13800000000", CreatedAt: "2026-12-01 10:00:00"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = fixture.store.Cards.RecordAPISale(ctx, cardID, db.CardSaleMeta{CookieID: "acc1", OrderID: "order-api", BuyerID: "buyer-1"}, "KEY", db.SaleStatusSold); err != nil {

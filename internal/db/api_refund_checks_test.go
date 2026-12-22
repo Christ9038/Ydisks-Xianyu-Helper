@@ -167,11 +167,11 @@ func TestMultiDB_OrdersListByCookieBuyer(t *testing.T) {
 				// created 是平台创建时间。
 				created string
 			}{
-				{"a", cid, "buyer1", "2026-12-01T10:00:00Z"},
-				{"b", cid, "buyer1", "2026-12-03T10:00:00Z"},
-				{"c", cid, "buyer2", "2026-12-04T10:00:00Z"},
-				{"d", other, "buyer1", "2026-12-05T10:00:00Z"},
-				{"e", cid, "buyer1", "2026-12-02T10:00:00Z"},
+				{"a", cid, "buyer1", "2026-12-01 10:00:00"},
+				{"b", cid, "buyer1", "2026-12-03 10:00:00"},
+				{"c", cid, "buyer2", "2026-12-04 10:00:00"},
+				{"d", other, "buyer1", "2026-12-05 10:00:00"},
+				{"e", cid, "buyer1", "2026-12-02 10:00:00"},
 			}
 			// row 是当前待写入的订单描述。
 			for _, row := range rows {
