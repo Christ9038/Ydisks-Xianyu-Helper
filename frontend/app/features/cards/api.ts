@@ -58,6 +58,13 @@ const apiConfigPayload = (data: CardAPIConfigInput) => ({
   params: parseTemplateJSON(data.params),
   body: parseTemplateJSON(data.body),
   content_type: data.content_type || 'application/json',
+  refund: data.refund ? {
+    ...data.refund,
+    headers: parseTemplateJSON(data.refund.headers),
+    params: parseTemplateJSON(data.refund.params),
+    body: parseTemplateJSON(data.refund.body),
+    content_type: data.refund.content_type || 'application/json',
+  } : data.refund,
 });
 
 // cardPayload 将 feature 表单映射为新版具名 API 请求载荷，并兼容旧字符串配置。

@@ -72,6 +72,7 @@ type OrdersPort interface {
 	RevokeOwnership(ctx context.Context, userID int64, orderID string) error
 	// SendReviewGift 在评价卡片漏收时为订单补发一次评价赠品，与评价卡片共用防重。
 	SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error)
+	ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error)
 }
 
 // OrderRefreshJobsPort 定义订单刷新任务 HTTP 接口所需的最小能力。

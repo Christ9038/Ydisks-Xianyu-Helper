@@ -353,25 +353,6 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 	}, true
 }
 
-// HandleSystemEvent 把系统卡片事件转发到自动化中心，由自动化规则决定是否执行。
-func (a *Adapter) HandleSystemEvent(ctx context.Context, task automation.Task) error {
-	if a.automation == nil {
-		return nil
-	}
-	// 入口日志只表示收到平台卡片，不代表已经匹配规则或执行动作；一般使用 DEBUG 避免半成品和重复推送污染业务 INFO 日志。
-	// 买家评价卡片低频且漏收时无从补救，使用 INFO 让默认日志级别也能区分“收到了评价卡片”与“完全没收到”。
-	if task.TriggerType == automation.TriggerBuyerReviewed {
-		contentType, keyShape := automation.ReviewEventShape(task) // contentType、keyShape 是卡片类型和脱敏业务键形状。
-		a.logger.Info("收到买家评价系统事件", "account", task.AccountID, "trigger", task.TriggerType, "order_id", task.OrderID, "content_type", contentType, "update_key_shape", keyShape, "order_role", task.OrderRole)
-	} else {
-		a.logger.Debug("收到系统自动化事件", "account", task.AccountID, "trigger", task.TriggerType, "order_id", task.OrderID)
-	}
-	// err 保存自动化中心处理结果；自动上架在其后执行，不改变也不延迟自动发货的判定。
-	err := a.automation.HandleTask(ctx, task)
-	a.relistAfterPaid(ctx, task)
-	return err
-}
-
 // FetchOrderDetail 实现 automation.OrderDetailFetcher。只在本地订单缺少关键字段时
 // 调用共享协调器；协调器按账号限流并合并同订单并发访问，避免成交事件触发短时间高频访问闲鱼。
 // FetchOrderDetail 封装Fetch订单Detail业务协调。

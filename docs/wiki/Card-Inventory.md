@@ -47,6 +47,16 @@ Headers, query parameters and the body may use these variables (replaced with th
 
 With "enable idempotent retry" checked, the same card unit is requested at most 3 times; otherwise only once. The optional response extraction path may be `data.card.code`. If the external response changes, disable the group first so automatic delivery does not fail repeatedly.
 
+### Refund API (optional)
+
+An API card can also carry a "refund API" that helps decide whether a buyer's code has already been used when they request a refund. It lives on the same card as the delivery API and is encrypted the same way; the card list only shows that it is configured, and the template is echoed only in the edit dialog.
+
+- **When it runs**: when a buyer requests a refund in chat (the platform pushes a "[我发起了退款申请]" or "[买家申请退款]" card), the helper finds the sale records this account delivered for that order with API cards, and calls each card group's enabled refund API once. The helper never calls Xianyu's refund-approval or order-close APIs; the seller handles the refund.
+- **Request**: POST by default, timeout 1 to 60 seconds (default 10). Headers, parameters and body may use every order variable above, plus `{card_id}` (card group ID) and `{delivered_content}` (codes delivered for this order, newline-separated). When both parameters and body are empty, a default JSON body is sent: `event`, `order_id`, `item_id`, `buyer_id`, `chat_id`, `account_id`, `card_id`, `spec_name`, `spec_value`, `quantity`, `amount`, `delivered_content` (array); a GET request puts these fields in the query string.
+- **Response**: return the JSON boolean `true` (refundable) or `false` (not refundable), or an object `{"refundable": true, "message": "text for the buyer"}` (`refundable` may also sit inside `data`). A non-empty `message` is sent to the buyer in chat, up to 500 characters.
+- **Failures**: a timeout, network error, non-2xx status or unexpected format is recorded as "cannot decide". It is never treated as refundable and nothing is sent to the buyer. A failed record is retried at most 2 more times when the next refund message arrives; an order with a clear answer is never called again and the buyer never gets a duplicate message.
+- **Seeing the result**: the refund notice in Chat shows the refund API result. The "去鱼小铺退货" button appears only when every card group answered refundable.
+
 ## Edit, disable, or delete
 
 - Disabling a group prevents automation from using it; use this during maintenance or when inventory is low.

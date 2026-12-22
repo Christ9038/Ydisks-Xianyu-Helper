@@ -215,3 +215,55 @@ export interface OperationResponse {
   /** 操作完成后是否需要重新登录。 */
   requires_relogin?: boolean;
 }
+
+/** 会话关联商品的本地信息；price 是商品标价，与订单实付分开展示。 */
+export interface ConversationItem {
+  /** 平台商品标识。 */ item_id: string;
+  /** 商品标题，未同步时为空。 */ title: string;
+  /** 商品主图地址，未同步时为空。 */ image: string;
+  /** 商品标价文本，未同步时为空。 */ price: string;
+}
+
+/** 一次 API 卡退款回调结论；failed 只表示无法判断，绝不代表可以退款。 */
+export interface RefundCheckResult {
+  /** 回调所属 API 卡密组。 */ card_id: number;
+  /** 回调状态。 */ status: 'pending' | 'refundable' | 'not_refundable' | 'failed';
+  /** 退款 API 返回、回复买家的文案。 */ message: string;
+  /** 回复买家的发送状态，空字符串表示无需回复。 */ message_status: '' | 'sent' | 'failed';
+  /** 远端 HTTP 状态码，网络失败为 0。 */ http_status: number;
+  /** 固定失败类别。 */ error_reason: string;
+  /** 已执行回调次数。 */ attempts: number;
+  /** 最近更新的 Unix 秒。 */ updated_at: number;
+}
+
+/** 聊天页展示的一笔订单；空字符串表示本地未同步，界面显示“待同步”或“未知”。 */
+export interface ConversationOrder {
+  /** 平台订单号。 */ order_id: string;
+  /** 订单与当前会话的关联方式。 */ match: 'chat' | 'item' | 'buyer';
+  /** 归一化订单状态。 */ order_status: string;
+  /** 实付金额文本。 */ amount: string;
+  /** 购买份数文本，缺失时不默认为 1。 */ quantity: string;
+  /** 规格名称。 */ spec_name: string;
+  /** 规格值。 */ spec_value: string;
+  /** 订单商品标识。 */ item_id: string;
+  /** 订单商品标题。 */ item_title: string;
+  /** 订单商品主图。 */ item_image: string;
+  /** 订单商品标价。 */ item_price: string;
+  /** 订单记录的会话标识。 */ chat_id: string;
+  /** 下单时间。 */ created_at: string;
+  /** 付款时间。 */ paid_at: string;
+  /** 发货时间。 */ shipped_at: string;
+  /** 收货人。 */ receiver_name: string;
+  /** 收货手机号，界面默认收起。 */ receiver_phone: string;
+  /** 收货地址，界面默认收起。 */ receiver_address: string;
+  /** 收货城市。 */ receiver_city: string;
+  /** 是否经 API 卡发货。 */ api_delivered: boolean;
+  /** 发货 API 卡是否启用了退款 API。 */ refund_api_configured: boolean;
+  /** 退款 API 回调结论。 */ refund_checks: RefundCheckResult[];
+}
+
+/** 会话订单查询结果。 */
+export interface ConversationOrders {
+  /** 会话关联商品，未同步时为空。 */ item?: ConversationItem;
+  /** 按会话关联优先排列的订单。 */ orders: ConversationOrder[];
+}

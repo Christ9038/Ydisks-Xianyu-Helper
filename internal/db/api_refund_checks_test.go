@@ -1,0 +1,208 @@
+package db
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+	"testing"
+)
+
+// TestMultiDB_APIRefundChecks 覆盖退款回调记录的首次领取、重复领取拒绝、失败重领上限、遗留 pending 重领、结论与发送状态写入、
+// 按用户读取隔离以及删除账号后的清理。
+func TestMultiDB_APIRefundChecks(t *testing.T) {
+	// tg 是当前方言的测试数据库目标。
+	for _, tg := range allTestTargets(t) {
+		t.Run(tg.name, func(t *testing.T) {
+			defer tg.cleanup()
+			// ctx 是本用例共用的上下文；s 是当前方言的仓储集合。
+			ctx, s := context.Background(), tg.store
+			// uid 是本用例独占的用户名。
+			uid := fmt.Sprintf("%s_refund_user_%d", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			// ok、err 表示创建测试用户的结果与错误。
+			ok, err := s.Users.Create(ctx, uid, uid+"@e.com", "pw")
+			if err != nil || !ok {
+				t.Fatalf("create user: ok=%v err=%v", ok, err)
+			}
+			// user 是账号外键所需的用户。
+			user, _ := s.Users.GetByUsername(ctx, uid)
+			// cid 是退款记录依附的账号。
+			cid := fmt.Sprintf("%s_refund_cookie_%d", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			if err = s.Cookies.Save(ctx, cid, "cv", user.ID); err != nil {
+				t.Fatalf("save cookie: %v", err)
+			}
+			// orderID 是本用例独占的订单号。
+			orderID := fmt.Sprintf("%s_refund_order_%d", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			// check 是 (订单, 卡密组) 的领取参数。
+			check := APIRefundCheck{OrderID: orderID, CardID: 7, UserID: user.ID, CookieID: cid}
+
+			// claimed 表示本次调用是否拿到回调权。
+			claimed, err := s.RefundChecks.Claim(ctx, check, 1000)
+			if err != nil || !claimed {
+				t.Fatalf("首次领取应成功 claimed=%v err=%v", claimed, err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, check, 1001); err != nil || claimed {
+				t.Fatalf("pending 未过期时不得重复领取 claimed=%v err=%v", claimed, err)
+			}
+			// failed 是第一次回调超时的结论。
+			failed := check
+			failed.Status, failed.ErrorReason = RefundCheckFailed, "timeout"
+			if err = s.RefundChecks.Finish(ctx, failed, 1002); err != nil {
+				t.Fatalf("finish failed: %v", err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, check, 1003); err != nil || !claimed {
+				t.Fatalf("失败结果应允许新事件重领 claimed=%v err=%v", claimed, err)
+			}
+			// stale 模拟进程中断遗留的 pending：超过遗留阈值后允许第三次领取。
+			if claimed, err = s.RefundChecks.Claim(ctx, check, 1003+RefundCheckStaleSeconds); err != nil || !claimed {
+				t.Fatalf("遗留 pending 应允许重领 claimed=%v err=%v", claimed, err)
+			}
+			if err = s.RefundChecks.Finish(ctx, failed, 2000); err != nil {
+				t.Fatalf("finish failed again: %v", err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, check, 2001); err != nil || claimed {
+				t.Fatalf("达到次数上限后不得再领取 claimed=%v err=%v", claimed, err)
+			}
+
+			// second 是另一张卡密组的记录，验证明确结论和发送状态只写一次。
+			second := APIRefundCheck{OrderID: orderID, CardID: 8, UserID: user.ID, CookieID: cid}
+			if claimed, err = s.RefundChecks.Claim(ctx, second, 3000); err != nil || !claimed {
+				t.Fatalf("第二张卡首次领取 claimed=%v err=%v", claimed, err)
+			}
+			// done 是退款 API 返回的明确结论。
+			done := second
+			done.Status, done.Message, done.HTTPStatus = RefundCheckRefundable, "已核实未使用，可以退款", 200
+			if err = s.RefundChecks.Finish(ctx, done, 3001); err != nil {
+				t.Fatalf("finish refundable: %v", err)
+			}
+			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, RefundMessageSent, 3002); err != nil {
+				t.Fatalf("set message status: %v", err)
+			}
+			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, RefundMessageFailed, 3003); err != nil {
+				t.Fatalf("second set message status: %v", err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, second, 9000); err != nil || claimed {
+				t.Fatalf("明确结论后不得再领取 claimed=%v err=%v", claimed, err)
+			}
+			if err = s.RefundChecks.Finish(ctx, APIRefundCheck{OrderID: orderID, CardID: 8, Status: "bogus"}, 1); err == nil {
+				t.Fatal("非法结论状态应被拒绝")
+			}
+			if err = s.RefundChecks.SetMessageStatus(ctx, orderID, 8, "bogus", 1); err == nil {
+				t.Fatal("非法发送状态应被拒绝")
+			}
+			if _, err = s.RefundChecks.Claim(ctx, APIRefundCheck{OrderID: orderID}, 1); err == nil {
+				t.Fatal("缺少字段的领取应被拒绝")
+			}
+
+			// checks 是按用户读取到的全部记录。
+			checks, err := s.RefundChecks.ListByOrders(ctx, user.ID, []string{orderID, "missing"})
+			if err != nil || len(checks) != 2 {
+				t.Fatalf("list: len=%d err=%v", len(checks), err)
+			}
+			if checks[0].CardID != 7 || checks[0].Status != RefundCheckFailed || checks[0].Attempts != RefundCheckMaxAttempts || checks[0].ErrorReason != "timeout" {
+				t.Fatalf("第一张卡记录不符: %+v", checks[0])
+			}
+			if checks[1].Status != RefundCheckRefundable || checks[1].Message != "已核实未使用，可以退款" || checks[1].MessageStatus != RefundMessageSent || checks[1].HTTPStatus != 200 {
+				t.Fatalf("第二张卡记录不符: %+v", checks[1])
+			}
+			// foreign 是其他用户读取的结果，必须为空。
+			foreign, err := s.RefundChecks.ListByOrders(ctx, user.ID+100000, []string{orderID})
+			if err != nil || len(foreign) != 0 {
+				t.Fatalf("其他用户不应读到记录 len=%d err=%v", len(foreign), err)
+			}
+			// empty 是空订单列表的读取结果。
+			empty, err := s.RefundChecks.ListByOrders(ctx, user.ID, nil)
+			if err != nil || len(empty) != 0 {
+				t.Fatalf("空订单列表应返回空 len=%d err=%v", len(empty), err)
+			}
+
+			if err = s.Cookies.Delete(ctx, cid); err != nil {
+				t.Fatalf("delete cookie: %v", err)
+			}
+			// afterDelete 是删除账号后读取到的记录。
+			afterDelete, err := s.RefundChecks.ListByOrders(ctx, user.ID, []string{orderID})
+			if err != nil || len(afterDelete) != 0 {
+				t.Fatalf("删除账号后记录应被清理 len=%d err=%v", len(afterDelete), err)
+			}
+		})
+	}
+}
+
+// TestMultiDB_OrdersListByCookieBuyer 覆盖聊天页按账号与买家读取订单：只返回同账号同买家、按创建时间倒序、跳过已删除并遵守上限。
+func TestMultiDB_OrdersListByCookieBuyer(t *testing.T) {
+	// tg 是当前方言的测试数据库目标。
+	for _, tg := range allTestTargets(t) {
+		t.Run(tg.name, func(t *testing.T) {
+			defer tg.cleanup()
+			// ctx 是本用例共用的上下文；s 是当前方言的仓储集合。
+			ctx, s := context.Background(), tg.store
+			// uid 是本用例独占的用户名。
+			uid := fmt.Sprintf("%s_conv_user_%d", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			// ok、err 表示创建测试用户的结果与错误。
+			ok, err := s.Users.Create(ctx, uid, uid+"@e.com", "pw")
+			if err != nil || !ok {
+				t.Fatalf("create user: ok=%v err=%v", ok, err)
+			}
+			// user 是账号外键所需的用户。
+			user, _ := s.Users.GetByUsername(ctx, uid)
+			// cid、other 分别是被测账号和另一账号。
+			cid := fmt.Sprintf("%s_conv_cookie_%d", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			// other 是同用户的另一账号，其订单不得混入。
+			other := cid + "_other"
+			// id 是当前需要创建的账号。
+			for _, id := range []string{cid, other} {
+				if err = s.Cookies.Save(ctx, id, "cv", user.ID); err != nil {
+					t.Fatalf("save cookie: %v", err)
+				}
+			}
+			// prefix 是本用例独占的订单号前缀。
+			prefix := fmt.Sprintf("%s_conv_%d_", tg.name, atomic.AddUint64(&multidbCounter, 1))
+			// rows 描述待写入的订单：订单号后缀、账号、买家与创建时间。
+			rows := []struct {
+				// suffix 是订单号后缀。
+				suffix string
+				// cookie 是订单账号。
+				cookie string
+				// buyer 是订单买家。
+				buyer string
+				// created 是平台创建时间。
+				created string
+			}{
+				{"a", cid, "buyer1", "2026-12-01T10:00:00Z"},
+				{"b", cid, "buyer1", "2026-12-03T10:00:00Z"},
+				{"c", cid, "buyer2", "2026-12-04T10:00:00Z"},
+				{"d", other, "buyer1", "2026-12-05T10:00:00Z"},
+				{"e", cid, "buyer1", "2026-12-02T10:00:00Z"},
+			}
+			// row 是当前待写入的订单描述。
+			for _, row := range rows {
+				if err = s.Orders.Upsert(ctx, prefix+row.suffix, OrderUpsertOpts{CookieID: row.cookie, BuyerID: row.buyer, ItemID: "item", Amount: "4.40", Quantity: "5", CreatedAt: row.created}); err != nil {
+					t.Fatalf("upsert %s: %v", row.suffix, err)
+				}
+			}
+			if _, err = s.Orders.SoftDelete(ctx, prefix+"e"); err != nil {
+				t.Fatalf("soft delete: %v", err)
+			}
+			// orders 是同账号同买家的读取结果。
+			orders, err := s.Orders.ListByCookieBuyer(ctx, cid, "buyer1", 0)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			if len(orders) != 2 || orders[0].OrderID != prefix+"b" || orders[1].OrderID != prefix+"a" {
+				t.Fatalf("应只返回同账号同买家未删除订单并倒序: %+v", orders)
+			}
+			if orders[0].Amount == "" || orders[0].Quantity != "5" {
+				t.Fatalf("完整字段应随订单返回: %+v", orders[0])
+			}
+			// limited 验证调用方上限生效。
+			limited, err := s.Orders.ListByCookieBuyer(ctx, cid, "buyer1", 1)
+			if err != nil || len(limited) != 1 || limited[0].OrderID != prefix+"b" {
+				t.Fatalf("上限应生效: %+v err=%v", limited, err)
+			}
+			// blank 验证空买家不会退化为全表扫描。
+			blank, err := s.Orders.ListByCookieBuyer(ctx, cid, " ", 5)
+			if err != nil || len(blank) != 0 {
+				t.Fatalf("空买家应返回空: %+v err=%v", blank, err)
+			}
+		})
+	}
+}
