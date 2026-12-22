@@ -28,6 +28,7 @@ import (
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/netguard"
 	appversion "xianyu-go/internal/version"
+	"xianyu-go/internal/xianyu/mtop"
 )
 
 // serverOptions 保存命令行和环境变量解析后的进程启动选项。
@@ -52,6 +53,8 @@ type serverOptions struct {
 	adminPassword         string
 	service               bool
 	showVersion           bool
+	// probeXianyuNetwork 仅检查容器或主机到闲鱼网关的直连 TCP 路径。
+	probeXianyuNetwork bool
 	// lanAccessSetting 表示监听范围可由数据库中的“允许局域网访问”开关决定，仅桌面安装包传入。
 	lanAccessSetting bool
 }
@@ -157,6 +160,10 @@ func main() {
 		fmt.Printf("Ydisks Xianyu Helper %s (commit %s, built %s)\n", appversion.Version, appversion.ShortCommit(), appversion.BuildTime)
 		return
 	}
+	if opts.probeXianyuNetwork {
+		mtop.ProbeGatewayNetwork(context.Background(), os.Stdout)
+		return
+	}
 	if opts.workDir != "" {
 		// err 表示切换到桌面服务指定工作目录失败。
 		if err := os.Chdir(opts.workDir); err != nil {
@@ -211,6 +218,7 @@ func parseOptions() serverOptions {
 	flag.BoolVar(&opts.service, "service", false, "以 Windows Service 模式运行")
 	flag.BoolVar(&opts.lanAccessSetting, "lan-access-setting", false, "按管理页的“允许局域网访问”开关决定监听范围（桌面安装包使用；仅当 -addr 为本机回环地址时生效）")
 	flag.BoolVar(&opts.showVersion, "version", false, "显示版本和构建信息后退出")
+	flag.BoolVar(&opts.probeXianyuNetwork, "probe-xianyu-network", false, "探测闲鱼网关 IPv4 和 IPv6 直连 TCP 后退出")
 	flag.Parse()
 	return opts
 }

@@ -18,3 +18,4 @@
 - Repeated `warn`/`error` entries from the same call site are limited to a few per minute; the rest are only counted and later added as a summary entry.
 - The page's own polling is not written to the request log, so it does not flood itself.
 - Typical use: filter source `mtop` and keyword `RGV587` to confirm risk control, see [Risk-Control Troubleshooting](Risk-Control-Troubleshooting).
+- For connection failures, expand the attributes on an MTOP warning. `dial_failure=network_unreachable` indicates that the attempted TCP connection had no usable route. `dial_ip_family` shows `ipv4` or `ipv6` when the failed address is available. For proxy deployments, that address can belong to the proxy. Check routing in the container or host where Ydisks runs.
