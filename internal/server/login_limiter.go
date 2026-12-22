@@ -105,10 +105,43 @@ func limiterKeys(ip, principal string) []string {
 	return []string{"ip:" + ip, "principal:" + principal}
 }
 
-// allow 封装allow业务协调。
-func (l *loginFailureLimiter) allow(ip, principal string, now time.Time) (bool, time.Duration) {
+// reserve 原子地检查上限并预占一次失败名额，避免并发请求在计数前同时通过；
+// 验证成功调用 success 清除，内部故障调用 refund 归还，验证失败则保留。返回是否放行及剩余限制时长。
+func (l *loginFailureLimiter) reserve(ip, principal string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// allowed、retry 是当前是否未达上限及剩余限制时长。
+	allowed, retry := l.allowedLocked(ip, principal, now)
+	if allowed {
+		l.countLocked(ip, principal, now)
+	}
+	return allowed, retry
+}
+
+// refund 归还 reserve 为 ip 与 principal 预占的一次名额，用于与密码是否正确无关的失败。
+func (l *loginFailureLimiter) refund(ip, principal string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// keys 是预占时计数的全部桶。
+	keys := limiterKeys(ip, principal)
+	if ip != "" {
+		keys = append(keys, pairKey(ip, principal))
+	}
+	// key 是待归还的桶。
+	for _, key := range keys {
+		// bucket 是当前计数；归零后删除。
+		bucket := l.buckets[key]
+		bucket.count--
+		if bucket.count <= 0 {
+			delete(l.buckets, key)
+			continue
+		}
+		l.buckets[key] = bucket
+	}
+}
+
+// allowedLocked 判断 ip 与 principal 是否都未达上限；调用方必须持有 l.mu。
+func (l *loginFailureLimiter) allowedLocked(ip, principal string, now time.Time) (bool, time.Duration) {
 	// retry 用于本次流程后续判断的重试
 	var retry time.Duration
 	// key 表示当前遍历过程中的key
@@ -130,10 +163,8 @@ func (l *loginFailureLimiter) allow(ip, principal string, now time.Time) (bool, 
 	return retry == 0, retry
 }
 
-// failure 封装failure业务协调。
-func (l *loginFailureLimiter) failure(ip, principal string, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// countLocked 为 ip 与 principal 各记一次失败并清理过期桶；调用方必须持有 l.mu。
+func (l *loginFailureLimiter) countLocked(ip, principal string, now time.Time) {
 	// key 表示当前遍历过程中的key
 	for _, key := range limiterKeys(ip, principal) {
 		// bucket 用于本次流程后续判断的bucket

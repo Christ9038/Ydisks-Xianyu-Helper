@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,5 +73,42 @@ func TestLoginSuccessKeepsOtherFailures(t *testing.T) {
 	limiter.failure("ip", "a", later)
 	if limiter.buckets[pairKey("ip", "a")].count != 1 {
 		t.Fatal("组合计数应随 IP 窗口过期")
+	}
+}
+
+// TestLoginLimiterReserveIsAtomic 验证并发预占不超过上限，归还与成功清除都按预占对称处理。
+func TestLoginLimiterReserveIsAtomic(t *testing.T) {
+	// limiter 是待测限流器。
+	limiter := newLoginFailureLimiter()
+	// now 是固定时钟。
+	now := time.Unix(1000, 0)
+	// passed 统计放行次数；group 等待全部并发请求结束。
+	var passed atomic.Int64
+	// group 由本测试等待，保证 goroutine 全部退出。
+	var group sync.WaitGroup
+	for range 200 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			// allowed 是本次预占结果。
+			if allowed, _ := limiter.reserve("", "admin", now); allowed {
+				passed.Add(1)
+			}
+		}()
+	}
+	group.Wait()
+	if passed.Load() != loginFailuresPerPrincipal {
+		t.Fatalf("并发放行 %d 次", passed.Load())
+	}
+	limiter.refund("", "admin")
+	// allowed 证明归还后恰好可再尝试一次。
+	if allowed, _ := limiter.reserve("", "admin", now); !allowed {
+		t.Fatal("归还后应放行")
+	}
+	limiter.success("", "admin")
+	limiter.reserve("ip", "admin", now)
+	limiter.refund("ip", "admin")
+	if len(limiter.buckets) != 0 {
+		t.Fatalf("归还后残留计数: %v", limiter.buckets)
 	}
 }

@@ -393,6 +393,13 @@ func TestScanPendingShipDeliveriesCoversGatesCooldownAndSuccess(t *testing.T) {
 	}
 	// scheduler 是使用选择性发送器的调度器。
 	scheduler := &Scheduler{center: New(store, provider, nil), pendingShipCooldown: map[string]time.Time{}, pendingShipSettleWindow: -1}
+	// 账号被平台阻断期间，兜底扫描不得补触发发货。
+	scheduler.center.taskRunner.deferredBlocked.Store("ready-acc", heldBlock())
+	scheduler.scanPendingShipDeliveries(ctx)
+	if provider.senders["ready-acc"] != nil && len(provider.senders["ready-acc"].texts) != 0 {
+		t.Fatal("暂停期间兜底扫描仍发送了内容")
+	}
+	scheduler.center.taskRunner.deferredBlocked.Delete("ready-acc")
 	// 首轮扫描应补触发就绪账号，并对其余账号分别给出跳过原因。
 	scheduler.scanPendingShipDeliveries(ctx)
 	// readySender 是就绪账号的缓存发送器，用于确认补触发确实执行了发送。

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"xianyu-go/internal/netguard"
 )
 
 // relayAllowPrivateTargets 仅供测试：本地回环测试服务器作为 CONNECT 目标时需要放行内网字面量；生产恒为 false。
@@ -192,10 +194,15 @@ func relayTargetForbidden(hostport string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
 		return true
 	}
+	if strings.Contains(host, "%") {
+		// 带区域标识的 IPv6 只用于链路本地地址。
+		return true
+	}
 	// ip 是字面量 IP；域名时为 nil。
 	ip := net.ParseIP(host)
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+	// 统一使用 netguard 的公网判定，NAT64 与 6to4 地址会先还原为内嵌的 IPv4。
+	return !netguard.IsPublicIP(ip)
 }

@@ -180,6 +180,11 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 			if !allowed {
 				continue
 			}
+			if s.deferredAccountHeld(ctx, order.CookieID) {
+				// 账号仍被平台阻断，兜底不得绕过延期任务的暂停。
+				blockedAccounts[order.CookieID] = struct{}{}
+				continue
+			}
 			// paid、paidErr 保存账号自动发货总开关及读取错误。
 			paid, paidErr := s.center.autoDeliveryEnabled(ctx, order.CookieID)
 			if paidErr != nil {

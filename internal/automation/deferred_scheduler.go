@@ -63,11 +63,6 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 	blockedAccounts := map[string]struct{}{}
 	// pending 表示当前遍历过程中的pending
 	for _, pending := range tasks {
-		// blocked 表示账号本轮刚被平台阻断；未执行的任务必须归还领取次数，否则会在阻断期间耗尽重试。
-		if _, blocked := blockedAccounts[pending.CookieID]; blocked || s.deferredAccountHeld(ctx, pending.CookieID) {
-			resultErr = errors.Join(resultErr, s.releaseHeldDeferredTask(ctx, pending))
-			continue
-		}
 		// task 用于本次流程后续判断的任务
 		var task Task
 		if // err 用于本次流程后续判断的err
@@ -107,18 +102,24 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			s.notifyDeferredTaskNeedsReview(ctx, pending, task, reason)
 			continue
 		}
+		// 上面的坏快照与待刀成分支不请求平台，必须先处理；其余任务在账号被阻断时暂停。
+		// blocked 表示账号本轮刚被平台阻断；未执行的任务必须归还领取次数，否则会在阻断期间耗尽重试。
+		if _, blocked := blockedAccounts[pending.CookieID]; blocked || s.deferredAccountHeld(ctx, pending.CookieID) {
+			resultErr = errors.Join(resultErr, s.releaseHeldDeferredTask(ctx, pending))
+			continue
+		}
 		logDeferredReviewGiftLag(ctx, s.center.logger, task, time.Now().UTC().Unix()-pending.DueAt, pending.ClaimVersion)
 		if task.Raw == nil {
 			task.Raw = map[string]any{}
 		}
 		task.Raw["automation_deferred_replay"] = true
-		// fingerprintBefore 是执行前的凭证指纹，用于识别执行中已完成的续期。
-		fingerprintBefore := s.center.taskRunner.deferredCredentialFingerprint(ctx, pending.CookieID)
+		// loginBefore 是执行前的登录态指纹，用于识别执行中已完成的续期。
+		loginBefore := s.center.taskRunner.loginCredentialFingerprint(ctx, pending.CookieID)
 		// deferredAgain、runErr 用于本次流程后续判断的deferredAgain、runErr
 		deferredAgain, runErr := s.center.handleTask(ctx, task)
 		if isPlatformBlockErr(runErr) {
 			blockedAccounts[pending.CookieID] = struct{}{}
-			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, fingerprintBefore, runErr)
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, loginBefore, runErr)
 		}
 		if deferredAgain {
 			// handleTask 已按新的 paused_until 重置同一任务；当前 claim 不再删除。

@@ -620,6 +620,7 @@ func TestRelayTargetForbidden(t *testing.T) {
 	cases := map[string]bool{
 		"127.0.0.1:80": true, "10.1.2.3:443": true, "192.168.0.5:22": true, "169.254.169.254:80": true,
 		"[::1]:80": true, "localhost:8080": true, "api.localhost:80": true, "printer.local:631": true,
+		"[64:ff9b::a9fe:a9fe]:80": true, "[2002:7f00:1::]:80": true, "[64:ff9b:1::1]:80": true, "[fe80::1%en0]:80": true, "[64:ff9b::808:808]:443": false,
 		"www.goofish.com:443": false, "8.8.8.8:443": false,
 	}
 	// target 是 CONNECT 目标 host:port。 want 是该目标是否应被本地中继拒绝。

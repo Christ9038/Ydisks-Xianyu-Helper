@@ -66,6 +66,9 @@ func TestDeferredHoldStopsProbingAcrossScans(t *testing.T) {
 		if holdKey == "" || notifier.manualKey != holdKey || notifier.manualAction != "延期自动化任务暂停" {
 			t.Fatalf("暂停通知异常: action=%q key=%q want=%q", notifier.manualAction, notifier.manualKey, holdKey)
 		}
+		if notifier.manualCalls != 1 {
+			t.Fatalf("同一次阻断通知了 %d 次", notifier.manualCalls)
+		}
 	}
 	// saveErr 是模拟用户更新凭证的写入错误。
 	if saveErr := store.Cookies.Save(ctx, "cid", "unb=123; _m_h5_tk=tk_2;", admin.ID); saveErr != nil {
@@ -104,7 +107,7 @@ func TestNoteDeferredPlatformBlockByKind(t *testing.T) {
 	}
 	// expired 是会话失效错误。
 	expired := &mtop.SessionExpiredError{API: "测试接口", Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}}
-	tasks.noteDeferredPlatformBlock(ctx, "cid", tasks.deferredCredentialFingerprint(ctx, "cid"), expired)
+	tasks.noteDeferredPlatformBlock(ctx, "cid", tasks.loginCredentialFingerprint(ctx, "cid"), expired)
 	if !scheduler.deferredAccountHeld(ctx, "cid") {
 		t.Fatal("凭证未变化应保持暂停")
 	}
@@ -114,7 +117,7 @@ func TestNoteDeferredPlatformBlockByKind(t *testing.T) {
 	}
 	// risk 是风控错误；账号不存在时指纹不可读。
 	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
-	tasks.noteDeferredPlatformBlock(ctx, "missing", tasks.deferredCredentialFingerprint(ctx, "missing"), risk)
+	tasks.noteDeferredPlatformBlock(ctx, "missing", tasks.loginCredentialFingerprint(ctx, "missing"), risk)
 	if !scheduler.deferredAccountHeld(ctx, "missing") {
 		t.Fatal("指纹不可读应保持暂停")
 	}
