@@ -115,6 +115,40 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 				t.Fatalf("空订单列表应返回空 len=%d err=%v", len(empty), err)
 			}
 
+			// renewed 模拟买家撤销后再次发起退款：新的卡片消息 ID 让已结束记录重新回调，次数和发送状态归零。
+			renewed := second
+			renewed.EventKey = "msg-2"
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 9100); err != nil || !claimed {
+				t.Fatalf("新的退款卡片应重新领取 claimed=%v err=%v", claimed, err)
+			}
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 9101); err != nil || claimed {
+				t.Fatalf("同一卡片重复推送不得再次领取 claimed=%v err=%v", claimed, err)
+			}
+			// other 是回调进行中又到达的另一张卡片，不得打断正在进行的回调。
+			other := second
+			other.EventKey = "msg-3"
+			if claimed, err = s.RefundChecks.Claim(ctx, other, 9102); err != nil || claimed {
+				t.Fatalf("进行中的回调不得被新卡片打断 claimed=%v err=%v", claimed, err)
+			}
+			// exhausted 是第一张卡在次数用尽后收到的新退款卡片，应重新获得回调次数。
+			exhausted := check
+			exhausted.EventKey = "msg-2"
+			if claimed, err = s.RefundChecks.Claim(ctx, exhausted, 9103); err != nil || !claimed {
+				t.Fatalf("次数用尽后新的退款卡片应可领取 claimed=%v err=%v", claimed, err)
+			}
+			// renewedChecks 是重新领取后的记录。
+			renewedChecks, err := s.RefundChecks.ListByOrders(ctx, user.ID, []string{orderID})
+			if err != nil || len(renewedChecks) != 2 {
+				t.Fatalf("list renewed: len=%d err=%v", len(renewedChecks), err)
+			}
+			// renewedCheck 是当前核对的重新领取记录。
+			for _, renewedCheck := range renewedChecks {
+				if renewedCheck.Status != RefundCheckPending || renewedCheck.Attempts != 1 || renewedCheck.EventKey != "msg-2" ||
+					renewedCheck.MessageStatus != "" || renewedCheck.Message != "" {
+					t.Fatalf("重新领取后应重置为新的 pending 记录: %+v", renewedCheck)
+				}
+			}
+
 			if err = s.Cookies.Delete(ctx, cid); err != nil {
 				t.Fatalf("delete cookie: %v", err)
 			}

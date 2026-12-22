@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getConversationOrders } from './api';
 import type { ChatSession, ConversationOrders } from './models';
 import { resolveSelectedOrderID } from './orderSummary';
@@ -11,6 +11,11 @@ export interface ConversationOrdersState {
   /** 当前选中的订单号；同一买家多笔订单时由用户切换。 */ selectedOrderID: string;
   /** 切换当前订单。 */ selectOrder: (orderID: string) => void;
 }
+
+/** 退款回调仍在进行时重新读取订单的间隔（毫秒）。 */
+export const REFUND_POLL_INTERVAL_MS = 5000;
+/** 同一会话最多自动重读的次数；回调最长 60 秒，超出后等待新系统消息或手动切换再刷新。 */
+export const REFUND_POLL_MAX = 24;
 
 /**
  * 读取当前会话关联的本地订单。session 变化或 refreshKey 变化（例如新到系统消息）时重新读取；
@@ -33,6 +38,10 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
   const itemID = session?.item_id || '';
   // key 是当前会话的复合身份，用于丢弃不属于当前会话的结果。
   const key = accountID && chatID ? JSON.stringify([accountID, chatID, buyerID, itemID]) : '';
+  // pollTick/setPollTick 是退款回调进行中时的自动重读信号。
+  const [pollTick, setPollTick] = useState(0);
+  // pollCountRef 记录当前会话已自动重读的次数及所属会话键。
+  const pollCountRef = useRef<{ /** 计数所属会话键。 */ key: string; /** 已重读次数。 */ count: number }>({ key: '', count: 0 });
 
   useEffect(/* 会话或刷新信号变化时读取一次本地订单，并在切换时取消旧请求。 */ () => {
     if (!key) return undefined;
@@ -50,15 +59,32 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
         if (!request.signal.aborted) setLoadingKey(/* current 是当前在途读取键。 */ current => (current === key ? '' : current));
       });
     return /* 会话切换或卸载时取消本次读取。 */ () => request.abort();
-  }, [key, accountID, chatID, buyerID, itemID, refreshKey]);
+  }, [key, accountID, chatID, buyerID, itemID, refreshKey, pollTick]);
 
   // current 是当前会话的结果；会话键不匹配时视为空。
   const current = result.key === key ? result : { key, data: null, error: '' };
   // orders 是当前会话的订单列表。
   const orders = current.data?.orders || [];
+  // refundPending 表示当前会话有退款回调仍在进行，结论写入后需要重新读取才能显示。
+  const refundPending = orders.some(/* order 是当前判断的订单。 */ order => order.refund_checks.some(/* check 是当前判断状态的回调结论。 */ check => check.status === 'pending'));
+  // loading 表示当前会话有在途读取。
+  const loading = loadingKey === key && key !== '';
+
+  useEffect(/* 退款回调进行中时定时重读，结论落库后自动显示，有次数上限。 */ () => {
+    if (!key || !refundPending || loading) return undefined;
+    if (pollCountRef.current.key !== key) pollCountRef.current = { key, count: 0 };
+    if (pollCountRef.current.count >= REFUND_POLL_MAX) return undefined;
+    // timer 是下一次重读的定时器。
+    const timer = window.setTimeout(/* 到时后计数并触发重读。 */ () => {
+      pollCountRef.current = { key, count: pollCountRef.current.count + 1 };
+      setPollTick(/* tick 是上一次重读信号。 */ tick => tick + 1);
+    }, REFUND_POLL_INTERVAL_MS);
+    return /* 会话切换、结论到达或卸载时取消定时器。 */ () => window.clearTimeout(timer);
+  }, [key, refundPending, loading, current.data]);
+
   return {
     data: current.data,
-    loading: loadingKey === key && key !== '',
+    loading,
     error: current.error,
     selectedOrderID: resolveSelectedOrderID(orders, selection.key === key ? selection.orderID : ''),
     selectOrder: /* orderID 是用户选中的订单号。 */ (orderID: string) => setSelection({ key, orderID }),

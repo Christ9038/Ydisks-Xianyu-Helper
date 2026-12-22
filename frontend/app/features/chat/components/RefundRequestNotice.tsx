@@ -19,14 +19,14 @@ const toneClasses = {
 } as const;
 
 /** 单笔订单的退款判断与跳转按钮；只有退款 API 明确返回全部可退时才显示“去鱼小铺退货”。 */
-const RefundOrderResult: React.FC<{ /** 当前订单。 */ order: ConversationOrder; /** 是否显示订单号前缀。 */ showOrderID: boolean }> = ({ order, showOrderID }) => {
+const RefundOrderResult: React.FC<{ /** 当前订单。 */ order: ConversationOrder }> = ({ order }) => {
   // decision 是订单的退款判断。
   const decision = refundDecision(order);
   // view 是判断的展示文案。
   const view = refundDecisionView(decision);
   return (
     <div className={`rounded-lg border px-3 py-2 text-left ${toneClasses[view.tone]}`}>
-      <div className="text-xs font-black">{showOrderID ? `订单 ${order.order_id}（实付 ${formatYuan(order.amount)}）：` : ''}{view.title}</div>
+      <div className="text-xs font-black">{`订单 ${order.order_id}（实付 ${formatYuan(order.amount)}）：`}{view.title}</div>
       <div className="mt-0.5 text-[11px] opacity-80">{view.hint}</div>
       {order.refund_checks.map(/* check 是一次退款 API 回调结论。 */ check => (
         <div key={check.card_id} className="mt-1 text-[11px]">
@@ -50,7 +50,7 @@ const RefundRequestNotice: React.FC<RefundRequestNoticeProps> = ({ content, time
       <div className="flex items-center justify-center gap-1.5 text-sm font-black text-amber-900"><AlertTriangle className="h-4 w-4" />{content}</div>
       <div className="mt-0.5 text-[10px] text-amber-700">{time}</div>
       {orders.length > 0 && <div className="mt-2 space-y-1.5">
-        {orders.map(/* order 是需要展示退款判断的订单。 */ order => <RefundOrderResult key={order.order_id} order={order} showOrderID={orders.length > 1} />)}
+        {orders.map(/* order 是需要展示退款判断的订单。 */ order => <RefundOrderResult key={order.order_id} order={order} />)}
       </div>}
     </div>
   </div>

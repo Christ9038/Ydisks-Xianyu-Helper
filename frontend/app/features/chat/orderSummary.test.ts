@@ -9,7 +9,7 @@ import {
 const makeOrder = (patch: Partial<ConversationOrder>): ConversationOrder => ({
   order_id: 'o1', match: 'buyer', order_status: 'shipped', amount: '', quantity: '', spec_name: '', spec_value: '', item_id: '', item_title: '', item_image: '',
   item_price: '', chat_id: '', created_at: '', paid_at: '', shipped_at: '', receiver_name: '', receiver_phone: '', receiver_address: '', receiver_city: '',
-  api_delivered: false, refund_api_configured: false, refund_checks: [], ...patch,
+  api_delivered: false, refund_api_configured: false, api_card_groups: 0, refund_configured_groups: 0, refund_checks: [], ...patch,
 });
 
 /** makeCheck 构造指定状态的退款回调结论。 */
@@ -55,17 +55,28 @@ describe('会话订单摘要格式化', /* 验证缺失字段提示与格式化�
 
 describe('退款判断汇总', /* 验证退款结论汇总与文案。 */ () => {
   test('按 API 发货、配置与回调结论给出结论，失败不视为可退', () => {
+    // api 是两组 API 卡密都配置了退款 API 的订单字段。
+    const api = { api_delivered: true, refund_api_configured: true, api_card_groups: 2, refund_configured_groups: 2 };
     expect(refundDecision(makeOrder({}))).toBe('not_api');
-    expect(refundDecision(makeOrder({ api_delivered: true }))).toBe('unconfigured');
-    expect(refundDecision(makeOrder({ api_delivered: true, refund_api_configured: true }))).toBe('waiting');
-    expect(refundDecision(makeOrder({ api_delivered: true, refund_checks: [makeCheck('refundable'), makeCheck('failed')] }))).toBe('unknown');
-    expect(refundDecision(makeOrder({ api_delivered: true, refund_checks: [makeCheck('refundable'), makeCheck('pending')] }))).toBe('pending');
-    expect(refundDecision(makeOrder({ api_delivered: true, refund_checks: [makeCheck('failed'), makeCheck('not_refundable')] }))).toBe('not_refundable');
-    expect(refundDecision(makeOrder({ api_delivered: true, refund_checks: [makeCheck('refundable'), makeCheck('refundable')] }))).toBe('refundable');
+    expect(refundDecision(makeOrder({ api_delivered: true, api_card_groups: 1 }))).toBe('unconfigured');
+    expect(refundDecision(makeOrder(api))).toBe('waiting');
+    expect(refundDecision(makeOrder({ ...api, refund_checks: [makeCheck('refundable'), makeCheck('failed')] }))).toBe('unknown');
+    expect(refundDecision(makeOrder({ ...api, refund_checks: [makeCheck('refundable'), makeCheck('pending')] }))).toBe('pending');
+    expect(refundDecision(makeOrder({ ...api, refund_checks: [makeCheck('failed'), makeCheck('not_refundable')] }))).toBe('not_refundable');
+    expect(refundDecision(makeOrder({ ...api, refund_checks: [makeCheck('refundable')] }))).toBe('waiting');
+    expect(refundDecision(makeOrder({ ...api, refund_checks: [makeCheck('refundable'), makeCheck('refundable', { card_id: 2 })] }))).toBe('refundable');
   } /* 断言结论汇总优先级。 */);
 
+  test('部分卡密组未配置退款 API 时不给出可以退款', () => {
+    // partial 是两组 API 卡密只有一组配置了退款 API 的订单字段。
+    const partial = { api_delivered: true, refund_api_configured: true, api_card_groups: 2, refund_configured_groups: 1 };
+    expect(refundDecision(makeOrder({ ...partial, refund_checks: [makeCheck('refundable')] }))).toBe('partial');
+    expect(refundDecision(makeOrder({ ...partial, refund_checks: [makeCheck('not_refundable')] }))).toBe('not_refundable');
+    expect(refundDecisionView('partial').tone).toBe('attention');
+  } /* 断言部分配置的保守结论。 */);
+
   test('每种结论都有文案，失败原因带状态码', () => {
-    for (const /* decision 是当前检查的结论。 */ decision of ['not_api', 'unconfigured', 'waiting', 'pending', 'unknown', 'not_refundable', 'refundable'] as const) {
+    for (const /* decision 是当前检查的结论。 */ decision of ['not_api', 'unconfigured', 'partial', 'waiting', 'pending', 'unknown', 'not_refundable', 'refundable'] as const) {
       expect(refundDecisionView(decision).title).not.toBe('');
     }
     expect(refundDecisionView('refundable').tone).toBe('positive');
@@ -88,11 +99,21 @@ describe('多笔订单选择', /* 验证订单选择与退款提示的订单范�
     expect(resolveSelectedOrderID([], 'b')).toBe('');
   } /* 断言选择保持与回退。 */);
 
-  test('退款提示优先展示有回调结论的订单', () => {
-    // orders 是一笔有结论、一笔无结论的订单。
-    const orders = [makeOrder({ order_id: 'a' }), makeOrder({ order_id: 'b', api_delivered: true, refund_checks: [makeCheck('refundable')] })];
-    expect(refundNoticeOrders(orders, 'a').map(/* order 是结果订单。 */ order => order.order_id)).toEqual(['b']);
-    expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'a').map(/* order 是结果订单。 */ order => order.order_id)).toEqual(['a']);
-    expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'x')).toEqual([]);
+  test('退款提示按消息时间匹配订单，旧消息不借用新结论', () => {
+    // sentAt 是退款申请消息的 Unix 秒。
+    const sentAt = 1_800_000_000;
+    // orders 是一笔无结论、一笔在消息后回调的订单，以及一笔消息之后才下单的订单。
+    const orders = [
+      makeOrder({ order_id: 'a', created_at: '2026-01-01T00:00:00Z' }),
+      makeOrder({ order_id: 'b', api_delivered: true, refund_checks: [makeCheck('refundable', { updated_at: sentAt + 5 })] }),
+      makeOrder({ order_id: 'later', created_at: new Date((sentAt + 3600) * 1000).toISOString(), refund_checks: [makeCheck('refundable', { updated_at: sentAt + 5 })] }),
+    ];
+    // ids 提取结果订单号。
+    const ids = (result: ConversationOrder[]) => result.map(/* order 是结果订单。 */ order => order.order_id);
+    expect(ids(refundNoticeOrders(orders, 'a', sentAt, false))).toEqual(['b']);
+    expect(ids(refundNoticeOrders(orders, 'a', sentAt - 86_400, false))).toEqual([]);
+    expect(ids(refundNoticeOrders(orders, 'a', sentAt - 86_400, true))).toEqual(['b']);
+    expect(ids(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'a', sentAt, true))).toEqual(['a']);
+    expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'x', sentAt, true)).toEqual([]);
   } /* 断言退款提示的订单选择。 */);
 });

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -324,5 +325,100 @@ func TestHandleSystemEventRoutesRefundToChecker(t *testing.T) {
 	}
 	if atomic.LoadInt32(&calls) != 1 {
 		t.Fatalf("退款事件应回调一次，实际 %d", calls)
+	}
+}
+
+// TestAPIRefundCheckerNewRefundCardCallsAgain 验证买家再次发起退款（新的卡片消息 ID）会重新回调并回复，同一卡片重复推送不会。
+func TestAPIRefundCheckerNewRefundCardCallsAgain(t *testing.T) {
+	// calls 统计退款接口收到的请求数。
+	var calls int32
+	// server 是第一次返回可退款、之后返回不可退款的用户退款接口。
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			_, _ = writer.Write([]byte(`{"refundable":true,"message":"同意退款"}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"refundable":false,"message":"卡密已使用"}`))
+	}))
+	defer server.Close()
+	// s、cleanup 是带售出记录的测试夹具。
+	s, cleanup, _ := refundFixture(t, fmt.Sprintf(`,"refund":{"enabled":true,"url":%q}`, server.URL))
+	defer cleanup()
+	// replies 记录回复买家的消息。
+	replies := &fakeRefundReplies{}
+	// checker 是使用本地测试服务器客户端的退款处理器。
+	checker := newAPIRefundChecker(s, replies, nil)
+	checker.client = server.Client()
+	// first、second 是两张不同消息 ID 的退款卡片。
+	first, second := refundTask(), refundTask()
+	first.Raw = map[string]any{"1": map[string]any{"3": "msg-1"}}
+	second.Raw = map[string]any{"1": map[string]any{"3": "msg-2"}}
+	checker.Handle(context.Background(), first)
+	checker.Handle(context.Background(), first)
+	checker.Handle(context.Background(), second)
+
+	if atomic.LoadInt32(&calls) != 2 {
+		t.Fatalf("两次退款申请应各回调一次，实际 %d 次", calls)
+	}
+	if len(replies.sent) != 2 || replies.sent[1].Text != "卡密已使用" {
+		t.Fatalf("第二次退款申请应按新结论回复买家: %+v", replies.sent)
+	}
+	// admin 是读取记录所需的用户。
+	admin, _ := s.Users.GetByUsername(context.Background(), "admin")
+	// checks 是保存的回调记录。
+	checks, err := s.RefundChecks.ListByOrders(context.Background(), admin.ID, []string{"order-r1"})
+	if err != nil || len(checks) != 1 || checks[0].Status != db.RefundCheckNotRefundable || checks[0].EventKey != "msg-2" || checks[0].Attempts != 1 {
+		t.Fatalf("记录应反映最新一次退款申请: %+v err=%v", checks, err)
+	}
+}
+
+// TestRefundEventKeyAndHTTPClient 验证消息 ID 的提取与截断，以及退款客户端的响应头上限不小于最大超时。
+func TestRefundEventKeyAndHTTPClient(t *testing.T) {
+	if // got 是提取出的消息 ID。
+	got := refundEventKey(map[string]any{"1": map[string]any{"3": " 3612345.PNM "}}); got != "3612345.PNM" {
+		t.Fatalf("应提取并去空白: %q", got)
+	}
+	if // got 是提取出的消息 ID。
+	got := refundEventKey(map[string]any{"1": map[string]any{"3": float64(42)}}); got != "42" {
+		t.Fatalf("数字 ID 应转为文本: %q", got)
+	}
+	if // got 是提取出的消息 ID。
+	got := refundEventKey(map[string]any{"1": map[string]any{"3": strings.Repeat("a", 300)}}); len(got) != refundEventKeyMaxLen {
+		t.Fatalf("超长 ID 应截断: %d", len(got))
+	}
+	if refundEventKey(nil) != "" || refundEventKey(map[string]any{"1": "x"}) != "" {
+		t.Fatal("缺少消息主体时应返回空")
+	}
+	// base 是出站策略包装层内部的 *http.Transport；通过反射只读其响应头上限，不改动 netguard 的封装。
+	base := reflect.ValueOf(newAPIRefundHTTPClient().Transport).FieldByName("base").Elem().Elem()
+	if time.Duration(base.FieldByName("ResponseHeaderTimeout").Int()) < apiRefundMaxTimeout {
+		t.Fatal("退款客户端的响应头上限应不小于最大超时，避免 10 秒以上的配置被提前截断")
+	}
+	if !isRefundTimeoutError(context.DeadlineExceeded) || isRefundTimeoutError(io.EOF) {
+		t.Fatal("超时错误识别不正确")
+	}
+}
+
+// TestOrderRefundAPIStatusCountsCardGroups 验证订单退款状态按卡密组计数：一组配置、一组未配置时界面能识别为部分覆盖。
+func TestOrderRefundAPIStatusCountsCardGroups(t *testing.T) {
+	// s、cleanup 是带一组已配置退款 API 的售出记录夹具。
+	s, cleanup, _ := refundFixture(t, `,"refund":{"enabled":true,"url":"https://example.com/refund"}`)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// admin 是卡密组所有者。
+	admin, _ := s.Users.GetByUsername(ctx, "admin")
+	// plainID、err 是未配置退款 API 的第二组 API 卡。
+	plainID, err := s.Cards.Create(ctx, &db.CardFull{Name: "API 卡 2", Type: "api", APIConfig: `{"url":"https://example.com/card2","method":"GET","timeout_seconds":5}`, Enabled: true, UserID: admin.ID})
+	if err != nil {
+		t.Fatalf("create card: %v", err)
+	}
+	if _, err = s.Cards.RecordAPISale(ctx, plainID, db.CardSaleMeta{CookieID: "cid", OrderID: "order-r1", ItemID: "item-1", BuyerID: "buyer-1"}, "KEY-3", db.SaleStatusSold); err != nil {
+		t.Fatalf("record sale: %v", err)
+	}
+	// status、statusErr 是订单的退款 API 覆盖情况。
+	status, statusErr := NewOrderRepository(s).OrderRefundAPIStatus(ctx, admin.ID, "cid", "order-r1")
+	if statusErr != nil || !status.APIDelivered || !status.RefundConfigured || status.APIGroups != 2 || status.RefundConfiguredGroups != 1 {
+		t.Fatalf("应识别两组 API 卡中只有一组配置退款: %+v err=%v", status, statusErr)
 	}
 }

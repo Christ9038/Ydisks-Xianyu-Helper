@@ -63,17 +63,25 @@ const refundRequestPatterns = ['我发起了退款申请', '买家申请退款']
 export const isRefundRequestMessage = (content: string): boolean => refundRequestPatterns.some(/* pattern 是当前比较的退款文案。 */ pattern => content.includes(pattern));
 
 /** 订单层面的退款判断结论。 */
-export type RefundDecision = 'not_api' | 'unconfigured' | 'waiting' | 'pending' | 'unknown' | 'not_refundable' | 'refundable';
+export type RefundDecision = 'not_api' | 'unconfigured' | 'partial' | 'waiting' | 'pending' | 'unknown' | 'not_refundable' | 'refundable';
 
-/** 汇总一笔订单的退款判断：任一卡密组不可退即不可退；只有全部明确可退才是可退；失败只算无法判断。 */
-export const refundDecision = (order: Pick<ConversationOrder, 'api_delivered' | 'refund_api_configured' | 'refund_checks'>): RefundDecision => {
+/** 汇总订单全部 API 卡密组的退款判断：任一不可退即不可退；仍在回调为查询中；失败为无法判断；
+ *  有卡密组未配置退款 API 或尚无结论时不得给出“可以退款”，只有每个 API 卡密组都明确可退才返回 refundable。 */
+export const refundDecision = (order: Pick<ConversationOrder, 'api_delivered' | 'refund_api_configured' | 'api_card_groups' | 'refund_configured_groups' | 'refund_checks'>): RefundDecision => {
   if (!order.api_delivered) return 'not_api';
-  if (order.refund_checks.length === 0) return order.refund_api_configured ? 'waiting' : 'unconfigured';
   // statuses 是全部回调状态。
   const statuses = order.refund_checks.map(/* check 是当前读取状态的回调结论。 */ check => check.status);
   if (statuses.includes('not_refundable')) return 'not_refundable';
   if (statuses.includes('pending')) return 'pending';
   if (statuses.includes('failed')) return 'unknown';
+  // configured 是启用了退款 API 的卡密组数。
+  const configured = order.refund_api_configured ? Math.max(order.refund_configured_groups, 1) : 0;
+  if (configured <= 0) return 'unconfigured';
+  if (order.refund_checks.length === 0) return 'waiting';
+  // groups 是以 API 方式发货的卡密组数，至少不少于已配置的数量。
+  const groups = Math.max(order.api_card_groups, configured);
+  if (configured < groups) return 'partial';
+  if (order.refund_checks.length < configured) return 'waiting';
   return 'refundable';
 };
 
@@ -92,6 +100,7 @@ export const refundDecisionView = (decision: RefundDecision): RefundDecisionView
     case 'pending': return { title: '退款 API：正在查询', hint: '已收到退款申请，正在回调退款接口。', tone: 'neutral' };
     case 'unknown': return { title: '退款 API：无法判断', hint: '退款接口超时、出错或返回格式不符，请人工判断。', tone: 'attention' };
     case 'waiting': return { title: '退款 API：尚未回调', hint: '已配置退款接口，收到退款申请后会自动回调。', tone: 'neutral' };
+    case 'partial': return { title: '退款 API：只能判断部分卡密', hint: '订单里有卡密组未配置退款 API，接口无法判断全部卡密，请人工确认。', tone: 'attention' };
     case 'unconfigured': return { title: '未配置退款 API', hint: '该订单由 API 卡发货，可在卡密设置里配置退款 API。', tone: 'neutral' };
     default: return { title: '非 API 发货订单', hint: '该订单不是 API 卡发货，请人工判断是否退款。', tone: 'neutral' };
   }
@@ -132,12 +141,40 @@ export const resolveSelectedOrderID = (orders: ConversationOrder[], selected: st
   return orders[0]?.order_id || '';
 };
 
-/** 返回退款提示应展示的订单：优先有回调结论的 API 订单，其次当前选中订单。 */
-export const refundNoticeOrders = (orders: ConversationOrder[], selected: string): ConversationOrder[] => {
+// refundCheckWindowBefore、refundCheckWindowAfter 是把退款回调结论关联到某条退款申请消息的时间窗口（秒）：
+// 回调在收到退款卡片后立即领取，最长 60 秒超时，回复买家后还会再更新一次时间。
+const refundCheckWindowBefore = 120;
+// refundCheckWindowAfter 是消息之后仍视为同一次申请的秒数。
+const refundCheckWindowAfter = 600;
+
+// orderCreatedAtSeconds 把订单下单时间解析为 Unix 秒；无法解析时返回 null。
+const orderCreatedAtSeconds = (value: string): number | null => {
+  // parsed 是解析出的毫秒时间戳。
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : Math.floor(parsed / 1000);
+};
+
+/** 返回某条退款申请消息应展示的订单。消息本身不带订单号，因此：
+ *  1. 排除下单时间晚于消息的订单；
+ *  2. 优先取回调结论时间落在该消息附近的订单（同一次申请触发的回调）；
+ *  3. 只有最新一条退款申请消息才回退到“有结论的订单”或当前选中订单，旧消息不借用新结论；
+ *  订单号总是显示，多笔候选时各自列出，不合并金额。 */
+export const refundNoticeOrders = (orders: ConversationOrder[], selected: string, messageSentAt: number, latest: boolean): ConversationOrder[] => {
+  // candidates 是下单时间不晚于消息的订单；下单时间未同步时保留。
+  const candidates = orders.filter(/* order 是当前判断的订单。 */ order => {
+    // createdAt 是订单下单的 Unix 秒。
+    const createdAt = orderCreatedAtSeconds(order.created_at);
+    return createdAt === null || !messageSentAt || createdAt <= messageSentAt + refundCheckWindowBefore;
+  });
+  // matched 是回调结论时间落在消息附近的订单。
+  const matched = messageSentAt ? candidates.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.some(/* check 是当前比较时间的回调结论。 */ check =>
+    check.updated_at >= messageSentAt - refundCheckWindowBefore && check.updated_at <= messageSentAt + refundCheckWindowAfter)) : [];
+  if (matched.length > 0) return matched;
+  if (!latest) return [];
   // checked 是已有退款回调结论的订单。
-  const checked = orders.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.length > 0);
+  const checked = candidates.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.length > 0);
   if (checked.length > 0) return checked;
   // current 是当前选中订单。
-  const current = orders.find(/* order 是当前比较的订单。 */ order => order.order_id === selected);
+  const current = candidates.find(/* order 是当前比较的订单。 */ order => order.order_id === selected);
   return current ? [current] : [];
 };

@@ -28,7 +28,7 @@ const (
 	RefundMessageFailed = "failed"
 )
 
-// RefundCheckMaxAttempts 是同一 (订单, 卡密组) 允许的最多回调次数；只有失败结果会被新的退款事件重领。
+// RefundCheckMaxAttempts 是同一退款卡片在 (订单, 卡密组) 上允许的最多回调次数；同一卡片只有失败结果会被重领。
 const RefundCheckMaxAttempts = 3
 
 // RefundCheckStaleSeconds 是 pending 记录被视为进程中断遗留、允许重新领取的最短秒数；需大于退款 API 最长超时 60 秒。
@@ -44,6 +44,8 @@ type APIRefundCheck struct {
 	UserID int64
 	// CookieID 是发货与退款所属账号。
 	CookieID string
+	// EventKey 是触发本次回调的退款卡片消息 ID；为空表示平台帧没有可用 ID。
+	EventKey string
 	// Status 取 RefundCheck* 常量。
 	Status string
 	// Message 是退款 API 返回、准备回复买家的文案，可能为空。
@@ -71,17 +73,21 @@ type APIRefundChecks struct {
 }
 
 // Claim 尝试领取 (orderID, cardID) 的一次回调；now 是当前 Unix 秒。
-// 首次出现时插入 pending 记录并返回 true；已存在时只有失败且未达次数上限、或 pending 已超过遗留阈值才会改回 pending 并返回 true。
-// 已得到明确结论的记录永远返回 false，保证同一退款不会重复回调、不会重复给买家发消息。
+// 首次出现时插入 pending 记录并返回 true。已存在时分两种情况：
+//   - 同一退款卡片（EventKey 相同）只有失败且未达次数上限、或 pending 已超过遗留阈值才会重领，保证同一退款不重复回调、不重复回复买家；
+//   - 新的退款卡片（EventKey 非空且不同）表示买家再次发起退款，已结束或遗留的记录会重置为 pending 并把次数归 1，
+//     让卖家看到这次申请的最新结论；仍在进行中的回调不被打断。
 func (r *APIRefundChecks) Claim(ctx context.Context, check APIRefundCheck, now int64) (bool, error) {
 	if strings.TrimSpace(check.OrderID) == "" || check.CardID <= 0 || check.UserID <= 0 || strings.TrimSpace(check.CookieID) == "" {
 		return false, errors.New("退款回调记录缺少订单、卡密组、用户或账号")
 	}
+	// eventKey 是去除首尾空白的退款卡片消息 ID。
+	eventKey := strings.TrimSpace(check.EventKey)
 	// inserted 保存首次插入结果；冲突时影响行数为 0。
 	inserted, err := r.DB.ExecContext(ctx, dialectInsertIgnorePrefix(r.Dialect)+` INTO api_refund_checks
-		(order_id, card_id, user_id, cookie_id, status, message, message_status, http_status, error_reason, attempts, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'pending', '', '', 0, '', 1, ?, ?)`+dialectInsertIgnore(r.Dialect, []string{"order_id", "card_id"}),
-		check.OrderID, check.CardID, check.UserID, check.CookieID, now, now)
+		(order_id, card_id, user_id, cookie_id, event_key, status, message, message_status, http_status, error_reason, attempts, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, 'pending', '', '', 0, '', 1, ?, ?)`+dialectInsertIgnore(r.Dialect, []string{"order_id", "card_id"}),
+		check.OrderID, check.CardID, check.UserID, check.CookieID, eventKey, now, now)
 	if err != nil {
 		return false, err
 	}
@@ -89,12 +95,22 @@ func (r *APIRefundChecks) Claim(ctx context.Context, check APIRefundCheck, now i
 	if affected, affectedErr := inserted.RowsAffected(); affectedErr == nil && affected == 1 {
 		return true, nil
 	}
-	// reclaimed 是条件重领的执行结果：只允许同用户、同账号的失败或遗留 pending 记录被改回 pending。
+	// stale 是 pending 记录被视为遗留的时间上限。
+	stale := now - RefundCheckStaleSeconds
+	// condition、args 是条件重领的 WHERE 子句与参数：同一卡片只重领失败或遗留记录。
+	condition := `(event_key=? AND attempts < ? AND (status='failed' OR (status='pending' AND updated_at <= ?)))`
+	// args 依次对应 SET 与 WHERE 中的占位符。
+	args := []any{eventKey, eventKey, now, check.OrderID, check.CardID, check.UserID, check.CookieID, eventKey, RefundCheckMaxAttempts, stale}
+	if eventKey != "" {
+		// 新的退款卡片可以重领任何非进行中的记录；空 ID 无法区分新旧申请，不走这一分支。
+		condition += ` OR (event_key<>? AND (status<>'pending' OR updated_at <= ?))`
+		args = append(args, eventKey, stale)
+	}
+	// reclaimed 是条件重领的执行结果；attempts 在 SET 中先于 event_key 求值，MySQL 按从左到右赋值时仍读取旧 event_key。
 	reclaimed, err := r.DB.ExecContext(ctx, `UPDATE api_refund_checks
-		SET status='pending', message='', message_status='', http_status=0, error_reason='', attempts=attempts+1, updated_at=?
-		WHERE order_id=? AND card_id=? AND user_id=? AND cookie_id=? AND attempts < ?
-		  AND (status='failed' OR (status='pending' AND updated_at <= ?))`,
-		now, check.OrderID, check.CardID, check.UserID, check.CookieID, RefundCheckMaxAttempts, now-RefundCheckStaleSeconds)
+		SET status='pending', message='', message_status='', http_status=0, error_reason='',
+		    attempts=CASE WHEN event_key=? THEN attempts+1 ELSE 1 END, event_key=?, updated_at=?
+		WHERE order_id=? AND card_id=? AND user_id=? AND cookie_id=? AND (`+condition+`)`, args...)
 	if err != nil {
 		return false, err
 	}
@@ -147,7 +163,7 @@ func (r *APIRefundChecks) ListByOrders(ctx context.Context, userID int64, orderI
 		args = append(args, orderID)
 	}
 	// rows 是查询游标，函数返回前关闭。
-	rows, err := r.DB.QueryContext(ctx, `SELECT order_id, card_id, user_id, cookie_id, status, message, message_status,
+	rows, err := r.DB.QueryContext(ctx, `SELECT order_id, card_id, user_id, cookie_id, event_key, status, message, message_status,
 		http_status, error_reason, attempts, created_at, updated_at
 		FROM api_refund_checks WHERE user_id=? AND order_id IN (`+placeholders+`) ORDER BY order_id, card_id`, args...)
 	if err != nil {
@@ -160,7 +176,7 @@ func (r *APIRefundChecks) ListByOrders(ctx context.Context, userID int64, orderI
 		// check 保存当前行。
 		var check APIRefundCheck
 		// scanErr 是当前行的扫描错误。
-		if scanErr := rows.Scan(&check.OrderID, &check.CardID, &check.UserID, &check.CookieID, &check.Status, &check.Message,
+		if scanErr := rows.Scan(&check.OrderID, &check.CardID, &check.UserID, &check.CookieID, &check.EventKey, &check.Status, &check.Message,
 			&check.MessageStatus, &check.HTTPStatus, &check.ErrorReason, &check.Attempts, &check.CreatedAt, &check.UpdatedAt); scanErr != nil {
 			return nil, scanErr
 		}

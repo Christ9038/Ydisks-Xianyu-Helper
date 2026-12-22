@@ -259,6 +259,8 @@ export interface ConversationOrder {
   /** 收货城市。 */ receiver_city: string;
   /** 是否经 API 卡发货。 */ api_delivered: boolean;
   /** 发货 API 卡是否启用了退款 API。 */ refund_api_configured: boolean;
+  /** 以 API 方式发货的卡密组数量。 */ api_card_groups: number;
+  /** 其中启用了退款 API 的卡密组数量。 */ refund_configured_groups: number;
   /** 退款 API 回调结论。 */ refund_checks: RefundCheckResult[];
 }
 

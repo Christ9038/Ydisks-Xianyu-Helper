@@ -3834,6 +3834,10 @@ export interface components {
             receiver_city: string;
             api_delivered: boolean;
             refund_api_configured: boolean;
+            /** @description 订单中由当前账号以 API 方式发货的卡密组数量。 */
+            api_card_groups: number;
+            /** @description 其中启用了退款 API 的卡密组数量；小于 api_card_groups 时部分卡密无法由接口判断。 */
+            refund_configured_groups: number;
             refund_checks: components["schemas"]["ChatOrderRefundCheck"][];
         };
         ChatOrderRefundCheck: {

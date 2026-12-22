@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { getConversationOrders } from './api';
 import type { ChatSession, ConversationOrder, ConversationOrders } from './models';
-import { useConversationOrders } from './useConversationOrders';
+import { REFUND_POLL_INTERVAL_MS, useConversationOrders } from './useConversationOrders';
 
 vi.mock('./api', /* 会话订单用例只替换本地读取接口。 */ () => ({ getConversationOrders: vi.fn() }));
 
@@ -16,7 +16,7 @@ const makeSession = (accountID: string, chatID: string): ChatSession => ({
 const makeOrder = (orderID: string): ConversationOrder => ({
   order_id: orderID, match: 'buyer', order_status: 'shipped', amount: '', quantity: '', spec_name: '', spec_value: '', item_id: '', item_title: '', item_image: '',
   item_price: '', chat_id: '', created_at: '', paid_at: '', shipped_at: '', receiver_name: '', receiver_phone: '', receiver_address: '', receiver_city: '',
-  api_delivered: false, refund_api_configured: false, refund_checks: [],
+  api_delivered: false, refund_api_configured: false, api_card_groups: 0, refund_configured_groups: 0, refund_checks: [],
 });
 
 beforeEach(/* 每个用例重置替身。 */ () => { vi.resetAllMocks(); });
@@ -63,4 +63,24 @@ test('没有会话时不发请求', /* 验证空会话。 */ () => {
   expect(getConversationOrders).not.toHaveBeenCalled();
   expect(hook.result.current.data).toBeNull();
   expect(hook.result.current.selectedOrderID).toBe('');
+});
+
+test('退款回调进行中时定时重读，结论到达后停止', /* 验证 pending 轮询。 */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    // pending、done 是回调进行中与已出结论的订单。
+    const pending: ConversationOrder = { ...makeOrder('a'), api_delivered: true, refund_checks: [{ card_id: 1, status: 'pending', message: '', message_status: '', http_status: 0, error_reason: '', attempts: 1, updated_at: 1 }] };
+    // done 是回调结束后的订单。
+    const done: ConversationOrder = { ...pending, refund_checks: [{ ...pending.refund_checks[0], status: 'refundable' }] };
+    vi.mocked(getConversationOrders).mockResolvedValueOnce({ orders: [pending] }).mockResolvedValue({ orders: [done] });
+    // hook 是被测实例。
+    const hook = renderHook(/* 当前会话固定。 */ () => useConversationOrders(makeSession('acc', 'chat'), 0));
+    await waitFor(/* 等待首次读取。 */ () => expect(hook.result.current.data?.orders[0].refund_checks[0].status).toBe('pending'));
+    await act(/* 推进到下一次重读。 */ async () => { await vi.advanceTimersByTimeAsync(REFUND_POLL_INTERVAL_MS + 10); });
+    await waitFor(/* 等待重读出结论。 */ () => expect(hook.result.current.data?.orders[0].refund_checks[0].status).toBe('refundable'));
+    await act(/* 结论到达后不再重读。 */ async () => { await vi.advanceTimersByTimeAsync(REFUND_POLL_INTERVAL_MS * 3); });
+    expect(getConversationOrders).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

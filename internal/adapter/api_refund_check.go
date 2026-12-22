@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -62,7 +63,7 @@ func newAPIRefundChecker(store *db.Store, replies engine.ReplyDelivery, logger *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &apiRefundChecker{store: store, replies: replies, client: netguard.ConfiguredHTTPClient(0), logger: logger, now: time.Now}
+	return &apiRefundChecker{store: store, replies: replies, client: newAPIRefundHTTPClient(), logger: logger, now: time.Now}
 }
 
 // apiRefundResult 是一次退款回调的解析结论。
@@ -144,7 +145,7 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 		return
 	}
 	// claim 是 (订单, 卡密组) 的领取参数。
-	claim := db.APIRefundCheck{OrderID: order.OrderID, CardID: cardID, UserID: ownerID, CookieID: order.CookieID}
+	claim := db.APIRefundCheck{OrderID: order.OrderID, CardID: cardID, UserID: ownerID, CookieID: order.CookieID, EventKey: refundEventKey(task.Raw)}
 	// claimed 表示本次事件是否拿到回调权；已有明确结论或正在处理时不再回调。
 	claimed, err := c.store.RefundChecks.Claim(ctx, claim, c.now().Unix())
 	if err != nil {
@@ -308,12 +309,12 @@ func (c *apiRefundChecker) call(ctx context.Context, refund cardsapp.APIRefundCo
 	// client 是共享出站客户端。
 	client := c.client
 	if client == nil {
-		client = netguard.ConfiguredHTTPClient(0)
+		client = newAPIRefundHTTPClient()
 	}
 	// response、err 是远端响应与网络错误；错误原文不保存。
 	response, err := client.Do(request)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+		if isRefundTimeoutError(err) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
 			return apiRefundResult{status: db.RefundCheckFailed, reason: refundReasonTimeout}
 		}
 		return apiRefundResult{status: db.RefundCheckFailed, reason: refundReasonNetwork}
@@ -389,4 +390,53 @@ func truncateRefundMessage(text string) string {
 		return text
 	}
 	return string([]rune(text)[:apiRefundMessageLimit])
+}
+
+// apiRefundMaxTimeout 是退款回调允许配置的最大超时，客户端响应头上限与之对齐。
+const apiRefundMaxTimeout = 60 * time.Second
+
+// newAPIRefundHTTPClient 返回退款回调专用客户端：沿用默认出站安全策略，响应头上限放宽到最大超时，
+// 实际超时完全由每次请求的 Context 控制，避免用户配置 10 秒以上时被 10 秒响应头上限提前截断。
+func newAPIRefundHTTPClient() *http.Client {
+	return netguard.PolicyHTTPClientWithTimeouts(nil, 0, apiRefundMaxTimeout, 10*time.Second)
+}
+
+// isRefundTimeoutError 判断出站错误是否属于超时（Context 截止、响应头超时或底层网络超时）。
+func isRefundTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	// netErr 是实现 net.Error 的底层错误，用于识别传输层超时。
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// refundEventKeyMaxLen 是退款卡片消息 ID 的最大保存长度，与 MySQL VARCHAR(191) 列对齐。
+const refundEventKeyMaxLen = 191
+
+// refundEventKey 返回退款卡片的平台消息 ID（WS 帧 1.3）；同一卡片重复推送时 ID 不变，用于区分新的退款申请。
+// 帧里没有可用 ID 时返回空字符串，此时只按 (订单, 卡密组) 去重。
+func refundEventKey(raw map[string]any) string {
+	// envelope 是平台消息主体。
+	envelope, _ := raw["1"].(map[string]any)
+	if envelope == nil {
+		return ""
+	}
+	// key 是去除空白后的消息 ID 文本。
+	var key string
+	switch // value 是平台消息 ID 字段的原始值，按实际类型转为文本。
+	value := envelope["3"].(type) {
+	case string:
+		key = strings.TrimSpace(value)
+	case json.Number:
+		key = value.String()
+	case float64:
+		key = strconv.FormatFloat(value, 'f', -1, 64)
+	case int64:
+		key = strconv.FormatInt(value, 10)
+	}
+	if len(key) > refundEventKeyMaxLen {
+		key = key[:refundEventKeyMaxLen]
+	}
+	return key
 }

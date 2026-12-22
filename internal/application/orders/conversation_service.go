@@ -59,6 +59,10 @@ type RefundAPIStatus struct {
 	APIDelivered bool
 	// RefundConfigured 表示其中至少一个 API 卡密组启用了退款 API。
 	RefundConfigured bool
+	// APIGroups 是订单中由当前账号以 API 方式发货的卡密组数量。
+	APIGroups int
+	// RefundConfiguredGroups 是其中启用了退款 API 的卡密组数量；小于 APIGroups 时界面不得给出“可以退款”。
+	RefundConfiguredGroups int
 }
 
 // ConversationOrder 是聊天页展示的一笔订单及其关联信息；缺失字段保持空值，由界面显示“待同步”或“未知”，不做默认填充。

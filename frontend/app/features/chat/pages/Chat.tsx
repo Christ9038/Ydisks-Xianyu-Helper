@@ -58,8 +58,8 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
   const systemMessageCount = messages.filter(/* message 是当前判断类型的消息。 */ message => message.message_type === 'system').length;
   // conversationOrders 是当前会话关联的本地订单、退款 API 结论及订单切换状态。
   const conversationOrders = useConversationOrders(selectedSession, systemMessageCount);
-  // noticeOrders 是退款申请消息框里需要展示退款判断的订单。
-  const noticeOrders = refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID);
+  // latestRefundMessageKey 是当前会话最新一条退款申请系统消息；只有它会回退展示没有时间关联的回调结论。
+  const latestRefundMessageKey = [...messages].reverse().find(/* message 是当前判断的消息。 */ message => message.message_type === 'system' && isRefundRequestMessage(message.content))?.message_key || '';
 
   // imageMessages 保存当前会话中的图片消息，供灯箱按消息顺序浏览。
   const imageMessages = React.useMemo(/* 当前回调筛选当前会话中的图片消息。 */ () => messages.filter(/* 当前回调判断消息是否为图片类型。 */ message => message.message_type === 'image'), [messages]);
@@ -220,7 +220,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     // system 系统。
                     const system = message.message_type === 'system';
                     if (system && isRefundRequestMessage(message.content)) {
-                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={noticeOrders} />;
+                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.sent_at, message.message_key === latestRefundMessageKey)} />;
                     }
                     if (system) {
                       return (

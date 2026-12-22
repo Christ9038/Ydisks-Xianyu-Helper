@@ -95,6 +95,10 @@ type chatOrderDTO struct {
 	APIDelivered bool `json:"api_delivered"`
 	// RefundAPIConfigured 表示发货 API 卡启用了退款 API。
 	RefundAPIConfigured bool `json:"refund_api_configured"`
+	// APICardGroups 是以 API 方式发货的卡密组数量。
+	APICardGroups int `json:"api_card_groups"`
+	// RefundConfiguredGroups 是其中启用了退款 API 的卡密组数量。
+	RefundConfiguredGroups int `json:"refund_configured_groups"`
 	// RefundChecks 是退款 API 回调结论。
 	RefundChecks []chatOrderRefundCheckDTO `json:"refund_checks"`
 }
@@ -151,6 +155,7 @@ func newChatOrdersResponse(result orderapp.ConversationResult) chatOrdersRespons
 			ShippedAt:    normalizeOrderTimestamp(order.ShippedAt),
 			ReceiverName: order.ReceiverName, ReceiverPhone: order.ReceiverPhone, ReceiverAddress: order.ReceiverAddress, ReceiverCity: order.ReceiverCity,
 			APIDelivered: entry.RefundAPI.APIDelivered, RefundAPIConfigured: entry.RefundAPI.RefundConfigured,
+			APICardGroups: entry.RefundAPI.APIGroups, RefundConfiguredGroups: entry.RefundAPI.RefundConfiguredGroups,
 			RefundChecks: make([]chatOrderRefundCheckDTO, 0, len(entry.RefundChecks)),
 		}
 		if entry.Item != nil {

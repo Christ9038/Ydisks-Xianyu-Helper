@@ -439,6 +439,7 @@ func (r OrderRepository) OrderRefundAPIStatus(ctx context.Context, userID int64,
 		}
 		seen[record.CardID] = true
 		status.APIDelivered = true
+		status.APIGroups++
 		// card、cardErr 是卡密组脱敏摘要；卡密组已删除时视为未配置。
 		card, cardErr := r.store.Cards.GetSummary(ctx, record.CardID)
 		if errors.Is(cardErr, db.ErrNotFound) {
@@ -449,6 +450,7 @@ func (r OrderRepository) OrderRefundAPIStatus(ctx context.Context, userID int64,
 		}
 		if card.UserID == userID && card.APIConfigSummary != nil && card.APIConfigSummary.RefundConfigured {
 			status.RefundConfigured = true
+			status.RefundConfiguredGroups++
 		}
 	}
 	return status, nil

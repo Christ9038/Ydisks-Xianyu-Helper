@@ -11324,7 +11324,7 @@ components:
         price: {type: string, description: 商品标价，与订单实付分开展示；未同步时为空。}
     ChatOrder:
       type: object
-      required: [order_id, match, order_status, amount, quantity, spec_name, spec_value, item_id, item_title, item_image, item_price, chat_id, created_at, paid_at, shipped_at, receiver_name, receiver_phone, receiver_address, receiver_city, api_delivered, refund_api_configured, refund_checks]
+      required: [order_id, match, order_status, amount, quantity, spec_name, spec_value, item_id, item_title, item_image, item_price, chat_id, created_at, paid_at, shipped_at, receiver_name, receiver_phone, receiver_address, receiver_city, api_delivered, refund_api_configured, api_card_groups, refund_configured_groups, refund_checks]
       properties:
         order_id: {type: string}
         match: {type: string, enum: [chat, item, buyer], description: 订单与当前会话的关联方式。}
@@ -11347,6 +11347,8 @@ components:
         receiver_city: {type: string}
         api_delivered: {type: boolean}
         refund_api_configured: {type: boolean}
+        api_card_groups: {type: integer, minimum: 0, description: 订单中由当前账号以 API 方式发货的卡密组数量。}
+        refund_configured_groups: {type: integer, minimum: 0, description: 其中启用了退款 API 的卡密组数量；小于 api_card_groups 时部分卡密无法由接口判断。}
         refund_checks:
           type: array
           items: {$ref: '#/components/schemas/ChatOrderRefundCheck'}
