@@ -77,8 +77,10 @@ type Server struct {
 	started  bool
 	stopped  bool
 
-	loginLimiter     *loginFailureLimiter
-	initializationMu sync.Mutex
+	loginLimiter *loginFailureLimiter
+	// passwordCheckLimiter 只按账号限制“校验当前密码”的失败次数，与登录限流完全隔离。
+	passwordCheckLimiter *loginFailureLimiter
+	initializationMu     sync.Mutex
 }
 
 // New 构造纯 HTTP transport Server；所有应用服务、平台客户端和生命周期组件必须已由组合根创建。
@@ -104,15 +106,16 @@ func New(dependencies Dependencies) (*Server, error) {
 		logger = logging.NewLogger(os.Stdout, "text")
 	}
 	return &Server{
-		Auth:           dependencies.Auth,
-		Logger:         logger,
-		WebDir:         dependencies.WebDir,
-		Addr:           dependencies.Addr,
-		applications:   &copiedApplications,
-		databaseHealth: dependencies.DatabaseHealth,
-		loginLimiter:   newLoginFailureLimiter(),
-		taskRegistry:   newTaskRegistry(),
-		backgroundDone: closedSignal(),
+		Auth:                 dependencies.Auth,
+		Logger:               logger,
+		WebDir:               dependencies.WebDir,
+		Addr:                 dependencies.Addr,
+		applications:         &copiedApplications,
+		databaseHealth:       dependencies.DatabaseHealth,
+		loginLimiter:         newLoginFailureLimiter(),
+		passwordCheckLimiter: newLoginFailureLimiter(),
+		taskRegistry:         newTaskRegistry(),
+		backgroundDone:       closedSignal(),
 	}, nil
 }
 

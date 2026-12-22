@@ -32,7 +32,7 @@ func TestIsPlatformBlockErr(t *testing.T) {
 }
 
 // TestRunDeferredTasksStopsAccountAfterRiskVerification 验证同账号首个延迟任务触发风控后，其余任务不再执行，
-// 而是归还领取次数并退回 pending 冷却，不再请求平台。
+// 而是归还领取次数并退回 pending，不再请求平台。
 func TestRunDeferredTasksStopsAccountAfterRiskVerification(t *testing.T) {
 	// store、cleanup 是临时数据库及其释放函数。
 	store, cleanup := newAutomationTestStore(t)
@@ -90,7 +90,7 @@ func TestRunDeferredTasksStopsAccountAfterRiskVerification(t *testing.T) {
 	if err := store.DB.QueryRowContext(ctx, `SELECT attempt_count,due_at FROM automation_pending_tasks WHERE task_key='cid:buyer_reviewed:risk-2'`).Scan(&attempts, &dueAt); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 0 || dueAt < time.Now().Add(deferredBlockedCooldown-time.Minute).Unix() {
+	if attempts != 0 || dueAt < time.Now().Add(deferredHoldRecheck-time.Minute).Unix() {
 		t.Fatalf("被跳过任务不得消耗次数且必须冷却: attempts=%d due_at=%d", attempts, dueAt)
 	}
 }

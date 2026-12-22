@@ -201,7 +201,7 @@ func TestIsPublicIP(t *testing.T) {
 			t.Fatalf("%s 内嵌公网地址，应允许", raw)
 		}
 	}
-	if !ProxyHostAlwaysDenied(net.ParseIP("64:ff9b::a9fe:a9fe")) || ProxyHostAllowed(net.ParseIP("2002:a9fe:a9fe::1")) {
+	if !ProxyHostAlwaysDenied(net.ParseIP("64:ff9b:1::a9fe:a9fe")) || ProxyHostAllowed(net.ParseIP("64:ff9b:1::a9fe:a9fe")) || !ProxyHostAlwaysDenied(net.ParseIP("64:ff9b::a9fe:a9fe")) || ProxyHostAllowed(net.ParseIP("2002:a9fe:a9fe::1")) {
 		t.Fatal("代理主机不得经转换地址访问云元数据")
 	}
 	if IsPublicIP(net.IP{1, 2, 3}) {

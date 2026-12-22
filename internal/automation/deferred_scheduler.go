@@ -19,8 +19,8 @@ func (s *Scheduler) scanDeferredTasks(ctx context.Context) {
 	}
 }
 
-// deferredBlockedCooldown 是账号触发平台阻断后，被跳过任务重新可领取前的冷却时长，与领取租约一致，不得缩短以免加重风控。
-const deferredBlockedCooldown = 5 * time.Minute
+// deferredHoldRecheck 是被暂停任务再次检查本地阻断状态的间隔；到点只核对阻断是否解除，不会因此请求平台。
+const deferredHoldRecheck = 5 * time.Minute
 
 // expireExhaustedDeferredTasks 把次数用尽且租约已过期（例如第 5 次执行时进程崩溃）的延迟任务转为死信并逐条通知人工处理。
 // 只更新本地状态，不重放任务，也不产生平台请求；返回清扫的数据库错误。
@@ -58,19 +58,14 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 		s.center.logger.Warn("扫描暂停期间自动化事件失败", "err", err)
 		return errors.Join(resultErr, err)
 	}
-	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号；这些账号的剩余任务不再请求平台，
-	// 已领取但被跳过的任务退回 pending 并归还本次领取次数，冷却 deferredBlockedCooldown 后才会被重新领取。
+	// blockedAccounts 记录本轮已遇到风控、会话失效或 Token 耗尽的账号，本轮不再请求平台；
+	// 跨扫描的阻断由 deferredBlocked 保持，凭证变化（风控还须满最短时长）或用户手动执行任务后才放行。
 	blockedAccounts := map[string]struct{}{}
 	// pending 表示当前遍历过程中的pending
 	for _, pending := range tasks {
-		// blocked 表示该延迟任务所属账号本轮已被平台阻断，其任务未执行，必须归还领取次数，否则会在阻断期间耗尽重试。
-		if _, blocked := blockedAccounts[pending.CookieID]; blocked {
-			s.center.logger.Info("账号本轮已触发平台阻断，跳过其余延迟任务", "task_id", pending.ID, "account", pending.CookieID)
-			// releaseErr 保存归还领取的错误；失败时任务仍会在租约到期后被重新领取或由清扫转人工，不会丢失。
-			if releaseErr := s.center.store.Automation.ReleaseDeferredTask(ctx, pending.ID, pending.ClaimVersion, time.Now().UTC().Add(deferredBlockedCooldown).Unix()); releaseErr != nil {
-				s.center.logger.Warn("归还被阻断账号的延迟任务失败", "task_id", pending.ID, "account", pending.CookieID, "err", releaseErr)
-				resultErr = errors.Join(resultErr, fmt.Errorf("归还被阻断账号的延迟任务: %w", releaseErr))
-			}
+		// blocked 表示账号本轮刚被平台阻断；未执行的任务必须归还领取次数，否则会在阻断期间耗尽重试。
+		if _, blocked := blockedAccounts[pending.CookieID]; blocked || s.deferredAccountHeld(ctx, pending.CookieID) {
+			resultErr = errors.Join(resultErr, s.releaseHeldDeferredTask(ctx, pending))
 			continue
 		}
 		// task 用于本次流程后续判断的任务
@@ -117,10 +112,13 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			task.Raw = map[string]any{}
 		}
 		task.Raw["automation_deferred_replay"] = true
+		// fingerprintBefore 是执行前的凭证指纹，用于识别执行中已完成的续期。
+		fingerprintBefore := s.center.taskRunner.deferredCredentialFingerprint(ctx, pending.CookieID)
 		// deferredAgain、runErr 用于本次流程后续判断的deferredAgain、runErr
 		deferredAgain, runErr := s.center.handleTask(ctx, task)
 		if isPlatformBlockErr(runErr) {
 			blockedAccounts[pending.CookieID] = struct{}{}
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, fingerprintBefore, runErr)
 		}
 		if deferredAgain {
 			// handleTask 已按新的 paused_until 重置同一任务；当前 claim 不再删除。

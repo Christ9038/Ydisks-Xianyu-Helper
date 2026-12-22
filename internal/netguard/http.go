@@ -419,6 +419,8 @@ var proxyAlwaysDeniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff00::/8"),
+	// 本地 NAT64 前缀的内嵌位置由网络自定，无法可靠还原真实 IPv4，可能通向云元数据，一律拒绝。
+	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
 
 // ProxyHostAlwaysDenied 报告 IP 是否落在代理主机始终不允许的网段（链路本地含云元数据、未指定、组播、保留段）。

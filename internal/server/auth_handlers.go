@@ -104,10 +104,10 @@ func (s *Server) initialize(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// allowPasswordAttempt 检查 clientIP 与 principal 是否仍可尝试密码；受限时写入 429、Retry-After 和 message 并返回 false。
-func (s *Server) allowPasswordAttempt(w http.ResponseWriter, clientIP, principal, message string) bool {
+// allowPasswordAttempt 用 limiter 检查 clientIP 与 principal 是否仍可尝试密码；受限时写入 429、Retry-After 和 message 并返回 false。
+func allowPasswordAttempt(w http.ResponseWriter, limiter *loginFailureLimiter, clientIP, principal, message string) bool {
 	// allowed、retry 是是否放行及剩余限制时长。
-	allowed, retry := s.loginLimiter.allow(clientIP, principal, time.Now())
+	allowed, retry := limiter.allow(clientIP, principal, time.Now())
 	if allowed {
 		return true
 	}
@@ -136,7 +136,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			principal = loginPrincipal(resolved, "")
 		}
 	}
-	if !s.allowPasswordAttempt(w, clientIP, principal, "登录尝试过于频繁，请稍后再试") {
+	if !allowPasswordAttempt(w, s.loginLimiter, clientIP, principal, "登录尝试过于频繁，请稍后再试") {
 		return
 	}
 
@@ -249,15 +249,15 @@ func (s *Server) changeAdminPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "仅管理员可执行此操作")
 		return
 	}
-	// clientIP、principal 是校验当前密码的限流维度，防止持有会话的人无限次猜测密码。
-	clientIP, principal := loginClientIP(r), passwordCheckPrincipal(sess.Username)
-	if !s.allowPasswordAttempt(w, clientIP, principal, "密码校验失败次数过多，请稍后再试") {
+	// principal 是校验当前密码的账号维度限流键，防止持有会话的人无限次猜测密码。
+	principal := loginPrincipal(sess.Username, "")
+	if !allowPasswordAttempt(w, s.passwordCheckLimiter, "", principal, "密码校验失败次数过多，请稍后再试") {
 		return
 	}
 	// 校验当前密码。
 	_, ok, _ := s.authenticationApplication().VerifyPassword(ctx, sess.Username, req.CurrentPassword)
 	if !ok {
-		s.loginLimiter.failure(clientIP, principal, time.Now())
+		s.passwordCheckLimiter.failure("", principal, time.Now())
 		writeErrCode(w, http.StatusUnauthorized, "authentication_failed", "当前密码错误", "")
 		return
 	}
@@ -266,7 +266,7 @@ func (s *Server) changeAdminPassword(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "更新失败", err)
 		return
 	}
-	s.loginLimiter.clearPrincipal(principal)
+	s.passwordCheckLimiter.success("", principal)
 	s.Auth.ClearSessionCookie(w)
 	writeJSON(w, http.StatusOK, operationResponse{Success: true, Message: "密码修改成功，请重新登录", RequiresRelogin: true})
 }
@@ -292,15 +292,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "未授权访问")
 		return
 	}
-	// clientIP、principal 是校验当前密码的限流维度，防止持有会话的人无限次猜测密码。
-	clientIP, principal := loginClientIP(r), passwordCheckPrincipal(sess.Username)
-	if !s.allowPasswordAttempt(w, clientIP, principal, "密码校验失败次数过多，请稍后再试") {
+	// principal 是校验当前密码的账号维度限流键，防止持有会话的人无限次猜测密码。
+	principal := loginPrincipal(sess.Username, "")
+	if !allowPasswordAttempt(w, s.passwordCheckLimiter, "", principal, "密码校验失败次数过多，请稍后再试") {
 		return
 	}
 	// ok 保存当前密码是否匹配，应用层不会向 HTTP 层暴露密码哈希。
 	_, ok, _ := s.authenticationApplication().VerifyPassword(ctx, sess.Username, req.CurrentPassword)
 	if !ok {
-		s.loginLimiter.failure(clientIP, principal, time.Now())
+		s.passwordCheckLimiter.failure("", principal, time.Now())
 		writeErrCode(w, http.StatusUnauthorized, "authentication_failed", "当前密码错误", "")
 		return
 	}
@@ -309,7 +309,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "更新失败", err)
 		return
 	}
-	s.loginLimiter.clearPrincipal(principal)
+	s.passwordCheckLimiter.success("", principal)
 	s.Auth.ClearSessionCookie(w)
 	writeJSON(w, http.StatusOK, operationResponse{Success: true, Message: "密码修改成功，请重新登录", RequiresRelogin: true})
 }
@@ -349,9 +349,9 @@ func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "用户名和密码均未修改")
 		return
 	}
-	// clientIP、principal 是校验当前密码的限流维度，防止持有会话的人无限次猜测密码。
-	clientIP, principal := loginClientIP(r), passwordCheckPrincipal(sess.Username)
-	if !s.allowPasswordAttempt(w, clientIP, principal, "密码校验失败次数过多，请稍后再试") {
+	// principal 是校验当前密码的账号维度限流键，防止持有会话的人无限次猜测密码。
+	principal := loginPrincipal(sess.Username, "")
+	if !allowPasswordAttempt(w, s.passwordCheckLimiter, "", principal, "密码校验失败次数过多，请稍后再试") {
 		return
 	}
 	// user、ok、err 用于本次流程后续判断的user、ok、err
@@ -359,13 +359,13 @@ func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// 只有密码不匹配才计入失败；内部故障不应消耗用户的尝试次数。
 		if errors.Is(err, accountapp.ErrPasswordMismatch) {
-			s.loginLimiter.failure(clientIP, principal, time.Now())
+			s.passwordCheckLimiter.failure("", principal, time.Now())
 		}
 		writeCredentialVerificationError(w, r, err)
 		return
 	}
 	if !ok || user.ID != sess.UserID {
-		s.loginLimiter.failure(clientIP, principal, time.Now())
+		s.passwordCheckLimiter.failure("", principal, time.Now())
 		writeErrCode(w, http.StatusUnauthorized, "authentication_failed", "当前密码错误", "")
 		return
 	}
@@ -378,7 +378,7 @@ func (s *Server) updateCredentials(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "更新登录凭据失败", err)
 		return
 	}
-	s.loginLimiter.clearPrincipal(principal)
+	s.passwordCheckLimiter.success("", principal)
 	s.Auth.ClearSessionCookie(w)
 	writeJSON(w, http.StatusOK, operationResponse{
 		Success:         true,

@@ -108,7 +108,14 @@ func TestPasswordChangeAttemptsAreLimited(t *testing.T) {
 	if allowed, _ := srv.loginLimiter.allow("198.51.100.1", "admin", time.Now()); !allowed {
 		t.Fatal("改密失败不应锁住登录")
 	}
-	srv.loginLimiter.clearPrincipal(passwordCheckPrincipal("Admin"))
+	// index 从登录侧用特制用户名制造失败，不得影响改密限流；登录 IP 桶也不得含改密失败。
+	for index := 0; index < loginFailuresPerPrincipal; index++ {
+		srv.loginLimiter.failure("198.51.100.2", "password-check:admin", time.Now())
+	}
+	if len(srv.loginLimiter.buckets) != 2 {
+		t.Fatalf("改密失败混入登录限流桶: %d", len(srv.loginLimiter.buckets))
+	}
+	srv.passwordCheckLimiter.success("", "admin")
 	// response 证明清除计数后恢复正常校验。
 	if response := send(endpoints[1]); response.Code != http.StatusUnauthorized {
 		t.Fatalf("清除后状态=%d", response.Code)
