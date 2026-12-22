@@ -154,8 +154,13 @@ func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRe
 				// prior、priorErr 表示订单是否曾由系统发货或已有卡密台账；读取失败时保守要求确认。
 				prior, priorErr := s.hasPriorDelivery(ctx, request.UserID, order)
 				if prior || priorErr != nil {
+					// message 区分“确实发过货”和“暂时无法确认”，避免用户误以为买家已收到卡密。
+					message := priorDeliveryMessage
+					if priorErr != nil {
+						message = priorDeliveryUnknownMessage
+					}
 					result.FailedCount++
-					result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: ManualShipNeedsConfirmation, Message: priorDeliveryMessage})
+					result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: ManualShipNeedsConfirmation, Message: message})
 					continue
 				}
 			}
@@ -172,6 +177,9 @@ const ManualShipNeedsConfirmation = "needs_confirmation"
 
 // priorDeliveryMessage 是等待二次确认时展示给用户的说明。
 const priorDeliveryMessage = "该订单曾由系统发过货或已发出卡密（可能来自改挂前的账号），再次完整发货可能重复发卡；确认买家确实没有收到后再继续"
+
+// priorDeliveryUnknownMessage 是历史发货记录读取失败时的说明；此时仍要求二次确认，但不声称已经发过货。
+const priorDeliveryUnknownMessage = "暂时无法确认该订单是否曾发过货（历史发货记录读取失败），建议稍后重试；如需继续，请先核对买家是否已收到，避免重复发卡"
 
 // hasPriorDelivery 判断 order 是否已有系统发货标记或 userID 名下任何账号发出的卡密台账；ctx 控制读取。
 func (s *ManualShipService) hasPriorDelivery(ctx context.Context, userID int64, order *Order) (bool, error) {

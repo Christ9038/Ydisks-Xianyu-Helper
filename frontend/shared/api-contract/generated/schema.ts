@@ -1388,7 +1388,11 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** putApiV1ItemsBycookie_idByitem_idMultiQuantityDelivery */
+        /**
+         * 设置历史多数量发货标记（已弃用，不影响发货）
+         * @deprecated
+         * @description 自动发货始终按订单购买数量乘以每件份数执行，不读取该标记；仅为兼容既有调用方保留。
+         */
         put: operations["putApiV1ItemsBycookie_idByitem_idMultiQuantityDelivery"];
         post?: never;
         delete?: never;
@@ -7534,6 +7538,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 当前密码校验失败次数过多，按 Retry-After 稍后重试 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 统一错误响应 */
             500: {
                 headers: {
@@ -10525,7 +10538,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 版本冲突，必须读取当前状态后明确重试 */
+            /** @description 版本冲突（读取当前状态后明确重试），或同时接管的会话已达上限（code=handoff_capacity_reached，需先交回部分会话） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19010,6 +19023,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 当前密码校验失败次数过多，按 Retry-After 稍后重试 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 统一错误响应 */
             500: {
                 headers: {
@@ -19279,6 +19301,15 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 当前密码校验失败次数过多，按 Retry-After 稍后重试 */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

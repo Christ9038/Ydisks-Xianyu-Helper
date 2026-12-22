@@ -134,6 +134,13 @@ func (l *accountLifecycle) finishTask() {
 	l.mu.Unlock()
 }
 
+// stopCompleted 在 mu 保护下报告停止已开始且没有未结束的登记任务。
+func (l *accountLifecycle) stopCompleted() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.stopped && l.tasksFinished
+}
+
 // waitContext 等待 Stop 前已登记的业务任务结束，并在 ctx 到期时及时返回。
 // stopDone 由最后一个任务关闭，因而超时返回不遗留等待协程；调用方可用新的上下文再次等待同一信号。
 func (l *accountLifecycle) waitContext(ctx context.Context) bool {

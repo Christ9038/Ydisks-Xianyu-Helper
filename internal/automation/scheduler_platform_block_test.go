@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/db"
 )
@@ -31,7 +32,7 @@ func TestIsPlatformBlockErr(t *testing.T) {
 }
 
 // TestRunDeferredTasksStopsAccountAfterRiskVerification 验证同账号首个延迟任务触发风控后，其余任务不再执行，
-// 保持 running 等待租约到期，而不是继续请求平台。
+// 而是归还领取次数并退回 pending，不再请求平台。
 func TestRunDeferredTasksStopsAccountAfterRiskVerification(t *testing.T) {
 	// store、cleanup 是临时数据库及其释放函数。
 	store, cleanup := newAutomationTestStore(t)
@@ -79,9 +80,18 @@ func TestRunDeferredTasksStopsAccountAfterRiskVerification(t *testing.T) {
 	if got := statusOf("risk-1"); got != "pending" {
 		t.Fatalf("首个任务应回到 pending 等待重试, got %s", got)
 	}
-	// got 是同账号第二个任务的状态：被阻断跳过，仍保持已领取的 running。
-	if got := statusOf("risk-2"); got != "running" {
-		t.Fatalf("同账号后续任务应被跳过并保持 running, got %s", got)
+	// got 是同账号第二个任务的状态：被阻断跳过后退回 pending。
+	if got := statusOf("risk-2"); got != "pending" {
+		t.Fatalf("同账号后续任务应归还领取并回到 pending, got %s", got)
+	}
+	// attempts、dueAt 是被跳过任务的领取次数和下次可领取时间。
+	var attempts, dueAt int64
+	// err 保存领取次数查询错误。
+	if err := store.DB.QueryRowContext(ctx, `SELECT attempt_count,due_at FROM automation_pending_tasks WHERE task_key='cid:buyer_reviewed:risk-2'`).Scan(&attempts, &dueAt); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 0 || dueAt < time.Now().Add(deferredHoldRecheck-time.Minute).Unix() {
+		t.Fatalf("被跳过任务不得消耗次数且必须冷却: attempts=%d due_at=%d", attempts, dueAt)
 	}
 }
 

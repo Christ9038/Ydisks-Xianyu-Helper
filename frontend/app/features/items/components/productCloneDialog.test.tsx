@@ -66,3 +66,16 @@ test('焦点落在对话框外（如点击标题后）时 Esc 仍可关闭，Tab
   fireEvent.keyDown(document.body, { key: 'Escape' });
   expect(clone.close).toHaveBeenCalledTimes(1);
 });
+
+test('输入法组词期间按 Esc 不关闭对话框', /* 验证取消候选词不会丢失模板名称草稿，组词结束后 Esc 恢复关闭。 */ () => {
+  /** clone 是空闲控制器。 */
+  const clone = makeClone(false);
+  render(<ProductCloneDialog clone={clone} />);
+  /** input 是正在组词的模板名称输入框。 */
+  const input = screen.getByLabelText('模板名称');
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+  fireEvent.keyDown(input, { key: 'Escape', keyCode: 229 });
+  expect(clone.close).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(clone.close).toHaveBeenCalledTimes(1);
+});

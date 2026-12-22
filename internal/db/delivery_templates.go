@@ -103,6 +103,7 @@ func (d *DeliveryTemplateStore) ListForUser(ctx context.Context, userID int64) (
 		var enabled int
 		// err 保存当前模板行扫描错误。
 		if err := rows.Scan(&template.ID, &template.UserID, &template.Name, &enabled, &template.CreatedAt, &template.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		template.Enabled = enabled != 0
@@ -168,6 +169,7 @@ func (d *DeliveryTemplateStore) loadMessages(ctx context.Context, template *Deli
 		var message DeliveryTemplateMessage
 		// err 保存当前消息行扫描错误。
 		if err := rows.Scan(&message.ID, &message.TemplateID, &message.SortOrder, &message.Content); err != nil {
+			_ = rows.Close()
 			return err
 		}
 		template.Messages = append(template.Messages, message)

@@ -147,7 +147,7 @@ func (i *Items) MultiSpecFlags(ctx context.Context, cookieID string, itemIDs []s
 	return flags, nil
 }
 
-// MultiQuantityDelivery 是否开启多数量发货。
+// MultiQuantityDelivery 读取历史多数量发货标记；发货始终按购买数量执行，不读取它，仅为兼容保留。
 func (i *Items) MultiQuantityDelivery(ctx context.Context, cookieID, itemID string) bool {
 	// v 用于本次流程后续判断的v
 	var v int
@@ -165,6 +165,15 @@ type Cards struct {
 	Dialect Dialect
 	// codec 负责 API 卡请求模板的静态加密与解密；只有完整卡券读取和写入路径使用它。
 	codec *secretCodec
+}
+
+// exactText 返回把 expr 与一个占位符按原文逐字符比较的 SQL 条件，用于库存快照 CAS。
+// MySQL 默认排序规则不区分大小写和重音，会把内容不同的快照视为相同，因此固定使用 utf8mb4_bin；expr 只能是代码内常量。
+func (c *Cards) exactText(expr string) string {
+	if c.Dialect == DialectMySQL {
+		return "CONVERT(" + expr + " USING utf8mb4) COLLATE utf8mb4_bin=?"
+	}
+	return expr + "=?"
 }
 
 // ConsumeBatchData 原子预留一条批量数据卡券（data 类型），返回内容。
@@ -199,7 +208,7 @@ func (c *Cards) ConsumeBatchData(ctx context.Context, cardID int64) (string, err
 		}
 		// res、err 用于本次流程后续判断的res、err
 		res, err := c.DB.ExecContext(ctx,
-			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND data_content=?`,
+			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("data_content"),
 			remaining, cardID, dataContent.String)
 		if err != nil {
 			return "", err
@@ -239,7 +248,7 @@ func (c *Cards) RestoreBatchData(ctx context.Context, cardID int64, content stri
 		}
 		// res、err 用于本次流程后续判断的res、err
 		res, err := c.DB.ExecContext(ctx,
-			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND COALESCE(data_content,'')=?`,
+			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("COALESCE(data_content,'')"),
 			merged, cardID, current.String)
 		if err != nil {
 			return err
@@ -291,7 +300,7 @@ func (c *Cards) CommitFirstBatchData(ctx context.Context, cardID int64, snapshot
 		remaining = joinLines(lines[1:])
 	}
 	// res、err 用于本次流程后续判断的res、err
-	res, err := c.DB.ExecContext(ctx, `UPDATE cards SET data_content=? WHERE id=? AND data_content=?`, remaining, cardID, snapshot)
+	res, err := c.DB.ExecContext(ctx, `UPDATE cards SET data_content=? WHERE id=? AND `+c.exactText("data_content"), remaining, cardID, snapshot)
 	if err != nil {
 		return err
 	}
@@ -339,7 +348,7 @@ func (c *Cards) AppendBatchData(ctx context.Context, cardID int64, content strin
 		}
 		// res、err 用于本次流程后续判断的res、err
 		res, err := c.DB.ExecContext(ctx,
-			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND COALESCE(data_content,'')=?`,
+			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("COALESCE(data_content,'')"),
 			merged, cardID, existing.String)
 		if err != nil {
 			return 0, err

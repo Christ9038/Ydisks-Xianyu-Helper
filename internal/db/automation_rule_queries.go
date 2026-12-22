@@ -47,6 +47,7 @@ SELECT r.id,r.user_id,COALESCE(r.cookie_id,''),r.item_id,COALESCE(i.item_title,'
 		// err 保存当前规则基础字段扫描错误。
 		if err := rows.Scan(&r.ID, &r.UserID, &r.CookieID, &r.ItemID, &r.ItemTitle, &r.Name, &r.TriggerType,
 			&enabled, &r.Priority, &r.ConfigJSON, &r.SKUMigrationStatus, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, 0, err
 		}
 		r.Enabled = enabled != 0

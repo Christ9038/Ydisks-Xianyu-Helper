@@ -160,7 +160,7 @@ func (c *Cards) tryReserveBatchData(ctx context.Context, cardID int64, meta Card
 	}
 	// res、execErr 保存带库存快照守卫的更新结果。
 	res, execErr := tx.ExecContext(ctx,
-		`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND data_content=?`,
+		`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("data_content"),
 		remaining, cardID, dataContent.String)
 	if execErr != nil {
 		return "", 0, false, execErr
@@ -184,6 +184,9 @@ func (c *Cards) tryReserveBatchData(ctx context.Context, cardID int64, meta Card
 	}
 	return lines[0], id, false, nil
 }
+
+// ErrSaleRecordNotReserved 表示待回补卡密的台账已不是 reserved（已售或不存在），库存保持不变并应转人工核对。
+var ErrSaleRecordNotReserved = errors.New("卡密台账已不是待核对状态，未放回库存，请人工核对")
 
 // ReleaseBatchData 把确定未发送的卡密放回库存头部并删除对应 reserved 台账，两者在同一事务内完成。
 // recordID 为零时只恢复库存（历史调用方没有台账）。恢复失败时调用方必须转人工核对，不能重复取卡。
@@ -226,7 +229,7 @@ func (c *Cards) tryReleaseBatchData(ctx context.Context, cardID, recordID int64,
 	}
 	// res、execErr 保存带库存快照守卫的恢复更新结果。
 	res, execErr := tx.ExecContext(ctx,
-		`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND COALESCE(data_content,'')=?`,
+		`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("COALESCE(data_content,'')"),
 		merged, cardID, current.String)
 	if execErr != nil {
 		return false, execErr
@@ -236,9 +239,18 @@ func (c *Cards) tryReleaseBatchData(ctx context.Context, cardID, recordID int64,
 		return affectedErr == nil, affectedErr
 	}
 	if recordID > 0 {
-		// deleteErr 保存删除 reserved 台账的错误，失败时库存恢复一并回滚。
-		if _, deleteErr := tx.ExecContext(ctx, `DELETE FROM card_sale_records WHERE id=? AND status=?`, recordID, SaleStatusReserved); deleteErr != nil {
+		// deleted、deleteErr 保存删除 reserved 台账的结果及错误，失败时库存恢复一并回滚。
+		deleted, deleteErr := tx.ExecContext(ctx, `DELETE FROM card_sale_records WHERE id=? AND status=?`, recordID, SaleStatusReserved)
+		if deleteErr != nil {
 			return false, deleteErr
+		}
+		// removed、removedErr 确认台账确实仍是 reserved；否则该卡密可能已售出，放回库存会重复发卡。
+		removed, removedErr := deleted.RowsAffected()
+		if removedErr != nil {
+			return false, removedErr
+		}
+		if removed != 1 {
+			return false, ErrSaleRecordNotReserved
 		}
 	}
 	return false, tx.Commit()

@@ -71,6 +71,8 @@ func (s *Server) transferChatConversation(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusNotFound, "聊天会话不存在")
 		case errors.Is(err, chatapp.ErrHandoffConflict):
 			writeErr(w, http.StatusConflict, "会话接管状态已变化，请刷新后重试")
+		case errors.Is(err, chatapp.ErrHandoffCapacity):
+			writeErrCode(w, http.StatusConflict, "handoff_capacity_reached", chatapp.ErrHandoffCapacity.Error(), "")
 		case errors.Is(err, chatapp.ErrOffline), errors.Is(err, chatapp.ErrSessionUnavailable):
 			writeInternalErr(w, r, http.StatusServiceUnavailable, "账号运行时不可用", err)
 		default:

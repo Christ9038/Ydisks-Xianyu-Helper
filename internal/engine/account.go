@@ -535,6 +535,11 @@ func (a *Account) StopContext(ctx context.Context) error {
 	return nil
 }
 
+// StopCompleted 报告账号已经请求停止且全部已登记任务都已结束；不阻塞，供管理器判断旧实例能否安全替换。
+func (a *Account) StopCompleted() bool {
+	return a.lifecycle.stopCompleted()
+}
+
 // beginTask 封装账户所属任务的 Context、释放函数和生命周期接纳结果。
 func (a *Account) beginTask() (context.Context, func(), bool) {
 	return a.lifecycle.beginTask()

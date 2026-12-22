@@ -9,6 +9,9 @@ import (
 // ErrHandoffConflict 要求调用方重新读取会话状态后再明确操作。
 var ErrHandoffConflict = errors.New("会话接管状态已变化，请刷新后重试")
 
+// ErrHandoffCapacity 表示账号同时接管的会话已达上限，需要先交回部分会话。
+var ErrHandoffCapacity = errors.New("同时接管的会话过多，请先交回部分会话")
+
 // Handoff 是聊天用例的人工门禁快照，不承诺 Agent 或 AI 已启用。
 type Handoff struct {
 	// Paused 是会话人工暂停是否生效。

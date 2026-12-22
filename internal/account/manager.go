@@ -135,7 +135,8 @@ func (m *Manager) Start(ctx context.Context, cookieID, cookieValue string) error
 	}
 	if // ma、ok 用于本次流程后续判断的ma、ok
 	ma, ok := m.accounts[cookieID]; ok {
-		if ma.stopping {
+		// 停止曾超时的旧实例只有在运行协程和已登记任务都结束后才允许替换，否则仍可能并存两个运行实例。
+		if ma.stopping && !ma.stopFinished() {
 			m.mu.Unlock()
 			return fmt.Errorf("账号 %s 正在停止", cookieID)
 		}
@@ -187,6 +188,16 @@ func (m *Manager) Start(ctx context.Context, cookieID, cookieValue string) error
 		m.logger.Info("账号运行结束", "account", cookieID, "err", err)
 	}()
 	return nil
+}
+
+// stopFinished 非阻塞地报告旧实例的运行协程已退出且账号任务全部结束。
+func (ma *managedAccount) stopFinished() bool {
+	select {
+	case <-ma.done:
+		return ma.acc.StopCompleted()
+	default:
+		return false
+	}
 }
 
 // BeginStopping 建立账号停止 fencing，阻止新的运行实例在删除流程中启动。

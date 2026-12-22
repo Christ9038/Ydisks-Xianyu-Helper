@@ -129,7 +129,7 @@ var commands = []command{
 	{name: "items multi-spec set", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/multi-spec", body: bodyFields, dangerous: true, scope: "items:manage", help: "设置本地多规格开关", fields: []bodyField{
 		{flag: "enabled", name: "is_multi_spec", required: true, boolean: true},
 	}},
-	{name: "items multi-quantity set", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery", body: bodyFields, dangerous: true, scope: "items:manage", help: "设置本地多数量发货开关", fields: []bodyField{
+	{name: "items multi-quantity set", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/multi-quantity-delivery", body: bodyFields, dangerous: true, scope: "items:manage", help: "设置历史多数量发货标记（已弃用：发货始终按购买数量，不读取该标记）", fields: []bodyField{
 		{flag: "enabled", name: "multi_quantity_delivery", required: true, boolean: true},
 	}},
 	{name: "items publish", method: http.MethodPost, path: "/api/v1/items/publish", body: bodyMultipart, dangerous: true, scope: "items:publish", help: "发布单个商品（--field k=v --attach images=文件）"},

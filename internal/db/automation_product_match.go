@@ -57,6 +57,7 @@ SELECT r.id,r.user_id,COALESCE(r.cookie_id,''),r.item_id,COALESCE(i.item_title,'
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&r.ID, &r.UserID, &r.CookieID, &r.ItemID, &r.ItemTitle, &r.Name, &r.TriggerType,
 			&enabled, &r.Priority, &r.ConfigJSON, &r.SKUMigrationStatus, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
 		r.Enabled = enabled != 0
@@ -87,12 +88,12 @@ SELECT r.id,r.user_id,COALESCE(r.cookie_id,''),r.item_id,COALESCE(i.item_title,'
 			generic = append(generic, candidate)
 			continue
 		}
-		// title、multi 保存当前事件双键商品事实；缺失或读取失败不猜测匹配。
+		// title、multi 保存当前事件双键商品事实；缺失或读取失败不猜测匹配；标题为 NULL 时按空标题处理，只是不命中名称规则，不影响通用规则。
 		var title string
 		// multi 是该实际账号商品的权威多规格标记。
 		var multi bool
 		// factErr 是本地商品读取错误，不能用规则中的名称作为商品事实。
-		factErr := a.DB.QueryRowContext(ctx, `SELECT item_title,is_multi_spec FROM item_info WHERE cookie_id=? AND item_id=? AND deleted_at IS NULL`, cookieID, eventItemID).Scan(&title, &multi)
+		factErr := a.DB.QueryRowContext(ctx, `SELECT COALESCE(item_title,''),COALESCE(is_multi_spec,0) FROM item_info WHERE cookie_id=? AND item_id=? AND deleted_at IS NULL`, cookieID, eventItemID).Scan(&title, &multi)
 		if errors.Is(factErr, sql.ErrNoRows) {
 			continue
 		}

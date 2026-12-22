@@ -199,7 +199,7 @@ func (e *automationActionExecutor) sendDataCardWithProof(ctx context.Context, ta
 					// restoreUnlock 释放恢复库存所需的卡密组锁。
 					restoreUnlock := e.lockCard(card.ID)
 					// restoreErr 保存确定未发送时恢复库存的错误。
-					restoreErr := e.store.Cards.ReleaseBatchData(ctx, card.ID, recordID, content)
+					restoreErr := e.releaseReservedCard(ctx, card.ID, recordID, content)
 					restoreUnlock()
 					if restoreErr != nil {
 						// proof.refillPending 锁定本次已消费但恢复失败的库存，防止人工补发再次取卡造成重复扣减。
@@ -221,6 +221,15 @@ func (e *automationActionExecutor) sendDataCardWithProof(ctx context.Context, ta
 		sent++
 	}
 	return actionExecutionResult{sent: sent, proof: proof}, nil
+}
+
+// releaseReservedCard 把确定未发送的卡密放回库存；使用不受 ctx 取消影响的短时补偿上下文，
+// 避免停机或租约失效时扣出的卡密既没发出又回不到库存。调用方必须持有该卡密组的锁。
+func (e *automationActionExecutor) releaseReservedCard(ctx context.Context, cardID, recordID int64, content string) error {
+	// releaseCtx、cancel 限制回补的最长写入时间。
+	releaseCtx, cancel := newAutomationRunCompensationContext(ctx)
+	defer cancel()
+	return e.store.Cards.ReleaseBatchData(releaseCtx, cardID, recordID, content)
 }
 
 // saleMeta 把任务订单上下文和当前运行标识整理成售出台账元数据。
