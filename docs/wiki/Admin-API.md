@@ -8,7 +8,7 @@ Both explicit operations use `PUT /api/v1/chat/sessions/handoff` with `chat:take
 
 Existing cookie authentication or Bearer authorization applies; only visible conversations owned by the caller are allowed, including duplicate chat IDs on different accounts. Human mode pauses all automatic replies for this conversation using the account timeout. Zero disables automatic detection only: explicit handoff requires manual recovery until handback or runtime reconstruction. State is memory-only and clears on restart. AI mode clears only this conversation's manual gate; it never enables an unconfigured/disabled Agent, clears other account/safety pauses, changes priorities, sends, or replays. Not paused does not promise a reply.
 
-Uncommitted turns are cancelled under the existing contract; already committed non-interruptible sends may complete. Use a 30-second client timeout; timeout/cancellation does not prove the server did not apply the operation, so read again rather than automatically reversing it. Errors use the existing error envelope: 400 invalid input, 401 unauthenticated, 403 ownership/scope, 404 conversation not found under this account, 409 changed version, 503 unavailable runtime, 500 local read failure. On 409, read a fresh version and require an explicit retry. These inbound control APIs do not replace the separately documented Agent workflow protocol.
+Uncommitted turns are cancelled under the existing contract; already committed non-interruptible sends may complete. Use a 30-second client timeout; timeout/cancellation does not prove the server did not apply the operation, so read again rather than automatically reversing it. Errors use the existing error envelope: 400 invalid input, 401 unauthenticated, 403 ownership/scope, 404 conversation not found under this account, 409 changed version or too many simultaneous handoffs (`handoff_capacity_reached`; hand some conversations back first), 503 unavailable runtime, 500 local read failure. On 409, read a fresh version and require an explicit retry. These inbound control APIs do not replace the separately documented Agent workflow protocol.
 
 [中文](管理API.zh-CN) | English
 
@@ -43,7 +43,7 @@ The console now provides a dedicated **API Management** page in the main navigat
 
 Every token's write requests are audited. Tokens with a finite hourly budget receive 429 with `Retry-After` when they exceed it. A `write_limit_per_hour` of 0 in token responses indicates an unlimited budget. Command-line access is described in [AI Agent access](AI-Agent-CLI).
 
-Token-management endpoints require a browser Cookie session and cannot be called with an API token. The server stores only the token's SHA-256 digest. List responses expose `id`, `name`, `prefix`, `scopes`, and creation/expiry/last-used/revocation times; they never expose the digest or plaintext. Send the token in the standard header:
+Token-management endpoints require a browser Cookie session and cannot be called with an API token. Changing the login password does not revoke issued tokens; revoke them individually if you suspect a leak. The server stores only the token's SHA-256 digest. List responses expose `id`, `name`, `prefix`, `scopes`, and creation/expiry/last-used/revocation times; they never expose the digest or plaintext. Send the token in the standard header:
 
 ```http
 Authorization: Bearer ydk_live_…
@@ -69,7 +69,7 @@ Authorization: Bearer ydk_live_…
 | `library:read` | Read library images list and product templates. |
 | `library:manage` | Upload library images; create, update and delete product templates (writes must include the complete `automation`); build a publish preview from templates. A template's auto-delivery (including confirm-shipment), gift and review-request messages take effect once published. |
 | `accounts:manage` | Read and change an account's `auto_confirm` (the auto-delivery master switch), `auto_consign` (automatic confirm-shipment), automation pause duration, remark and enabled state. Cookie, login password and other account settings cannot be read or written. |
-| `items:manage` | Change Xianyu item stock (two platform requests) and the local multi-spec and multi-quantity delivery switches. |
+| `items:manage` | Change Xianyu item stock (two platform requests) and the local multi-spec switch. The multi-quantity delivery flag endpoint is deprecated: delivery always follows the purchased quantity and never reads the flag. |
 | `chat:manage` | Save buyer notes and add or delete quick replies; it cannot send messages to buyers. |
 | `analytics:read` | Read the dashboard, sales and order statistics, and valid-order details. |
 | `notifications:read` | Read which notification channels each account is bound to; channel addresses and secrets are excluded. |

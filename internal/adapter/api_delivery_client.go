@@ -604,11 +604,13 @@ func replaceAPIJSONValue(value any, variables map[string]string) any {
 	// current 保存当前递归节点的动态 JSON 值。
 	switch current := value.(type) {
 	case string:
+		// pairs 按“变量、替换值”成对排列；单次扫描替换，订单字段值里的占位符不会被二次展开。
+		pairs := make([]string, 0, len(variables)*2)
 		// key、replacement 分别是动态变量和订单上下文替换值。
 		for key, replacement := range variables {
-			current = strings.ReplaceAll(current, key, replacement)
+			pairs = append(pairs, key, replacement)
 		}
-		return current
+		return strings.NewReplacer(pairs...).Replace(current)
 	case map[string]any:
 		return replaceAPIJSONMap(current, variables)
 	case []any:

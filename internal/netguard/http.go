@@ -74,6 +74,7 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("::1/128"),
 	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"), netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
 
 // PublicHTTPClient 返回只允许连接公网 IP 的客户端。DNS 与每次重定向都会重新校验。
@@ -241,6 +242,10 @@ func newPolicyHTTPClient(policy *OutboundPolicy, timeout, responseHeaderTimeout,
 			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
 				return fmt.Errorf("不允许跨主机重定向")
 			}
+			// 一旦使用过 https 就不允许降级，否则鉴权请求头会以明文重发。
+			if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+				return fmt.Errorf("不允许从 https 重定向到 http")
+			}
 			return nil
 		},
 	}
@@ -323,6 +328,27 @@ func TrustedEndpointHTTPClient(rawBaseURL string, timeout time.Duration) (*http.
 	}, nil
 }
 
+// nat64Prefix 是公共 NAT64 前缀，末 32 位内嵌真实 IPv4 目标。
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+
+// sixToFourPrefix 是 6to4 前缀，第 17 至 48 位内嵌真实 IPv4 目标。
+var sixToFourPrefix = netip.MustParsePrefix("2002::/16")
+
+// embeddedIPv4 把 NAT64 与 6to4 地址还原为实际到达的 IPv4，使网段规则按真实目标判断；其他地址原样返回。
+// 不直接拒绝整个前缀，因为纯 IPv6 网络会用 NAT64 访问正常的公网 IPv4 服务。
+func embeddedIPv4(addr netip.Addr) netip.Addr {
+	// raw 是地址的 16 字节形式，仅在命中 IPv6 前缀后使用。
+	raw := addr.As16()
+	switch {
+	case nat64Prefix.Contains(addr):
+		return netip.AddrFrom4([4]byte(raw[12:16]))
+	case sixToFourPrefix.Contains(addr):
+		return netip.AddrFrom4([4]byte(raw[2:6]))
+	default:
+		return addr
+	}
+}
+
 // IsPublicIP 封装IsPublicIP业务协调。
 func IsPublicIP(ip net.IP) bool {
 	// addr、ok 用于本次流程后续判断的addr、ok
@@ -330,7 +356,7 @@ func IsPublicIP(ip net.IP) bool {
 	if !ok {
 		return false
 	}
-	addr = addr.Unmap()
+	addr = embeddedIPv4(addr.Unmap())
 	if !addr.IsGlobalUnicast() {
 		return false
 	}
@@ -393,6 +419,8 @@ var proxyAlwaysDeniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("224.0.0.0/4"), netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("ff00::/8"),
+	// 本地 NAT64 前缀的内嵌位置由网络自定，无法可靠还原真实 IPv4，可能通向云元数据，一律拒绝。
+	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
 
 // ProxyHostAlwaysDenied 报告 IP 是否落在代理主机始终不允许的网段（链路本地含云元数据、未指定、组播、保留段）。
@@ -403,7 +431,7 @@ func ProxyHostAlwaysDenied(ip net.IP) bool {
 	if !ok {
 		return true
 	}
-	addr = addr.Unmap()
+	addr = embeddedIPv4(addr.Unmap())
 	// prefix 是遍历始终拒绝网段时的当前元素。
 	for _, prefix := range proxyAlwaysDeniedPrefixes {
 		if prefix.Contains(addr) {
@@ -420,7 +448,7 @@ func ProxyHostAllowed(ip net.IP) bool {
 	if !ok {
 		return false
 	}
-	addr = addr.Unmap()
+	addr = embeddedIPv4(addr.Unmap())
 	// prefix 是遍历始终拒绝网段时的当前元素。
 	for _, prefix := range proxyAlwaysDeniedPrefixes {
 		if prefix.Contains(addr) {

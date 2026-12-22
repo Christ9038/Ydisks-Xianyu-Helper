@@ -75,7 +75,7 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
 * items multi-spec set <cookie_id> <item_id> --enabled
       设置本地多规格开关 [items:manage]
 * items multi-quantity set <cookie_id> <item_id> --enabled
-      设置本地多数量发货开关 [items:manage]
+      设置历史多数量发货标记（已弃用：发货始终按购买数量，不读取该标记） [items:manage]
 * items publish
       发布单个商品（--field k=v --attach images=文件） [items:publish]
 * items unpublish <cookie_id> <item_id>

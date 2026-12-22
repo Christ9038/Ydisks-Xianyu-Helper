@@ -77,8 +77,10 @@ type Server struct {
 	started  bool
 	stopped  bool
 
-	loginLimiter     *loginFailureLimiter
-	initializationMu sync.Mutex
+	loginLimiter *loginFailureLimiter
+	// passwordCheckLimiter 只按账号限制“校验当前密码”的失败次数，与登录限流完全隔离。
+	passwordCheckLimiter *loginFailureLimiter
+	initializationMu     sync.Mutex
 }
 
 // New 构造纯 HTTP transport Server；所有应用服务、平台客户端和生命周期组件必须已由组合根创建。
@@ -104,15 +106,16 @@ func New(dependencies Dependencies) (*Server, error) {
 		logger = logging.NewLogger(os.Stdout, "text")
 	}
 	return &Server{
-		Auth:           dependencies.Auth,
-		Logger:         logger,
-		WebDir:         dependencies.WebDir,
-		Addr:           dependencies.Addr,
-		applications:   &copiedApplications,
-		databaseHealth: dependencies.DatabaseHealth,
-		loginLimiter:   newLoginFailureLimiter(),
-		taskRegistry:   newTaskRegistry(),
-		backgroundDone: closedSignal(),
+		Auth:                 dependencies.Auth,
+		Logger:               logger,
+		WebDir:               dependencies.WebDir,
+		Addr:                 dependencies.Addr,
+		applications:         &copiedApplications,
+		databaseHealth:       dependencies.DatabaseHealth,
+		loginLimiter:         newLoginFailureLimiter(),
+		passwordCheckLimiter: newLoginFailureLimiter(),
+		taskRegistry:         newTaskRegistry(),
+		backgroundDone:       closedSignal(),
 	}, nil
 }
 
@@ -305,7 +308,7 @@ func (s *Server) mountDirSPA(r chi.Router) {
 	// /static/* 直接作为静态文件服务（assets/、favicon.svg 等）。
 	// StripPrefix("/static/") 后，URL /static/assets/x.js → WebDir/assets/x.js。
 	// staticFiles 用于本次流程后续判断的static文件列表
-	staticFiles := http.StripPrefix("/static/", http.FileServer(http.Dir(s.WebDir)))
+	staticFiles := http.StripPrefix("/static/", http.FileServer(noListingFS{base: http.Dir(s.WebDir)}))
 	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/" || r.URL.Path == "/static/index.html" {
 			setNoStore(w)
@@ -332,7 +335,7 @@ func (s *Server) mountDirSPA(r chi.Router) {
 // mountFSSPA 封装mountFSSPA业务协调。
 func (s *Server) mountFSSPA(r chi.Router, staticFS fs.FS) {
 	// staticFiles 用于本次流程后续判断的static文件列表
-	staticFiles := http.StripPrefix("/static/", http.FileServer(http.FS(staticFS)))
+	staticFiles := http.StripPrefix("/static/", http.FileServer(noListingFS{base: http.FS(staticFS)}))
 	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/static/" || r.URL.Path == "/static/index.html" {
 			setNoStore(w)

@@ -186,6 +186,7 @@ func TestIsPublicIP(t *testing.T) {
 	for _, raw := range []string{
 		"127.0.0.1", "10.0.0.1", "172.16.1.1", "192.168.1.1", "169.254.169.254", "::1",
 		"100.64.0.1", "198.18.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1",
+		"64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", "64:ff9b:1::a9fe:a9fe", "2002:a9fe:a9fe::1", "2002:7f00:1::1",
 	} {
 		if IsPublicIP(net.ParseIP(raw)) {
 			t.Fatalf("%s must be rejected", raw)
@@ -193,6 +194,15 @@ func TestIsPublicIP(t *testing.T) {
 	}
 	if !IsPublicIP(net.ParseIP("8.8.8.8")) {
 		t.Fatal("public IP should be allowed")
+	}
+	// raw 是内嵌公网 IPv4 的转换地址，纯 IPv6 网络依赖它访问正常服务。
+	for _, raw := range []string{"64:ff9b::808:808", "2002:808:808::1"} {
+		if !IsPublicIP(net.ParseIP(raw)) {
+			t.Fatalf("%s 内嵌公网地址，应允许", raw)
+		}
+	}
+	if !ProxyHostAlwaysDenied(net.ParseIP("64:ff9b:1::a9fe:a9fe")) || ProxyHostAllowed(net.ParseIP("64:ff9b:1::a9fe:a9fe")) || !ProxyHostAlwaysDenied(net.ParseIP("64:ff9b::a9fe:a9fe")) || ProxyHostAllowed(net.ParseIP("2002:a9fe:a9fe::1")) {
+		t.Fatal("代理主机不得经转换地址访问云元数据")
 	}
 	if IsPublicIP(net.IP{1, 2, 3}) {
 		t.Fatal("invalid IP should be rejected")
@@ -388,4 +398,27 @@ func TestConfiguredEndpointHTTPClientWithTimeoutsHonorsHeaderTimeout(t *testing.
 		t.Fatalf("响应头超时放宽后应成功: %v", respErr)
 	}
 	_ = resp.Body.Close()
+}
+
+// TestConfiguredClientRejectsHTTPSDowngrade 验证同主机重定向不能从 https 降级到 http，其余同主机跳转保持允许。
+func TestConfiguredClientRejectsHTTPSDowngrade(t *testing.T) {
+	// client 是用户可配置端点使用的客户端。
+	client := ConfiguredHTTPClient(time.Second)
+	// tc 是一次重定向的来源、目标与是否应被拒绝。
+	for _, tc := range []struct {
+		from, to string
+		denied   bool
+	}{{"https://a.example/x", "http://a.example/y", true}, {"https://a.example/x", "https://a.example/y", false}, {"http://a.example/x", "https://a.example/y", false}, {"http://a.example/x", "http://a.example/y", false}} {
+		// previous、previousErr 是上一跳请求。
+		previous, previousErr := http.NewRequest(http.MethodGet, tc.from, nil)
+		// next、nextErr 是重定向目标请求。
+		next, nextErr := http.NewRequest(http.MethodGet, tc.to, nil)
+		if previousErr != nil || nextErr != nil {
+			t.Fatal(previousErr, nextErr)
+		}
+		// err 是重定向策略的判定结果。
+		if err := client.CheckRedirect(next, []*http.Request{previous}); (err != nil) != tc.denied {
+			t.Fatalf("%s -> %s err=%v", tc.from, tc.to, err)
+		}
+	}
 }

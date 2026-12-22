@@ -696,7 +696,7 @@ func (c *Cards) Update(ctx context.Context, cf *CardFull) error {
 // 防止旧快照把已发出的卡密写回库存造成重复发货。
 func (c *Cards) UpdateIfDataUnchanged(ctx context.Context, cf *CardFull, expectedData string) (bool, error) {
 	// guard 保存附加在 WHERE 中的库存快照比较条件，NULL 与空库存视为相同。
-	guard := " AND type='data' AND COALESCE(data_content,'')=?"
+	guard := " AND type='data' AND " + c.exactText("COALESCE(data_content,'')")
 	return c.updateCard(ctx, cf, guard, expectedData)
 }
 

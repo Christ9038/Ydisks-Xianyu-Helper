@@ -24,6 +24,8 @@ export const ProductCloneDialog = ({ clone }: { /** clone 是独占草稿和提�
     if (!isOpen) return undefined;
     /** handleKeyDown 处理 Esc 关闭（提交中不可关闭）和 Tab 焦点循环。 */
     const handleKeyDown = (event /* event 是文档级键盘事件，用于 Esc 关闭和 Tab 焦点循环。 */: KeyboardEvent): void => {
+      // 输入法组词期间的按键（含取消候选词的 Esc）属于输入法，不能关闭对话框丢失草稿；229 兼容不上报 isComposing 的浏览器。
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape' && !busy) {
         event.stopPropagation();
         close();
