@@ -16,7 +16,7 @@ func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, 
 	if !isPlatformBlockErr(taskErr) {
 		return
 	}
-	// block 是本次登记的阻断事实，指纹为空时只能由手动执行任务或重启解除。
+	// block 是本次登记的阻断事实；指纹为空时由 ensureDeferredHoldBaseline 在后续检查中补记基准。
 	block := accountTaskRiskBlock{fingerprint: fingerprintBefore, blockedAt: time.Now()}
 	if mtop.IsRiskVerificationErr(taskErr) {
 		block.minHold = accountTaskRiskMinHold
@@ -40,8 +40,28 @@ func (c *accountTaskCoordinator) deferredCredentialFingerprint(ctx context.Conte
 	return fingerprint
 }
 
+// ensureDeferredHoldBaseline 为登记时未能读到凭证指纹的阻断补记基准；读取仍失败则保持为空。
+// 补记只提供后续比较的基准，不解除阻断：此刻无法证明凭证已经更新。
+func (c *accountTaskCoordinator) ensureDeferredHoldBaseline(ctx context.Context, accountID string) {
+	// stored、found 是当前阻断事实。
+	stored, found := c.deferredBlocked.Load(accountID)
+	if !found {
+		return
+	}
+	// block 是可修改的阻断副本。
+	block := stored.(accountTaskRiskBlock)
+	if block.fingerprint != "" {
+		return
+	}
+	block.fingerprint = c.deferredCredentialFingerprint(ctx, accountID)
+	// 仅在期间没有重新登记或手动解除时写回，避免恢复已被用户解除的阻断。
+	c.deferredBlocked.CompareAndSwap(accountID, stored, block)
+}
+
 // deferredAccountHeld 报告账号的延期任务是否仍须暂停；指纹读取失败时保持暂停并记录原因。
 func (s *Scheduler) deferredAccountHeld(ctx context.Context, accountID string) bool {
+	// 先补记缺失的指纹基准，否则用户更新凭证后也无法解除暂停。
+	s.center.taskRunner.ensureDeferredHoldBaseline(ctx, accountID)
 	// held、err 是阻断判定及凭证读取错误。
 	held, err := s.center.taskRunner.platformHoldActive(ctx, &s.center.taskRunner.deferredBlocked, accountID)
 	if err != nil {
@@ -61,7 +81,7 @@ func (s *Scheduler) releaseHeldDeferredTask(ctx context.Context, pending db.Defe
 		// notifyCtx、cancel 给通知入队独立的短时预算。
 		notifyCtx, cancel := newAutomationRunCompensationContext(ctx)
 		s.center.notifications.notifyManualIntervention(notifyCtx, Task{AccountID: pending.CookieID, TriggerType: pending.TriggerType}, "延期自动化任务暂停",
-			"账号触发平台风控或登录失效，延期任务已全部暂停；请通过验证并更新 Cookie 或重新登录，急需发货的订单请手动处理", key)
+			"账号触发平台风控或登录失效，延期任务已全部暂停；请通过验证并更新 Cookie 或重新登录；更新后仍未恢复时，请在该账号的“自动评价与每日擦亮”中手动执行一次任务。急需发货的订单请手动处理", key)
 		cancel()
 	}
 	// releaseErr 是归还领取的错误。

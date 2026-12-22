@@ -412,6 +412,9 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	}
 	// aiPricingActive 表示订单创建事件已由互斥的 AI 议价模式接管；aiPricingErr 是报价执行或状态收口错误。
 	if aiPricingActive, aiPricingErr := c.handleAIPricingMode(ctx, task); aiPricingActive || aiPricingErr != nil {
+		if errors.Is(aiPricingErr, errAIPricingDeferred) {
+			return true, nil
+		}
 		return false, aiPricingErr
 	}
 	// rules、err 用于本次流程后续判断的rules、err

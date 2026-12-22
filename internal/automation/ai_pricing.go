@@ -19,6 +19,9 @@ func (c *Center) handleAIPricingMode(ctx context.Context, task Task) (bool, erro
 	if modeErr != nil {
 		return false, fmt.Errorf("读取 AI 议价改价模式: %w", modeErr)
 	}
+	if isAIQuantityRetry(task) {
+		return true, c.retryAIPricing(ctx, task, aiEnabled && autoAdjustEnabled)
+	}
 	if !aiEnabled {
 		return false, nil
 	}
@@ -43,21 +46,30 @@ func (c *Center) handleAIPricingMode(ctx context.Context, task Task) (bool, erro
 		c.logger.Debug("订单没有可用的 AI 有效报价，不执行改价", "account", task.AccountID, "order_id", task.OrderID, "item_id", task.ItemID)
 		return true, nil
 	}
+	return true, c.applyAIPricingQuote(ctx, task, quote)
+}
+
+// applyAIPricingQuote 对已领取（processing）的 quote 确认购买数量、执行真实改价并收口报价状态；
+// 返回 errAIPricingDeferred 表示已安排稍后重试，其余错误表示本次处理失败。
+func (c *Center) applyAIPricingQuote(ctx context.Context, task Task, quote *db.AIBargainQuote) error {
 	// targetPriceCents 是 AI 单件报价按已知购买数量折算后的订单目标总价。
 	targetPriceCents := quote.PriceCents
 	// quantity、quantityErr 是可靠的购买数量及取得失败原因；取不到时绝不能按单件改整单价格。
 	quantity, quantityErr := c.resolvePricingQuantity(ctx, task)
 	if quantityErr != nil {
-		return true, c.rejectQuoteWithoutQuantity(ctx, task, quote.ID, quantityErr)
+		if !isAIQuantityRetry(task) && quantityErrRetryable(quantityErr) {
+			return c.deferQuoteForQuantity(ctx, task, quote.ID, quantityErr)
+		}
+		return c.rejectQuoteWithoutQuantity(ctx, task, quote.ID, quantityErr)
 	}
 	if quantity > 1 {
 		if quote.PriceCents > 100000000/int64(quantity) {
 			// finishErr 是超出平台金额边界时把报价标记为明确失败的状态保存错误。
 			finishErr := c.store.AIReply.FinishQuote(ctx, quote.ID, "failed", "AI 报价按订单数量折算后超出允许金额")
 			if finishErr != nil {
-				return true, finishErr
+				return finishErr
 			}
-			return true, fmt.Errorf("%w: AI 报价按订单数量折算后超出允许金额", errActionNotPerformed)
+			return fmt.Errorf("%w: AI 报价按订单数量折算后超出允许金额", errActionNotPerformed)
 		}
 		targetPriceCents *= int64(quantity)
 	}
@@ -79,25 +91,25 @@ func (c *Center) handleAIPricingMode(ctx context.Context, task Task) (bool, erro
 		if adjustErr == nil {
 			// 远端已改价但本地无法确认，必须提醒用户核对订单价格。
 			c.notifyAIPricingNeedsReview(ctx, task, quote.ID, "闲鱼已完成 AI 报价改价，但本地状态保存失败，请核对订单价格")
-			return true, uncertainAction(fmt.Errorf("闲鱼已完成 AI 报价改价，但本地状态保存失败: %w", finishErr))
+			return uncertainAction(fmt.Errorf("闲鱼已完成 AI 报价改价，但本地状态保存失败: %w", finishErr))
 		}
 		if status == "needs_review" {
 			c.notifyAIPricingNeedsReview(ctx, task, quote.ID, "AI 自动改价结果不确定且本地状态保存失败，请核对订单价格")
 		}
-		return true, errors.Join(adjustErr, fmt.Errorf("保存 AI 报价改价状态: %w", finishErr))
+		return errors.Join(adjustErr, fmt.Errorf("保存 AI 报价改价状态: %w", finishErr))
 	}
 	if status == "needs_review" {
 		c.notifyAIPricingNeedsReview(ctx, task, quote.ID, "AI 自动改价结果不确定，平台可能已改价，请核对订单价格")
 	}
 	if adjustErr != nil {
-		return true, adjustErr
+		return adjustErr
 	}
 	c.logger.Info("AI 报价已自动应用到订单", "account", task.AccountID, "order_id", task.OrderID, "quote_id", quote.ID)
-	return true, nil
+	return nil
 }
 
 // resolvePricingQuantity 返回 task 订单可靠的正整数购买数量：优先用本地事实，缺失时补取一次订单详情。
-// 平台请求约束：只在已领取到有效报价时调用，每笔订单最多触发一次详情查询（报价领取是一次性的，重复事件不会再次到达这里），
+// 平台请求约束：只在已领取到有效报价时调用，每笔订单最多查询两次：首次一次，仅暂时性失败时由延期任务再查一次，
 // 请求经订单详情协调器与账号节流器限速；遇风控直接返回错误；会话过期只由适配层续期后重试一次，此处不循环重试。
 func (c *Center) resolvePricingQuantity(ctx context.Context, task Task) (int, error) {
 	// quantity 是本地订单事实中的购买数量。
@@ -107,7 +119,7 @@ func (c *Center) resolvePricingQuantity(ctx context.Context, task Task) (int, er
 	// fetcher 是构造期固定的订单详情查询器。
 	fetcher := c.dependencies.fetcher
 	if fetcher == nil {
-		return 0, errors.New("订单购买数量缺失，且订单详情查询未配置")
+		return 0, fmt.Errorf("%w: 订单详情查询未配置", errPricingQuantityUnavailable)
 	}
 	// detail、err 是平台订单详情及查询错误。
 	detail, err := fetcher.FetchOrderDetail(ctx, task.AccountID, task.OrderID, task.ItemID, task.BuyerID, task.CookieStr)
@@ -115,12 +127,12 @@ func (c *Center) resolvePricingQuantity(ctx context.Context, task Task) (int, er
 		return 0, fmt.Errorf("查询订单购买数量: %w", err)
 	}
 	if detail == nil {
-		return 0, errors.New("订单详情没有返回购买数量")
+		return 0, fmt.Errorf("%w: 订单详情为空", errPricingQuantityUnavailable)
 	}
 	// quantity 是平台确认的购买数量。
 	quantity := parsePositiveInt(detail.Quantity)
 	if quantity <= 0 {
-		return 0, errors.New("订单详情中的购买数量缺失或无法识别")
+		return 0, fmt.Errorf("%w: 订单详情中的数量缺失或无法识别", errPricingQuantityUnavailable)
 	}
 	return quantity, nil
 }

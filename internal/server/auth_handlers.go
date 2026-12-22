@@ -126,7 +126,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// clientIP 用于本次流程后续判断的clientIP
-	clientIP := loginClientIP(r)
+	clientIP := loginClientIP(r, s.trustedProxies)
 	// principal 用于本次流程后续判断的principal
 	principal := loginPrincipal(req.Username, req.Email)
 	// 邮箱登录先换算成用户名计数，使同一账号无论用哪种方式登录都共享失败上限；查不到用户时仍按邮箱计数。

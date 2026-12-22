@@ -3,6 +3,7 @@ package server
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -42,14 +43,49 @@ func newLoginFailureLimiter() *loginFailureLimiter {
 	}
 }
 
-// loginClientIP 封装登录ClientIP业务协调。
-func loginClientIP(r *http.Request) string {
-	// host、err 用于本次流程后续判断的host、err
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return host
+// loginClientIP 返回登录限流使用的客户端地址。只有直连对端属于 trusted 时才读取 X-Forwarded-For，
+// 并从右向左跳过可信代理取第一个非可信地址；左侧内容可由客户端伪造，不得采用。
+func loginClientIP(r *http.Request, trusted []netip.Prefix) string {
+	// peer 是 TCP 对端地址文本，可能不含端口。
+	peer := r.RemoteAddr
+	// host、err 是拆出的对端主机及格式错误。
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		peer = host
 	}
-	return r.RemoteAddr
+	if !trustedProxy(peer, trusted) {
+		return peer
+	}
+	// hops 是全部代理头按出现顺序合并后的地址链。
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	// index 从最靠近本服务的一跳向左移动。
+	for index := len(hops) - 1; index >= 0; index-- {
+		// addr、err 是当前一跳地址及解析错误；无法解析时停在已确认的上一跳。
+		addr, err := netip.ParseAddr(strings.TrimSpace(hops[index]))
+		if err != nil {
+			return peer
+		}
+		peer = addr.Unmap().String()
+		if !trustedProxy(peer, trusted) {
+			return peer
+		}
+	}
+	return peer
+}
+
+// trustedProxy 判断地址文本 host 是否属于 trusted 网段；无法解析时视为不可信。
+func trustedProxy(host string, trusted []netip.Prefix) bool {
+	// addr、err 是解析后的地址及格式错误。
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	// prefix 是当前可信网段。
+	for _, prefix := range trusted {
+		if prefix.Contains(addr.Unmap().WithZone("")) {
+			return true
+		}
+	}
+	return false
 }
 
 // loginPrincipal 封装登录Principal业务协调。
@@ -108,6 +144,15 @@ func (l *loginFailureLimiter) failure(ip, principal string, now time.Time) {
 		bucket.count++
 		l.buckets[key] = bucket
 	}
+	if ip != "" {
+		// pair 记录该账号在该 IP 上的失败次数，随 IP 窗口同时过期；登录成功时只扣除这部分，不抹掉其他账号的失败。
+		pair := l.buckets[pairKey(ip, principal)]
+		if !now.Before(pair.expires) {
+			pair = loginFailureBucket{expires: l.buckets["ip:"+ip].expires}
+		}
+		pair.count++
+		l.buckets[pairKey(ip, principal)] = pair
+	}
 	if len(l.buckets) > 2048 {
 		// key、bucket 表示当前遍历过程中的key、bucket
 		for key, bucket := range l.buckets {
@@ -118,10 +163,27 @@ func (l *loginFailureLimiter) failure(ip, principal string, now time.Time) {
 	}
 }
 
-// success 封装success业务协调。
+// pairKey 返回同一 IP 与账号组合的计数键。
+func pairKey(ip, principal string) string { return "pair:" + ip + "|" + principal }
+
+// success 在验证成功后清除 principal 的失败计数，并从 ip 计数中只扣除该账号自己的失败；
+// 不清空整个 IP，避免用一个已知账号反复登录来重置对其他账号的猜测次数。
 func (l *loginFailureLimiter) success(ip, principal string) {
 	l.mu.Lock()
-	delete(l.buckets, "ip:"+ip)
+	defer l.mu.Unlock()
 	delete(l.buckets, "principal:"+principal)
-	l.mu.Unlock()
+	// pair 是该账号在本 IP 上的失败次数。
+	pair := l.buckets[pairKey(ip, principal)]
+	delete(l.buckets, pairKey(ip, principal))
+	// bucket、found 是该 IP 的累计失败。
+	bucket, found := l.buckets["ip:"+ip]
+	if !found {
+		return
+	}
+	bucket.count -= pair.count
+	if bucket.count <= 0 {
+		delete(l.buckets, "ip:"+ip)
+		return
+	}
+	l.buckets["ip:"+ip] = bucket
 }

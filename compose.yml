@@ -11,6 +11,8 @@ x-app-env: &app-env
   XIANYU_CONTINUE_AFTER_UNCERTAIN: ${XIANYU_CONTINUE_AFTER_UNCERTAIN:-1}
   # 通知中的“查看链接”使用的管理后台对外根地址；留空时不生成链接。
   XIANYU_PUBLIC_URL: ${XIANYU_PUBLIC_URL:-}
+  # 可信反向代理的 IP 或 CIDR；留空时登录限流不读取 X-Forwarded-For。
+  XIANYU_TRUSTED_PROXIES: ${XIANYU_TRUSTED_PROXIES:-}
 
 x-app-volumes: &app-volumes
   - app_data:/app/data

@@ -444,10 +444,15 @@ func openServerInfrastructure(ctx context.Context, startup serverStartupConfig, 
 func buildServerRuntime(opts serverOptions, infrastructure serverInfrastructure) (serverRuntime, error) {
 	// publicBaseURL 是通知中“查看链接”使用的管理后台对外根地址；未配置时通知省略链接字段。
 	publicBaseURL := strings.TrimSpace(os.Getenv("XIANYU_PUBLIC_URL"))
+	// trustedProxies、proxyErr 是可信反向代理网段及配置错误；配置无效时拒绝启动，避免登录限流按错误来源计数。
+	trustedProxies, proxyErr := netguard.ParseTrustedProxies(os.Getenv("XIANYU_TRUSTED_PROXIES"))
+	if proxyErr != nil {
+		return serverRuntime{}, fmt.Errorf("XIANYU_TRUSTED_PROXIES 配置无效: %w", proxyErr)
+	}
 	// runtime、buildErr 分别是组合层返回的完整运行时快照及其装配失败原因。
 	runtime, buildErr := compositionruntime.BuildRuntime(compositionruntime.RuntimeOptions{
 		NoBrowser: opts.noBrowser, SecureCookie: opts.secure, WebDir: opts.webDir, Addr: opts.addr,
-		PublicBaseURL: publicBaseURL, LANAccessSetting: opts.lanAccessSetting,
+		PublicBaseURL: publicBaseURL, TrustedProxies: trustedProxies, LANAccessSetting: opts.lanAccessSetting,
 	}, compositionruntime.RuntimeInfrastructure{Store: infrastructure.store, Logger: infrastructure.logger})
 	if buildErr != nil {
 		return serverRuntime{}, buildErr

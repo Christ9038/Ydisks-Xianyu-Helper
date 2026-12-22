@@ -112,7 +112,7 @@ func TestPasswordChangeAttemptsAreLimited(t *testing.T) {
 	for index := 0; index < loginFailuresPerPrincipal; index++ {
 		srv.loginLimiter.failure("198.51.100.2", "password-check:admin", time.Now())
 	}
-	if len(srv.loginLimiter.buckets) != 2 {
+	if len(srv.loginLimiter.buckets) != 3 {
 		t.Fatalf("改密失败混入登录限流桶: %d", len(srv.loginLimiter.buckets))
 	}
 	srv.passwordCheckLimiter.success("", "admin")

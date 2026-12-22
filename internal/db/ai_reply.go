@@ -280,6 +280,57 @@ func (a *AIReply) FinishQuote(ctx context.Context, quoteID int64, status, errorM
 	return nil
 }
 
+// DeferQuoteForQuantity 把已领取但尚未改价的报价转为 awaiting_quantity，等待补取购买数量；仅 processing 状态可转换。
+func (a *AIReply) DeferQuoteForQuantity(ctx context.Context, quoteID int64) error {
+	// result、err 是带状态守卫的更新结果。
+	result, err := a.DB.ExecContext(ctx, `UPDATE ai_bargain_quotes
+		SET status='awaiting_quantity',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='processing'`, quoteID)
+	if err != nil {
+		return err
+	}
+	// affected 非一表示报价已被其他流程收口。
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ResumeDeferredQuote 重新领取 orderID 等待数量的报价；没有等待中的报价时返回 nil。
+// 转换只成功一次：重试中途崩溃后不会再次领取，避免对结果未知的改价自动重放。
+func (a *AIReply) ResumeDeferredQuote(ctx context.Context, cookieID, orderID string) (*AIBargainQuote, error) {
+	// quote 是该订单绑定的报价。
+	quote := AIBargainQuote{CookieID: cookieID, OrderID: orderID}
+	// scanErr 是读取报价的错误；没有记录属于正常情况。
+	scanErr := a.DB.QueryRowContext(ctx, `SELECT id,chat_id,buyer_id,item_id,price_cents FROM ai_bargain_quotes
+		WHERE cookie_id=? AND order_id=? AND status='awaiting_quantity'`, cookieID, orderID).
+		Scan(&quote.ID, &quote.ChatID, &quote.BuyerID, &quote.ItemID, &quote.PriceCents)
+	if errors.Is(scanErr, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if scanErr != nil {
+		return nil, scanErr
+	}
+	// result、err 是带状态守卫的领取结果。
+	result, err := a.DB.ExecContext(ctx, `UPDATE ai_bargain_quotes
+		SET status='processing',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='awaiting_quantity'`, quote.ID)
+	if err != nil {
+		return nil, err
+	}
+	// affected 为零表示并发流程已经领取。
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if affected != 1 {
+		return nil, nil
+	}
+	return &quote, nil
+}
+
 // nullableAIString 将空的自定义提示词转换为数据库 NULL。
 func nullableAIString(value string) any {
 	if value == "" {
