@@ -161,7 +161,11 @@ func main() {
 		return
 	}
 	if opts.probeXianyuNetwork {
-		mtop.ProbeGatewayNetwork(context.Background(), os.Stdout)
+		// probeErr 表示探测报告无法写入终端或调用方的管道。
+		if probeErr := mtop.ProbeGatewayNetwork(context.Background(), os.Stdout); probeErr != nil {
+			slog.Error("输出网络探测结果失败", "err", logsafe.Error(probeErr))
+			os.Exit(1)
+		}
 		return
 	}
 	if opts.workDir != "" {
