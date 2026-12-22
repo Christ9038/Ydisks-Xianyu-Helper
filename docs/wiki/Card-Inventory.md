@@ -22,7 +22,7 @@
 ## Add batch cards
 
 - Enter one card per line when creating a batch-inventory group.
-- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored.
+- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored, repeated lines in one submission are kept once, and cards already in stock or already sold are skipped automatically; the result shows how many were added and skipped.
 - Check the success and failed-row counts after import. Do not import the same batch twice.
 
 ## Batch-create card groups

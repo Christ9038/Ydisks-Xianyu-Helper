@@ -17,14 +17,24 @@ export const filterCards = (
   );
 };
 
-// previewAppendContent 将追加文本转换为去除空行后的卡密预览列表。
-export const previewAppendContent = (content: string): string[] => content
+// trimmedAppendLines 将追加文本拆成去除首尾空白后的非空行，保留原始顺序和重复行。
+const trimmedAppendLines = (content: string): string[] => content
   .split('\n')
   .map(
     // line 是追加文本中的单行原始内容。
     line => line.trim(),
   )
   .filter(Boolean);
+
+// previewAppendContent 将追加文本转换为去除空行、按首次出现去重后的卡密预览列表，与服务端去重规则一致。
+export const previewAppendContent = (content: string): string[] => Array.from(new Set(trimmedAppendLines(content)));
+
+// countAppendDuplicates 返回追加文本中重复出现、提交时会被去掉的卡密行数。
+export const countAppendDuplicates = (content: string): number => {
+  // lines 是去除空行后的全部卡密行。
+  const lines = trimmedAppendLines(content);
+  return lines.length - new Set(lines).size;
+};
 
 // canSubmitAppend 判断当前追加表单是否具备目标卡密组和有效内容。
 export const canSubmitAppend = (targetId: string, content: string, busy: boolean): boolean => Boolean(
