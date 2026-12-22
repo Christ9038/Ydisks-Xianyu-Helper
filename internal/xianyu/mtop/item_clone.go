@@ -122,6 +122,10 @@ func (detail *ItemEditDetail) CloneContent() (ItemCloneContent, error) {
 					pair := mapFromAny(imageFields["property"])
 					if mtopString(pair["propertyText"]) == spec.PropertyName && mtopString(pair["valueText"]) == entry.Value {
 						imageURL = mtopString(imageFields["url"])
+						if imageURL == "" {
+							// 平台声明了该规格值有图却没有可用地址，与嵌套规格图一致按损坏处理，避免静默丢图。
+							return ItemCloneContent{}, ErrItemEditDetailUnusable
+						}
 						break
 					}
 				}
@@ -137,16 +141,10 @@ func (detail *ItemEditDetail) CloneContent() (ItemCloneContent, error) {
 	}
 	// 没有规格维度时平台可能附带默认 SKU 行；它不是规格组合，忽略以免单规格模板被误判为带 SKU。
 	if len(content.Specs) == 0 {
-		// 解析器只要存在 itemSkuList 行就会置 MultiSpec，因此不能用该标志区分：
-		// 仅当某一行带有实际规格组合（propertyList 非空）却没有规格维度时，才无法还原组合，
-		// 丢弃它们会静默变成错误的单规格模板，必须拒绝；全是无规格的默认行则可以安全忽略。
-		// row 是待检查的平台规格行。
-		for _, row := range rows {
-			// rowProperties 是该行携带的规格组合项。
-			rowProperties, _ := mapFromAny(row)["propertyList"].([]any)
-			if len(rowProperties) > 0 {
-				return ItemCloneContent{}, ErrItemEditDetailUnusable
-			}
+		// 解析器只要存在 itemSkuList 行就会置 MultiSpec，因此不能用该标志区分。
+		// defaultErr 表示这些行不是唯一的无规格默认行；忽略它们会丢失规格或价格，必须拒绝。
+		if defaultErr := content.applyDefaultSKU(rows); defaultErr != nil {
+			return ItemCloneContent{}, defaultErr
 		}
 		rows = nil
 	}
@@ -155,7 +153,12 @@ func (detail *ItemEditDetail) CloneContent() (ItemCloneContent, error) {
 		// fields 是当前 SKU 的平台对象。
 		fields := mapFromAny(row)
 		// sku 保存价格、库存和完整规格，明确不复制 skuId。
-		sku := PublishSKU{Quantity: mtopInt(fields["quantity"])}
+		sku := PublishSKU{}
+		// quantityErr 表示库存缺失或无法解析，不能当作 0 误报售罄。
+		var quantityErr error
+		if sku.Quantity, quantityErr = cloneQuantity(fields["quantity"]); quantityErr != nil {
+			return ItemCloneContent{}, quantityErr
+		}
 		sku.PriceCents, priceErr = cloneCents(fields["priceInCent"], false)
 		if priceErr != nil {
 			return ItemCloneContent{}, priceErr
@@ -186,6 +189,10 @@ func (detail *ItemEditDetail) CloneContent() (ItemCloneContent, error) {
 		}
 	}
 	if totalQuantity <= 0 {
+		// structureErr 表示规格本身不完整；此时补库存无法解决，必须先于售罄原因返回。
+		if structureErr := content.validateSoldOutStructure(); structureErr != nil {
+			return ItemCloneContent{}, structureErr
+		}
 		return ItemCloneContent{}, ErrItemCloneOutOfStock
 	}
 	// err 验证完整笛卡尔积、价格库存与图片索引，防止复制出不能复用的半套规格。
@@ -193,6 +200,61 @@ func (detail *ItemEditDetail) CloneContent() (ItemCloneContent, error) {
 		return ItemCloneContent{}, err
 	}
 	return content, nil
+}
+
+// applyDefaultSKU 核对没有规格维度的商品所附带的规格行 rows：没有行时只校验顶层结果，最多允许一条不含规格组合的默认行。
+// 顶层价格缺失时用默认行价格补齐；多行、携带规格组合或字段损坏时返回 ErrItemEditDetailUnusable。
+func (content *ItemCloneContent) applyDefaultSKU(rows []any) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if len(rows) > 1 {
+		return ErrItemEditDetailUnusable
+	}
+	// fields 是唯一默认行的协议对象。
+	fields := mapFromAny(rows[0])
+	if rawProperties := fields["propertyList"]; rawProperties != nil { // rawProperties 是默认行的规格组合原文，仅允许缺失或空数组。
+		// properties、valid 是规格组合列表及其类型是否正确。
+		properties, valid := rawProperties.([]any)
+		if !valid || len(properties) > 0 {
+			return ErrItemEditDetailUnusable
+		}
+	}
+	// quantityErr 表示默认行库存缺失或损坏；库存数值仍沿用解析器汇总结果。
+	if _, quantityErr := cloneQuantity(fields["quantity"]); quantityErr != nil {
+		return quantityErr
+	}
+	if content.PriceCents > 0 {
+		return nil
+	}
+	// priceCents、priceErr 是默认行售价（分）及解析错误。
+	priceCents, priceErr := cloneCents(fields["priceInCent"], false)
+	if priceErr != nil {
+		return priceErr
+	}
+	content.PriceCents = priceCents
+	return nil
+}
+
+// validateSoldOutStructure 在全部库存为零时只校验规格结构；使用库存置一的副本，不修改 content。
+func (content ItemCloneContent) validateSoldOutStructure() error {
+	// probe 是仅用于结构校验的规格组合副本。
+	probe := append([]PublishSKU(nil), content.SKUs...)
+	// index 是待置为有库存的组合下标。
+	for index := range probe {
+		probe[index].Quantity = 1
+	}
+	return validatePublishSKUs(content.Specs, probe, len(content.SpecImages))
+}
+
+// cloneQuantity 将平台库存 value 严格解析为非负整数；缺失、非整数或超出库存上限时返回 ErrItemEditDetailUnusable。
+func cloneQuantity(value any) (int, error) {
+	// quantity、parseErr 复用整数分的严格格式检查。
+	quantity, parseErr := cloneCents(value, false)
+	if parseErr != nil || quantity > itemStockMax {
+		return 0, ErrItemEditDetailUnusable
+	}
+	return int(quantity), nil
 }
 
 // cloneCents 将平台原始 value 严格解析为非负整数分；optional 仅允许未提供字段，不把非法值变成零价。
