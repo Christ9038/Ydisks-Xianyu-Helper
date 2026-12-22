@@ -32,8 +32,13 @@ func TestProbeGatewayNetworkReportsBothFamilies(t *testing.T) {
 		return nil, syscall.ENETUNREACH
 	}
 	// writeErr 表示隔离测试的输出缓冲区未能接收探测结果。
-	if writeErr := probeGatewayNetwork(context.Background(), &output, dial); writeErr != nil {
+	// connectivity 保存成功握手的地址族，writeErr 说明报告是否写入失败。
+	connectivity, writeErr := probeGatewayNetwork(context.Background(), &output, dial)
+	if writeErr != nil {
 		t.Fatal(writeErr)
+	}
+	if !connectivity.ipv4 || connectivity.ipv6 {
+		t.Fatalf("预期只有 IPv4 可用：%+v", connectivity)
 	}
 	if len(networks) != 2 || networks[0] != "tcp4" || networks[1] != "tcp6" {
 		t.Fatalf("预期分别探测两个地址族：%v", networks)
@@ -70,11 +75,56 @@ func TestProbeGatewayNetworkReportsOutputFailure(t *testing.T) {
 		return nil, syscall.ENETUNREACH
 	}
 	// writeErr 是探测输出管道关闭后返回的错误。
-	writeErr := probeGatewayNetwork(context.Background(), output, dial)
+	_, writeErr := probeGatewayNetwork(context.Background(), output, dial)
 	if !errors.Is(writeErr, io.ErrClosedPipe) || dialCount != 1 {
 		t.Fatalf("输出失败应停止探测：err=%v dialCount=%d", writeErr, dialCount)
 	}
-	if writeErr = probeGatewayNetwork(context.Background(), output, dial); !errors.Is(writeErr, io.ErrClosedPipe) || dialCount != 1 {
+	if _, writeErr = probeGatewayNetwork(context.Background(), output, dial); !errors.Is(writeErr, io.ErrClosedPipe) || dialCount != 1 {
 		t.Fatalf("标题写入失败时不应拨号：err=%v dialCount=%d", writeErr, dialCount)
+	}
+}
+
+// TestDialGatewayPrefersIPv4WhenSelected 验证作用域、IPv4 成功和双栈回退的拨号次序。
+func TestDialGatewayPrefersIPv4WhenSelected(t *testing.T) {
+	// cases 记录网关选择及预期 TCP 握手次序；其他地址可代表代理端点。
+	cases := []struct {
+		// address 是 HTTP 传输给拨号器的有效目标。
+		address string
+		// prefer 表示启动阶段选用了 IPv4 优先。
+		prefer bool
+		// failIPv4 控制 IPv4 优先拨号是否成功。
+		failIPv4 bool
+		// want 是拨号器收到的网络序列。
+		want string
+	}{
+		{gatewayAddress, true, false, "tcp4"},
+		{gatewayAddress, true, true, "tcp4,tcp"},
+		{gatewayAddress, false, false, "tcp"},
+		{"proxy.example:8080", true, false, "tcp"},
+	}
+	// testCase 是当前模拟的 TCP 拨号配置。
+	for _, testCase := range cases {
+		// networks 收集传输实际选择的地址族。
+		var networks []string
+		// conn、peer 提供无需网络的成功连接。
+		conn, peer := net.Pipe()
+		// dial 模拟优先握手的结果并验证地址始终保持原样。
+		dial := func(_ context.Context, network, address string) (net.Conn, error) {
+			if address != testCase.address {
+				t.Fatalf("拨号目的发生改变：%s", address)
+			}
+			networks = append(networks, network)
+			if network == "tcp4" && testCase.failIPv4 {
+				return nil, syscall.ENETUNREACH
+			}
+			return conn, nil
+		}
+		// actual 和 dialErr 保存最终选用的连接与拨号链路结果。
+		actual, dialErr := dialGateway(t.Context(), "tcp", testCase.address, testCase.prefer, dial)
+		_ = conn.Close()
+		_ = peer.Close()
+		if dialErr != nil || actual != conn || strings.Join(networks, ",") != testCase.want {
+			t.Fatalf("预期拨号顺序 %s，实际 %v：%v", testCase.want, networks, dialErr)
+		}
 	}
 }
