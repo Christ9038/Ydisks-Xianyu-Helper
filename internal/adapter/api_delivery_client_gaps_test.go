@@ -245,9 +245,9 @@ func TestAPIDeliveryDoRequestResponseBranches(t *testing.T) {
 		t.Fatalf("默认内容类型: %q", contentType)
 	}
 	status, body = http.StatusOK, `{"data":null}`
-	// err、res 依次为：保存本步骤调用返回的错误，用于断言预期的成功或失败路径；保存被测函数返回的结果对象，用于断言其内容。
-	if res, err := client.doAPIRequest(context.Background(), config, server.URL, nil, nil, 1); err != nil || res.Content != `{"data":null}` {
-		t.Fatalf("data 为 null 回退到整个文档文本: %+v %v", res, err)
+	// err、res 依次为：data 为 null 时必须报错并标记已发出，交给人工核对，不能把整份响应当成卡密。
+	if res, err := client.doAPIRequest(context.Background(), config, server.URL, nil, nil, 1); err == nil || res.Content != "" || !res.Dispatched {
+		t.Fatalf("data 为 null 应转人工核对: %+v %v", res, err)
 	}
 	status, body = http.StatusInternalServerError, strings.Repeat("x", int(apiDeliveryResponseLimit)+1)
 	// err、res 依次为：保存本步骤调用返回的错误，用于断言预期的成功或失败路径；保存被测函数返回的结果对象，用于断言其内容。
@@ -319,9 +319,9 @@ func TestAPIDeliveryHelperEdgeCases(t *testing.T) {
 	if got, err := readAPIDeliveryResponse(strings.NewReader(`{"card":"C"}`), "", ""); err != nil || got != "C" {
 		t.Fatalf("card 默认字段: %q %v", got, err)
 	}
-	// err、got 依次为：保存本步骤调用返回的错误，用于断言预期的成功或失败路径；保存被测函数的实际返回值，用于与期望值比较。
-	if got, err := readAPIDeliveryResponse(strings.NewReader(`{"z":1}`), "", ""); err != nil || got != `{"z":1}` {
-		t.Fatalf("无默认字段: %q %v", got, err)
+	// err 保存本步骤调用返回的错误；没有默认字段的 JSON 不再整份当成卡密发出。
+	if got, err := readAPIDeliveryResponse(strings.NewReader(`{"z":1}`), "", ""); err == nil {
+		t.Fatalf("无默认字段应转人工核对: %q", got)
 	}
 	// err 保存本步骤调用返回的错误，用于断言预期的成功或失败路径。
 	if _, err := readAPIDeliveryResponse(strings.NewReader(" "), "", ""); err == nil {
@@ -345,3 +345,65 @@ type errReader struct{}
 
 // Read 总是返回错误，模拟网络读取中断。
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("boom") }
+
+// TestExtractAPIDeliveryContentRejectsNonCardResponses 验证业务错误、HTML 页面、空值和布尔值不会被当成卡密，合法卡密照常提取。
+func TestExtractAPIDeliveryContentRejectsNonCardResponses(t *testing.T) {
+	// rejected 列出必须转人工核对的 2xx 响应体与响应路径组合。
+	rejected := []struct {
+		// name 是子用例名称。
+		name string
+		// body 是远端返回的响应体。
+		body string
+		// path 是用户配置的响应路径，空表示默认提取。
+		path string
+	}{
+		{name: "业务错误且 data 为 null", body: `{"code":1001,"msg":"库存不足","data":null}`},
+		{name: "业务错误且没有默认字段", body: `{"code":1001,"msg":"库存不足"}`},
+		{name: "success 为 false", body: `{"success":false,"data":"库存不足"}`},
+		{name: "ok 为 false 且配置了路径", body: `{"ok":false,"result":{"code":"X"}}`, path: "result.code"},
+		{name: "HTML 页面", body: `<!DOCTYPE html><html><body>502 Bad Gateway</body></html>`},
+		{name: "data 为空对象", body: `{"data":{}}`},
+		{name: "data 为空字符串", body: `{"data":"  "}`},
+		{name: "路径命中空数组", body: `{"data":[]}`, path: "data"},
+		{name: "路径命中布尔值", body: `{"data":false}`, path: "data"},
+		{name: "顶层为 null", body: `null`},
+		{name: "顶层为布尔值", body: `true`},
+	}
+	// tc 表示当前被拒绝的响应用例。
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			// got、err 保存提取结果；必须返回错误且不带任何内容。
+			if got, err := extractAPIDeliveryContent([]byte(tc.body), tc.path); err == nil || got != "" {
+				t.Fatalf("应转人工核对: got=%q err=%v", got, err)
+			}
+		})
+	}
+	// accepted 列出必须照常提取的合法卡密响应及期望内容。
+	accepted := []struct {
+		// name 是子用例名称。
+		name string
+		// body 是远端返回的响应体。
+		body string
+		// path 是用户配置的响应路径。
+		path string
+		// want 是期望发给买家的卡密文本。
+		want string
+	}{
+		{name: "纯文本卡密", body: "CARD-001\n", want: "CARD-001"},
+		{name: "数字开头的纯文本卡密不被截断", body: "2024-ABCD-001", want: "2024-ABCD-001"},
+		{name: "默认 data 字符串", body: `{"code":0,"data":"CARD-002"}`, want: "CARD-002"},
+		{name: "默认 data 对象", body: `{"data":{"no":"A","pwd":"B"}}`, want: `{"no":"A","pwd":"B"}`},
+		{name: "大数卡密保持精度", body: `{"card":12345678901234567890}`, want: "12345678901234567890"},
+		{name: "路径命中字符串", body: `{"success":true,"result":{"code":"CARD-003"}}`, path: "result.code", want: "CARD-003"},
+		{name: "顶层 JSON 字符串", body: `"CARD-004"`, want: "CARD-004"},
+	}
+	// tc 表示当前应被接受的响应用例。
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			// got、err 保存提取结果。
+			if got, err := extractAPIDeliveryContent([]byte(tc.body), tc.path); err != nil || got != tc.want {
+				t.Fatalf("提取结果异常: got=%q want=%q err=%v", got, tc.want, err)
+			}
+		})
+	}
+}

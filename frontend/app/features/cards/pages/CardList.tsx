@@ -3,8 +3,10 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Card, testCardAPI } from '../api';
 import { APIRequestBuilder } from '../components/APIRequestBuilder';
+import { RefundAPIEditor } from '../components/RefundAPIEditor';
 import { costApplies } from '../createCardDraft';
-import { apiConfigFromEditForm, updateAPIEditForm } from '../editConfig';
+import { apiConfigFromEditForm, updateAPIEditForm, updateRefundEditForm } from '../editConfig';
+import { emptyRefundDraft } from '../refundDraft';
 import { useCardActions } from '../cardActions';
 import { BatchCardImportModal } from '../components/BatchCardImportModal';
 import { CardCreateDialog } from '../components/CardCreateDialog';
@@ -304,6 +306,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                       onTest={/* editAPITest 合并同一保存草稿并绑定当前卡密与取消信号。 */ signal => testCardAPI(apiConfigFromEditForm(editForm), selectedCard.id, { signal })}
                       onChange={/* updateRequestField 将字段修改写回当前草稿。 */ (field, value) => setEditForm(/* updateDraft 合并最新表单与字段变更。 */ current => updateAPIEditForm(current, field, value))}
                     />
+                    <RefundAPIEditor key={`refund-${selectedCard.id}-${editLoading ? 'loading' : 'ready'}`} value={editForm.api_refund || emptyRefundDraft()} onChange={/* refund 是修改后的退款草稿。 */ refund => setEditForm(/* current 是最新编辑草稿。 */ current => updateRefundEditForm(current, refund))} />
                   </>
                 )}
 

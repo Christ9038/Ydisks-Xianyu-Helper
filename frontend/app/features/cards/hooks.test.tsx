@@ -69,7 +69,7 @@ describe('useCardsData 与 useCardBatchActions', /* 当前回调处理卡密库�
       async () => batchHook.result.current.handleBatchAppend(),
     );
     expect(appendCardMock).toHaveBeenCalledWith('1', ' line-1\n\nline-2 ', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(batchHook.result.current.appendResult).toEqual({ added: 2 });
+    expect(batchHook.result.current.appendResult).toEqual({ added: 2, skipped: 0 });
     await act(
       // batchFileAction 写入批量创建文件。
       () => batchHook.result.current.setBatchFile(new File(['name'], 'cards.csv')),

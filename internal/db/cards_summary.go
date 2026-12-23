@@ -28,6 +28,8 @@ type CardAPIConfigSummary struct {
 	HeadersConfigured bool `json:"headers_configured"`
 	// ParamsConfigured 表示是否配置了请求参数模板。
 	ParamsConfigured bool `json:"params_configured"`
+	// RefundConfigured 表示已配置并启用退款 API；不暴露退款地址或模板。
+	RefundConfigured bool `json:"refund_configured"`
 	// Ready 表示配置能否进入自动化规则选择。
 	Ready bool `json:"ready"`
 	// ValidationError 是不包含秘密值的配置错误。
@@ -98,6 +100,7 @@ func summarizeCardAPIConfig(cardType, raw string) *CardAPIConfigSummary {
 	summary.RetryEnabled = strings.EqualFold(summaryRawString(fields["retry_enabled"]), "true")
 	summary.HeadersConfigured = templateConfigured(fields["headers"])
 	summary.ParamsConfigured = templateConfigured(fields["params"])
+	summary.RefundConfigured = refundConfigured(fields["refund"])
 	// templates 是只在本地校验幂等占位符的临时 JSON 值，不进入返回结构。
 	templates := make(map[string]any, 3)
 	// name 表示当前待读取的敏感模板字段名；body 只用于判断幂等键是否真正随 POST 正文发送。
@@ -244,4 +247,19 @@ func summaryTemplateContains(value any, placeholder string) bool {
 		}
 	}
 	return false
+}
+
+// refundConfigured 判断退款配置是否启用且填写了地址；只读取启用标记与地址是否为空，不返回任何模板值。
+func refundConfigured(raw json.RawMessage) bool {
+	// refund 是只解析两个公开判定字段的临时结构。
+	var refund struct {
+		// Enabled 表示退款回调是否启用。
+		Enabled bool `json:"enabled"`
+		// URL 是退款接口地址，仅判断是否为空。
+		URL string `json:"url"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &refund) != nil {
+		return false
+	}
+	return refund.Enabled && strings.TrimSpace(refund.URL) != ""
 }

@@ -38,6 +38,7 @@ vi.mock('../hooks', /* cardsHooksMockFactory 提供卡密库存和批量 Hook �
     appendResult: null,
     appendError: '',
     appendPreview: [],
+    appendDuplicateCount: 0,
     openBatchModal: cardListMocks.openBatchModal,
     closeBatchModal: vi.fn(),
     handleBatchCreate: vi.fn(),
