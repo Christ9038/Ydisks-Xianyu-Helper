@@ -164,15 +164,14 @@ func (c *apiDeliveryClient) Test(ctx context.Context, input cardsapp.APIRequestT
 			}
 			sort.Strings(result.ResponseFields)
 		}
-		if config.ResponsePath != "" {
-			// value、found 分别是响应路径命中的值和是否存在标记。
-			if value, found := lookupAPIResponsePath(document, config.ResponsePath); found {
-				result.ExtractedValue = truncateAPITestPreview(apiJSONScalar(value))
-			}
-		} else {
-			result.ExtractedValue = truncateAPITestPreview(apiJSONScalar(document))
-		}
 	}
+	// extracted、extractErr 使用与真实发货完全相同的提取规则，测试结果即真实发货时买家会收到的内容。
+	extracted, extractErr := extractAPIDeliveryContent(rawBody, config.ResponsePath)
+	if extractErr != nil {
+		result.Status = "failed"
+		return result, nil
+	}
+	result.ExtractedValue = truncateAPITestPreview(extracted)
 	return result, nil
 }
 
@@ -484,6 +483,14 @@ func readAPIDeliveryResponse(reader io.Reader, contentType, responsePath string)
 	if err != nil {
 		return "", err
 	}
+	return extractAPIDeliveryContent(body, responsePath)
+}
+
+// extractAPIDeliveryContent 从 2xx 响应体 body 中按 responsePath 提取要发给买家的卡密文本。
+// 只接受明确的卡密值：非 JSON 的纯文本、JSON 字符串或数字、非空对象或数组；HTML 页面、空值、布尔值、
+// 带 success/ok=false 的业务失败以及缺少 data/content/card 字段的 JSON 一律返回错误，由调用方转人工核对，
+// 不再把整份业务错误响应当成卡密发出。错误文本不包含响应正文。
+func extractAPIDeliveryContent(body []byte, responsePath string) (string, error) {
 	// trimmed 保存去除空白后的响应内容，用于空值和 JSON 判断。
 	trimmed := strings.TrimSpace(string(body))
 	if trimmed == "" {
@@ -494,28 +501,86 @@ func readAPIDeliveryResponse(reader io.Reader, contentType, responsePath string)
 	// decoder 保留 JSON 数字的原始文本，避免大数型卡密经过 float64 发生舍入。
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	if decoder.Decode(&document) != nil {
+	if !decodeWholeAPIJSON(decoder, &document) {
+		if strings.HasPrefix(trimmed, "<") {
+			return "", errors.New("API 响应是 HTML/XML 页面而不是卡密，已转人工核对")
+		}
 		return trimmed, nil
+	}
+	// object、isObject 保存 JSON 顶层对象视图；业务失败标记只在顶层对象上判断。
+	object, isObject := document.(map[string]any)
+	if isObject && apiResponseReportsFailure(object) {
+		return "", errors.New("API 响应标记业务失败（success/ok 为 false），已转人工核对")
 	}
 	if responsePath != "" {
 		// value、found 保存响应路径命中的节点及命中状态。
 		value, found := lookupAPIResponsePath(document, responsePath)
-		if !found || value == nil {
-			return "", errors.New("API 响应路径不存在或为空")
+		if !found || !usableAPICardValue(value) {
+			return "", errors.New("API 响应路径不存在或值为空，已转人工核对")
 		}
 		return apiJSONScalar(value), nil
 	}
-	// object、ok 保存可按默认字段提取的 JSON 对象及类型判断。
-	if object, ok := document.(map[string]any); ok {
-		// key 表示默认响应提取候选字段名。
-		for _, key := range []string{"data", "content", "card"} {
-			// value、found 保存候选字段的值及是否存在。
-			if value, found := object[key]; found && value != nil {
-				return apiJSONScalar(value), nil
-			}
+	if !isObject {
+		if !usableAPICardValue(document) {
+			return "", errors.New("API 响应为空值或布尔值，已转人工核对")
+		}
+		return apiJSONScalar(document), nil
+	}
+	// key 表示默认响应提取候选字段名。
+	for _, key := range []string{"data", "content", "card"} {
+		// value、found 保存候选字段的值及是否存在。
+		value, found := object[key]
+		if !found {
+			continue
+		}
+		if !usableAPICardValue(value) {
+			return "", errors.New("API 响应的 " + key + " 字段为空，已转人工核对")
+		}
+		return apiJSONScalar(value), nil
+	}
+	return "", errors.New("API 响应中没有 data/content/card 字段，请配置响应路径，已转人工核对")
+}
+
+// decodeWholeAPIJSON 用 decoder 把整个响应体解码到 document；只有恰好一个 JSON 值、其后只剩空白时才返回 true。
+// 以数字开头的纯文本卡密（如 2024-ABCD）若只解析首个值会被截成数字，因此必须确认没有剩余内容。
+func decodeWholeAPIJSON(decoder *json.Decoder, document *any) bool {
+	if decoder.Decode(document) != nil {
+		return false
+	}
+	// tokenErr 保存读取第一个值之后剩余内容的结果；只有 io.EOF 表示响应体就是一个完整 JSON 值。
+	_, tokenErr := decoder.Token()
+	return errors.Is(tokenErr, io.EOF)
+}
+
+// apiResponseReportsFailure 判断顶层 JSON 对象 object 是否用 success 或 ok 字段明确声明了业务失败。
+// 只识别布尔 false，避免把各接口含义不一的 code 数值误判为失败。
+func apiResponseReportsFailure(object map[string]any) bool {
+	// key 表示常见的业务成功标记字段名。
+	for _, key := range []string{"success", "ok"} {
+		if /* flag、isBool 保存该字段的布尔值及类型判断。 */ flag, isBool := object[key].(bool); isBool && !flag {
+			return true
 		}
 	}
-	return apiJSONScalar(document), nil
+	return false
+}
+
+// usableAPICardValue 判断 value 能否作为卡密发给买家：非空字符串、数字、非空对象或数组可用；
+// null、布尔值、空字符串、空对象和空数组都不是卡密。
+func usableAPICardValue(value any) bool {
+	switch /* typed 是按动态类型断言后的响应值。 */ typed := value.(type) {
+	case nil, bool:
+		return false
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case json.Number:
+		return typed.String() != ""
+	case map[string]any:
+		return len(typed) > 0
+	case []any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 // readAPIDeliveryBody 读取 API 响应体并拒绝超过 1 MiB 的内容，不返回正文到日志或 HTTP 响应。

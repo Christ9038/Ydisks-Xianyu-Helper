@@ -128,5 +128,5 @@ func openServerTestDatabase(path string) (*sql.DB, error) {
 
 // sqliteTestDSN 为测试副本开启外键、WAL 和忙等待，保持与生产 SQLite 配置一致。
 func sqliteTestDSN(path string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", path)
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
 }

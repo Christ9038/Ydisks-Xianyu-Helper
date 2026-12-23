@@ -26,6 +26,8 @@ type messageDispatcher struct {
 	debounceTimers map[string]*debounceEntry
 	// sem 限制同时执行的消息处理任务数量。
 	sem chan struct{}
+	// chatQueue 限制并发槽位满时排队等待的普通聊天消息数量；系统事件不占用、永不丢弃。
+	chatQueue chan struct{}
 	// cookieID 是消息所属账号标识。
 	cookieID string
 	// currentCookie 返回当前账号 Cookie 快照，不在本组件中持有凭证。
@@ -45,6 +47,9 @@ type messageDispatcher struct {
 	// recordMessage 更新账号最近收消息时间。
 	recordMessage func(time.Time)
 }
+
+// MessageQueueLimit 是并发槽位满时最多排队等待的普通聊天消息数；超出后才丢弃并告警。
+const MessageQueueLimit = 1000
 
 // messageDispatcherConfig 描述消息分发组件所需的窄依赖。
 type messageDispatcherConfig struct {
@@ -109,6 +114,7 @@ func newMessageDispatcher(config messageDispatcherConfig) messageDispatcher {
 		processed:       make(map[string]time.Time),
 		debounceTimers:  make(map[string]*debounceEntry),
 		sem:             make(chan struct{}, MessageSemaphoreSize),
+		chatQueue:       make(chan struct{}, MessageQueueLimit),
 		cookieID:        config.CookieID,
 		currentCookie:   currentCookie,
 		currentHandler:  currentHandler,
@@ -129,34 +135,34 @@ func (d *messageDispatcher) dispatch(decrypted map[string]any) {
 		return
 	}
 	d.recordMessage(time.Now())
-	// 系统业务事件不能丢弃：并发满时让 WS 读取产生背压，等待处理槽位。
-	// 普通聊天仍采用非阻塞限流，避免聊天洪峰拖垮连接。
-	// isSystemEvent 用于本次流程后续判断的is系统Event
+	// dispatch 运行在 WebSocket 接收 goroutine 上，必须立即返回：等待处理槽位放到
+	// 后台 goroutine 里，避免订单事件排队时卡住 ACK、踢下线识别和后续收包。
+	// 系统业务事件不能丢弃，始终排队等待槽位；普通聊天最多排队 MessageQueueLimit 条，
+	// 超出时才丢弃并告警，避免聊天洪峰无限堆积。
+	// isSystemEvent 表示本条消息是否为订单等系统业务事件。
 	isSystemEvent := automation.ExtractTaskFromWS(d.cookieID, d.currentCookie(), decrypted) != nil
-	if isSystemEvent {
+	if !isSystemEvent {
 		select {
-		case d.sem <- struct{}{}:
-		case <-ctx.Done():
+		case d.chatQueue <- struct{}{}:
+		default:
 			finish()
+			d.logger.Warn("消息处理排队已满，丢弃聊天消息", "concurrency", MessageSemaphoreSize, "queue", MessageQueueLimit)
 			return
 		}
-		go func() {
-			defer finish()
-			defer func() { <-d.sem }()
-			d.handleMessageContext(ctx, decrypted)
-		}()
-		return
-	}
-
-	select {
-	case d.sem <- struct{}{}:
-	default:
-		finish()
-		d.logger.Warn("消息处理并发达上限，丢弃消息", "limit", MessageSemaphoreSize)
-		return
 	}
 	go func() {
 		defer finish()
+		select {
+		case d.sem <- struct{}{}:
+		case <-ctx.Done():
+			if !isSystemEvent {
+				<-d.chatQueue
+			}
+			return
+		}
+		if !isSystemEvent {
+			<-d.chatQueue
+		}
 		defer func() { <-d.sem }()
 		d.handleMessageContext(ctx, decrypted)
 	}()

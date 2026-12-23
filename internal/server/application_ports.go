@@ -72,6 +72,8 @@ type OrdersPort interface {
 	RevokeOwnership(ctx context.Context, userID int64, orderID string) error
 	// SendReviewGift 在评价卡片漏收时为订单补发一次评价赠品，与评价卡片共用防重。
 	SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error)
+	// ConversationOrders 只读返回聊天会话关联的本地订单及退款 API 结论，账号必须属于当前用户。
+	ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error)
 }
 
 // OrderRefreshJobsPort 定义订单刷新任务 HTTP 接口所需的最小能力。
@@ -615,8 +617,7 @@ func NewApplicationPorts(input ApplicationPortsInput) *ApplicationPorts {
 	}
 }
 
-// validate 确认组合根已经为 HTTP 路由绑定全部必需应用 Port。
-// 此处只校验启动期容器完整性，不在请求期创建、替换或查找任何依赖。
+// validate 确认组合根已经为 HTTP 路由绑定全部必需应用 Port；只校验启动期容器完整性，不在请求期创建、替换或查找任何依赖。
 func (ports *ApplicationPorts) validate() error {
 	if ports == nil {
 		return fmt.Errorf("应用 Port 容器不能为空")

@@ -1039,6 +1039,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取聊天会话关联的本地订单与退款 API 结论
+         * @description 按卖家账号与买家匹配本地已同步的订单，会话或商品关联的订单排在前面；最多 20 笔。只读数据库，不访问平台。响应包含收货人、手机号与地址，禁止缓存，不对访问令牌开放。
+         */
+        get: operations["getApiV1ChatOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/sessions/handoff": {
         parameters: {
             query?: never;
@@ -3774,6 +3794,73 @@ export interface components {
             page_size: number;
             total_pages: number;
         };
+        ChatOrdersResponse: {
+            success: boolean;
+            item?: components["schemas"]["ChatOrderItem"];
+            orders: components["schemas"]["ChatOrder"][];
+        };
+        ChatOrderItem: {
+            item_id: string;
+            title: string;
+            image: string;
+            /** @description 商品标价，与订单实付分开展示；未同步时为空。 */
+            price: string;
+        };
+        ChatOrder: {
+            order_id: string;
+            /**
+             * @description 订单与当前会话的关联方式。
+             * @enum {string}
+             */
+            match: "chat" | "item" | "buyer";
+            order_status: string;
+            /** @description 订单实付金额；空字符串表示未同步。 */
+            amount: string;
+            /** @description 购买份数；空字符串表示未知，不默认为 1。 */
+            quantity: string;
+            spec_name: string;
+            spec_value: string;
+            item_id: string;
+            item_title: string;
+            item_image: string;
+            item_price: string;
+            chat_id: string;
+            created_at: string;
+            paid_at: string;
+            shipped_at: string;
+            receiver_name: string;
+            receiver_phone: string;
+            receiver_address: string;
+            receiver_city: string;
+            api_delivered: boolean;
+            refund_api_configured: boolean;
+            /** @description 订单中由当前账号以 API 方式发货的卡密组数量。 */
+            api_card_groups: number;
+            /** @description 其中启用了退款 API 的卡密组数量；小于 api_card_groups 时部分卡密无法由接口判断。 */
+            refund_configured_groups: number;
+            refund_checks: components["schemas"]["ChatOrderRefundCheck"][];
+        };
+        ChatOrderRefundCheck: {
+            card_id: number;
+            /** @description 触发本次回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同；为空表示卡片没有可用 ID。 */
+            event_key: string;
+            /**
+             * @description failed 表示超时、网络错误、非 2xx 或格式不符，只能视为无法判断。
+             * @enum {string}
+             */
+            status: "pending" | "refundable" | "not_refundable" | "failed";
+            message: string;
+            /** @enum {string} */
+            message_status: "" | "sent" | "failed";
+            http_status: number;
+            /**
+             * @description interrupted 表示回调在进程中断等情况下超过 5 分钟仍未结束，按无法判断展示。
+             * @enum {string}
+             */
+            error_reason: "" | "timeout" | "network" | "http_status" | "invalid_response" | "config_invalid" | "interrupted";
+            attempts: number;
+            updated_at: number;
+        };
         OrderDeliveredCardsResponse: {
             success: boolean;
             data: components["schemas"]["CardSaleRecordResponse"][];
@@ -3836,6 +3923,31 @@ export interface components {
             params_action?: "retain" | "replace" | "clear";
             response_path?: string;
             retry_enabled?: boolean;
+            /** @description 可选的退款回调配置。省略表示保留已保存配置，null 表示清除，对象表示整体替换。 */
+            refund?: components["schemas"]["APIRefundConfigMutation"] | null;
+        };
+        /** @description 买家发起退款时回调的用户接口；请求模板支持与发货相同的占位符，另有 {delivered_content} 与 {card_id}。 */
+        APIRefundConfigMutation: {
+            enabled?: boolean;
+            url?: string;
+            /**
+             * @default POST
+             * @enum {string}
+             */
+            method: "GET" | "POST";
+            /** @default 10 */
+            timeout_seconds: number;
+            headers?: {
+                [key: string]: unknown;
+            };
+            params?: {
+                [key: string]: unknown;
+            };
+            body?: {
+                [key: string]: unknown;
+            };
+            /** @default application/json */
+            content_type: string;
         };
         APICardConfigResponse: {
             url: string;
@@ -3847,6 +3959,8 @@ export interface components {
             retry_enabled: boolean;
             headers_configured: boolean;
             params_configured: boolean;
+            /** @description 是否已配置并启用退款 API；不返回退款地址或模板。 */
+            refund_configured?: boolean;
             ready: boolean;
             validation_error?: string;
         };
@@ -3862,6 +3976,19 @@ export interface components {
             body: string;
             response_path: string;
             retry_enabled: boolean;
+            refund?: components["schemas"]["CardAPIRefundEditor"];
+        };
+        CardAPIRefundEditor: {
+            enabled: boolean;
+            url: string;
+            /** @enum {string} */
+            method: "GET" | "POST";
+            timeout_seconds: number;
+            content_type: string;
+            /** @description 所属用户主动编辑用的完整退款请求头JSON，禁止缓存和日志记录 */
+            headers: string;
+            params: string;
+            body: string;
         };
         CardAPITestRequest: {
             /** @description 已保存卡密标识；提供时合并其模板并校验当前用户所有权 */
@@ -10440,6 +10567,67 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatBuyerNote"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1ChatOrders: {
+        parameters: {
+            query: {
+                account_id: string;
+                buyer_id?: string;
+                chat_id?: string;
+                item_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatOrdersResponse"];
                 };
             };
             /** @description 统一错误响应 */

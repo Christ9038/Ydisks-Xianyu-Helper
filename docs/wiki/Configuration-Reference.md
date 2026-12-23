@@ -26,6 +26,7 @@ Every way to configure the server: command-line flags, environment variables and
 | `-lan-access-setting` | off | Let the "Allow LAN access" switch in System Settings decide the listening scope. Only desktop installers pass it; it works only when `-addr` is a loopback address. Without it (Docker, command line) the switch is hidden and `-addr` is used as given. |
 | `-service` | off | Run as a Windows Service (set by the installer). |
 | `-version` | off | Print version and build info, then exit. |
+| `-probe-xianyu-network` | off | Check direct IPv4 and IPv6 TCP connectivity to the Xianyu MTOP gateway, then exit. Each probe has a three-second timeout. On Docker, run `docker compose exec app /app/xianyu-server -probe-xianyu-network`. The command opens TCP connections only and does not check account proxy paths. |
 
 ## Environment variables
 

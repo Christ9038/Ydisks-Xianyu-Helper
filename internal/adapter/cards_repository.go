@@ -237,7 +237,7 @@ func cardApplicationModel(record db.CardFull) cardsapp.Card {
 			URL: record.APIConfigSummary.URL, Method: record.APIConfigSummary.Method,
 			TimeoutSeconds: record.APIConfigSummary.TimeoutSeconds, ContentType: record.APIConfigSummary.ContentType, ResponsePath: record.APIConfigSummary.ResponsePath,
 			RetryEnabled: record.APIConfigSummary.RetryEnabled, HeadersConfigured: record.APIConfigSummary.HeadersConfigured,
-			ParamsConfigured: record.APIConfigSummary.ParamsConfigured, Ready: record.APIConfigSummary.Ready,
+			ParamsConfigured: record.APIConfigSummary.ParamsConfigured, RefundConfigured: record.APIConfigSummary.RefundConfigured, Ready: record.APIConfigSummary.Ready,
 			ValidationError: record.APIConfigSummary.ValidationError,
 		}
 		summary = &summaryValue
