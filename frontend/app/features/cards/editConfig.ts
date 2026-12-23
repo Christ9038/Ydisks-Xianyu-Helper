@@ -1,5 +1,6 @@
 import type { CardAPIConfigInput } from './models';
 import type { AddCardForm, EditCardForm } from './types';
+import { refundInputFromDraft, type RefundDraft } from './refundDraft';
 
 // apiConfigFromEditForm 让保存和测试使用相同的草稿与保留语义，避免测试丢失已保存密钥。
 export const apiConfigFromEditForm = (form: EditCardForm): CardAPIConfigInput => ({
@@ -14,12 +15,16 @@ export const apiConfigFromEditForm = (form: EditCardForm): CardAPIConfigInput =>
   params_action: form.api_params_action || 'retain',
   response_path: form.api_response_path?.trim() || '',
   retry_enabled: form.api_retry_enabled || false,
+  refund: form.api_refund_dirty && form.api_refund ? refundInputFromDraft(form.api_refund) : undefined,
 });
 
 // apiConfigFromAddForm 新建时两个模板均明确替换，测试与创建复用同一配置映射。
 export const apiConfigFromAddForm = (form: AddCardForm): CardAPIConfigInput => apiConfigFromEditForm({
-  ...form, api_url: form.content, api_headers_action: 'replace', api_params_action: 'replace',
+  ...form, api_url: form.content, api_headers_action: 'replace', api_params_action: 'replace', api_refund_dirty: true,
 });
+
+// updateRefundEditForm 写入退款草稿并标记已改动，使保存时整体提交退款配置。
+export const updateRefundEditForm = (form: EditCardForm, refund: RefundDraft): EditCardForm => ({ ...form, api_refund: refund, api_refund_dirty: true });
 
 // apiFormFields 将请求编辑器字段映射到表单，避免新建与编辑重复维护条件分支。
 const apiFormFields = {

@@ -139,6 +139,11 @@ func (transport testOrdersTransport) RevokeOwnership(ctx context.Context, userID
 	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
 }
 
+// ConversationOrders 转发测试组合根的会话订单查询用例。
+func (transport testOrdersTransport) ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error) {
+	return transport.services.Conversation.List(ctx, query)
+}
+
 // SendReviewGift 转发测试组合根的补发评价赠品用例。
 func (transport testOrdersTransport) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
 	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)

@@ -21,6 +21,24 @@ type APIEditor struct {
 	ResponsePath string
 	// RetryEnabled 表示是否启用幂等重试。
 	RetryEnabled bool
+	// Refund 是退款回调的完整编辑视图；未配置退款 API 时为空。
+	Refund *APIRefundEditor
+}
+
+// APIRefundEditor 是退款回调配置的编辑视图；请求头、参数和正文可能含密钥，只交给所属用户的编辑器。
+type APIRefundEditor struct {
+	// Enabled 表示是否启用退款回调。
+	Enabled bool
+	// URL 是退款判断接口地址。
+	URL string
+	// Method 是请求方法。
+	Method string
+	// TimeoutSeconds 是请求超时秒数。
+	TimeoutSeconds int
+	// ContentType 是正文编码类型。
+	ContentType string
+	// Headers、Params 和 Body 是完整 JSON 模板文本，不可记录到日志。
+	Headers, Params, Body string
 }
 
 // ownedAPIConfig 先核对 userID 对 cardID 的所有权，再读取当前 API 模板；ctx 控制读取取消。
@@ -63,7 +81,23 @@ func (s *Service) GetAPIEditor(ctx context.Context, userID, cardID int64) (APIEd
 	// body 保存请求正文模板的 JSON 文本。
 	body, _ := json.MarshalIndent(config.Body, "", "  ")
 	return APIEditor{URL: config.URL, Method: config.Method, TimeoutSeconds: config.Timeout, ContentType: config.ContentType,
-		Headers: string(headers), Params: string(params), Body: string(body), ResponsePath: config.ResponsePath, RetryEnabled: config.RetryEnabled}, nil
+		Headers: string(headers), Params: string(params), Body: string(body), ResponsePath: config.ResponsePath, RetryEnabled: config.RetryEnabled,
+		Refund: refundEditorView(config.Refund)}, nil
+}
+
+// refundEditorView 把已校验的退款配置转换为编辑视图；未配置时返回 nil。
+func refundEditorView(refund *APIRefundConfig) *APIRefundEditor {
+	if refund == nil {
+		return nil
+	}
+	// headers、params、body 来自已经解码成功的 JSON 对象，重新编码不会失败。
+	headers, _ := json.Marshal(refund.Headers)
+	// params 保存退款查询参数模板的 JSON 文本。
+	params, _ := json.Marshal(refund.Params)
+	// body 保存退款正文模板的 JSON 文本，缩进便于编辑。
+	body, _ := json.MarshalIndent(refund.Body, "", "  ")
+	return &APIRefundEditor{Enabled: refund.Enabled, URL: refund.URL, Method: refund.Method, TimeoutSeconds: refund.Timeout,
+		ContentType: refund.ContentType, Headers: string(headers), Params: string(params), Body: string(body)}
 }
 
 // PrepareAPITest 合并 userID 所有的 cardID 已保存配置和 raw 草稿，不写数据库；零标识表示新增测试。

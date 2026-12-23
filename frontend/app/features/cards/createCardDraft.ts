@@ -1,6 +1,7 @@
 import type { CardMutation } from './api';
 import { apiConfigFromAddForm } from './editConfig';
 import type { Card } from './models';
+import { emptyRefundDraft } from './refundDraft';
 import type { AddCardForm } from './types';
 
 // emptyAddForm 创建新增卡密组表单的初始值。
@@ -20,6 +21,7 @@ export const emptyAddForm = (): AddCardForm => ({
   api_body: '',
   api_response_path: '',
   api_retry_enabled: false,
+  api_refund: emptyRefundDraft(),
   unit_cost: '',
 });
 

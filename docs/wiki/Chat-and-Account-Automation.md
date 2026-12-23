@@ -29,6 +29,14 @@ Chat supports:
 - During contact refresh, conversations whose pair does not include this account’s platform user ID are not written to this shop, and any existing same-`chat_id` dirty row under this shop is soft-hidden (so another managed shop’s customer threads are not imported into the current tab).
 - Live messages and history pulls block the dirty pattern where a shop rewrites a sibling’s customer thread as “peer = sibling shop”. Normal customer chats on the owning shop, and mutual buy/sell (peer is the other managed shop), are unaffected.
 
+### Item card and order summary
+
+The top of a conversation shows the linked item card (image, title, listed price) and an order summary: order status, amount paid, quantity and specification. The listed price and the amount paid are shown separately. "订单详情" expands the order number, item, order and payment times, and the synced receiver name, phone and address; phone and address stay collapsed until you reveal them.
+
+- Orders are matched by the current seller account and the other party; orders whose recorded conversation or item matches come first. When a buyer has several orders you can switch between them, and their amounts and quantities are never combined.
+- Only data already synced locally is shown; no extra Xianyu request is made. Unsynced fields show "待同步", a missing quantity shows "未知", and the quantity never defaults to 1.
+- A buyer's refund request is highlighted. If the order was delivered by an API card with a refund API, the notice shows the refund API result (refundable, not refundable, cannot decide) and the message it returned. The "去鱼小铺退货" button appears only for a clear refundable answer and opens the order in Yu Xiaopu, where the seller completes the refund by hand. The refund message carries no order number, so the notice always shows it; results are matched to the refund message that triggered the call, falling back to callback time, and an older refund message never borrows a newer result. A refund message shows up in an open chat as soon as it arrives.
+
 ### Official-message recognition
 
 Transaction cards and platform notices must not be handled as ordinary buyer messages. The current protocol metadata rules are:

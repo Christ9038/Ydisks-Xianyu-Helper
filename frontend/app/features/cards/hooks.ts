@@ -1,7 +1,7 @@
 import { useCallback,useEffect,useMemo,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import type { Card } from './api';
 import { appendCardData,batchCreateCards,getCards } from './api';
-import { canSubmitAppend,isCurrentCardRequest,previewAppendContent } from './batchState';
+import { canSubmitAppend,countAppendDuplicates,isCurrentCardRequest,previewAppendContent } from './batchState';
 import type { CardBatchState } from './types';
 
 // CardsDataResult 暴露卡密库存、加载状态和可复用刷新动作。
@@ -129,6 +129,13 @@ export const useCardBatchActions = (options: CardBatchOptions): CardBatchState =
     [appendContent],
   );
 
+  // appendDuplicateCount 按行派生追加文本中会被去掉的重复行数。
+  const appendDuplicateCount = useMemo(
+    // 重复行计数回调根据当前文本统计重复卡密。
+    () => countAppendDuplicates(appendContent),
+    [appendContent],
+  );
+
   // openBatchModal 重置批量表单，并默认选择第一个 data 卡密组。
   const openBatchModal = useCallback(
     // 批量弹窗打开回调重置上一次操作的短暂状态。
@@ -207,7 +214,9 @@ export const useCardBatchActions = (options: CardBatchOptions): CardBatchState =
       // result 是当前卡密组追加成功的数量。
       const result = await appendCardData(targetId, appendContent, { signal: controller.signal });
       if (!isCurrentCardRequest(generation, requestGeneration.current, targetId, appendTargetId)) return;
-      setAppendResult({ added: result.added });
+      // submittedCount 是去重后提交的卡密数，差值即服务端因已在库存或已售出而跳过的数量。
+      const submittedCount = previewAppendContent(appendContent).length;
+      setAppendResult({ added: result.added, skipped: Math.max(0, submittedCount - result.added) });
       setAppendContent('');
       await loadCards();
     } catch (error: any /* 追加库存错误 */) {
@@ -255,6 +264,7 @@ export const useCardBatchActions = (options: CardBatchOptions): CardBatchState =
     appendResult,
     appendError,
     appendPreview,
+    appendDuplicateCount,
     openBatchModal,
     closeBatchModal,
     handleBatchCreate,
