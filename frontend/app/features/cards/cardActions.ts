@@ -4,6 +4,7 @@ import { deleteCard,getCardAPIEditor,updateCard } from './api';
 import { costApplies,validateUnitCost } from './createCardDraft';
 import { apiConfigFromEditForm } from './editConfig';
 import { filterCards } from './batchState';
+import { emptyRefundDraft,refundDraftFromEditor } from './refundDraft';
 import type { EditCardForm } from './types';
 
 // CardActionsOptions 描述卡密动作协调器依赖的库存状态和刷新操作。
@@ -128,6 +129,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
       api_retry_enabled: card.api_config?.retry_enabled || false,
       api_headers_action: 'retain',
       api_params_action: 'retain',
+      api_refund: emptyRefundDraft(),
+      api_refund_dirty: false,
       text_content: card.text_content || '',
       data_content: card.data_content || '',
       image_url: card.image_url || '',
@@ -148,6 +151,8 @@ export const useCardActions = ({ cards, loadCards }: CardActionsOptions): CardAc
         ...current, api_url: config.url, api_method: config.method, api_timeout: config.timeout_seconds,
         api_content_type: config.content_type, api_headers: config.headers, api_params: config.params,
         api_body: config.body, api_response_path: config.response_path || '', api_retry_enabled: config.retry_enabled,
+        // 加载期间用户若已改动退款设置，保留其草稿，不用服务端配置覆盖。
+        ...(current.api_refund_dirty ? {} : { api_refund: refundDraftFromEditor(config.refund), api_refund_dirty: false }),
       }));
     } catch {
       if (!request.signal.aborted) setEditError('读取配置失败，请重试');

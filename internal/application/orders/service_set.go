@@ -25,11 +25,14 @@ type ServiceSet struct {
 	Refresh *RefreshService
 	// RefreshJobs 负责订单刷新后台任务的持久化操作。
 	RefreshJobs RefreshJobRepository
+	// Conversation 负责聊天页读取会话关联订单。
+	Conversation *ConversationService
 }
 
 // NewServiceSet 使用应用层 Port 构造完整订单服务集合。
-// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器；reviewGiftRuntime 通常与 manualRuntime 是同一适配器。
-func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, manualRuntime ManualShipRuntime, reviewGiftRuntime ReviewGiftRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
+// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器；reviewGiftRuntime 通常与 manualRuntime 是同一适配器；
+// conversation 是聊天页会话订单的只读 Port，通常也是同一订单适配器。
+func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, conversation ConversationRepository, manualRuntime ManualShipRuntime, reviewGiftRuntime ReviewGiftRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
 	return &ServiceSet{
 		List:              NewListService(repository),
 		Detail:            NewDetailService(repository),
@@ -42,5 +45,6 @@ func NewServiceSet(repository Repository, refreshRepository RefreshRepository, a
 		OwnershipApproval: NewOwnershipApprovalService(approvals),
 		Refresh:           NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),
 		RefreshJobs:       refreshJobs,
+		Conversation:      NewConversationService(conversation),
 	}
 }

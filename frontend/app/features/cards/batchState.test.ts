@@ -1,6 +1,6 @@
 import { expect,test } from 'vitest';
 import type { Card } from './api';
-import { canSubmitAppend,filterCards,isCurrentCardRequest,previewAppendContent } from './batchState';
+import { canSubmitAppend,countAppendDuplicates,filterCards,isCurrentCardRequest,previewAppendContent } from './batchState';
 
 // cards 是卡密筛选测试使用的最小卡密组列表。
 const cards = [
@@ -20,6 +20,9 @@ test('追加预览会去除空行并裁剪每行空白',
   // 预览数量与最终提交内容共用同一套规范化规则。
   () => {
     expect(previewAppendContent(' VIP-001\n\nVIP-002  \n  ')).toEqual(['VIP-001', 'VIP-002']);
+    expect(previewAppendContent('VIP-001\n VIP-001 \nVIP-002\nVIP-001')).toEqual(['VIP-001', 'VIP-002']);
+    expect(countAppendDuplicates('VIP-001\n VIP-001 \nVIP-002\nVIP-001')).toBe(2);
+    expect(countAppendDuplicates('VIP-001\nVIP-002')).toBe(0);
     expect(canSubmitAppend('2', ' VIP-001\n', false)).toBe(true);
     expect(canSubmitAppend('2', '\n', false)).toBe(false);
     expect(canSubmitAppend('2', 'VIP-001', true)).toBe(false);

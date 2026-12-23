@@ -145,3 +145,52 @@ func TestCardAPIEditorContract(t *testing.T) {
 		t.Fatal("未登录访问未被拒绝")
 	}
 }
+
+// TestCardAPIEditorReturnsRefundConfig 验证编辑回显带出退款回调配置，卡券摘要只返回“已配置”标记而不返回退款模板。
+func TestCardAPIEditorReturnsRefundConfig(t *testing.T) {
+	// srv、store、cleanup 为真实路由和数据库提供隔离测试环境。
+	srv, store, cleanup := newTestServer(t)
+	defer cleanup()
+	// ctx 控制夹具操作。
+	ctx := context.Background()
+	// owner、err 是当前管理员用户。
+	owner, err := store.Users.GetAdmin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// saved 是带退款请求头密钥的测试配置。
+	saved := `{"url":"https://example.com/claim","refund":{"enabled":true,"url":"https://example.com/refund","headers":{"X-Refund-Key":"refund-fixture-secret"}}}`
+	// cardID 是归属当前用户的 API 卡密。
+	cardID, err := store.Cards.Create(ctx, &db.CardFull{Name: "退款回显", Type: "api", APIConfig: saved, Enabled: true, UserID: owner.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// handler 是包含鉴权的真实路由。
+	handler := srv.Router()
+	// cookie 是管理员会话。
+	cookie := loginHelper(t, handler)
+	// request、response 是编辑回显请求与响应。
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/cards/"+strconv.FormatInt(cardID, 10)+"/api-editor", nil)
+	request.AddCookie(cookie)
+	// response 捕获编辑回显。
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assertOpenAPISuccessResponse(t, request, response)
+	// editor 是解码后的编辑视图。
+	var editor cardAPIEditorResponse
+	if err = json.Unmarshal(response.Body.Bytes(), &editor); err != nil {
+		t.Fatal(err)
+	}
+	if editor.Refund == nil || !editor.Refund.Enabled || editor.Refund.Method != "POST" || !strings.Contains(editor.Refund.Headers, "refund-fixture-secret") {
+		t.Fatalf("编辑回显应带出退款配置: %+v", editor.Refund)
+	}
+	// listRequest、listResponse 是卡券列表请求与响应。
+	listRequest := httptest.NewRequest(http.MethodGet, "/api/v1/cards", nil)
+	listRequest.AddCookie(cookie)
+	// listResponse 捕获卡券列表。
+	listResponse := httptest.NewRecorder()
+	handler.ServeHTTP(listResponse, listRequest)
+	if strings.Contains(listResponse.Body.String(), "refund-fixture-secret") || !strings.Contains(listResponse.Body.String(), `"refund_configured":true`) {
+		t.Fatalf("列表不得泄露退款模板且应标记已配置: %s", listResponse.Body.String())
+	}
+}

@@ -8,6 +8,7 @@ import { buildCreatePayload, costApplies, emptyAddForm, validateAddForm } from '
 import { updateAPIAddForm, apiConfigFromAddForm } from '../editConfig';
 import type { AddCardForm } from '../types';
 import { APIRequestBuilder } from './APIRequestBuilder';
+import { RefundAPIEditor } from './RefundAPIEditor';
 
 // typeOptions 是新增弹窗按显示顺序排列的四种卡密类型及其图标。
 const typeOptions = [
@@ -127,6 +128,7 @@ export const CardCreateDialog = ({ onClose, onCreated, libraryImageChooser }: Ca
                 onChange={/* 将字段修改写回当前草稿。 */ (field, value) => setForm(/* current 是最新草稿。 */ current => updateAPIAddForm(current, field, value))}
               />
             )}
+            {form.type === 'api' && <RefundAPIEditor value={form.api_refund} onChange={/* refund 是修改后的退款草稿。 */ refund => setForm(/* current 是最新草稿。 */ current => ({ ...current, api_refund: refund }))} />}
 
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-4">
               <div className="space-y-2">

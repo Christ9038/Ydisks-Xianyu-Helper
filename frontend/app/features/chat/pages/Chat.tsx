@@ -11,6 +11,8 @@ import BrowserNotificationToggle from '../components/BrowserNotificationToggle';
 import { ChatItemPickerDialog } from '../components/ChatItemPickerDialog';
 import ChatMetadataFeature from '../components/ChatMetadataFeature';
 import { ConversationListItem } from '../components/ConversationListItem';
+import ConversationOrderPanel from '../components/ConversationOrderPanel';
+import RefundRequestNotice from '../components/RefundRequestNotice';
 import { DeleteConversationDialog } from '../components/DeleteConversationDialog';
 import { ItemMessageCard } from '../components/ItemMessageCard';
 import { useChat } from '../hooks';
@@ -18,6 +20,8 @@ import { useChatMobilePane } from '../mobilePane';
 import type { ChatSession } from '../models';
 import type { ChatProps } from '../types';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
+import { isRefundRequestMessage,refundNoticeOrders } from '../orderSummary';
+import { useConversationOrders } from '../useConversationOrders';
 
 // composerIconButtonClass 统一输入栏图标按钮的移动端紧凑尺寸；桌面端仍保持 44px 可点区域。
 const composerIconButtonClass = 'flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-sky-50 hover:text-sky-600 disabled:opacity-40 sm:h-11 sm:w-11';
@@ -49,6 +53,13 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
     openChat();
   }, [activeAccountID, activeChatID, initialChatLink, openChat]);
 
+
+  // systemMessageCount 是当前会话的系统消息数量；新到发货、退款等系统消息时作为刷新信号重新读取本地订单。
+  const systemMessageCount = messages.filter(/* message 是当前判断类型的消息。 */ message => message.message_type === 'system').length;
+  // conversationOrders 是当前会话关联的本地订单、退款 API 结论及订单切换状态。
+  const conversationOrders = useConversationOrders(selectedSession, systemMessageCount);
+  // latestRefundMessageKey 是当前会话最新一条退款申请系统消息；只有它会回退展示没有时间关联的回调结论。
+  const latestRefundMessageKey = [...messages].reverse().find(/* message 是当前判断的消息。 */ message => message.message_type === 'system' && isRefundRequestMessage(message.content))?.message_key || '';
 
   // imageMessages 保存当前会话中的图片消息，供灯箱按消息顺序浏览。
   const imageMessages = React.useMemo(/* 当前回调筛选当前会话中的图片消息。 */ () => messages.filter(/* 当前回调判断消息是否为图片类型。 */ message => message.message_type === 'image'), [messages]);
@@ -190,6 +201,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     {activeAccount?.runtime_state === 'online' ? '账号在线' : '账号离线'}
                   </span>
                 </div>
+                <ConversationOrderPanel key={selectedSession ? `${selectedSession.account_id}:${selectedSession.chat_id}` : "none"} session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder} />
                 <ConversationHandoff session={selectedSession} account={activeAccount} commands={handoffCommands} />
                 {/* 备注与快捷回复控件跟随会话标题渲染：移动端备注进入正常文档流，桌面端仍绝对定位在标题行右侧。 */}
                 <ChatMetadataFeature activeAccountID={activeAccountID} selectedSession={selectedSession} quickReplyPanelOpen={quickReplyPanelOpen} closeQuickReplyPanel={/* 当前回调收起右侧快捷回复抽屉。 */ () => setQuickReplyPanelOpen(false)} sendQuickReply={handleQuickReply} sendQuickReplyImage={handleQuickReplyImage} libraryImageChooser={LibraryChooser} sending={sending} accountOnline={activeAccount?.runtime_state === 'online'} />
@@ -207,6 +219,9 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     const outgoing = message.direction === 'outgoing';
                     // system 系统。
                     const system = message.message_type === 'system';
+                    if (system && isRefundRequestMessage(message.content)) {
+                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.message_key, message.sent_at, message.message_key === latestRefundMessageKey)} />;
+                    }
                     if (system) {
                       return (
                         <div key={message.message_key} className="flex justify-center py-1">

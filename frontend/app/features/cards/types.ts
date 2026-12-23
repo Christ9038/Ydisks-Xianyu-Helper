@@ -1,6 +1,7 @@
 import type { Dispatch,SetStateAction } from 'react';
 import type { Card,CardAppendResponse,CardBatchResponse } from './api';
 import type { LibraryImageChooserComponent } from '../../../shared/ui/imageSource';
+import type { RefundDraft } from './refundDraft';
 
 // CardListProps 描述卡密页面从应用壳接收的可选注入项。
 export interface CardListProps {
@@ -42,6 +43,8 @@ export interface AddCardForm {
   api_response_path: string;
   // api_retry_enabled 表示是否启用带幂等键的重试。
   api_retry_enabled: boolean;
+  // api_refund 是退款 API 回调草稿，创建时整体提交。
+  api_refund: RefundDraft;
 }
 
 // EditCardForm 描述编辑卡密组时的表单字段和 API 扩展字段。
@@ -64,6 +67,10 @@ export type EditCardForm = Partial<Card> & {
   api_response_path?: string;
   // api_retry_enabled 表示编辑中是否启用带幂等键的重试。
   api_retry_enabled?: boolean;
+  // api_refund 是编辑中的退款 API 回调草稿。
+  api_refund?: RefundDraft;
+  // api_refund_dirty 表示用户改过退款草稿；未改动时提交省略 refund，服务端保留已保存配置。
+  api_refund_dirty?: boolean;
   // api_headers_action 保存请求头模板的三态变更意图。
   api_headers_action?: 'retain' | 'replace' | 'clear';
   // api_params_action 保存请求参数模板的三态变更意图。
@@ -88,8 +95,11 @@ export interface CardBatchError {
 // CardBatchResult 保存批量创建接口返回的成功、失败统计或错误说明。
 export type CardBatchResult = CardBatchResponseResult | CardBatchError | null;
 
-// CardAppendResult 保存批量追加接口返回的新增数量。
-export type CardAppendResult = Pick<CardAppendResponse, 'added'> | null;
+// CardAppendResult 保存批量追加接口返回的新增数量，以及因已在库存或已售出被服务端跳过的数量。
+export type CardAppendResult = (Pick<CardAppendResponse, 'added'> & {
+  // skipped 是因已在库存或已售出被服务端跳过的卡密数量。
+  skipped: number;
+}) | null;
 
 // CardBatchState 描述批量创建和追加弹窗的全部短暂 UI 状态。
 export interface CardBatchState {
@@ -121,8 +131,10 @@ export interface CardBatchState {
   appendResult: CardAppendResult;
   // appendError 保存追加失败说明，供用户重试。
   appendError: string;
-  // appendPreview 是按行过滤空白后的追加预览。
+  // appendPreview 是按行过滤空白并去重后的追加预览。
   appendPreview: string[];
+  // appendDuplicateCount 是追加文本中重复出现、提交时会被去掉的行数。
+  appendDuplicateCount: number;
   // openBatchModal 重置批量状态并打开弹窗。
   openBatchModal: () => void;
   // closeBatchModal 关闭弹窗并取消未完成的批量请求。

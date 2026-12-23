@@ -56,6 +56,8 @@ export interface CardAPIConfigSummary {
   headers_configured: boolean;
   /** 是否已配置请求参数模板。 */
   params_configured: boolean;
+  /** 是否已配置并启用退款 API；不包含退款地址或模板。 */
+  refund_configured?: boolean;
   /** 当前配置是否可以被规则使用。 */
   ready: boolean;
   /** 当前配置的非敏感校验错误。 */
@@ -70,6 +72,32 @@ export interface CardAPIEditor extends Pick<CardAPIConfigSummary, 'url' | 'metho
   params: string;
   /** 完整请求正文模板。 */
   body: string;
+  /** 退款回调的完整配置，未配置时缺省。 */
+  refund?: CardAPIRefundEditor;
+}
+
+/** 退款回调配置的编辑视图，模板可能含密钥，只保留在当前编辑草稿。 */
+export interface CardAPIRefundEditor {
+  /** 是否启用退款回调。 */ enabled: boolean;
+  /** 退款判断接口地址。 */ url: string;
+  /** 请求方法。 */ method: 'GET' | 'POST';
+  /** 超时秒数。 */ timeout_seconds: number;
+  /** 正文编码类型。 */ content_type: string;
+  /** 请求头 JSON 文本。 */ headers: string;
+  /** 查询参数 JSON 文本。 */ params: string;
+  /** 正文 JSON 文本。 */ body: string;
+}
+
+/** 退款回调的提交配置；整体替换已保存的退款配置。 */
+export interface CardAPIRefundInput {
+  /** 是否启用退款回调。 */ enabled: boolean;
+  /** 退款判断接口地址。 */ url: string;
+  /** 请求方法。 */ method: 'GET' | 'POST';
+  /** 超时秒数。 */ timeout_seconds: number;
+  /** 请求头 JSON 文本或对象。 */ headers?: string | Record<string, unknown>;
+  /** 查询参数 JSON 文本或对象。 */ params?: string | Record<string, unknown>;
+  /** 正文 JSON 文本或对象。 */ body?: string | Record<string, unknown>;
+  /** 正文编码类型。 */ content_type?: string;
 }
 
 /** API 卡券提交用的具名配置；敏感模板为空时由服务端保留旧值。 */
@@ -96,6 +124,8 @@ export interface CardAPIConfigInput {
   response_path?: string;
   /** 是否启用幂等重试。 */
   retry_enabled?: boolean;
+  /** 退款回调配置：省略表示保留已保存配置，null 表示清除，对象表示整体替换。 */
+  refund?: CardAPIRefundInput | null;
 }
 
 /** API 测试请求返回的非敏感诊断结果。 */

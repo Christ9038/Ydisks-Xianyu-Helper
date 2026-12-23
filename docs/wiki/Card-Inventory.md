@@ -22,7 +22,7 @@
 ## Add batch cards
 
 - Enter one card per line when creating a batch-inventory group.
-- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored.
+- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored, repeated lines in one submission are kept once, and cards already in stock or already sold are skipped automatically; the result shows how many were added and skipped.
 - Check the success and failed-row counts after import. Do not import the same batch twice.
 
 ## Batch-create card groups
@@ -46,6 +46,16 @@ Headers, query parameters and the body may use these variables (replaced with th
 | `{idempotency_key}` | Stable key per card unit across retries; must appear in the request when retry is enabled; at most 3 attempts |
 
 With "enable idempotent retry" checked, the same card unit is requested at most 3 times; otherwise only once. The optional response extraction path may be `data.card.code`. If the external response changes, disable the group first so automatic delivery does not fail repeatedly.
+
+### Refund API (optional)
+
+An API card can also carry a "refund API" that helps decide whether a buyer's code has already been used when they request a refund. It lives on the same card as the delivery API and is encrypted the same way; the card list only shows that it is configured, and the template is echoed only in the edit dialog.
+
+- **When it runs**: when a buyer requests a refund in chat (the platform pushes a "[我发起了退款申请]" or "[买家申请退款]" card), the helper finds the sale records this account delivered for that order with API cards, and calls each card group's enabled refund API once. The helper never calls Xianyu's refund-approval or order-close APIs; the seller handles the refund.
+- **Request**: POST by default, timeout 1 to 60 seconds (default 10). Headers, parameters and body may use every order variable above, plus `{card_id}` (card group ID) and `{delivered_content}` (codes delivered for this order, newline-separated). When both parameters and body are empty, a default JSON body is sent: `event`, `order_id`, `item_id`, `buyer_id`, `chat_id`, `account_id`, `card_id`, `spec_name`, `spec_value`, `quantity`, `amount`, `delivered_content` (array); a GET request puts these fields in the query string.
+- **Response**: return the JSON boolean `true` (refundable) or `false` (not refundable), or an object `{"refundable": true, "message": "text for the buyer"}` (`refundable` may also sit inside `data`). A non-empty `message` is sent to the buyer in chat, up to 500 characters.
+- **Failures**: a timeout, network error, non-2xx status or unexpected format is recorded as "cannot decide". It is never treated as refundable and nothing is sent to the buyer. A repeated push of the same refund card never calls again; a failed record is retried at most 2 more times for the same request. When the buyer withdraws and requests a refund again (the platform pushes a new refund card more than 10 minutes after the last call finished), the API is called once more and the buyer gets a reply based on the new answer; other refund notices within those 10 minutes count as the same request. If several card groups return the same message, the buyer gets it once. A call still unfinished after 5 minutes (for example after a restart) shows as "cannot decide (call interrupted)".
+- **Seeing the result**: the refund notice in Chat shows the refund API result. The "去鱼小铺退货" button appears only when every API card group in the order has a refund API and answered refundable; if some group has none, the notice says only part of the codes could be checked. While a call is still running, the page refreshes the result by itself.
 
 ## Edit, disable, or delete
 
