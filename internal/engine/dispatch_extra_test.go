@@ -229,18 +229,18 @@ func TestDispatch_UpdatesLastMsgReceived(t *testing.T) {
 	}
 }
 
-// TestDispatch_SemaphoreOverflowDrops 消息并发达上限时丢弃多余消息（不阻塞）。
-func TestDispatch_SemaphoreOverflowDrops(t *testing.T) {
+// TestDispatch_SemaphoreFullQueuesChatWithoutBlocking 并发槽位满时聊天消息排队等待，dispatch 不阻塞接收 goroutine。
+func TestDispatch_SemaphoreFullQueuesChatWithoutBlocking(t *testing.T) {
 	// acc、cleanup 用于本次流程后续判断的acc、cleanup
 	acc, _, _, cleanup := newAccountForTest(t)
 	defer cleanup()
 	defer acc.Stop()
 
-	// 把信号量填满，再投递一条：应走 default 分支丢弃，不阻塞。
+	// 把信号量填满，再投递一条：应进入排队，dispatch 立即返回。
 	for i := 0; i < MessageSemaphoreSize; i++ {
 		acc.sem <- struct{}{}
 	}
-	// 这条应被丢弃（dispatch 立即返回，不进入 handleMessage）。
+	// done 在 dispatch 返回后关闭。
 	done := make(chan struct{})
 	go func() {
 		acc.dispatch(plainChatMessage(t, "overflow", "b1", "c1"))
@@ -251,10 +251,46 @@ func TestDispatch_SemaphoreOverflowDrops(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("dispatch 在信号量满时应立即返回，不应阻塞")
 	}
+	if /* got 是当前排队长度 */ got := len(acc.chatQueue); got != 1 {
+		t.Fatalf("槽位满时聊天消息应排队，队列长度=%d", got)
+	}
 
-	// 释放信号量，避免 Stop 时泄漏 goroutine。
+	// 释放信号量后排队消息取得槽位并离开队列。
 	for i := 0; i < MessageSemaphoreSize; i++ {
 		<-acc.sem
+	}
+	// deadline 是等待排队消息离队的截止时间。
+	deadline := time.Now().Add(time.Second)
+	for len(acc.chatQueue) > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if /* got 是当前排队长度 */ got := len(acc.chatQueue); got != 0 {
+		t.Fatalf("槽位释放后排队消息应被处理，队列长度=%d", got)
+	}
+}
+
+// TestDispatch_ChatQueueFullDrops 并发槽位与排队都满时才丢弃聊天消息。
+func TestDispatch_ChatQueueFullDrops(t *testing.T) {
+	// finished 统计被释放的任务数。
+	finished := make(chan struct{}, 1)
+	// dispatcher 是不启动账号网络连接的消息分发器。
+	dispatcher := newMessageDispatcher(messageDispatcherConfig{
+		CookieID: "cid", CurrentCookie: func() string { return "unb=123" },
+		BeginTask: func() (context.Context, func(), bool) {
+			return context.Background(), func() { finished <- struct{}{} }, true
+		},
+	})
+	for range cap(dispatcher.sem) {
+		dispatcher.sem <- struct{}{}
+	}
+	for range cap(dispatcher.chatQueue) {
+		dispatcher.chatQueue <- struct{}{}
+	}
+	dispatcher.dispatch(plainChatMessage(t, "dropped", "b1", "c1"))
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("排队已满时聊天消息应立即丢弃并释放任务")
 	}
 }
 
@@ -279,17 +315,21 @@ func TestDispatch_SystemEventWaitsForCapacityInsteadOfDropping(t *testing.T) {
 		acc.dispatch(event)
 		close(done)
 	}()
-	select {
-	case <-done:
-		t.Fatal("system event was dropped while semaphore was full")
-	case <-time.After(100 * time.Millisecond):
-	}
-	<-acc.sem
+	// dispatch 运行在接收 goroutine 上，槽位满时也必须立即返回。
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("system event did not continue after capacity became available")
+		t.Fatal("system event dispatch blocked the receive goroutine while semaphore was full")
 	}
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	// early 是槽位释放前已处理的系统事件数。
+	early := len(h.tasks)
+	h.mu.Unlock()
+	if early != 0 {
+		t.Fatalf("system event should wait for capacity, handled=%d", early)
+	}
+	<-acc.sem
 	// deadline 用于本次流程后续判断的deadline
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

@@ -355,6 +355,8 @@ func newRunAccount(t *testing.T, mtopClient mtop.Client) (*Account, *recordingHa
 		Handler:   h,
 		MTop:      mtopClient,
 	})
+	// 主循环测试关注连接分类与重连顺序；短连接退避由 session_backoff_test 单独覆盖。
+	acc.sessionRetryDelayFn = func(int, bool) time.Duration { return 0 }
 	return acc, h, store, func() { d.Close() }
 }
 
