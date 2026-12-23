@@ -80,6 +80,7 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "order-adjust-price", run: TestAdjustOrderPriceEndToEnd},
 		{name: "order-ownership-approval", run: TestOrderOwnershipApprovalEndToEnd},
 		{name: "order-review-gift", run: TestOrderReviewGiftEndToEnd},
+		{name: "chat-orders", run: TestChatOrdersEndpoint},
 		{name: "network-access", run: TestNetworkAccessHandlers},
 		{name: "account-proxies", run: TestAccountProxyHandlersContract},
 	}

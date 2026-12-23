@@ -272,7 +272,7 @@ func (svc *Service) ValidOrders(ctx context.Context, query Query, page, pageSize
 func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, error) {
 	// filter 是按用户本地日期转换后的持久化查询条件，状态集合限定为销售相关状态。
 	filter := query.salesFilter()
-	// records 是销售范围内的逐单原始记录（订单号、金额、状态、创建时间）。
+	// records 是销售范围内包含所属账号的逐单原始记录。
 	records, err := svc.repository.QuerySalesDaily(ctx, filter)
 	if err != nil {
 		return SalesStats{}, &StageError{Stage: StageSales, Err: err}
@@ -288,6 +288,8 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 	total := salesCents{}
 	// dailyMap 按用户本地日期累计三项指标与订单数。
 	dailyMap := make(map[string]*salesCents)
+	// accounts 按卖家账号累计每天的三项金额（分）。
+	accounts := make(map[string]*accountSalesCents)
 	// seen 记录已计入的订单号，防止同一订单被重复累计。
 	seen := make(map[string]struct{}, len(records))
 	// record 是当前销售订单原始记录。
@@ -327,6 +329,21 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 			dailyMap[date] = day
 		}
 		day.add(status, cents)
+		if record.AccountID != "" {
+			// account 是当前订单所属账号的日累计金额。
+			account := accounts[record.AccountID]
+			if account == nil {
+				account = &accountSalesCents{name: record.AccountName, daily: make(map[string]*salesCents)}
+				accounts[record.AccountID] = account
+			}
+			// accountDay 是该账号在当日的统计累加器。
+			accountDay := account.daily[date]
+			if accountDay == nil {
+				accountDay = &salesCents{}
+				account.daily[date] = accountDay
+			}
+			accountDay.add(status, cents)
+		}
 	}
 	// dates 是待输出的日期列表。
 	dates := make([]string, 0, len(dailyMap))
@@ -353,8 +370,41 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 		SalesAmount: centsToYuan(total.sales), SalesOrders: total.salesOrders,
 		ReceivedAmount: centsToYuan(total.received), ReceivedOrders: total.receivedOrders,
 		RefundedAmount: centsToYuan(total.refunded), RefundedOrders: total.refundedOrders,
-		Daily: daily, CostAmount: centsToYuan(costTotal), GrossProfit: centsToYuan(total.sales - costTotal), CostedOrders: costedOrders,
+		Daily: daily, Accounts: buildAccountSales(accounts),
+		CostAmount: centsToYuan(costTotal), GrossProfit: centsToYuan(total.sales - costTotal), CostedOrders: costedOrders,
 	}, nil
+}
+
+// accountSalesCents 保存单个卖家账号的日统计，金额单位为分。
+type accountSalesCents struct {
+	// name 是账号的备注或平台昵称。
+	name string
+	// daily 按用户本地日期保存三项累计金额。
+	daily map[string]*salesCents
+}
+
+// buildAccountSales 将已有的日累计值转换为按账号和日期稳定排序的元金额。
+func buildAccountSales(accounts map[string]*accountSalesCents) []AccountSales {
+	// series 保存供页面比较的账号走势。
+	series := make([]AccountSales, 0, len(accounts))
+	// id 和 account 分别为账号标识及其日累计金额。
+	for id, account := range accounts {
+		// daily 保存当前账号按日期排列的三项金额。
+		daily := make([]AccountSalesDay, 0, len(account.daily))
+		// date 和 amounts 是当前日期及其三项金额（分）。
+		for date, amounts := range account.daily {
+			daily = append(daily, AccountSalesDay{
+				Date: date, Amount: centsToYuan(amounts.sales),
+				ReceivedAmount: centsToYuan(amounts.received), RefundedAmount: centsToYuan(amounts.refunded),
+			})
+		}
+		// left 和 right 是用于按日期升序比较的两个下标。
+		sort.Slice(daily, func(left, right int) bool { return daily[left].Date < daily[right].Date })
+		series = append(series, AccountSales{AccountID: id, Name: account.name, Daily: daily})
+	}
+	// left 和 right 是用于保持图例顺序稳定的两个下标。
+	sort.Slice(series, func(left, right int) bool { return series[left].AccountID < series[right].AccountID })
+	return series
 }
 
 // salesCents 是销售统计的整数分累加器，金额单位均为分。

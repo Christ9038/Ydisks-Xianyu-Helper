@@ -34,7 +34,9 @@ describe('会话订单摘要格式化', /* 验证缺失字段提示与格式化�
     expect(specLabel({ spec_name: '', spec_value: '月卡' })).toBe('月卡');
     expect(specLabel({ spec_name: '版本', spec_value: '' })).toBe('版本');
     expect(orderTimeLabel('')).toBe(PENDING_SYNC);
-    expect(orderTimeLabel('2026-12-21T03:26:00Z')).toMatch(/^2026-12-21 \d{2}:26:00$/);
+    // createdAt 是运行环境本地时区 2026-12-21 03:26 对应的 UTC 时间文本，使断言不依赖机器时区。
+    const createdAt = new Date(2026, 11, 21, 3, 26).toISOString();
+    expect(orderTimeLabel(createdAt)).toBe('2026-12-21 03:26:00');
   } /* 断言缺数据时的明确提示。 */);
 
   test('手机号收起时遮挡中间位', () => {

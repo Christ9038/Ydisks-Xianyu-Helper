@@ -672,6 +672,8 @@ type salesStatsResponse struct {
 	RefundedOrders int `json:"refunded_orders"`
 	// Daily 是按用户本地日期聚合的销售明细。
 	Daily []salesDailyStatsResponse `json:"daily"`
+	// Accounts 是按账号展示的日销售额。
+	Accounts []accountSalesResponse `json:"accounts"`
 	// CostAmount 是计入销售额订单的卡密成本合计（元），按发货时的卡密组成本快照计算。
 	CostAmount float64 `json:"cost_amount"`
 	// GrossProfit 是销售额减成本（元）；未设置成本的订单按零成本计入。

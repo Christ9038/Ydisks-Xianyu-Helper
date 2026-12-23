@@ -77,9 +77,19 @@ func TestBatchPreviewXLSXPathAndCellIndexCoversMalformedInputs(t *testing.T) {
 	// reference、want 表示当前单元格引用及期望列下标。
 	for reference, want := range indexCases {
 		// got 保存当前单元格转换后的列下标。
-		if got := xlsxCellIndex(reference); got != want {
+		if got, err := XLSXColumnIndex(reference, 0); err != nil || got != want {
 			t.Errorf("XLSX 列下标异常 reference=%q got=%d want=%d", reference, got, want)
 		}
+	}
+	// rejected 保存超出列数上限或列字母过长、必须拒绝的单元格引用。
+	for _, reference := range []string{"IW1", "XFD1", "ZZZZ1", "ZZZZZZZ1", "AAAAAAAAAAAAAAAA1"} {
+		if /* err 保存本次解析调用的错误。 */ _, err := XLSXColumnIndex(reference, 0); err == nil {
+			t.Errorf("超大列号应被拒绝 reference=%q", reference)
+		}
+	}
+	// next 验证缺少引用的单元格按上一单元格的下一列放置，而不是全部挤到 A 列。
+	if got, err := XLSXColumnIndex("", 3); err != nil || got != 3 {
+		t.Errorf("缺省引用应使用下一列 got=%d err=%v", got, err)
 	}
 }
 
@@ -151,4 +161,46 @@ func newXLSXArchive(t *testing.T, entries map[string]string) *zip.Reader {
 		t.Fatal(openErr)
 	}
 	return archive
+}
+
+// TestParseSheetRejectsHostileXLSX 验证批量铺货预检与模板导入共用的 ParseSheet 遇到超大列号或单元格过多时直接报错。
+func TestParseSheetRejectsHostileXLSX(t *testing.T) {
+	// cases 保存工作表正文及其应触发的拒绝原因。
+	cases := map[string]string{
+		"超大列号": `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>标题</t></is></c></row>` +
+			`<row r="2"><c r="ZZZZZZZ2" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>`,
+		"溢出列号": `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>标题</t></is></c></row>` +
+			`<row r="2"><c r="ZZZZZZZZZZZZZZZZ2" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>`,
+	}
+	// name、sheet 表示当前用例名称与工作表正文。
+	for name, sheet := range cases {
+		t.Run(name, func(t *testing.T) {
+			// raw 是恶意表格的压缩包字节。
+			raw := xlsxArchiveBytes(t, map[string]string{
+				"xl/workbook.xml":            `<workbook><sheets><sheet name="Sheet1" id="rId1"/></sheets></workbook>`,
+				"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+				"xl/worksheets/sheet1.xml":   sheet,
+			})
+			if /* err 保存本次解析调用的错误。 */ _, err := ParseSheet(raw, "batch.xlsx", 0); err == nil {
+				t.Fatal("恶意表格应被拒绝")
+			}
+		})
+	}
+}
+
+// TestExpandXLSXRowsLimitsCellsAndRows 验证单元格总数与行数上限，以及缺省引用按顺序递增列号。
+func TestExpandXLSXRowsLimitsCellsAndRows(t *testing.T) {
+	// wide 是每行都写到最后一列的单元格生成器，用于撑满单元格总数上限。
+	wide := func(int) ([]string, []string) { return []string{"IV1"}, []string{"x"} }
+	if /* err 保存本次解析调用的错误。 */ _, err := ExpandXLSXRows(XLSXMaxCells/XLSXMaxColumns+1, wide); err == nil {
+		t.Fatal("超过单元格总数上限应被拒绝")
+	}
+	if /* err 保存本次解析调用的错误。 */ _, err := ExpandXLSXRows(XLSXMaxRows+1, func(int) ([]string, []string) { return nil, nil }); err == nil {
+		t.Fatal("超过行数上限应被拒绝")
+	}
+	// rows、err 保存缺省引用行的展开结果：三个无引用单元格应依次落在 A、B、C 列。
+	rows, err := ExpandXLSXRows(1, func(int) ([]string, []string) { return []string{"", "", ""}, []string{"a", "b", "c"} })
+	if err != nil || len(rows) != 1 || len(rows[0]) != 3 || rows[0][2] != "c" {
+		t.Fatalf("缺省引用展开异常: %v %v", rows, err)
+	}
 }

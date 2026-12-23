@@ -64,8 +64,8 @@ Without spreadsheet import, run `cards create` (a text card group holding the li
 
 ## Write budget and audit
 
-- Newly issued tokens allow 60 write requests per hour by default (GET is not counted); you can set 1–3600 when issuing. Beyond that the server returns 429 with `Retry-After`.
-- Tokens issued before the upgrade stay unlimited; revoke and reissue them.
+- Newly issued tokens allow 60 write requests per hour by default (GET is not counted). When issuing a token in **API Management**, select a finite budget or **Unlimited** (不限). The API accepts finite budgets from 1 to 3600. Exceeding a finite budget returns 429 with `Retry-After`.
+- Existing tokens retain their assigned budget. `ydxianyu-cli auth status` reports `write_limit_per_hour: 0` for an unlimited token.
 - Each write request records method, path, status code and time, never the body or query string; records are kept for 30 days and the token list shows the latest 200. If the audit record cannot be written, the write is refused.
 - Revoking a token takes effect immediately.
 

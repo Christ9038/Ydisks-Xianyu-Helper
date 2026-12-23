@@ -67,7 +67,7 @@ export const NotificationSmtpSettings: React.FC<NotificationSmtpSettingsProps> =
   );
 
   return (
-    <section className="ios-card rounded-xl p-6 bg-white space-y-5">
+    <section className="ios-card min-w-0 space-y-5 rounded-xl bg-white p-4 sm:p-6">
       <div className="flex items-start justify-between">
         <div><h3 className="text-lg font-extrabold text-gray-800">SMTP 邮件配置</h3><p className="text-sm text-gray-500 mt-1">系统级邮件发送服务，供邮件通知渠道复用</p></div>
         <div className="p-2 rounded-xl bg-blue-50 text-blue-600"><Mail className="w-5 h-5" /></div>
@@ -94,7 +94,7 @@ export const NotificationSmtpSettings: React.FC<NotificationSmtpSettingsProps> =
         <label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-semibold text-gray-700"><input type="checkbox" checked={smtp.smtp_use_ssl === true} onChange={handleSslChange} />SSL/TLS 直连（常用于 465 端口）</label>
       </div>
       {error && <p role="alert" className="text-sm font-bold text-red-600">{error}</p>}
-      <button onClick={onSave} disabled={smtpSaving} className="ios-btn-primary px-6 py-3 rounded-xl font-bold flex items-center gap-2 disabled:opacity-50">{smtpSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}{smtpSaving ? '保存中...' : '保存 SMTP 配置'}</button>
+      <button onClick={onSave} disabled={smtpSaving} className="ios-btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 font-bold disabled:opacity-50 sm:w-auto">{smtpSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}{smtpSaving ? '保存中...' : '保存 SMTP 配置'}</button>
     </section>
   );
 };

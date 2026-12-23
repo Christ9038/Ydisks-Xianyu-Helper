@@ -86,8 +86,12 @@ func TestRunServerLifecycleStages(t *testing.T) {
 	}
 	// tc 是当前执行的生命周期场景。
 	for _, tc := range cases {
+		// probe 记录探测的调用顺序，隔离测试无需访问闲鱼。
+		probe := func(context.Context, *slog.Logger) {
+			tc.http.calls = append(tc.http.calls, "probe")
+		}
 		// lifecycleErr 保存该场景的生命周期返回值。
-		lifecycleErr := runServerLifecycle(context.Background(), serverRuntime{httpServer: tc.http, lifecycleCoordinator: tc.app}, logger)
+		lifecycleErr := runServerLifecycle(context.Background(), serverRuntime{httpServer: tc.http, lifecycleCoordinator: tc.app}, logger, probe)
 		if tc.wantErr == "" && lifecycleErr != nil {
 			t.Fatalf("%s: unexpected err %v", tc.name, lifecycleErr)
 		}
@@ -96,6 +100,12 @@ func TestRunServerLifecycleStages(t *testing.T) {
 		}
 		if tc.app.closed != tc.wantClosed {
 			t.Fatalf("%s: closed=%v want %v", tc.name, tc.app.closed, tc.wantClosed)
+		}
+		if tc.name == "bind" && strings.Contains(strings.Join(tc.http.calls, ","), "probe") {
+			t.Fatalf("端口绑定失败时不探测，calls=%v", tc.http.calls)
+		}
+		if tc.name != "bind" && (len(tc.http.calls) < 2 || tc.http.calls[1] != "probe" || strings.Count(strings.Join(tc.http.calls, ","), "probe") != 1) {
+			t.Fatalf("%s: 绑定端口后仅探测一次，calls=%v", tc.name, tc.http.calls)
 		}
 	}
 }

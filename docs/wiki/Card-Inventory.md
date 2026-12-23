@@ -59,6 +59,8 @@ An API card can also carry a "refund API" that helps decide whether a buyer's co
 
 ## Edit, disable, or delete
 
+On phones, each card group shows its name, group ID, type, and stock in a separate card. Tap the group ID to copy it.
+
 - Disabling a group prevents automation from using it; use this during maintenance or when inventory is low.
 - Changing the delay affects future deliveries only.
 - Deleting asks for confirmation. A group still referenced by an automation rule (a delivery action or a delivery-template variable) is not deleted; the message states how many rules reference it, so remove those references first. If it mentions rules removed together with a product, those rules still have pending runs: cancel them in the manual-handling panel on the automation page, then delete (in-progress runs may take a few minutes to appear). Bulk-listing references are not checked, so confirm those yourself.

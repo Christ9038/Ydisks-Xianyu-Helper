@@ -155,7 +155,7 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
   return (
     <div className="min-w-0 space-y-8 animate-fade-in">
       <PageHeader title="本地资源库" description="保存常用商品模板与图片，一键把同款商品铺到多个账号。">
-        <div className="flex gap-2" role="tablist" aria-label="资源库分类">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="资源库分类">
           <button type="button" role="tab" aria-selected={tab === 'templates'} onClick={/* 切换到商品模板。 */ () => setTab('templates')} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold ${tab === 'templates' ? 'bg-contrast text-on-contrast' : 'ios-btn-secondary '}`}><Package className="h-4 w-4" />商品模板</button>
           <button type="button" role="tab" aria-selected={tab === 'images'} onClick={/* 切换到图片库。 */ () => setTab('images')} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold ${tab === 'images' ? 'bg-contrast text-on-contrast' : 'ios-btn-secondary '}`}><ImageIcon className="h-4 w-4" />图片库</button>
         </div>
@@ -186,7 +186,7 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
             <span className="text-xs text-gray-500">已选 {selectedIds.length} 个{countHidden(selectedIds, visibleTemplateIds) > 0 ? `，其中 ${countHidden(selectedIds, visibleTemplateIds)} 个不在当前筛选中` : ''}</span>
             {selectedIds.length > 0 && <button type="button" onClick={/* 清空全部选择。 */ () => setSelectedIds([])} className="rounded-lg ios-btn-secondary px-2.5 py-1.5 text-xs font-bold ">清空选择</button>}
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {visibleTemplates.map(/* template 渲染一张模板卡片。 */ template => (
               <TemplateCard key={template.id} template={template} selected={selectedIds.includes(template.id)} disabled={templates.busy}
                 onToggle={/* 切换多选。 */ () => toggleSelected(template.id)} onEdit={/* 打开该模板编辑器。 */ () => setEditing(template)}

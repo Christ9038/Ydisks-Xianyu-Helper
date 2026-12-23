@@ -7,6 +7,7 @@ import { OrderStatus } from '../api';
 import { DashboardTrendChart } from '../DashboardTrendChart';
 import { useDashboard } from '../hooks';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
+import { AccountSalesChart } from '../../../../shared/ui/AccountSalesChart';
 
 // cssColor 状态颜色样式。
 const cssColor = (token: string, alpha?: number) => (
@@ -261,6 +262,9 @@ const Dashboard: React.FC = () => {
       </div>
 
       <DashboardTrendChart chartData={chartData} selectedRangeLabel={dataRangeLabel} totalAmount={totalAmount} />
+      <AccountSalesChart accounts={dashboard.accountSales.series} startDate={dashboard.accountSales.startDate}
+        endDate={dashboard.accountSales.endDate} loading={dashboard.accountSales.loading}
+        error={dashboard.accountSales.error} retry={refresh} />
 
       {/* 商品销量排行和订单来源分布 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">

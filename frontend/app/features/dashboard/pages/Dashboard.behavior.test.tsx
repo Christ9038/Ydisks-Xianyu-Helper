@@ -2,15 +2,16 @@
 import { act,cleanup,fireEvent,render,screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
-import { getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from '../api';
+import { getAccountSales,getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from '../api';
 import Dashboard from './Dashboard';
 
-vi.mock('../api', /* dashboardApiMockFactory 保留真实导出并替换四个网络请求。 */ async (importOriginal) => ({
+vi.mock('../api', /* dashboardApiMockFactory 保留真实导出并替换仪表盘网络请求。 */ async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   getDashboardStats: vi.fn(),
   getItems: vi.fn(),
   getOrderAnalytics: vi.fn(),
   getValidOrders: vi.fn(),
+  getAccountSales: vi.fn(),
 }));
 vi.mock('../DashboardTrendChart', /* trendChartFactory 用空组件替换趋势图，避免 jsdom 无法测量尺寸。 */ () => ({
   DashboardTrendChart: /* trendChartStub 不渲染任何内容。 */ () => null,
@@ -41,6 +42,7 @@ describe('Dashboard 自定义日期', /* 当前测试组验证草稿、校验与
     vi.mocked(getItems).mockResolvedValue([]);
     analyticsMock.mockResolvedValue(analyticsFixture);
     vi.mocked(getValidOrders).mockResolvedValue({ orders: [], total: 0, truncated: false });
+    vi.mocked(getAccountSales).mockResolvedValue([]);
   });
   afterEach(/* 卸载页面。 */ () => cleanup());
 

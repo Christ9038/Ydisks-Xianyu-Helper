@@ -36,12 +36,12 @@ Notes:
 The console now provides a dedicated **API Management** page in the main navigation. A signed token represents the current Ydisks user; it does not expose any Xianyu Cookie.
 
 - `GET /api/v1/access-tokens` lists the current user's token summaries.
-- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default; 1–365 days allowed) and `write_limit_per_hour` (hourly write budget, 60 by default; 1–3600 allowed). The plaintext `token` is returned once, only in the creation response.
+- `POST /api/v1/access-tokens` issues a token. The body contains `name`, `scopes`, and optional `expires_in_days` (90 days by default, with a range of 1–365) and `write_limit_per_hour` (hourly write budget from 1 to 3600, with 0 or omission using the default of 60). For an unlimited hourly budget, set `unlimited_writes` to `true` and omit `write_limit_per_hour` or set it to 0. The plaintext `token` is returned once, only in the creation response.
 - `DELETE /api/v1/access-tokens/{token_id}` revokes a token owned by the current user. New Bearer requests using it are rejected immediately.
 - `GET /api/v1/access-tokens/{token_id}/audit` returns the latest 200 write requests of a token (kept for 30 days).
 - `GET /api/v1/token-info` is called with a Bearer token and returns its prefix, scopes and write budget; no scope is required.
 
-Write requests made with a token are audited and counted against the hourly budget; over budget returns 429 with `Retry-After`. Command-line access is described in [AI Agent access](AI-Agent-CLI).
+Every token's write requests are audited. Tokens with a finite hourly budget receive 429 with `Retry-After` when they exceed it. A `write_limit_per_hour` of 0 in token responses indicates an unlimited budget. Command-line access is described in [AI Agent access](AI-Agent-CLI).
 
 Token-management endpoints require a browser Cookie session and cannot be called with an API token. Changing the login password does not revoke issued tokens; revoke them individually if you suspect a leak. The server stores only the token's SHA-256 digest. List responses expose `id`, `name`, `prefix`, `scopes`, and creation/expiry/last-used/revocation times; they never expose the digest or plaintext. Send the token in the standard header:
 

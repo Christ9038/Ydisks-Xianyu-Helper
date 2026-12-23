@@ -12662,6 +12662,25 @@ components:
         refunded_amount: {type: number}
         refunded_orders: {type: integer}
         daily: {type: array, items: {type: object, required: [date, sales_amount, received_amount, refunded_amount, order_count], properties: {date: {type: string}, sales_amount: {type: number}, received_amount: {type: number}, refunded_amount: {type: number}, order_count: {type: integer}}}}
+        accounts:
+          type: array
+          description: 按卖家账号和用户本地日期聚合的销售额、已收货款和退货货款。
+          items:
+            type: object
+            required: [account_id, name, daily]
+            properties:
+              account_id: {type: string}
+              name: {type: string}
+              daily:
+                type: array
+                items:
+                  type: object
+                  required: [date, amount]
+                  properties:
+                    date: {type: string, format: date}
+                    amount: {type: number, description: 当日已发货与已完成订单的金额合计（元）。}
+                    received_amount: {type: number, description: 当日已完成订单的金额合计（元）。}
+                    refunded_amount: {type: number, description: 当日已取消订单的金额合计（元）。}
     SessionStatusResponse:
       type: object
       required: [authenticated, initialized, is_admin]
@@ -13211,7 +13230,8 @@ components:
             type: string
             enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
-        write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限；0 或省略使用默认值 60}
+        write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限。未启用不限时，0 或省略使用默认值 60}
+        unlimited_writes: {type: boolean, description: true 表示不限每小时写请求次数，此时 write_limit_per_hour 必须省略或为 0}
     APIAccessTokenAuditEntry:
       type: object
       required: [id, method, path, status, created_at]
@@ -13243,7 +13263,7 @@ components:
       type: object
       required: [id, name, prefix, scopes, created_at, expires_at, last_used_at, revoked_at, write_limit_per_hour]
       properties:
-        write_limit_per_hour: {type: integer, description: 每小时写请求上限；0 表示不限（仅升级前签发的令牌）}
+        write_limit_per_hour: {type: integer, description: 每小时写请求上限；0 表示不限}
         id: {type: string}
         name: {type: string}
         prefix: {type: string}

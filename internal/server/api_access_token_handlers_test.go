@@ -115,3 +115,50 @@ func TestAPIAccessTokenManagementAndBearerUse(t *testing.T) {
 		t.Fatalf("revoked token status=%d body=%s", revokedRecorder.Code, revokedRecorder.Body.String())
 	}
 }
+
+// TestAPIAccessTokenUnlimitedWrites 验证不限令牌超过默认预算后仍可写入，且每次写入仍有审计。
+func TestAPIAccessTokenUnlimitedWrites(t *testing.T) {
+	// srv、cleanup 提供已预置测试账号的服务和清理函数。
+	srv, _, cleanup := newTestServer(t)
+	defer cleanup()
+	// handler 是包含令牌权限与写审计中间件的路由。
+	handler := srv.Router()
+	// session 是创建令牌和查看审计所需的登录会话。
+	session := loginHelper(t, handler)
+	// conflict 是同时请求不限和有限额度时的拒绝结果。
+	conflict := libraryRequest(t, handler, session, http.MethodPost, "/api/v1/access-tokens", "application/json", []byte(`{"name":"冲突","scopes":["chat:manage"],"unlimited_writes":true,"write_limit_per_hour":60}`))
+	if conflict.Code != http.StatusBadRequest {
+		t.Fatalf("conflicting write budget: status=%d", conflict.Code)
+	}
+	// issued 是浏览器会话发起的不限令牌签发响应。
+	issued := libraryRequest(t, handler, session, http.MethodPost, "/api/v1/access-tokens", "application/json", []byte(`{"name":"不限","scopes":["chat:manage"],"unlimited_writes":true}`))
+	// created 保存新令牌及摘要，明文仅用于本测试中的认证请求。
+	var created apiAccessTokenCreatedResponse
+	// err 是对签发响应进行 JSON 解码时的错误。
+	if err := json.Unmarshal(issued.Body.Bytes(), &created); err != nil || issued.Code != http.StatusCreated || created.Token == "" || created.Data.WriteLimitPerHour != 0 {
+		t.Fatalf("unlimited issuance: status=%d limit=%d err=%v", issued.Code, created.Data.WriteLimitPerHour, err)
+	}
+	// writeCount 比默认每小时额度多一次，确保请求实际通过限额检查。
+	const writeCount = apikey.DefaultWriteLimitPerHour + 1
+	// attempt 是同一令牌在一个小时内写入本地备注的序号。
+	for attempt := range writeCount {
+		// request 使用不限令牌覆盖同一条本地备注，不触发平台请求。
+		request := httptest.NewRequest(http.MethodPut, "/api/v1/chat/buyer-notes/buyer1", strings.NewReader(`{"account_id":"acc1","content":"测试备注"}`))
+		request.Header.Set("Authorization", "Bearer "+created.Token)
+		request.Header.Set("Content-Type", "application/json")
+		// response 记录当前写入结果。
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("write %d: status=%d body=%s", attempt+1, response.Code, response.Body.String())
+		}
+	}
+	// recorded 是通过管理接口回读的不限令牌审计记录。
+	recorded := libraryRequest(t, handler, session, http.MethodGet, "/api/v1/access-tokens/"+created.Data.ID+"/audit", "", nil)
+	// audit 保存审计列表和查询状态。
+	var audit apiAccessTokenAuditResponse
+	// err 是解码审计响应时的错误。
+	if err := json.Unmarshal(recorded.Body.Bytes(), &audit); err != nil || recorded.Code != http.StatusOK || len(audit.Data) != writeCount || audit.Data[0].Status != http.StatusOK {
+		t.Fatalf("write audit: status=%d entries=%d err=%v", recorded.Code, len(audit.Data), err)
+	}
+}
