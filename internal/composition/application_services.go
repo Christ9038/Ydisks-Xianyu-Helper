@@ -751,11 +751,15 @@ func publishBatchFailure(err error, batchStatus string) (string, string) {
 	var uncertainErr *itemapp.UncertainRemotePublishError
 	// postErr 指向远端发布后本地持久化失败的应用错误，结果必须转人工核对。
 	var postErr *itemapp.PostPublishError
+	// imageErr 表示上传阶段已中止，尚未发出商品发布请求。
+	var imageErr *itemapp.ImageUploadError
 	if errors.As(err, &uncertainErr) {
 		failureKind = "uncertain_remote"
 		message += "；远端结果未能可靠落库，禁止自动重试，请人工核对闲鱼商品列表"
 	} else if errors.As(err, &postErr) {
 		failureKind = "post_publish"
+	} else if errors.As(err, &imageErr) {
+		failureKind = "image_upload"
 	}
 	if batchStatus == "canceled" || batchStatus == "canceling" {
 		if failureKind == "uncertain_remote" {

@@ -2,8 +2,6 @@ package automation
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,9 +10,6 @@ import (
 	"xianyu-go/internal/xianyu/mtop"
 	"xianyu-go/internal/xianyu/protocol"
 )
-
-// rotatingCookieNames 是平台响应会自动轮换、不能证明用户已重新登录的 Cookie：MTOP 签名令牌、风控放行票据和设备指纹。
-var rotatingCookieNames = []string{"_m_h5_c", "_m_h5_tk", "_m_h5_tk_enc", "x5sec", "x5secdata", "isg", "l", "tfstk", "cna", "mtop_partitioned_detect"}
 
 // noteDeferredPlatformBlock 在延期任务返回平台阻断错误时登记跨扫描的账号级阻断；其他错误不处理。
 // loginBefore 是执行前的登录态指纹：会话失效以它为准，执行中已成功续期的账号下一轮即可恢复；
@@ -83,18 +78,7 @@ func (c *accountTaskCoordinator) holdFingerprint(ctx context.Context, accountID 
 	if err != nil {
 		return "", err
 	}
-	// values 是去掉自动轮换项后的登录态 Cookie。
-	values := protocol.TransCookies(data.Value)
-	// name 是不参与比较的 Cookie 名。
-	for _, name := range rotatingCookieNames {
-		delete(values, name)
-	}
-	// raw、marshalErr 是键有序的稳定编码，只用于计算摘要。
-	raw, marshalErr := json.Marshal(values)
-	if marshalErr != nil {
-		return "", marshalErr
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+	return protocol.LoginStateDigest(data.Value), nil
 }
 
 // loginCredentialFingerprint 返回当前登录态指纹；读取失败返回空串，表示无法判断凭证变化。
