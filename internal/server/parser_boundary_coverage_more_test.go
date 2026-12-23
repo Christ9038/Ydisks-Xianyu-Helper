@@ -1,8 +1,11 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"testing"
+
+	itemapp "xianyu-go/internal/application/items"
 )
 
 // TestServerParserHelpersCoverBoundaryInputs 验证导入解析器、XLSX 单元格取值、字节上限和容量计算边界。
@@ -65,7 +68,7 @@ func TestServerParserHelpersCoverBoundaryInputs(t *testing.T) {
 	// indexCase 表示当前 Excel 列引用样例。
 	for _, indexCase := range indexCases {
 		// got 保存当前单元格引用转换出的零基列索引。
-		if got := xlsxCellIndex(indexCase.raw); got != indexCase.want {
+		if got, err := itemapp.XLSXColumnIndex(indexCase.raw, 0); err != nil || got != indexCase.want {
 			t.Errorf("列引用=%q got=%d want=%d", indexCase.raw, got, indexCase.want)
 		}
 	}
@@ -81,5 +84,48 @@ func TestServerParserHelpersCoverBoundaryInputs(t *testing.T) {
 	}
 	if minInt(1, 2) != 1 || minInt(2, 1) != 1 || minInt(2, 2) != 2 {
 		t.Fatal("minInt 边界结果错误")
+	}
+}
+
+// hostileXLSX 用 t 构造只含一张工作表的 XLSX，工作表正文为 sheetXML，用于验证超大列号与单元格数量会被拒绝。
+func hostileXLSX(t *testing.T, sheetXML string) []byte {
+	t.Helper()
+	// buffer 保存压缩包完整字节。
+	var buffer bytes.Buffer
+	// writer 负责创建测试压缩包条目。
+	writer := zip.NewWriter(&buffer)
+	// name、content 表示当前条目名称和内容。
+	for name, content := range map[string]string{
+		"xl/workbook.xml":            `<workbook><sheets><sheet name="Sheet1" id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml":   sheetXML,
+	} {
+		// file、createErr 保存当前条目写入器及创建错误。
+		file, createErr := writer.Create(name)
+		if createErr != nil {
+			t.Fatal(createErr)
+		}
+		if /* writeErr 保存当前条目内容写入错误。 */ _, writeErr := file.Write([]byte(content)); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	if /* closeErr 保存压缩包目录收尾错误。 */ closeErr := writer.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	return buffer.Bytes()
+}
+
+// TestServerXLSXParsersRejectHugeColumns 验证订单导入和卡密批量表格遇到伪造的超大列号时直接报错，而不是按列号分配内存。
+func TestServerXLSXParsersRejectHugeColumns(t *testing.T) {
+	// sheet 是约 1 KB 的恶意工作表：第二行引用一个约 84 亿列之外的单元格。
+	sheet := `<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>order_id</t></is></c></row>` +
+		`<row r="2"><c r="ZZZZZZZ2" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>`
+	// raw 是恶意表格的压缩包字节。
+	raw := hostileXLSX(t, sheet)
+	if /* err 保存本次解析调用的错误。 */ _, err := parseXLSXOrders(raw); err == nil {
+		t.Fatal("订单导入应拒绝超大列号")
+	}
+	if /* err 保存本次解析调用的错误。 */ _, err := parseXLSXPublishSheetWithLimit(raw, 0); err == nil {
+		t.Fatal("卡密批量表格应拒绝超大列号")
 	}
 }
