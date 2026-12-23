@@ -146,7 +146,7 @@ export interface APIAccessTokenSummary {
   last_used_at: number;
   /** 撤销时间；0 表示尚未撤销。 */
   revoked_at: number;
-  /** 每小时写请求上限；0 表示不限（仅升级前签发的令牌）。 */
+  /** 每小时写请求上限，0 表示不限。 */
   write_limit_per_hour: number;
 }
 
@@ -194,8 +194,10 @@ export const createAPIAccessToken = async (input: {
   scopes: APIAccessScope[];
   /** 有效期天数，0 由服务端使用默认值。 */
   expires_in_days: number;
-  /** 每小时写请求上限；省略时由服务端使用默认值 60。 */
+  /** 每小时写请求上限，未选择不限时默认每小时 60 次。 */
   write_limit_per_hour?: number;
+  /** 显式选择不限时设为 true，并省略有限的写请求上限。 */
+  unlimited_writes?: boolean;
 }): Promise<APIAccessTokenCreatedResponse> =>
   runContractRequest(signal => contractClient.POST('/api/v1/access-tokens', { body: input, signal }));
 

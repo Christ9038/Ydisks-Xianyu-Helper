@@ -65,6 +65,8 @@ Enter a service URL and secret only when you already have a trusted remote servi
 
 ## Change login credentials
 
+On mobile, Save all settings sits at the bottom of the page. Use Update login credentials in the credentials form to change your username or password.
+
 The Login credentials area shows the current login username. Enter the current password to change the management username and password: the username must be 3–64 characters, the new password at least 8 characters, and the new password and confirmation must match; a username that is already taken is reported as a conflict. Leave the new-password fields blank to change only the username; if neither username nor password changes, the server rejects the request (HTTP 400). On success the current session is invalidated and the page reloads shortly after, so sign in again with the new credentials and keep them separate from the Xianyu account password.
 
 ## Renewal log retention

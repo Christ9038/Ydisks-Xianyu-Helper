@@ -211,12 +211,36 @@ type SalesStats struct {
 	RefundedOrders int
 	// Daily 是按用户本地日期聚合的销售额/已收货款/退货货款明细。
 	Daily []SalesDailyStats
+	// Accounts 按账号和用户本地日期统计销售额、已收货款和退货货款。
+	Accounts []AccountSales
 	// CostAmount 是计入销售额的订单所发卡密的成本合计（元），按发货时的卡密组单位成本快照计算。
 	CostAmount float64
 	// GrossProfit 是销售额减去 CostAmount（元）；没有设置成本的订单按零成本计入。
 	GrossProfit float64
 	// CostedOrders 是计入销售额且有成本记录的订单数。
 	CostedOrders int
+}
+
+// AccountSales 保存单个账号用于趋势比较的日金额。
+type AccountSales struct {
+	// AccountID 是用于区分同名账号的稳定标识。
+	AccountID string
+	// Name 是账号的展示名称。
+	Name string
+	// Daily 是按日期排序的三项金额记录。
+	Daily []AccountSalesDay
+}
+
+// AccountSalesDay 是单个账号在一个本地日期的销售额、已收货款及退货货款。
+type AccountSalesDay struct {
+	// Date 是 YYYY-MM-DD 格式的用户本地日期。
+	Date string
+	// Amount 是已发货与已完成订单的金额合计（元）。
+	Amount float64
+	// ReceivedAmount 是已完成订单的金额合计（元）。
+	ReceivedAmount float64
+	// RefundedAmount 是已取消订单的金额合计（元）。
+	RefundedAmount float64
 }
 
 // SalesDailyStats 是单个本地日期的销售聚合结果。
@@ -309,4 +333,8 @@ type SalesDailyRecord struct {
 	Status string
 	// CreatedAt 是数据库中的订单创建时间文本。
 	CreatedAt string
+	// AccountID 是订单卖家账号的稳定标识。
+	AccountID string
+	// AccountName 是从该账号的备注或昵称得到的非敏感名称。
+	AccountName string
 }

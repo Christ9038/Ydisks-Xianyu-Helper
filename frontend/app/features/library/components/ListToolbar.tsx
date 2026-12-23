@@ -43,14 +43,14 @@ export interface ListToolbarProps {
 /** ListToolbar 是模板与图片列表共用的工具条，不持有状态，全部由父级推导。 */
 export const ListToolbar = ({ searchLabel, query, onQueryChange, selects, shown, total, active, onReset }: ListToolbarProps) => (
   <div className="flex flex-wrap items-center gap-3">
-    <div className="relative min-w-56">
+    <div className="relative w-full min-w-0 sm:w-56">
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
       <input type="search" aria-label={searchLabel} placeholder={searchLabel} className="ios-input w-full rounded-xl py-2.5 pl-9 pr-3 text-sm" value={query} onChange={/* 更新搜索词。 */ event => onQueryChange(event.target.value)} />
     </div>
     {selects.map(/* select 渲染一个筛选或排序下拉框。 */ select => (
-      <label key={select.label} className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-500">
+      <label key={select.label} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs font-bold text-gray-500">
         {select.label}
-        <select aria-label={select.label} className="ios-input rounded-xl px-2.5 py-2 text-sm font-medium text-gray-800" value={select.value} onChange={/* 切换取值。 */ event => select.onChange(event.target.value)}>
+        <select aria-label={select.label} className="ios-input min-w-0 rounded-xl px-2.5 py-2 text-sm font-medium text-gray-800" value={select.value} onChange={/* 切换取值。 */ event => select.onChange(event.target.value)}>
           {select.options.map(/* option 渲染一个选项。 */ option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </label>

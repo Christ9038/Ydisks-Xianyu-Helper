@@ -52,7 +52,7 @@ const isAbortError = (error: unknown): boolean => error instanceof Error && (err
 
 /**
  * useTemplateImport 管理 Excel 导入商品模板的完整流程。
- * onImported 在导入完成或中途取消时收到至今创建的模板主键，用于刷新列表并勾选新模板。
+ * onImported 在导入完成或中途取消且已创建模板时收到新模板主键；没有新模板时保留列表筛选和勾选。
  * 每个请求都有独立的 AbortController，并以代次号丢弃过期响应；卸载时取消请求并丢弃未完成的暂存任务。
  */
 export const useTemplateImport = (onImported: (templateIds: number[]) => void): TemplateImportState => {
@@ -159,7 +159,7 @@ export const useTemplateImport = (onImported: (templateIds: number[]) => void): 
         if (next.done) {
           pendingImportRef.current = '';
           setPhase('done');
-          onImportedRef.current(next.createdTemplateIds);
+          if (next.createdTemplateIds.length > 0) onImportedRef.current(next.createdTemplateIds);
           return;
         }
       }

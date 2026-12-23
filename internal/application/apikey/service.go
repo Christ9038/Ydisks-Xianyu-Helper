@@ -133,7 +133,7 @@ type Record struct {
 	LastUsedAt int64
 	// RevokedAt 是撤销时间；0 表示尚未撤销。
 	RevokedAt int64
-	// WriteLimitPerHour 是每小时写请求上限；0 表示不限（仅历史令牌）。
+	// WriteLimitPerHour 是每小时写请求上限；0 表示不限。
 	WriteLimitPerHour int
 }
 
@@ -155,7 +155,7 @@ type Summary struct {
 	LastUsedAt int64 `json:"last_used_at"`
 	// RevokedAt 是撤销时间；0 表示尚未撤销。
 	RevokedAt int64 `json:"revoked_at"`
-	// WriteLimitPerHour 是每小时写请求上限；0 表示不限（仅历史令牌）。
+	// WriteLimitPerHour 是每小时写请求上限；0 表示不限。
 	WriteLimitPerHour int `json:"write_limit_per_hour"`
 }
 
@@ -181,8 +181,10 @@ type CreateInput struct {
 	Scopes []string
 	// ExpiresInDays 是有效期天数；0 使用 90 天默认值。
 	ExpiresInDays int
-	// WriteLimitPerHour 是每小时写请求上限；0 使用默认值。
+	// WriteLimitPerHour 是有限预算的每小时写请求上限；未显式选择不限时，0 使用默认值。
 	WriteLimitPerHour int
+	// UnlimitedWrites 显式取消本令牌的每小时写预算，此时 WriteLimitPerHour 必须为 0。
+	UnlimitedWrites bool
 }
 
 // Created 是签发成功的结果；Token 只允许在本次创建响应中展示一次。
@@ -237,12 +239,14 @@ func (service *Service) Create(ctx context.Context, userID int64, input CreateIn
 	if expiryDays < 1 || expiryDays > MaxExpiryDays {
 		return Created{}, fmt.Errorf("%w：有效期必须为 1–%d 天", ErrInvalidInput, MaxExpiryDays)
 	}
-	// writeLimit 是本次令牌的每小时写请求上限。
+	// writeLimit 是本次令牌的每小时写请求上限；持久化为 0 表示不限。
 	writeLimit := input.WriteLimitPerHour
-	if writeLimit == 0 {
+	switch {
+	case input.UnlimitedWrites && writeLimit != 0:
+		return Created{}, fmt.Errorf("%w：选择不限时，每小时写请求上限必须省略或为 0", ErrInvalidInput)
+	case !input.UnlimitedWrites && writeLimit == 0:
 		writeLimit = DefaultWriteLimitPerHour
-	}
-	if writeLimit < 1 || writeLimit > MaxWriteLimitPerHour {
+	case writeLimit < 0 || writeLimit > MaxWriteLimitPerHour:
 		return Created{}, fmt.Errorf("%w：每小时写请求上限必须为 1–%d", ErrInvalidInput, MaxWriteLimitPerHour)
 	}
 	// scopes、err 保存去重排序后的权限集合及未知或空权限输入错误。

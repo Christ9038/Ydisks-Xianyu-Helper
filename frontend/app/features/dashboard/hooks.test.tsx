@@ -2,11 +2,12 @@
 import { act,renderHook,waitFor } from '@testing-library/react';
 import { beforeEach,describe,expect,test,vi } from 'vitest';
 import type { DashboardStats,Item,OrderAnalyticsResponse } from './api';
-import { getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from './api';
+import { getAccountSales,getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from './api';
 import type { UseDashboardOptions } from './hooks';
 import { useDashboard } from './hooks';
 
 vi.mock('./api', /* dashboardApiMockFactory 提供仪表盘 Hook 的确定性 API 替身。 */ () => ({
+  getAccountSales: vi.fn(),
   getDashboardStats: vi.fn(),
   getItems: vi.fn(),
   getOrderAnalytics: vi.fn(),
@@ -43,6 +44,7 @@ describe('useDashboard', /* 当前回调处理仪表盘并行请求和派生数�
     getItemsMock.mockResolvedValue(itemsFixture);
     getAnalyticsMock.mockResolvedValue(analyticsFixture);
     getValidOrdersMock.mockResolvedValue(validOrdersFixture);
+    vi.mocked(getAccountSales).mockResolvedValue([]);
   });
 
   test('并行加载概览和时间范围数据后生成派生结果', /* 当前回调验证仪表盘成功加载路径。 */ async () => {
@@ -73,6 +75,51 @@ describe('useDashboard', /* 当前回调处理仪表盘并行请求和派生数�
       () => expect(getStatsMock).toHaveBeenCalledTimes(2),
     );
   });
+
+  test('切换日期取消旧销售请求，失败可重试',
+    // 验证趋势请求的失败和晚到结果只影响当前范围内的曲线。
+    async () => {
+      // pending 将第一轮销售响应延迟到日期切换之后。
+      const pending: {
+        /** 旧请求的响应回调，由测试安排完成时机。 */
+        resolve?: (series: []) => void;
+      } = {};
+      vi.mocked(getAccountSales).mockImplementationOnce(
+        // 旧日期请求由测试控制完成时间。
+        () => new Promise(
+          // resolve 用于在新范围加载后让旧请求返回。
+          resolve => { pending.resolve = resolve; },
+        ),
+      ).mockRejectedValueOnce(new Error('趋势接口暂不可用'));
+      // hook 允许模拟从今天切换到昨天。
+      const hook = renderHook(
+        // options 是用户已应用的日期范围。
+        (options: UseDashboardOptions) => useDashboard(options),
+        { initialProps: dashboardOptions },
+      );
+      // oldSignal 是第一个范围请求的取消信号。
+      const oldSignal = vi.mocked(getAccountSales).mock.calls[0][1]?.signal;
+      hook.rerender({ ...dashboardOptions, range: 'yesterday' });
+      expect(oldSignal?.aborted).toBe(true);
+      await waitFor(
+        // 第二轮趋势响应失败，但仪表盘既有统计仍可正常加载。
+        () => {
+          expect(hook.result.current.accountSales.error).toBe(true);
+          expect(hook.result.current.status.range).toBe('success');
+        },
+      );
+      await act(
+        // 已取消的请求即使返回，也不得清除新范围的错误提示。
+        async () => pending.resolve?.([]),
+      );
+      expect(hook.result.current.accountSales.error).toBe(true);
+      act(hook.result.current.refresh);
+      await waitFor(
+        // 重试完成时显示当前范围的空数据，旧错误已清除。
+        () => expect(hook.result.current.accountSales).toMatchObject({ series: [], loading: false }),
+      );
+    },
+  );
 
   test('概览请求失败时展示错误状态并保留范围请求', /* 当前回调验证概览错误分支。 */ async () => {
     getStatsMock.mockRejectedValueOnce(new Error('概览服务失败'));
