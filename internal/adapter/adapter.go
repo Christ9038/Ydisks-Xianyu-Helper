@@ -83,6 +83,8 @@ type Adapter struct {
 	initialOrderSync func(context.Context, string) error
 	// soldItemRelist 在付款事件处理完成后按账号开关把已售商品重新上架；仅在进程组合期注入，运行中不可替换，nil 表示未启用。
 	soldItemRelist func(ctx context.Context, accountID, itemID, orderID string)
+	// refundChecker 在买家发起退款时回调 API 卡退款接口；仅在进程组合期注入，nil 表示不处理退款事件。
+	refundChecker *apiRefundChecker
 
 	// orderDetails 协调自动发货订单详情访问；它与订单刷新运行时共享，按账号限流并合并同订单并发请求。
 	orderDetails *OrderDetailCoordinator
@@ -229,6 +231,8 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	// chatApplication 是人工消息页面和自动回复共用的聊天应用服务。
 	chatApplication := NewChatSendingApplication(chatService, store, manager, func() mtop.Client { return mtop.NewClient() })
 	replyDelivery = NewChatReplyDelivery(chatApplication)
+	// refundChecker 复用聊天回复端口，使退款 API 返回的文案进入聊天记录；在账号启动前固定注入。
+	runtimeAdapter.refundChecker = newAPIRefundChecker(store, replyDelivery, logger)
 	// notifier 是自动化与账号告警共用的通知出口，构造完成后不可替换；对外地址用于消息通知查看链接。
 	notifier := notify.NewWithOptions("", store, logger, notify.Options{PublicBaseURL: bundleOptions.PublicBaseURL})
 	// automationSenders 为自动化图片卡密注入“临时下载、平台上传、WebSocket 发送”链路，不在本地保存图片。

@@ -513,7 +513,18 @@ func (a *AutomationRules) startRunAction(ctx context.Context, execer sqlExecer, 
 	}
 	// n、err 保存领取行数和驱动计数错误，只有恰好一行更新才允许外部动作。
 	n, err := res.RowsAffected()
-	return err == nil && n == 1, err
+	if err != nil || n != 1 {
+		return false, err
+	}
+	// factQuery 在同一事务内为付款发货运行留存独立发货事实；外部动作开始前写入，规则删除后仍能阻止自动二次发货。
+	factQuery := dialectInsertIgnorePrefix(a.Dialect) + ` INTO order_paid_deliveries(order_id,cookie_id)
+		SELECT order_id,cookie_id FROM automation_runs
+		WHERE id=? AND trigger_type='order_paid' AND COALESCE(order_id,'')<>'' AND cookie_id<>''` + dialectInsertIgnore(a.Dialect, []string{"order_id", "cookie_id"})
+	// factErr 必须与动作检查点一起回滚，不能把未持久化发货事实的执行权交给外部动作。
+	if _, factErr := execer.ExecContext(ctx, factQuery, runID); factErr != nil {
+		return false, factErr
+	}
+	return true, nil
 }
 
 // AbortRunAction 封装Abort运行动作业务协调。

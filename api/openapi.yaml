@@ -3524,6 +3524,40 @@ paths:
         '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
         '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+  "/api/v1/chat/orders":
+    get:
+      operationId: getApiV1ChatOrders
+      summary: 读取聊天会话关联的本地订单与退款 API 结论
+      description: 按卖家账号与买家匹配本地已同步的订单，会话或商品关联的订单排在前面；最多 20 笔。只读数据库，不访问平台。响应包含收货人、手机号与地址，禁止缓存，不对访问令牌开放。
+      security: [{cookieAuth: []}]
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema: {type: string}
+        - name: buyer_id
+          in: query
+          required: false
+          schema: {type: string}
+        - name: chat_id
+          in: query
+          required: false
+          schema: {type: string}
+        - name: item_id
+          in: query
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatOrdersResponse'
+        '400': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '401': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '403': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
+        '500': {description: 统一错误响应, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResponse'}}}}
   "/api/v1/chat/sessions/handoff":
     put:
       operationId: putApiV1ChatSessionHandoff
@@ -11271,6 +11305,66 @@ components:
         page: {type: integer}
         page_size: {type: integer}
         total_pages: {type: integer}
+    ChatOrdersResponse:
+      type: object
+      required: [success, orders]
+      properties:
+        success: {type: boolean}
+        item: {$ref: '#/components/schemas/ChatOrderItem'}
+        orders:
+          type: array
+          items: {$ref: '#/components/schemas/ChatOrder'}
+    ChatOrderItem:
+      type: object
+      required: [item_id, title, image, price]
+      properties:
+        item_id: {type: string}
+        title: {type: string}
+        image: {type: string}
+        price: {type: string, description: 商品标价，与订单实付分开展示；未同步时为空。}
+    ChatOrder:
+      type: object
+      required: [order_id, match, order_status, amount, quantity, spec_name, spec_value, item_id, item_title, item_image, item_price, chat_id, created_at, paid_at, shipped_at, receiver_name, receiver_phone, receiver_address, receiver_city, api_delivered, refund_api_configured, api_card_groups, refund_configured_groups, refund_checks]
+      properties:
+        order_id: {type: string}
+        match: {type: string, enum: [chat, item, buyer], description: 订单与当前会话的关联方式。}
+        order_status: {type: string}
+        amount: {type: string, description: 订单实付金额；空字符串表示未同步。}
+        quantity: {type: string, description: 购买份数；空字符串表示未知，不默认为 1。}
+        spec_name: {type: string}
+        spec_value: {type: string}
+        item_id: {type: string}
+        item_title: {type: string}
+        item_image: {type: string}
+        item_price: {type: string}
+        chat_id: {type: string}
+        created_at: {type: string}
+        paid_at: {type: string}
+        shipped_at: {type: string}
+        receiver_name: {type: string}
+        receiver_phone: {type: string}
+        receiver_address: {type: string}
+        receiver_city: {type: string}
+        api_delivered: {type: boolean}
+        refund_api_configured: {type: boolean}
+        api_card_groups: {type: integer, minimum: 0, description: 订单中由当前账号以 API 方式发货的卡密组数量。}
+        refund_configured_groups: {type: integer, minimum: 0, description: 其中启用了退款 API 的卡密组数量；小于 api_card_groups 时部分卡密无法由接口判断。}
+        refund_checks:
+          type: array
+          items: {$ref: '#/components/schemas/ChatOrderRefundCheck'}
+    ChatOrderRefundCheck:
+      type: object
+      required: [card_id, event_key, status, message, message_status, http_status, error_reason, attempts, updated_at]
+      properties:
+        card_id: {type: integer}
+        event_key: {type: string, description: 触发本次回调的退款卡片平台消息 ID，与聊天消息的 message_key 相同；为空表示卡片没有可用 ID。}
+        status: {type: string, enum: [pending, refundable, not_refundable, failed], description: failed 表示超时、网络错误、非 2xx 或格式不符，只能视为无法判断。}
+        message: {type: string}
+        message_status: {type: string, enum: ['', sent, failed]}
+        http_status: {type: integer}
+        error_reason: {type: string, enum: ['', timeout, network, http_status, invalid_response, config_invalid, interrupted], description: interrupted 表示回调在进程中断等情况下超过 5 分钟仍未结束，按无法判断展示。}
+        attempts: {type: integer}
+        updated_at: {type: integer}
     OrderDeliveredCardsResponse:
       type: object
       required: [success, data]
@@ -11336,6 +11430,29 @@ components:
         params_action: {type: string, enum: [retain, replace, clear]}
         response_path: {type: string}
         retry_enabled: {type: boolean}
+        refund:
+          description: 可选的退款回调配置。省略表示保留已保存配置，null 表示清除，对象表示整体替换。
+          allOf:
+            - $ref: '#/components/schemas/APIRefundConfigMutation'
+          nullable: true
+    APIRefundConfigMutation:
+      type: object
+      description: 买家发起退款时回调的用户接口；请求模板支持与发货相同的占位符，另有 {delivered_content} 与 {card_id}。
+      properties:
+        enabled: {type: boolean}
+        url: {type: string}
+        method: {type: string, enum: [GET, POST], default: POST}
+        timeout_seconds: {type: integer, minimum: 1, maximum: 60, default: 10}
+        headers:
+          type: object
+          additionalProperties: true
+        params:
+          type: object
+          additionalProperties: true
+        body:
+          type: object
+          additionalProperties: true
+        content_type: {type: string, default: application/json}
     APICardConfigResponse:
       type: object
       required: [url, method, timeout_seconds, content_type, retry_enabled, headers_configured, params_configured, ready]
@@ -11348,6 +11465,7 @@ components:
         retry_enabled: {type: boolean}
         headers_configured: {type: boolean}
         params_configured: {type: boolean}
+        refund_configured: {type: boolean, description: 是否已配置并启用退款 API；不返回退款地址或模板。}
         ready: {type: boolean}
         validation_error: {type: string}
     CardAPIEditorResponse:
@@ -11363,6 +11481,19 @@ components:
         body: {type: string}
         response_path: {type: string}
         retry_enabled: {type: boolean}
+        refund: {$ref: '#/components/schemas/CardAPIRefundEditor'}
+    CardAPIRefundEditor:
+      type: object
+      required: [enabled, url, method, timeout_seconds, content_type, headers, params, body]
+      properties:
+        enabled: {type: boolean}
+        url: {type: string}
+        method: {type: string, enum: [GET, POST]}
+        timeout_seconds: {type: integer}
+        content_type: {type: string}
+        headers: {type: string, description: 所属用户主动编辑用的完整退款请求头JSON，禁止缓存和日志记录}
+        params: {type: string}
+        body: {type: string}
     CardAPITestRequest:
       type: object
       required: [api_config]

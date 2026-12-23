@@ -312,28 +312,21 @@ func (c *Cards) CommitFirstBatchData(ctx context.Context, cardID int64, snapshot
 	return nil
 }
 
-// AppendBatchData 往 data 类型卡密组追加卡密号（按行）。返回新增的有效（非空）行数。
-// 已有 data_content 非空时在末尾换行追加，否则直接写入。
-// AppendBatchData 封装Append批次数据业务协调。
+// AppendBatchData 往 data 类型卡密组 cardID 追加卡密号（按行），返回实际追加的行数；ctx 控制取消。
+// 追加前按去除首尾空白后的内容去重：同一次提交里的重复行只保留第一条，已在当前库存或该组售出台账
+// （待核对与已售）中出现的行直接跳过，避免同一卡密被卖给两个买家，也让网络失败后的重复提交不再多加库存。
+// 全部被跳过时返回 0 且不报错，调用方用提交行数减去返回值得到跳过的重复条数。
 func (c *Cards) AppendBatchData(ctx context.Context, cardID int64, content string) (int, error) {
-	// lines 用于本次流程后续判断的lines
-	lines := splitLines(content)
-	// valid 用于本次流程后续判断的有效
-	valid := 0
-	// l 表示当前遍历过程中的l
-	for _, l := range lines {
-		if strings.TrimSpace(l) != "" {
-			valid++
-		}
-	}
-	if valid == 0 {
+	// candidates 保存去掉空行、按出现顺序去重后的待追加卡密。
+	candidates := uniqueTrimmedLines(splitLines(content))
+	if len(candidates) == 0 {
 		return 0, errors.New("无有效卡密行")
 	}
 	for // attempts 用于本次流程后续判断的尝试次数
 	attempts := 0; attempts < 20; attempts++ {
-		// existing 用于本次流程后续判断的existing
+		// existing 保存当前库存快照，追加以它为 CAS 条件，并用于过滤已在库存中的卡密。
 		var existing sql.NullString
-		// err 用于本次流程后续判断的err
+		// err 保存库存快照读取错误。
 		err := c.DB.QueryRowContext(ctx, `SELECT data_content FROM cards WHERE id=?`, cardID).Scan(&existing)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -341,12 +334,28 @@ func (c *Cards) AppendBatchData(ctx context.Context, cardID int64, content strin
 			}
 			return 0, err
 		}
-		// merged 用于本次流程后续判断的merged
-		merged := content
-		if existing.Valid && existing.String != "" {
-			merged = existing.String + "\n" + content
+		// known 保存库存与售出台账中已出现的卡密；台账在库存快照之后读取，期间的预留会使下方 CAS 失败并重读。
+		known, knownErr := c.knownBatchDataLines(ctx, cardID, existing.String)
+		if knownErr != nil {
+			return 0, knownErr
 		}
-		// res、err 用于本次流程后续判断的res、err
+		// fresh 保存本次真正需要追加的卡密行。
+		fresh := make([]string, 0, len(candidates))
+		// line 表示当前待判断的卡密行。
+		for _, line := range candidates {
+			if /* seen 表示该卡密已在库存或售出台账中出现。 */ _, seen := known[line]; !seen {
+				fresh = append(fresh, line)
+			}
+		}
+		if len(fresh) == 0 {
+			return 0, nil
+		}
+		// merged 保存追加后的完整库存文本。
+		merged := joinLines(fresh)
+		if existing.Valid && existing.String != "" {
+			merged = existing.String + "\n" + merged
+		}
+		// res、err 保存带库存快照守卫的更新结果及数据库错误。
 		res, err := c.DB.ExecContext(ctx,
 			`UPDATE cards SET data_content=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND `+c.exactText("COALESCE(data_content,'')"),
 			merged, cardID, existing.String)
@@ -355,10 +364,62 @@ func (c *Cards) AppendBatchData(ctx context.Context, cardID int64, content strin
 		}
 		if // affected、err 用于本次流程后续判断的affected、err
 		affected, err := res.RowsAffected(); err == nil && affected == 1 {
-			return valid, nil
+			return len(fresh), nil
 		}
 	}
 	return 0, errors.New("追加卡密时库存并发修改过于频繁")
+}
+
+// uniqueTrimmedLines 去除 lines 每行首尾空白和空行，并按首次出现顺序去重。
+func uniqueTrimmedLines(lines []string) []string {
+	// seen 保存已经保留的卡密内容。
+	seen := make(map[string]struct{}, len(lines))
+	// out 保存去重后的卡密行。
+	out := make([]string, 0, len(lines))
+	// line 表示当前原始行。
+	for _, line := range lines {
+		// trimmed 是去除首尾空白后的卡密内容。
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if /* duplicate 表示该卡密在本次提交中已经出现过。 */ _, duplicate := seen[trimmed]; duplicate {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// knownBatchDataLines 返回卡密组 cardID 当前库存 stock 与售出台账中已出现过的卡密集合（去除首尾空白）。
+// 台账包含待核对与已售记录；卡密明文只在内存中比较，不写日志。
+func (c *Cards) knownBatchDataLines(ctx context.Context, cardID int64, stock string) (map[string]struct{}, error) {
+	// known 保存已出现的卡密内容。
+	known := map[string]struct{}{}
+	// line 表示当前库存行。
+	for _, line := range splitLines(stock) {
+		if /* trimmed 是去除首尾空白后的库存卡密。 */ trimmed := strings.TrimSpace(line); trimmed != "" {
+			known[trimmed] = struct{}{}
+		}
+	}
+	// rows、err 保存该卡密组售出台账的卡密内容查询结果。
+	rows, err := c.DB.QueryContext(ctx, `SELECT content FROM card_sale_records WHERE card_id=?`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		// sold 保存一条台账记录的卡密内容。
+		var sold string
+		if /* scanErr 保存台账内容读取错误。 */ scanErr := rows.Scan(&sold); scanErr != nil {
+			return nil, scanErr
+		}
+		if /* trimmed 是去除首尾空白后的台账卡密。 */ trimmed := strings.TrimSpace(sold); trimmed != "" {
+			known[trimmed] = struct{}{}
+		}
+	}
+	return known, rows.Err()
 }
 
 // splitLines / joinLines 统一处理多行库存内容。
