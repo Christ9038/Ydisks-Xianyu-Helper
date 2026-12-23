@@ -56,7 +56,7 @@ const APIAccessTokensSection: React.FC = () => {
   const [scopes, setScopes] = useState<APIAccessScope[]>([]);
   // expiresInDays 保存新令牌的有效期。
   const [expiresInDays, setExpiresInDays] = useState(90);
-  // writeLimit 保存新令牌的每小时写请求上限。
+  // writeLimit 保存表单选择的每小时写请求上限，0 代表用户选择不限；setWriteLimit 更新草稿。
   const [writeLimit, setWriteLimit] = useState(60);
   // audit 管理当前展开令牌的写请求记录。
   const audit = useAPIAccessTokenAudit();
@@ -87,7 +87,12 @@ const APIAccessTokensSection: React.FC = () => {
     setNotice('');
     try {
       // result 是本次签发返回的一次性令牌和非敏感摘要。
-      const result = await createAPIAccessToken({ name: name.trim(), scopes, expires_in_days: expiresInDays, write_limit_per_hour: writeLimit });
+      const result = await createAPIAccessToken({
+        name: name.trim(),
+        scopes,
+        expires_in_days: expiresInDays,
+        ...(writeLimit === 0 ? { unlimited_writes: true } : { write_limit_per_hour: writeLimit }),
+      });
       setCreatedToken(result.token);
       setName('');
       setScopes([]);
@@ -172,6 +177,7 @@ const APIAccessTokensSection: React.FC = () => {
                 <option value={60}>60 次</option>
                 <option value={300}>300 次</option>
                 <option value={1200}>1200 次</option>
+                <option value={0}>不限</option>
               </select>
             </label>
           </div>
@@ -217,7 +223,7 @@ const APIAccessTokensSection: React.FC = () => {
                   <div className="flex flex-wrap gap-1">{token.scopes.map(/* scope 是当前令牌被授予的一项权限。 */ scope => <span key={scope} className="rounded bg-gray-100 px-1.5 py-1 font-mono text-[10px] text-gray-600">{scope}</span>)}</div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 text-[11px] text-gray-500"><span>签发：{formatUnixTime(token.created_at)}</span><span>过期：{formatUnixTime(token.expires_at)}</span><span>最近使用：{formatUnixTime(token.last_used_at)}</span></div>
                   <div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
-                    <span>写操作上限：{token.write_limit_per_hour > 0 ? `每小时 ${token.write_limit_per_hour} 次` : '不限（旧令牌，建议撤销后重新签发）'}</span>
+                    <span>写操作上限：{token.write_limit_per_hour > 0 ? `每小时 ${token.write_limit_per_hour} 次` : '不限'}</span>
                     <button type="button" onClick={/* 点击后展开或收起该令牌的写请求记录。 */ () => void audit.toggle(token.id)} className="font-semibold text-gray-600 hover:text-gray-900">{audit.openId === token.id ? '收起操作记录' : '操作记录'}</button>
                   </div>
                   {audit.openId === token.id && (

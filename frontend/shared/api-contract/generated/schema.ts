@@ -5204,8 +5204,10 @@ export interface components {
             scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage" | "cards:read" | "cards:manage" | "library:read" | "library:manage" | "accounts:manage" | "items:manage" | "chat:manage" | "analytics:read" | "notifications:read")[];
             /** @default 90 */
             expires_in_days: number;
-            /** @description 每小时写请求上限；0 或省略使用默认值 60 */
+            /** @description 每小时写请求上限。未启用不限时，0 或省略使用默认值 60 */
             write_limit_per_hour?: number;
+            /** @description true 表示不限每小时写请求次数，此时 write_limit_per_hour 必须省略或为 0 */
+            unlimited_writes?: boolean;
         };
         APIAccessTokenAuditEntry: {
             /** Format: int64 */
@@ -5229,7 +5231,7 @@ export interface components {
             write_limit_per_hour: number;
         };
         APIAccessTokenSummary: {
-            /** @description 每小时写请求上限；0 表示不限（仅升级前签发的令牌） */
+            /** @description 每小时写请求上限；0 表示不限 */
             write_limit_per_hour: number;
             id: string;
             name: string;
