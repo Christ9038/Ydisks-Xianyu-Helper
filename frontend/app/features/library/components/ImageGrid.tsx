@@ -41,7 +41,7 @@ export const ImageGrid = ({ images, selectedIds = [], onToggle, onDelete, checke
       // usedBy 是引用该图片的模板数。
       const usedBy = usage?.get(image.id) ?? 0;
       return (
-        <article key={image.id} className={`group relative overflow-hidden ios-card rounded-xl bg-white ${order >= 0 || checked ? 'ring-2 ring-emerald-300' : ''}`}>
+        <article key={image.id} className={`group relative min-w-0 overflow-hidden ios-card rounded-xl bg-white ${order >= 0 || checked ? 'ring-2 ring-emerald-300' : ''}`}>
           <button type="button" disabled={disabled} aria-pressed={onToggle ? order >= 0 : undefined} aria-label={onToggle ? `选择图片 ${image.filename}` : `预览图片 ${image.filename}`} className={`block w-full ${onToggle ? '' : 'cursor-zoom-in'}`} onClick={/* 选择模式切换选中，管理模式打开大图预览。 */ () => onToggle ? onToggle(image) : setPreviewIndex(index)}>
             <img src={libraryImageUrl(image.id)} alt={image.filename} loading="lazy" className="aspect-square w-full object-cover" />
           </button>

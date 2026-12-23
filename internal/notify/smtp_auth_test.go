@@ -51,9 +51,9 @@ func TestSendEmailLOGINOnly(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- serveLOGINFixture(server) }()
 	// original 保存原拨号器，当前测试结束时恢复，避免影响其他通知测试。
-	original := dialPublicSMTP
-	dialPublicSMTP = func(context.Context, string, string, time.Duration) (net.Conn, error) { return client, nil }
-	t.Cleanup(func() { dialPublicSMTP = original })
+	original := dialSMTP
+	dialSMTP = func(context.Context, string, string, time.Duration) (net.Conn, error) { return client, nil }
+	t.Cleanup(func() { dialSMTP = original })
 	// cfg 使用虚构账号和独立发件地址；仅在本地管道中关闭 TLS，公网拒绝由安全回归覆盖。
 	cfg := map[string]any{
 		"smtp_server": "localhost", "smtp_port": "25", "smtp_use_tls": false,

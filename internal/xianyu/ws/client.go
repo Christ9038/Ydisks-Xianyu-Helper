@@ -69,7 +69,7 @@ type Conn struct {
 
 	pendingMu sync.Mutex
 	pending   map[string]chan map[string]any
-	pushes    chan incomingFrame
+	pushes    *pushQueue
 
 	// syncMu 保护 syncClosed、syncRunning、syncRerun；持锁期间不得执行 I/O。
 	syncMu sync.Mutex
@@ -81,13 +81,6 @@ type Conn struct {
 	syncRerun bool
 	// bg 登记同步恢复 goroutine，Close 负责 Wait。
 	bg sync.WaitGroup
-}
-
-// incomingFrame 用于本次流程后续判断的incomingFrame
-type incomingFrame struct {
-	messageType websocket.MessageType
-	data        []byte
-	parsed      map[string]any
 }
 
 // SetRecorder 设置帧记录器。
@@ -321,7 +314,7 @@ func (c *Conn) ensureReadPump() {
 		c.readCtx, c.readCancel = context.WithCancel(context.Background())
 		c.readDone = make(chan struct{})
 		c.pending = make(map[string]chan map[string]any)
-		c.pushes = make(chan incomingFrame, 128)
+		c.pushes = newPushQueue(pushQueueLimit)
 		go c.readPump()
 	})
 }
@@ -609,9 +602,12 @@ func (c *Conn) readPump() {
 		}
 		// incoming 用于本次流程后续判断的incoming
 		incoming := incomingFrame{messageType: messageType, data: append([]byte(nil), data...), parsed: parsed}
-		select {
-		case c.pushes <- incoming:
-		case <-c.readCtx.Done():
+		if !c.pushes.push(incoming) {
+			c.logger.Error("WS 推送积压超过上限，主动断开连接", "limit", pushQueueLimit)
+			c.readErrMu.Lock()
+			c.readErr = errPushQueueOverflow
+			c.readErrMu.Unlock()
+			_ = c.ws.CloseNow()
 			return
 		}
 	}
@@ -714,21 +710,23 @@ func (c *Conn) HeartbeatLoop(ctx context.Context, interval time.Duration) error 
 func (c *Conn) ReceiveLoop(ctx context.Context, onMessage func(decrypted map[string]any)) error {
 	c.ensureReadPump()
 	for {
-		// frame 用于本次流程后续判断的frame
-		var frame incomingFrame
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return ctx.Err()
-		case <-c.readDone:
-			// onmessage is delivered before the subsequent onclose in browsers.
-			// If readPump already queued a final push/control frame, consume it
-			// before surfacing the close.
+		}
+		// frame、ok 是队首推送帧及是否取到；队列为空时等待新帧或连接结束。
+		frame, ok := c.pushes.tryPop()
+		if !ok {
 			select {
-			case frame = <-c.pushes:
-			default:
-				return fmt.Errorf("WS read: %w", c.connectionReadError())
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-c.pushes.ready():
+				continue
+			case <-c.readDone:
+				// 浏览器先投递 onmessage 再投递 onclose：读循环已排队的帧要先消费完。
+				if frame, ok = c.pushes.tryPop(); !ok {
+					return fmt.Errorf("WS read: %w", c.connectionReadError())
+				}
 			}
-		case frame = <-c.pushes:
 		}
 		// raw 用于本次流程后续判断的原始
 		raw := frame.parsed

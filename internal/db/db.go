@@ -145,8 +145,11 @@ func parseDBURL(raw string) (driverName, Dialect, string, error) {
 }
 
 // sqliteDSN 构造 SQLite DSN，开启 WAL/foreign_keys/busy_timeout/synchronous。
+// _txlock=immediate 让读写事务在 BEGIN 时就申请写锁：先读后写的事务（预占卡密、
+// 领取待办等）若延迟到第一次写入才加锁，WAL 下会因快照过期直接返回 SQLITE_BUSY，
+// busy_timeout 不会重试；提前加锁后并发事务改为排队等待。只读事务（ReadOnly）不受影响。
 func sqliteDSN(path string) string {
-	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)", path)
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_txlock=immediate", path)
 }
 
 // mysqlDSN 强制启用应用依赖的两个连接选项：

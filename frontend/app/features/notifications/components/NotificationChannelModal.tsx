@@ -147,8 +147,8 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
   return createPortal(
     <div className="modal-overlay">
       <div className="modal-container" style={{ maxWidth: '36rem' }}>
-        <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between"><h3 className="text-xl font-extrabold text-gray-900">{editing ? '编辑通知渠道' : '新建通知渠道'}</h3><button onClick={onClose} className="w-10 h-10 rounded-2xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center"><X className="w-5 h-5 text-gray-600" /></button></div>
-        <div className="px-6 py-5 space-y-5 overflow-y-auto flex-1 min-h-0">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 sm:px-6 sm:py-5"><h3 className="text-xl font-extrabold text-gray-900">{editing ? '编辑通知渠道' : '新建通知渠道'}</h3><button type="button" aria-label="关闭" onClick={onClose} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gray-100 hover:bg-gray-200"><X className="w-5 h-5 text-gray-600" /></button></div>
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           <fieldset disabled={formLocked} className="m-0 min-w-0 space-y-5 border-0 p-0">
             <div className="space-y-2"><label className="block text-sm font-bold text-gray-800">渠道名称</label><input type="text" value={form.name} onChange={handleNameChange} placeholder="例如：我的 Bark" className="w-full ios-input px-4 py-3 rounded-xl text-sm" /></div>
           <div className="space-y-2">
@@ -240,7 +240,7 @@ export const NotificationChannelModal: React.FC<NotificationChannelModalProps> =
             </div>
           </fieldset>
         </div>
-        {!scanMode && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3">{error && <p role="alert" className="mr-auto text-sm font-bold text-red-600">{error}</p>}<button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 transition-colors">取消</button><button onClick={onSave} disabled={saving} className="ios-btn-primary px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 disabled:opacity-50">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}{saving ? '保存中...' : '保存'}</button></div>}
+        {!scanMode && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-gray-100 px-4 py-3 sm:gap-3 sm:px-6 sm:py-4">{error && <p role="alert" className="mr-auto min-w-0 basis-full text-sm font-bold text-red-600 [overflow-wrap:anywhere] sm:basis-0 sm:grow">{error}</p>}<button type="button" onClick={onClose} className="shrink-0 rounded-xl bg-gray-100 px-5 py-2.5 font-bold text-gray-700 transition-colors hover:bg-gray-200">取消</button><button type="button" onClick={onSave} disabled={saving} className="ios-btn-primary flex shrink-0 items-center gap-2 rounded-xl px-6 py-2.5 font-bold disabled:opacity-50">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}{saving ? '保存中...' : '保存'}</button></div>}
         {scanMode && <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end"><button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-gray-700 transition-colors">取消</button></div>}
       </div>
     </div>,

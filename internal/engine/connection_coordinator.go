@@ -152,61 +152,83 @@ func (c *connectionCoordinator) run(parent context.Context) error {
 			return ctx.Err()
 		}
 
-		// 连接结束：只有认证类失败才清 token。已经建立后的网络断线继续
-		// 使用内存 token 与数据库缓存，避免无意义调用 Token API。
-		if session.Rotated {
-			a.logger.Info("WS Token 到达提前轮换时间，正在重新获取 Token", "expires_at", expiresAt, "remaining", time.Until(expiresAt).Round(time.Second))
-			a.clearConnectionToken(ctx)
-			a.setRuntimeState(RuntimeReconnecting, "WS Token 即将到期，正在主动轮换")
-			continue
+		// endErr 是连接结束处理结果：errStopConnectionLoop 表示正常退出，其余非 nil 为等待被取消。
+		if endErr := c.handleSessionEnd(ctx, session, expiresAt); endErr != nil {
+			if errors.Is(endErr, errStopConnectionLoop) {
+				return nil
+			}
+			return endErr
 		}
-		if ws.IsConnectLimitError(session.ReceiveErr) {
-			a.clearConnectionToken(ctx)
-			// reason 是服务端移除会话时记录给用户与通知的认证失效原因。
-			reason := "消息会话已被服务端移除"
-			a.setRuntimeState(RuntimeAuthExpired, reason)
-			a.notifyOffline(ctx, reason)
-			return nil
-		}
-		if ws.IsAuthenticationError(session.ReceiveErr) {
-			// 官网把 /push/kickout 转成 UNCONNECTED，页面监听器随后立即
-			// reConnect，并由 authTokenCallback 获取新的连接凭证。
-			a.clearConnectionToken(ctx)
-			a.setRuntimeState(RuntimeReconnecting, "消息会话被服务端踢下线，正在重新连接")
-			continue
-		}
-		// 心跳失败会先关闭连接，ReceiveLoop 往往只观察到 context canceled。
-		// 官网以心跳 Promise 的 reject 为真实断线原因并立即 reConnect。
-		// receiveErr 是后续错误分类使用的本地副本；心跳错误优先于 context canceled。
-		// receiveErr 是用于下方重连分类的最终接收错误。
-		receiveErr := session.ReceiveErr
-		if session.HeartbeatErr != nil && !errors.Is(session.HeartbeatErr, context.Canceled) &&
-			(receiveErr == nil || errors.Is(receiveErr, context.Canceled)) {
-			receiveErr = session.HeartbeatErr
-		}
-
-		// 正常 close 的 async-for 会直接进入下一轮，不计任何失败。
-		if receiveErr == nil {
-			a.clearConnectionToken(ctx)
-			a.setRuntimeState(RuntimeReconnecting, "消息连接已结束，正在重新连接")
-			continue
-		}
-
-		if isEstablishedNetworkError(receiveErr) || errors.Is(receiveErr, context.Canceled) {
-			a.clearConnectionToken(ctx)
-			a.setRuntimeState(RuntimeReconnecting, "网络连接已断开，正在重新连接")
-			a.logger.Warn("WS 网络连接结束", "err", receiveErr, "connected_duration", session.ConnectedDuration.Round(time.Second), "heartbeat_err", session.HeartbeatErr)
-			// 官网当前页面在 CONN_UNCONNECTED 事件后立即调用 reConnect。
-			continue
-		}
-
-		// 其他已经建立后的非认证错误同样进入 UNCONNECTED；不升级为
-		// 密码登录、指数退避或永久禁用。
-		a.clearConnectionToken(ctx)
-		a.setRuntimeState(RuntimeReconnecting, "消息连接已断开，正在重新连接")
-		a.logger.Warn("WS 连接结束", "err", receiveErr, "heartbeat_err", session.HeartbeatErr)
 	}
 }
+
+// handleSessionEnd 按已注册连接 session 的结束原因更新状态并在重连前退避；expiresAt 仅用于轮换日志。
+// 返回 nil 表示调用方应立即开始下一轮连接；errStopConnectionLoop 表示账号循环正常退出；
+// 其他错误是退避等待被取消的原因。
+func (c *connectionCoordinator) handleSessionEnd(ctx context.Context, session connectionSessionResult, expiresAt time.Time) error {
+	// a 是协调器拥有的账号 facade。
+	a := c.account
+	// 连接结束：每一轮都会清掉本次连接专用 token，下一轮重新调用 Token API。
+	// 只有主动轮换立即重连；其余结束都按连接持续时间退避，避免互踢或服务端
+	// 反复断开时形成高频登录请求。
+	if session.Rotated {
+		a.logger.Info("WS Token 到达提前轮换时间，正在重新获取 Token", "expires_at", expiresAt, "remaining", time.Until(expiresAt).Round(time.Second))
+		a.clearConnectionToken(ctx)
+		a.setRuntimeState(RuntimeReconnecting, "WS Token 即将到期，正在主动轮换")
+		return nil
+	}
+	if ws.IsConnectLimitError(session.ReceiveErr) {
+		a.clearConnectionToken(ctx)
+		// reason 是服务端移除会话时记录给用户与通知的认证失效原因。
+		reason := "消息会话已被服务端移除"
+		a.setRuntimeState(RuntimeAuthExpired, reason)
+		a.notifyOffline(ctx, reason)
+		return errStopConnectionLoop
+	}
+	if ws.IsAuthenticationError(session.ReceiveErr) {
+		// 官网把 /push/kickout 转成 UNCONNECTED，页面监听器随后立即
+		// reConnect，并由 authTokenCallback 获取新的连接凭证。
+		a.clearConnectionToken(ctx)
+		a.setRuntimeState(RuntimeReconnecting, "消息会话被服务端踢下线，正在重新连接")
+		a.logger.Warn("WS 会话被服务端踢下线", "err", session.ReceiveErr, "connected_duration", session.ConnectedDuration.Round(time.Second))
+		return a.waitBeforeSessionReconnect(ctx, session.ConnectedDuration)
+	}
+	// 心跳失败会先关闭连接，ReceiveLoop 往往只观察到 context canceled。
+	// 官网以心跳 Promise 的 reject 为真实断线原因并立即 reConnect。
+	// receiveErr 是后续错误分类使用的本地副本；心跳错误优先于 context canceled。
+	// receiveErr 是用于下方重连分类的最终接收错误。
+	receiveErr := session.ReceiveErr
+	if session.HeartbeatErr != nil && !errors.Is(session.HeartbeatErr, context.Canceled) &&
+		(receiveErr == nil || errors.Is(receiveErr, context.Canceled)) {
+		receiveErr = session.HeartbeatErr
+	}
+
+	// 正常 close 的 async-for 会直接进入下一轮，不计任何失败。
+	if receiveErr == nil {
+		a.clearConnectionToken(ctx)
+		a.setRuntimeState(RuntimeReconnecting, "消息连接已结束，正在重新连接")
+		return a.waitBeforeSessionReconnect(ctx, session.ConnectedDuration)
+	}
+
+	if isEstablishedNetworkError(receiveErr) || errors.Is(receiveErr, context.Canceled) {
+		a.clearConnectionToken(ctx)
+		a.setRuntimeState(RuntimeReconnecting, "网络连接已断开，正在重新连接")
+		a.logger.Warn("WS 网络连接结束", "err", receiveErr, "connected_duration", session.ConnectedDuration.Round(time.Second), "heartbeat_err", session.HeartbeatErr)
+		// 官网页面在 CONN_UNCONNECTED 后立即 reConnect；这里对过早断开的连接
+		// 额外退避，稳定连接只等待约 1 秒。
+		return a.waitBeforeSessionReconnect(ctx, session.ConnectedDuration)
+	}
+
+	// 其他已经建立后的非认证错误同样进入 UNCONNECTED；不升级为
+	// 密码登录或永久禁用，只按连接持续时间退避。
+	a.clearConnectionToken(ctx)
+	a.setRuntimeState(RuntimeReconnecting, "消息连接已断开，正在重新连接")
+	a.logger.Warn("WS 连接结束", "err", receiveErr, "heartbeat_err", session.HeartbeatErr)
+	return a.waitBeforeSessionReconnect(ctx, session.ConnectedDuration)
+}
+
+// errStopConnectionLoop 表示连接结束后账号循环应正常退出（如服务端移除会话）。
+var errStopConnectionLoop = errors.New("停止账号连接循环")
 
 // handleWSOpenFailure 处理拨号或 /reg 阶段的失败：服务端明确的 RegError（Token 无效、鉴权失败、会话被移除）
 // 仍交给 handleWSConnectFailure 终止账号；其余错误只可能是网络类瞬时故障，按递增退避重试，

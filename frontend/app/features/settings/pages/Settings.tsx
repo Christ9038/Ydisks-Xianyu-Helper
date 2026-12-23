@@ -494,14 +494,13 @@ const Settings: React.FC<{ /** globalAgentPanel 由应用壳注入本用户个�
         </div>
       </div>
 
-      {/* Save Button */}
-      <div className="fixed bottom-10 right-10 z-30">
+      <div className="lg:fixed lg:bottom-10 lg:right-10 lg:z-30">
         <button
             onClick={handleSave}
             disabled={saving}
-            className="ios-btn-primary px-10 py-5 rounded-xl text-lg shadow-2xl shadow-blue-200 flex items-center gap-3 transform hover:scale-105 active:scale-95 transition-all disabled:opacity-70"
+            className="ios-btn-primary flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm disabled:opacity-70 lg:px-10 lg:py-5 lg:text-lg lg:shadow-2xl"
         >
-            <Save className="w-6 h-6" />
+            <Save className="size-5 lg:size-6" />
             {saving ? '保存中...' : '保存所有配置'}
         </button>
       </div>

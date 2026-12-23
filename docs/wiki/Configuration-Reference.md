@@ -26,6 +26,7 @@ Every way to configure the server: command-line flags, environment variables and
 | `-lan-access-setting` | off | Let the "Allow LAN access" switch in System Settings decide the listening scope. Only desktop installers pass it; it works only when `-addr` is a loopback address. Without it (Docker, command line) the switch is hidden and `-addr` is used as given. |
 | `-service` | off | Run as a Windows Service (set by the installer). |
 | `-version` | off | Print version and build info, then exit. |
+| `-probe-xianyu-network` | off | Check direct IPv4 and IPv6 TCP connectivity to the Xianyu MTOP gateway, then exit. Each probe has a three-second timeout. On Docker, run `docker compose exec app /app/xianyu-server -probe-xianyu-network`. The command opens TCP connections only and does not check account proxy paths. |
 
 ## Environment variables
 
@@ -35,6 +36,7 @@ Every way to configure the server: command-line flags, environment variables and
 | `XIANYU_DATA_KEY` | AES-256-GCM key for Cookies, passwords, AI keys, SMTP and notification secrets. **Fix it once and back it up with the database**; changing it makes existing encrypted data unreadable. |
 | `XIANYU_ADMIN_PASSWORD` | Initial `admin` password for non-interactive deployments (Docker Compose). Later restarts do not reset it. |
 | `XIANYU_PUBLIC_URL` | Public base URL used by new-message notification links, for example `https://xianyu.example.com`. When empty, notifications omit the conversation link. |
+| `XIANYU_TRUSTED_PROXIES` | Comma-separated IPs or CIDR ranges of trusted reverse proxies, for example `127.0.0.1,172.18.0.0/16`. Only affects how login rate limiting identifies the source; empty by default, so `X-Forwarded-For` is not read. List only proxies you control: an overly broad range lets visitors forge their address. The server refuses to start on an invalid value. |
 | `XIANYU_UPLOAD_DIR` | Root directory of uploaded images and library files. Defaults to `data/uploads`; Docker uses `/app/data/uploads`. |
 | `XIANYU_LOG_DIR` | Directory for log files; logs are appended to `server.log` there. When unset, logs go to standard output (on Windows the default is the `logs` folder under the data directory). The Linux package sets it in its systemd unit. |
 | `LOG_LEVEL`, `LOG_FORMAT` | Same as the flags; `LOG_FORMAT=json` suits log collectors. |

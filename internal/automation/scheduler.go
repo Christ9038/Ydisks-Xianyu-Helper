@@ -413,6 +413,11 @@ func (s *Scheduler) scanPendingShipResumesWithContextAndLimit(ctx context.Contex
 			if !allowed {
 				continue
 			}
+			if s.deferredAccountHeld(ctx, candidate.Order.CookieID) {
+				// 账号仍被平台阻断，续跑不得绕过延期任务的暂停。
+				blockedAccounts[candidate.Order.CookieID] = struct{}{}
+				continue
+			}
 			// paid、paidErr 保存付款自动发货的账号级开关检查结果，必须在重开运行之前检查：
 			// 开关关闭时 HandleTask 会直接返回而不收口运行，被重开的运行会留在 running 并继续持有租约，
 			// 租约到期后失败运行恢复链路直接执行 executeRule，从而绕过账号自动发货总开关。
@@ -550,7 +555,8 @@ func (s *Scheduler) runRecoveryTasks(ctx context.Context) error {
 		}
 		// allowed、err 用于本次流程后续判断的allowed、err
 		allowed, err := s.center.accountAutomationAllowed(ctx, task.AccountID)
-		if err != nil || !allowed {
+		// 账号仍被平台阻断时与停用一样只推迟，不消耗恢复次数。
+		if err != nil || !allowed || s.deferredAccountHeld(ctx, task.AccountID) {
 			if // postponeErr 用于本次流程后续判断的postponeErr
 			postponeErr := s.center.store.Automation.PostponeRecoveryRun(ctx, run.ID, run.AttemptCount, time.Now().UTC().Add(10*time.Minute).Unix()); postponeErr != nil {
 				s.center.logger.Warn("延期自动化恢复任务失败", "run_id", run.ID, "err", postponeErr)

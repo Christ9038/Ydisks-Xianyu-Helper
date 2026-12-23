@@ -147,7 +147,7 @@ func TestLoginLimiterHelpers(t *testing.T) {
 	req := httptest.NewRequest("GET", "/", nil)
 	req.RemoteAddr = "10.0.0.9"
 	// got 被测函数的实际返回值，用于与期望值比较
-	if got := loginClientIP(req); got != "10.0.0.9" {
+	if got := loginClientIP(req, nil); got != "10.0.0.9" {
 		t.Errorf("ip = %q", got)
 	}
 	// limiter 是待测的登录失败限流器。
@@ -165,7 +165,8 @@ func TestLoginLimiterHelpers(t *testing.T) {
 	// remaining 是清理后仍保留的桶数量。
 	remaining := len(limiter.buckets)
 	limiter.mu.Unlock()
-	if remaining > 2 {
+	// 最新一次失败占用 IP、账号与两者组合三个桶。
+	if remaining > 3 {
 		t.Errorf("expired buckets should be purged, remaining=%d", remaining)
 	}
 }

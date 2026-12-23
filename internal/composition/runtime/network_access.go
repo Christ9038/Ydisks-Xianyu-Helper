@@ -30,7 +30,7 @@ func buildHTTPDependencies(options RuntimeOptions, infrastructure RuntimeInfrast
 	}
 	return HTTPDependencies{
 		Auth:            &auth.Service{Store: infrastructure.Store, Logger: infrastructure.Logger, Secure: options.SecureCookie},
-		APIAccessTokens: apiAccessTokens, NetworkAccess: networkAccess, WebDir: options.WebDir, Addr: listenAddr,
+		APIAccessTokens: apiAccessTokens, NetworkAccess: networkAccess, WebDir: options.WebDir, Addr: listenAddr, TrustedProxies: options.TrustedProxies,
 		Logger: infrastructure.Logger, DatabaseHealth: databaseHealth,
 	}, nil
 }

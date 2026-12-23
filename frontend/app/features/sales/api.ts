@@ -1,4 +1,4 @@
-import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
+import { readSalesReport, toAccountSalesSeries, type AccountSalesSeries, type SalesDateRange } from '../../../shared/api-contract/analytics';
 import { type RequestControlOptions } from '../../../shared/http/client';
 
 /** 销售统计按日聚合的 UI 模型。 */
@@ -31,6 +31,8 @@ export interface SalesStatsModel {
   refundedOrders: number;
   /** 按用户本地日期聚合的销售明细。 */
   daily: SalesDailyItem[];
+  /** 按卖家账号聚合的日销售额。 */
+  accounts?: AccountSalesSeries[];
   /** 计入销售额订单的卡密成本合计（元），按发货时的卡密组单位成本计算，只含 data 与 API 卡密。 */
   costAmount: number;
   /** 毛利（元）= 销售额 − 成本；未设置成本的订单按零成本计入。 */
@@ -41,14 +43,11 @@ export interface SalesStatsModel {
 
 /** 读取指定自然日范围的销售统计，并显式传递浏览器时区偏移。 */
 export const getSalesStats = async (
-  dateRange: { /** 统计起始日期。 */ start_date: string; /** 统计结束日期。 */ end_date: string },
+  dateRange: SalesDateRange,
   options?: RequestControlOptions,
 ): Promise<SalesStatsModel> => {
   // data 是契约客户端按生成类型返回的销售统计传输 DTO。
-  const data = await runContractRequest(/* signal 是本次销售统计请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/analytics/sales', {
-    params: { query: { ...dateRange, timezone_offset_minutes: -new Date().getTimezoneOffset() } },
-    signal,
-  }), options);
+  const data = await readSalesReport(dateRange, options);
   return {
     salesAmount: data.sales_amount,
     salesOrders: data.sales_orders,
@@ -59,6 +58,7 @@ export const getSalesStats = async (
     costAmount: data.cost_amount,
     grossProfit: data.gross_profit,
     costedOrders: data.costed_orders,
+    accounts: toAccountSalesSeries(data),
     daily: (data.daily || []).map(/* item 是服务端按日聚合的传输 DTO。 */ item => ({
       date: item.date,
       salesAmount: item.sales_amount,

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,8 @@ type Dependencies struct {
 	Logger *slog.Logger
 	// DatabaseHealth 是数据库健康检查应用 Port。
 	DatabaseHealth DatabaseHealthPort
+	// TrustedProxies 是允许提供 X-Forwarded-For 的反向代理网段；为空时始终使用 TCP 对端地址。
+	TrustedProxies []netip.Prefix
 	// Applications 是完整的 transport 应用 Port 快照；缺失时构造必须失败。
 	Applications *ApplicationPorts
 }
@@ -77,7 +80,9 @@ type Server struct {
 	started  bool
 	stopped  bool
 
-	loginLimiter *loginFailureLimiter
+	// trustedProxies 是构造后只读的可信代理网段，用于登录限流识别真实来源。
+	trustedProxies []netip.Prefix
+	loginLimiter   *loginFailureLimiter
 	// passwordCheckLimiter 只按账号限制“校验当前密码”的失败次数，与登录限流完全隔离。
 	passwordCheckLimiter *loginFailureLimiter
 	initializationMu     sync.Mutex
@@ -112,6 +117,7 @@ func New(dependencies Dependencies) (*Server, error) {
 		Addr:                 dependencies.Addr,
 		applications:         &copiedApplications,
 		databaseHealth:       dependencies.DatabaseHealth,
+		trustedProxies:       append([]netip.Prefix(nil), dependencies.TrustedProxies...),
 		loginLimiter:         newLoginFailureLimiter(),
 		passwordCheckLimiter: newLoginFailureLimiter(),
 		taskRegistry:         newTaskRegistry(),

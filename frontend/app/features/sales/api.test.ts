@@ -29,6 +29,7 @@ const transportPayload = {
   daily: [
     { date: '2026-10-10', sales_amount: 18.5, received_amount: 8, refunded_amount: 5.25, order_count: 3 },
   ],
+  accounts: [{ account_id: 'acc1', name: '主账号', daily: [{ date: '2026-10-10', amount: 18.5, received_amount: 8, refunded_amount: 5.25 }] }],
   cost_amount: 4.2, gross_profit: 24.3, costed_orders: 2,
 };
 
@@ -62,12 +63,14 @@ describe('sales stats API adapter', /* 销售统计 API 适配测试覆盖传输
     expect(result.costAmount).toBe(4.2);
     expect(result.grossProfit).toBe(24.3);
     expect(result.costedOrders).toBe(2);
+    expect(result.accounts).toEqual([{ id: 'acc1', name: '主账号', days: [{ date: '2026-10-10', amount: 18.5, receivedAmount: 8, refundedAmount: 5.25 }] }]);
   });
 
   test('服务端省略按日明细时回退为空数组', /* 当前回调验证缺省字段的容错归一。 */ async () => {
-    salesGetMock.mockResolvedValueOnce({ data: { ...transportPayload, daily: undefined }, response: { status: 200 } } as never);
+    salesGetMock.mockResolvedValueOnce({ data: { ...transportPayload, daily: undefined, accounts: undefined }, response: { status: 200 } } as never);
     // result 是服务端省略 daily 字段后的销售统计 UI 模型。
     const result = await getSalesStats({ start_date: '2026-10-10', end_date: '2026-10-10' });
     expect(result.daily).toEqual([]);
+    expect(result.accounts).toEqual([]);
   });
 });

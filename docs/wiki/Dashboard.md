@@ -18,6 +18,8 @@ Included orders are pending shipment, shipped, and completed orders with valid a
 
 The revenue trend uses an area chart when there are more than 2 data points and bars otherwise, and shows "no revenue data" when the range has no revenue. "Product sales ranking" lists the top 10 products by order count; "item order share" is a donut chart of the top 6 products by order count; "item amount (TOP5)" is a donut chart of the top 5 products by amount. Order-detail search only covers already loaded rows. A custom date range takes effect only after you click Apply; failed validation just shows a hint and keeps the current range.
 
+**Sales by account** compares daily sales, received payments or refunded payments using the same definitions as Sales Statistics. Select an account in the legend to hide or restore its line.
+
 ## Daily checks
 
 - If the number of active accounts drops, check login state and risk-control notices in Account Management.

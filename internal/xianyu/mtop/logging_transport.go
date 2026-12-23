@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"xianyu-go/internal/logging"
@@ -77,6 +80,7 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if errors.Is(err, context.Canceled) {
 			logger.LogAttrs(ctx, slog.LevelDebug, "MTOP 请求取消", attrs...)
 		} else {
+			attrs = append(attrs, dialFailureAttrs(err)...)
 			logger.LogAttrs(ctx, slog.LevelWarn, "MTOP 请求失败", attrs...)
 		}
 		return nil, err
@@ -88,4 +92,47 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		logger.LogAttrs(ctx, slog.LevelInfo, "MTOP 请求完成", attrs...)
 	}
 	return resp, nil
+}
+
+// dialFailureAttrs 从实际拨号错误提取失败原因和地址族，代理场景记录的是失败的拨号端点。
+func dialFailureAttrs(err error) []slog.Attr {
+	// operation 是传输层报告的网络操作，代理包装错误可能没有地址。
+	var operation *net.OpError
+	if !errors.As(err, &operation) {
+		return nil
+	}
+	if operation.Op == "proxyconnect" && !errors.As(operation.Err, &operation) {
+		return nil
+	}
+	if operation.Op != "dial" {
+		return nil
+	}
+	// address 是实际连接失败的 TCP 端点，并非 DNS 返回的完整地址集合。
+	address, _ := operation.Addr.(*net.TCPAddr)
+	// family 保存底层拨号报告的地址族，未选出地址时不猜测。
+	family := ""
+	if address != nil {
+		switch {
+		case address.IP.To4() != nil:
+			family = "ipv4"
+		case address.IP.To16() != nil:
+			family = "ipv6"
+		}
+	}
+	// reason 是稳定的日志检索值，不依赖操作系统的错误文案。
+	reason := "dial_error"
+	// wsaNetworkUnreachable 是 Windows Winsock 的无路由错误码。
+	const wsaNetworkUnreachable = syscall.Errno(10051)
+	switch {
+	case errors.Is(err, syscall.ENETUNREACH), runtime.GOOS == "windows" && errors.Is(err, wsaNetworkUnreachable):
+		reason = "network_unreachable"
+	case operation.Timeout():
+		reason = "timeout"
+	}
+	// attrs 只包含诊断分类，实际拨号地址沿用原有错误日志。
+	attrs := []slog.Attr{slog.String("dial_failure", reason)}
+	if family != "" {
+		attrs = append(attrs, slog.String("dial_ip_family", family))
+	}
+	return attrs
 }

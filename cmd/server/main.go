@@ -28,6 +28,7 @@ import (
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/netguard"
 	appversion "xianyu-go/internal/version"
+	"xianyu-go/internal/xianyu/mtop"
 )
 
 // serverOptions 保存命令行和环境变量解析后的进程启动选项。
@@ -52,6 +53,10 @@ type serverOptions struct {
 	adminPassword         string
 	service               bool
 	showVersion           bool
+	// probeXianyuNetwork 仅检查容器或主机到闲鱼网关的直连 TCP 路径。
+	probeXianyuNetwork bool
+	// startupNetworkProbe 在启动账号组件前确定闲鱼网关的直连地址族策略。
+	startupNetworkProbe func(context.Context, *slog.Logger)
 	// lanAccessSetting 表示监听范围可由数据库中的“允许局域网访问”开关决定，仅桌面安装包传入。
 	lanAccessSetting bool
 }
@@ -157,6 +162,14 @@ func main() {
 		fmt.Printf("Ydisks Xianyu Helper %s (commit %s, built %s)\n", appversion.Version, appversion.ShortCommit(), appversion.BuildTime)
 		return
 	}
+	if opts.probeXianyuNetwork {
+		// probeErr 表示探测报告无法写入终端或调用方的管道。
+		if probeErr := mtop.ProbeGatewayNetwork(context.Background(), os.Stdout); probeErr != nil {
+			slog.Error("输出网络探测结果失败", "err", logsafe.Error(probeErr))
+			os.Exit(1)
+		}
+		return
+	}
 	if opts.workDir != "" {
 		// err 表示切换到桌面服务指定工作目录失败。
 		if err := os.Chdir(opts.workDir); err != nil {
@@ -211,8 +224,19 @@ func parseOptions() serverOptions {
 	flag.BoolVar(&opts.service, "service", false, "以 Windows Service 模式运行")
 	flag.BoolVar(&opts.lanAccessSetting, "lan-access-setting", false, "按管理页的“允许局域网访问”开关决定监听范围（桌面安装包使用；仅当 -addr 为本机回环地址时生效）")
 	flag.BoolVar(&opts.showVersion, "version", false, "显示版本和构建信息后退出")
+	flag.BoolVar(&opts.probeXianyuNetwork, "probe-xianyu-network", false, "探测闲鱼网关 IPv4 和 IPv6 直连 TCP 后退出")
 	flag.Parse()
+	opts.startupNetworkProbe = logStartupNetworkProbe
 	return opts
+}
+
+// logStartupNetworkProbe 将一次 IPv4/IPv6 直连探测写入运行日志，连接失败由报告说明。
+func logStartupNetworkProbe(ctx context.Context, logger *slog.Logger) {
+	// report 汇集每个地址族的 TCP 建连结果；内存 Builder 写入不会失败。
+	var report strings.Builder
+	// strategy 用于说明后续业务拨号是否优先尝试 IPv4。
+	strategy := mtop.ConfigureGatewayNetwork(ctx, &report)
+	logger.InfoContext(ctx, "闲鱼网关连通性探测", "log_source", "mtop", "dial_strategy", strategy, "report", strings.TrimSpace(report.String()))
 }
 
 // runServer 按准备、基础设施、运行时装配和生命周期四个阶段启动服务，并在退出时逆序释放资源。
@@ -239,7 +263,7 @@ func runServer(parent context.Context, opts serverOptions) error {
 	if err != nil {
 		return err
 	}
-	return runServerLifecycle(ctx, runtime, infrastructure.logger)
+	return runServerLifecycle(ctx, runtime, infrastructure.logger, opts.startupNetworkProbe)
 }
 
 // prepareServerStartup 解析数据目录、Playwright 路径、数据密钥、数据库地址和日志启动策略，并把必需环境变量写入当前进程。
@@ -444,10 +468,15 @@ func openServerInfrastructure(ctx context.Context, startup serverStartupConfig, 
 func buildServerRuntime(opts serverOptions, infrastructure serverInfrastructure) (serverRuntime, error) {
 	// publicBaseURL 是通知中“查看链接”使用的管理后台对外根地址；未配置时通知省略链接字段。
 	publicBaseURL := strings.TrimSpace(os.Getenv("XIANYU_PUBLIC_URL"))
+	// trustedProxies、proxyErr 是可信反向代理网段及配置错误；配置无效时拒绝启动，避免登录限流按错误来源计数。
+	trustedProxies, proxyErr := netguard.ParseTrustedProxies(os.Getenv("XIANYU_TRUSTED_PROXIES"))
+	if proxyErr != nil {
+		return serverRuntime{}, fmt.Errorf("XIANYU_TRUSTED_PROXIES 配置无效: %w", proxyErr)
+	}
 	// runtime、buildErr 分别是组合层返回的完整运行时快照及其装配失败原因。
 	runtime, buildErr := compositionruntime.BuildRuntime(compositionruntime.RuntimeOptions{
 		NoBrowser: opts.noBrowser, SecureCookie: opts.secure, WebDir: opts.webDir, Addr: opts.addr,
-		PublicBaseURL: publicBaseURL, LANAccessSetting: opts.lanAccessSetting,
+		PublicBaseURL: publicBaseURL, TrustedProxies: trustedProxies, LANAccessSetting: opts.lanAccessSetting,
 	}, compositionruntime.RuntimeInfrastructure{Store: infrastructure.store, Logger: infrastructure.logger})
 	if buildErr != nil {
 		return serverRuntime{}, buildErr
@@ -456,10 +485,13 @@ func buildServerRuntime(opts serverOptions, infrastructure serverInfrastructure)
 }
 
 // runServerLifecycle 启动应用组件和 HTTP 监听，等待退出后执行有限时长的 HTTP 与组件逆序关闭。
-func runServerLifecycle(ctx context.Context, runtime serverRuntime, logger *slog.Logger) error {
+func runServerLifecycle(ctx context.Context, runtime serverRuntime, logger *slog.Logger, startupNetworkProbe func(context.Context, *slog.Logger)) error {
 	// bindErr 是应用 worker 启动前同步占用 HTTP 端口的错误，端口冲突不得触发任何业务副作用。
 	if bindErr := runtime.httpServer.Bind(); bindErr != nil {
 		return fmt.Errorf("绑定 HTTP 服务失败: %w", bindErr)
+	}
+	if startupNetworkProbe != nil {
+		startupNetworkProbe(ctx, logger)
 	}
 	// err 表示应用组件按依赖顺序启动失败。
 	if err := runtime.lifecycleCoordinator.Start(ctx); err != nil {

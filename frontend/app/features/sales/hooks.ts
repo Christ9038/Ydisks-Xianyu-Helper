@@ -25,6 +25,13 @@ export type UseSalesStatsResult = {
   error: string;
   /** refresh 是手动刷新函数。 */
   refresh: () => void;
+  /** dateRange 是最近一次成功加载的数据范围，空值代表不限日期。 */
+  dateRange: {
+    /** 本次统计的首日。 */
+    startDate: string;
+    /** 本次统计的末日。 */
+    endDate: string;
+  } | null;
 };
 
 /** 判断请求错误是否来自用户主动取消。 */
@@ -39,6 +46,8 @@ export const useSalesStats = (options: UseSalesStatsOptions): UseSalesStatsResul
   const { range, customStartDate, customEndDate } = options;
   // [data, setData] 保存销售统计结果。
   const [data, setData] = useState<SalesStatsModel | null>(null);
+  // loadedRange 和 setLoadedRange 保存当前已成功加载的日期范围，供图表定位横轴。
+  const [loadedRange, setLoadedRange] = useState<UseSalesStatsResult['dateRange']>(null);
   // [loading, setLoading] 保存加载状态。
   const [loading, setLoading] = useState(false);
   // [error, setError] 保存加载失败原因。
@@ -81,6 +90,7 @@ export const useSalesStats = (options: UseSalesStatsOptions): UseSalesStatsResul
       .then(/* result 是服务端返回的销售统计结果。 */ result => {
         if (requestSequence.current !== sequence || controller.signal.aborted) return;
         setData(result);
+        setLoadedRange(dateRange);
         setLoading(false);
       })
       .catch(/* requestError 是销售统计加载失败原因。 */ requestError => {
@@ -92,5 +102,5 @@ export const useSalesStats = (options: UseSalesStatsOptions): UseSalesStatsResul
     return /* cleanup 在组件卸载或范围切换时释放请求。 */ () => controller.abort();
   }, [range, customStartDate, customEndDate, refreshKey]);
 
-  return { data, loading, error, refresh };
+  return { data, loading, error, refresh, dateRange: loadedRange };
 };

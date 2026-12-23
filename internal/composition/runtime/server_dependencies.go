@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"xianyu-go/internal/adapter"
@@ -270,6 +271,8 @@ type HTTPDependencies struct {
 	WebDir string
 	// Addr 是已经由 cmd 配置解析的 HTTP 监听地址。
 	Addr string
+	// TrustedProxies 是可信反向代理网段。
+	TrustedProxies []netip.Prefix
 	// Logger 是不记录敏感凭证的结构化日志器。
 	Logger *slog.Logger
 	// DatabaseHealth 是健康检查使用的窄数据库探测 Port。
@@ -287,7 +290,7 @@ func ServerDependencies(services *composition.Services, base HTTPDependencies, s
 		return server.Dependencies{}, fmt.Errorf("组合层 transport Port 未初始化")
 	}
 	return server.Dependencies{
-		Auth: base.Auth, WebDir: base.WebDir, Addr: base.Addr, Logger: base.Logger, DatabaseHealth: base.DatabaseHealth,
+		Auth: base.Auth, WebDir: base.WebDir, Addr: base.Addr, TrustedProxies: base.TrustedProxies, Logger: base.Logger, DatabaseHealth: base.DatabaseHealth,
 		Applications: server.NewApplicationPorts(server.ApplicationPortsInput{
 			Orders: ordersTransport{services: ports.Orders}, OrderRefreshJobs: orderRefreshJobsTransport{service: ports.OrderRefreshJobs, lifecycleContext: services.LifecycleContext},
 			ItemSinglePublish: ports.ItemSinglePublish, ItemBatchPreview: ports.ItemBatchPreview,

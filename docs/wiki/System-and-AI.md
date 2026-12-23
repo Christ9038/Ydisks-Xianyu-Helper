@@ -65,6 +65,8 @@ Enter a service URL and secret only when you already have a trusted remote servi
 
 ## Change login credentials
 
+On mobile, Save all settings sits at the bottom of the page. Use Update login credentials in the credentials form to change your username or password.
+
 The Login credentials area shows the current login username. Enter the current password to change the management username and password: the username must be 3–64 characters, the new password at least 8 characters, and the new password and confirmation must match; a username that is already taken is reported as a conflict. Leave the new-password fields blank to change only the username; if neither username nor password changes, the server rejects the request (HTTP 400). On success the current session is invalidated and the page reloads shortly after, so sign in again with the new credentials and keep them separate from the Xianyu account password.
 
 ## Renewal log retention
@@ -73,7 +75,7 @@ The Login credentials area shows the current login username. Enter the current p
 
 ## Login protection
 
-Only **failed** logins are counted: 30 failures per IP or 10 per account (username and email logins are counted together) within 5 minutes temporarily reject further attempts ("too many login attempts", HTTP 429 with `Retry-After`); a successful login clears the counters of that IP and that account. Checking the current password when changing the password or login credentials is limited too: 10 wrong entries per account within 5 minutes return 429, counted separately so they never lock the login page. The IP is taken from the TCP connection's remote address and `X-Forwarded-For` is not read, so behind a reverse proxy all visitors share the proxy's address and the 30-failure IP limit is shared by everyone.
+Only **failed** logins are counted: 30 failures per IP or 10 per account (username and email logins are counted together; while an account is limited, an email login only reports a wrong email or password) within 5 minutes temporarily reject further attempts ("too many login attempts", HTTP 429 with `Retry-After`); a successful login clears that account's counter and subtracts only that account's own failures from the IP counter; failures of other accounts remain. Checking the current password when changing the password or login credentials is limited too: 10 wrong entries per account within 5 minutes return 429, counted separately so they never lock the login page. The IP is taken from the TCP connection's remote address and `X-Forwarded-For` is not read by default, so behind a reverse proxy all visitors share the proxy's address and the 30-failure IP limit is shared by everyone; set the `XIANYU_TRUSTED_PROXIES` environment variable to the proxy's IPs or ranges to identify the real source from `X-Forwarded-For` for requests coming from those proxies.
 
 ## Sensitive-settings audit
 

@@ -1,9 +1,11 @@
 import { Activity,AlertCircle,DollarSign,PackageCheck,RotateCcw,TrendingUp } from 'lucide-react';
 import React,{ useState } from 'react';
-import { Area,AreaChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts';
+import { Area } from 'recharts';
 import { formatLocalDate,validateCustomDateRange } from '../../../../dateRange';
 import { type SalesTimeRange,useSalesStats } from '../hooks';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
+import { AccountSalesChart } from '../../../../shared/ui/AccountSalesChart';
+import { salesDateTick, SalesTrendChart } from '../../../../shared/ui/SalesTrendChart';
 
 /** 读取设计系统颜色变量。 */
 const cssColor = (token: string, alpha?: number) => (
@@ -85,7 +87,7 @@ const SalesStats: React.FC = () => {
 
   // chartData 是按日聚合的趋势图数据点。
   const chartData = (data?.daily ?? []).map(/* day 是服务端按日聚合的销售数据点。 */ day => ({
-    name: day.date.slice(5),
+    date: day.date,
     销售额: day.salesAmount,
     已收货款: day.receivedAmount,
     退货货款: day.refundedAmount,
@@ -199,26 +201,24 @@ const SalesStats: React.FC = () => {
       </div>
 
       {/* 按日趋势 */}
-      <div className="ios-card p-8 rounded-xl">
-        <div className="mb-10">
+      <section className="ios-card min-w-0 rounded-xl p-4 sm:p-8">
+        <div className="mb-4">
           <h3 className="text-xl font-bold text-gray-900">按日趋势</h3>
           <p className="text-sm text-gray-400 mt-1">所选时间范围内的销售额、已收货款与退货货款走势</p>
         </div>
-        <div className="h-[350px] w-full">
           {loading ? (
-            <div className="h-full flex items-center justify-center text-gray-400">
+            <div className="flex h-64 items-center justify-center text-gray-400 sm:h-[350px]">
               <Activity className="w-6 h-6 animate-spin mr-2" />
               加载中...
             </div>
           ) : chartData.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-gray-400">
+            <div className="flex h-64 flex-col items-center justify-center text-center text-gray-400 sm:h-[350px]">
               <DollarSign className="w-16 h-16 mb-4 opacity-20" />
               <p className="text-lg font-medium">暂无销售数据</p>
               <p className="text-sm mt-2">所选时间范围内没有已发货、已完成或已取消的订单</p>
             </div>
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <SalesTrendChart data={chartData} dateAxis={{ dataKey: 'date', tickFormatter: salesDateTick }}>
                 <defs>
                   <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={cssColor('brand')} stopOpacity={0.5} />
@@ -233,24 +233,15 @@ const SalesStats: React.FC = () => {
                     <stop offset="95%" stopColor={cssColor('danger-500')} stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: cssColor('neutral-400'), fontSize: 13, fontWeight: 500 }} dy={15} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: cssColor('neutral-400'), fontSize: 13, fontWeight: 500 }} />
-                <CartesianGrid vertical={false} stroke={cssColor('neutral-100')} strokeDasharray="3 3" />
-                <Tooltip
-                  contentStyle={{ backgroundColor: cssColor('white'), borderRadius: '8px', border: `1px solid ${cssColor('neutral-200')}`, boxShadow: 'var(--shadow-xl)', padding: '12px 16px' }}
-                  labelStyle={{ color: cssColor('neutral-500'), fontWeight: 500 }}
-                  itemStyle={{ color: cssColor('brand'), fontWeight: 600 }}
-                  cursor={{ stroke: cssColor('brand'), strokeWidth: 2, strokeDasharray: '4 4' }}
-                  formatter={/* value 是提示框当前数据点的原始金额。 */ value => [`¥${Number(value).toFixed(2)}`, '']}
-                />
-                <Area type="monotone" dataKey="销售额" stroke={cssColor('brand')} strokeWidth={3} fillOpacity={1} fill="url(#colorSales)" activeDot={{ r: 6 }} />
-                <Area type="monotone" dataKey="已收货款" stroke={cssColor('success-500')} strokeWidth={3} fillOpacity={1} fill="url(#colorReceived)" activeDot={{ r: 6 }} />
-                <Area type="monotone" dataKey="退货货款" stroke={cssColor('danger-500')} strokeWidth={3} fillOpacity={1} fill="url(#colorRefunded)" activeDot={{ r: 6 }} />
-              </AreaChart>
-            </ResponsiveContainer>
+                <Area type="monotone" dataKey="销售额" name="销售额" stroke={cssColor('brand')} strokeWidth={3} fillOpacity={1} fill="url(#colorSales)" dot={chartData.length === 1} activeDot={{ r: 5 }} />
+                <Area type="monotone" dataKey="已收货款" name="已收货款" stroke={cssColor('success-500')} strokeWidth={3} fillOpacity={1} fill="url(#colorReceived)" dot={chartData.length === 1} activeDot={{ r: 5 }} />
+                <Area type="monotone" dataKey="退货货款" name="退货货款" stroke={cssColor('danger-500')} strokeWidth={3} fillOpacity={1} fill="url(#colorRefunded)" dot={chartData.length === 1} activeDot={{ r: 5 }} />
+              </SalesTrendChart>
           )}
-        </div>
-      </div>
+      </section>
+
+      <AccountSalesChart accounts={data.accounts} loading={loading}
+        startDate={sales.dateRange?.startDate} endDate={sales.dateRange?.endDate} />
 
       {/* 按日明细 */}
       <div className="ios-card p-0 rounded-xl border-0 bg-white overflow-hidden">

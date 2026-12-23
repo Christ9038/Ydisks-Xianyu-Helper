@@ -148,6 +148,28 @@ func orderAnalyticsResponseFromApplication(result analyticsapp.OrderAnalytics) o
 	}
 }
 
+// accountSalesResponse 是单个卖家账号的折线数据。
+type accountSalesResponse struct {
+	// AccountID 区分同名账号。
+	AccountID string `json:"account_id"`
+	// Name 是账号备注、昵称或账号 ID。
+	Name string `json:"name"`
+	// Daily 是按自然日排序的三项金额。
+	Daily []accountSalesDayResponse `json:"daily"`
+}
+
+// accountSalesDayResponse 是账号在一个自然日的三项销售金额。
+type accountSalesDayResponse struct {
+	// Date 是浏览器时区的 YYYY-MM-DD 日期。
+	Date string `json:"date"`
+	// Amount 是已发货与已完成的订单总额（元）。
+	Amount float64 `json:"amount"`
+	// ReceivedAmount 是已完成订单的金额合计（元）。
+	ReceivedAmount float64 `json:"received_amount"`
+	// RefundedAmount 是已取消订单的金额合计（元）。
+	RefundedAmount float64 `json:"refunded_amount"`
+}
+
 // salesStatsResponseFromApplication 将应用销售统计映射为 HTTP DTO。
 func salesStatsResponseFromApplication(result analyticsapp.SalesStats) salesStatsResponse {
 	// daily 是应用层按日结果对应的传输 DTO 列表。
@@ -159,11 +181,26 @@ func salesStatsResponseFromApplication(result analyticsapp.SalesStats) salesStat
 			RefundedAmount: item.RefundedAmount, OrderCount: item.OrderCount,
 		})
 	}
+	// accounts 保存响应中的账号销售折线。
+	accounts := make([]accountSalesResponse, 0, len(result.Accounts))
+	// account 是当前待转换的账号销售数据。
+	for _, account := range result.Accounts {
+		// days 保存该账号的日金额数据。
+		days := make([]accountSalesDayResponse, 0, len(account.Daily))
+		// day 是当前账号的一个本地日期及金额。
+		for _, day := range account.Daily {
+			days = append(days, accountSalesDayResponse{
+				Date: day.Date, Amount: day.Amount,
+				ReceivedAmount: day.ReceivedAmount, RefundedAmount: day.RefundedAmount,
+			})
+		}
+		accounts = append(accounts, accountSalesResponse{AccountID: account.AccountID, Name: account.Name, Daily: days})
+	}
 	return salesStatsResponse{
 		SalesAmount: result.SalesAmount, SalesOrders: result.SalesOrders,
 		ReceivedAmount: result.ReceivedAmount, ReceivedOrders: result.ReceivedOrders,
 		RefundedAmount: result.RefundedAmount, RefundedOrders: result.RefundedOrders,
-		Daily: daily, CostAmount: result.CostAmount, GrossProfit: result.GrossProfit, CostedOrders: result.CostedOrders,
+		Daily: daily, Accounts: accounts, CostAmount: result.CostAmount, GrossProfit: result.GrossProfit, CostedOrders: result.CostedOrders,
 	}
 }
 

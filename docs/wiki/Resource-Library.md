@@ -18,6 +18,8 @@ Library images can be chosen directly when publishing items and editing product 
 
 ## Product templates
 
+On phones, templates appear in one column. Long names, titles, and action buttons can wrap.
+
 ### Clone an Existing Product
 
 On Product Management, choose **Save as template** on a product card or table row, confirm the library name, then open the Resource Library to edit or reuse the result. This reads the source product but does not edit or publish it. Only products in your authorized accounts can be copied; this operation requires a signed-in session and is not available to access tokens.
@@ -45,7 +47,7 @@ To create many templates at once, import a sheet and choose accounts later:
 3. Paid-delivery content supports `T<templateID>` and `变量.xxx` columns as in Bulk Listing, so one cloud-drive link per row needs no card group or template per product. Postage mode `none` means no shipping required; `free` means free shipping.
 4. Click "预检" (Preview): each row shows whether it can be imported and why not (invalid price, image missing from the zip, delivery-template variable missing…). Titles matching an existing template or another row get a warning but are still importable. Preview writes nothing and downloads nothing.
 5. Click "导入 N 个模板" (Import N templates): only valid rows are imported, progress advances in segments, and "停止导入" (Stop) keeps the templates already created. A failed row (for example an image that cannot be downloaded) does not affect the others; failures are listed.
-6. When done, the new templates are selected in the list — click "发布所选" (Publish selected) and choose accounts.
+6. When done, the new templates are selected in the list — click "发布所选" (Publish selected) and choose accounts. If every row fails, the list keeps your existing filters and selection.
 
 Importing never calls Xianyu platform APIs. Unfinished import tasks are cleaned up after 24 hours.
 

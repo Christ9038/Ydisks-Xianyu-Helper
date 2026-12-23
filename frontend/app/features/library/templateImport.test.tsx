@@ -60,6 +60,27 @@ describe('useTemplateImport', /* 测试组回调覆盖导入流程状态机。 *
     expect(api.discardTemplateImport).not.toHaveBeenCalled();
   });
 
+  test.each([
+    { ids: [], failed: 2, expectedCalls: 0 },
+    { ids: [7], failed: 1, expectedCalls: 1 },
+  ])('导入完成且有 $failed 行失败时，仅在有新模板时通知列表', /* ids 是新模板主键，failed 是失败行数，expectedCalls 是预期列表刷新次数。 */ async ({ ids, failed, expectedCalls }) => {
+    // onImported 会让列表清空筛选并替换勾选项，全部失败时不应触发。
+    const onImported = vi.fn();
+    vi.mocked(api.previewTemplateImport).mockResolvedValue(previewOf('import_1'));
+    vi.mocked(api.commitTemplateImport).mockResolvedValue({ ...progressOf(true, ids, 0), failed });
+    // hook 模拟两行均通过预检、提交时出现逐行失败的导入。
+    const hook = renderHook(/* 记录导入完成后的列表更新。 */ () => useTemplateImport(onImported));
+    act(/* 选择表格。 */ () => hook.result.current.selectSheet(sheet));
+    await act(/* 预检通过。 */ () => hook.result.current.runPreview());
+    await act(/* 提交并保留失败统计。 */ () => hook.result.current.startImport());
+    expect(hook.result.current.phase).toBe('done');
+    expect(hook.result.current.progress?.failed).toBe(failed);
+    expect(onImported).toHaveBeenCalledTimes(expectedCalls);
+    if (expectedCalls) expect(onImported).toHaveBeenCalledWith(ids);
+    hook.unmount();
+    expect(api.discardTemplateImport).not.toHaveBeenCalled();
+  });
+
   test('未选表格时提示，预检失败显示原因，全部无效时不能导入', /* 当前回调验证预检失败与空任务。 */ async () => {
     // hook 是被测 Hook。
     const hook = renderHook(/* 渲染导入 Hook。 */ () => useTemplateImport(vi.fn()));

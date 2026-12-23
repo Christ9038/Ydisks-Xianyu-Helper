@@ -19,8 +19,10 @@ type apiAccessTokenCreateRequest struct {
 	Scopes []string `json:"scopes"`
 	// ExpiresInDays 是令牌有效期天数；0 使用应用层默认的 90 天。
 	ExpiresInDays int `json:"expires_in_days"`
-	// WriteLimitPerHour 是每小时写请求上限；0 使用默认的 60 次。
+	// WriteLimitPerHour 是每小时写请求上限；未选择不限时，0 使用默认的 60 次。
 	WriteLimitPerHour int `json:"write_limit_per_hour"`
+	// UnlimitedWrites 是用户主动选择不限每小时写请求次数的标记。
+	UnlimitedWrites bool `json:"unlimited_writes"`
 }
 
 // apiAccessTokenAuditResponse 是令牌写请求审计列表响应。
@@ -93,16 +95,17 @@ func (s *Server) createAPIAccessToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "需要浏览器登录会话")
 		return
 	}
-	// request 保存用户提交的用途名称、权限范围和有效期。
+	// request 保存用户提交的用途名称、权限范围、有效期和写预算配置。
 	var request apiAccessTokenCreateRequest
-	// err 是解析用户提交的令牌名称、权限和有效期请求时的格式错误。
+	// err 是解析令牌签发请求时的格式错误。
 	if err := decodeJSON(r, &request); err != nil {
 		writeErr(w, http.StatusBadRequest, "API 访问令牌请求格式无效")
 		return
 	}
 	// created、err 保存一次性令牌签发结果及业务错误。
 	created, err := s.apiAccessTokensApplication().Create(r.Context(), session.UserID, apikey.CreateInput{
-		Name: request.Name, Scopes: request.Scopes, ExpiresInDays: request.ExpiresInDays, WriteLimitPerHour: request.WriteLimitPerHour,
+		Name: request.Name, Scopes: request.Scopes, ExpiresInDays: request.ExpiresInDays,
+		WriteLimitPerHour: request.WriteLimitPerHour, UnlimitedWrites: request.UnlimitedWrites,
 	})
 	if err != nil {
 		writeAPIAccessTokenError(w, r, err)
