@@ -27,6 +27,19 @@ func (failure *PublishImageUploadError) Unwrap() error { return failure.Err }
 // uploadRequestID 只允许日志记录短标识，忽略响应头中出现的 URL 或非标识文本。
 var uploadRequestID = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,96}$`)
 
+// platformBlockKind 按与其他 MTOP 接口相同的优先级，把 markers 归为风控、会话失效或 Token 失效；都不匹配时返回空串。
+func platformBlockKind(markers []string) MTopErrorKind {
+	switch {
+	case isRiskVerificationRet(markers):
+		return MTopErrorRiskVerification
+	case isSessionExpiredRet(markers):
+		return MTopErrorSessionExpired
+	case isTokenExpiredRet(markers):
+		return MTopErrorTokenExpired
+	}
+	return ""
+}
+
 // uploadResponseFailure 生成可展示的上传错误并记录安全的外部响应元数据。
 func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *http.Response, body []byte, fallback string) error {
 	// contentType 是去除参数的响应媒体类型。
@@ -48,6 +61,8 @@ func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *h
 	document := bytes.ToLower(bytes.TrimSpace(body[:min(len(body), 512)]))
 	// html 表示响应声明为 HTML 或正文以 HTML 文档标记开头。
 	html := contentType == "text/html" || bytes.HasPrefix(document, []byte("<!doctype html")) || bytes.HasPrefix(document, []byte("<html"))
+	// blocked 是正文中的平台拦截类别；正文只在内存中匹配，不进入日志或错误文本，漏判会让批次在风控后继续请求。
+	blocked := platformBlockKind([]string{string(body)})
 	// kind、failure 保存调用方使用的稳定类别和可展示错误。
 	kind, failure := "invalid_response", errors.New(fallback)
 	switch {
@@ -59,6 +74,9 @@ func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *h
 		(strings.Contains(path, "/punish") || strings.Contains(path, "/captcha")):
 		kind = "verification_required"
 		failure = &MTopResponseError{API: "商品图片上传接口", Kind: MTopErrorRiskVerification, HTTPStatus: response.StatusCode}
+	case blocked != "":
+		kind = string(blocked)
+		failure = &MTopResponseError{API: "商品图片上传接口", Kind: blocked, HTTPStatus: response.StatusCode}
 	case html:
 		kind = "unexpected_html"
 		failure = fmt.Errorf("图片上传返回 HTML 网页（HTTP %d），请检查闲鱼账号登录状态或稍后重试", response.StatusCode)

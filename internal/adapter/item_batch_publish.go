@@ -34,32 +34,8 @@ type ItemBatchPublishPort struct {
 	readImage ReadPublishImageFile
 	// downloadImage 下载并校验批量发布使用的远程图片。
 	downloadImage DownloadPublishImageURL
-	// uploadBlocks 按账号暂存上传阶段的登录或验证阻断，凭证更新后允许后续批次执行。
+	// uploadBlocks 按账号暂存上传阶段的平台阻断（publishUploadBlock），仅在进程内有效；sync.Map 保证并发批次安全。
 	uploadBlocks sync.Map
-}
-
-// publishUploadBlock 记录账号受阻时的凭证修订号和可展示的错误。
-type publishUploadBlock struct {
-	// revision 是账号发生阻断后已保存的凭证修订号。
-	revision int64
-	// err 是触发批次中止的上传错误。
-	err *itemapp.ImageUploadError
-}
-
-// blockedUpload 查询账号是否需要先完成登录或安全验证。
-func (p *ItemBatchPublishPort) blockedUpload(accountID string, revision int64) error {
-	// entry、exists 是该账号最近一次上传阻断及其存在性。
-	entry, exists := p.uploadBlocks.Load(accountID)
-	if !exists {
-		return nil
-	}
-	// block 保存账号阻断时的凭证修订号和原因。
-	block := entry.(publishUploadBlock)
-	if revision <= block.revision {
-		return block.err
-	}
-	p.uploadBlocks.CompareAndDelete(accountID, block)
-	return nil
 }
 
 // NewItemBatchPublishPort 构造批量发布远端适配器并注入图片安全回调。
@@ -142,7 +118,7 @@ func (p *ItemBatchPublishPort) PublishRemoteRow(ctx context.Context, userID int6
 		return itemapp.BatchPublishOutcome{}, errors.New("账号凭证已变化，请重试")
 	}
 	// blockedErr 表示现有凭证仍需完成账号操作，当前批次无需请求平台。
-	if blockedErr := p.blockedUpload(row.CookieID, latest.LastRefreshAt); blockedErr != nil {
+	if blockedErr := p.blockedUpload(row.CookieID, latest); blockedErr != nil {
 		unlock()
 		return itemapp.BatchPublishOutcome{}, blockedErr
 	}
@@ -184,14 +160,10 @@ func (p *ItemBatchPublishPort) PublishRemoteRow(ctx context.Context, userID int6
 			// uploadErr 保留具体的上传失败原因供批次展示和中止判定。
 			uploadErr := &itemapp.ImageUploadError{Err: imageErr}
 			if IsBatchAbortError(uploadErr) {
-				// revision 为阻断时账号的凭证修订号，包含上面的响应会话回写。
-				revision := latest.LastRefreshAt
-				// current、readErr 保存上传结束并写回会话后的账号修订号及查询结果。
-				if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, row.CookieID); readErr == nil {
-					revision = current.LastRefreshAt
-				}
-				p.uploadBlocks.Store(row.CookieID, publishUploadBlock{revision: revision, err: uploadErr})
+				p.blockUpload(ctx, latest, uploadErr)
 			}
+			// 登记阻断后再恢复会话：恢复成功会更新登录态，后续批次随即放行。
+			p.recoverExpired(ctx, row.CookieID, callErr)
 			return itemapp.BatchPublishOutcome{}, uploadErr
 		}
 		p.recoverExpired(ctx, row.CookieID, callErr)

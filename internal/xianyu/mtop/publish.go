@@ -339,6 +339,10 @@ func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, 
 	err := json.Unmarshal(raw, &decoded); err != nil {
 		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, "解析图片上传响应失败")
 	}
+	// 平台拦截响应的 data.url 是验证页而不是图片，必须先看 ret 再取图片地址。
+	if platformBlockKind(retFromDecoded(decoded)) != "" {
+		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, "图片上传被平台拒绝")
+	}
 	// obj 用于本次流程后续判断的obj
 	obj := mapFromAny(decoded["object"])
 	if obj == nil {
