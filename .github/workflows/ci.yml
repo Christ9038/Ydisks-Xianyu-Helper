@@ -193,12 +193,42 @@ jobs:
           TEST_MYSQL_URL: "mysql://root:test-root-password@tcp(127.0.0.1:3307)/xianyu?parseTime=true&loc=UTC"
         run: make test-mysql-cascade
 
+  cli-npm-platforms:
+    name: 选择 npm 演练平台
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.select.outputs.os }}
+    steps:
+      - name: 检出合并提交及其父提交
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      # macOS 与 Linux 的启动器逻辑相同，且 macOS 运行器经常排不到；PR 只在改动 CLI 或其分发时才演练 macOS。
+      # 推送 dev 和手动触发始终演练全部平台。CLI 新增内部依赖时需同步更新下面的路径。
+      - name: 按改动范围选择平台
+        id: select
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          os='["ubuntu-24.04","windows-latest","macos-latest"]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            changed="$(git -c core.quotePath=false diff --name-only HEAD^1 HEAD)"
+            if ! grep -qE '^(packaging/npm/|cmd/ydxianyu-cli/|internal/(ydcli|agentevent|httpapi|application/apikey)/|go\.(mod|sum)$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+              os='["ubuntu-24.04","windows-latest"]'
+            fi
+          fi
+          echo "演练平台：$os"
+          echo "os=$os" >>"$GITHUB_OUTPUT"
+
   cli-npm:
     name: CLI npm 分发演练（${{ matrix.os }}）
+    needs: cli-npm-platforms
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.cli-npm-platforms.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
