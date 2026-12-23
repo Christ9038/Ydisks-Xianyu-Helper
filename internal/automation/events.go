@@ -25,8 +25,10 @@ const (
 	// TriggerOrderCompleted 表示买家确认收货后平台发出的完成交易系统提示；仅用于更新本地订单事实。
 	TriggerOrderCompleted = "order_completed"
 	// TriggerBargainPending 表示砍价“我已小刀，待刀成”系统阶段；它不是用户可配置规则触发器。
-	TriggerBargainPending       = "bargain_pending"
-	TriggerBuyerReviewed        = "buyer_reviewed"
+	TriggerBargainPending = "bargain_pending"
+	TriggerBuyerReviewed  = "buyer_reviewed"
+	// TriggerRefundRequested 表示买家在聊天中发起退款申请的系统卡片；它不进入规则匹配，只触发 API 卡退款回调。
+	TriggerRefundRequested      = "refund_requested"
 	TriggerReviewMissingTimeout = "review_missing_timeout"
 
 	ActionConfirmShipment = "confirm_shipment"
@@ -113,8 +115,10 @@ func ExtractTaskFromWS(accountID, cookieStr string, raw map[string]any) *Task {
 	if f.orderRole == "buyer" {
 		return nil
 	}
+	// refundCard 表示这是买家退款申请交易卡片；交易卡片（contentType=26）无法由买家手动伪造，可越过下方的普通消息门禁。
+	refundCard := isRefundRequestedEvent(f)
 	// 明确的普通用户消息不能仅凭“待发货”等词语进入卖家自动化；缺少方向字段的历史协议仍保留兼容入口。
-	if f.messageDirection == "2" && !isSystemEvent(f) {
+	if f.messageDirection == "2" && !isSystemEvent(f) && !refundCard {
 		return nil
 	}
 	if f.text == "" && f.redReminder == "" && f.reminderNotice == "" && f.taskName == "" && f.cardTitle == "" && f.buttonText == "" && f.updateKey == "" {
@@ -135,6 +139,9 @@ func ExtractTaskFromWS(accountID, cookieStr string, raw map[string]any) *Task {
 		Raw:       raw,
 	}
 	switch {
+	// 退款申请卡片最先判断，且只走退款回调分支，绝不落入付款、拍下等会产生发货副作用的分支。
+	case refundCard:
+		task.TriggerType = TriggerRefundRequested
 	// 砍价两个阶段与普通付款一致，必须带系统消息标记；同标题的非系统卡片不能触发免拼或发卡。
 	case isBargainPendingCard(f) && isSystemEvent(f):
 		task.TriggerType = TriggerBargainPending
@@ -625,6 +632,26 @@ func isBuyerReviewedEvent(f rawFields) bool {
 	// BUYER_RATE_SELLER 是交易评价的稳定业务标识。展示文案会因客户端版本、
 	// 同一买家重复购买等场景变化，不能再把两段中文文案同时存在作为必要条件。
 	return strings.Contains(strings.ToUpper(f.updateKey), buyerReviewKey)
+}
+
+// refundRequestTexts 是买家发起退款的平台卡片文案；参考项目以 reminderContent 中的这些文案识别退款申请。
+var refundRequestTexts = []string{"我发起了退款申请", "买家申请退款"}
+
+// isRefundRequestedEvent 判断卖家收到的买家退款申请卡片：必须是系统消息或交易卡片（contentType=26）、带订单号且文案命中退款申请。
+// 只识别“发起”阶段；“卖家同意退款”“退款成功”等后续卡片不触发回调，避免同一退款重复回调用户接口。
+func isRefundRequestedEvent(f rawFields) bool {
+	if f.orderRole == "buyer" || (!isSystemEvent(f) && strings.TrimSpace(f.contentType) != "26") || strings.TrimSpace(f.orderID) == "" {
+		return false
+	}
+	// message 汇总卡片展示字段；这些字段来自平台系统卡片，不包含买家自由输入的聊天正文。
+	message := strings.Join([]string{f.reminderContent, f.text, f.cardTitle, f.redReminder, f.reminderNotice, f.title}, "\n")
+	// text 是当前比较的退款申请文案。
+	for _, text := range refundRequestTexts {
+		if strings.Contains(message, text) {
+			return true
+		}
+	}
+	return false
 }
 
 // extFields 封装ext字段列表业务协调。

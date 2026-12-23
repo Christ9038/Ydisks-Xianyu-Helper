@@ -248,6 +248,11 @@ func (transport ordersTransport) SendReviewGift(ctx context.Context, userID int6
 	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)
 }
 
+// ConversationOrders 转发聊天页会话订单查询用例。
+func (transport ordersTransport) ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error) {
+	return transport.services.Conversation.List(ctx, query)
+}
+
 // Recover 对确认会话失效的平台错误启动账号恢复。
 func (transport sessionRecoveryTransport) Recover(ctx context.Context, accountID string, err error) bool {
 	return transport.handler != nil && transport.handler(ctx, accountID, err)

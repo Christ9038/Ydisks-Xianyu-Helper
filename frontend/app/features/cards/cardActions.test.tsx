@@ -3,6 +3,8 @@ import { act,renderHook } from '@testing-library/react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import type { Card } from './api';
 import { useCardActions } from './cardActions';
+import { updateRefundEditForm } from './editConfig';
+import { emptyRefundDraft } from './refundDraft';
 
 // cardActionMocks 保存卡密动作 Hook 测试使用的 API 替身。
 const cardActionMocks = vi.hoisted(/* cardActionMockFactory 创建卡密动作 API 替身。 */ () => ({
@@ -159,6 +161,26 @@ describe('useCardActions 卡密动作协调器', /* 当前回调验证卡密筛�
     act(/* closeEditor 关闭弹窗并销毁敏感草稿。 */ () => hook.result.current.closeEdit());
     expect(hook.result.current.editForm).toEqual({});
     expect(hook.result.current.selectedCard).toBeNull();
+  });
+
+  test('配置加载期间已修改的退款设置不被服务端配置覆盖', /* refundEditRace 验证加载完成时保留脏的退款草稿。 */ async () => {
+    // hook 保存当前编辑协调器。
+    const { hook } = createCardHook();
+    // finish 保留尚未完成的配置读取。
+    let finish!: (value: unknown) => void;
+    cardActionMocks.getCardAPIEditor.mockImplementationOnce(/* slowEditor 模拟慢的配置响应。 */ () => new Promise(/* captureEditor 保留响应完成回调。 */ resolve => { finish = resolve; }));
+    // pending 保存编辑请求的完成状态。
+    let pending!: Promise<void>;
+    act(/* openCard 打开 API 卡。 */ () => { pending = hook.result.current.handleEdit({ id: 3, name: 'API 卡', type: 'api', enabled: true }); });
+    act(/* editRefund 加载期间修改退款地址。 */ () => hook.result.current.setEditForm(/* current 是最新草稿。 */ current => updateRefundEditForm(current, { ...emptyRefundDraft(), enabled: true, url: 'https://typed.example/refund' })));
+    await act(/* finishLoad 完成配置读取。 */ async () => {
+      finish({ url: 'https://example.com/claim', method: 'POST', timeout_seconds: 10, content_type: 'application/json', headers: '', params: '', body: '', response_path: '', retry_enabled: false,
+        refund: { enabled: true, url: 'https://server.example/refund', method: 'POST', timeout_seconds: 10, content_type: 'application/json', headers: '', params: '', body: '' } });
+      await pending;
+    });
+    expect(hook.result.current.editForm.api_refund?.url).toBe('https://typed.example/refund');
+    expect(hook.result.current.editForm.api_refund_dirty).toBe(true);
+    expect(hook.result.current.editForm.api_url).toBe('https://example.com/claim');
   });
 
   test('删除取消、删除失败和状态切换失败均不制造虚假成功', /* 当前回调验证卡密删除和启停异常分支。 */ async () => {
