@@ -1,9 +1,15 @@
 import { formatLocalDate } from '../../../dateRange';
+import { readSalesReport, toAccountSalesSeries, type AccountSalesSeries, type SalesDateRange } from '../../../shared/api-contract/analytics';
 import type { DashboardStatsResponse,Item,ItemListEnvelope,Order,OrderAnalyticsResponse,OrderStatus,ValidOrderResponse,ValidOrdersResponse } from './models';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
 import { type RequestControlOptions } from '../../../shared/http/client';
 import { collectionFrom, objectFrom } from '../../../shared/http/contract';
 export type * from './models';
+export type { AccountSalesSeries };
+
+/** 读取仪表盘折线所需的各账号日销售额，沿用销售统计口径。 */
+export const getAccountSales = async (range: SalesDateRange, options?: RequestControlOptions): Promise<AccountSalesSeries[]> =>
+  toAccountSalesSeries(await readSalesReport(range, options));
 
 /** 仪表盘订单明细接口转换后的分页结果。 */
 export interface ValidOrdersResult {

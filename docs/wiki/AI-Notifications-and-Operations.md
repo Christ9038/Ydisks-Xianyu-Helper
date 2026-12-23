@@ -21,6 +21,8 @@ The “向 AI 提供买家订单阶段” (provide the buyer's order stage to AI
 
 ## Configure notifications
 
+On phones, each channel card shows the name and subscriptions above its actions. The editor keeps its save controls visible while the form scrolls.
+
 1. Open Notification Settings. Configure system SMTP when using email. Email inherits system SMTP by default; enable Use Independent SMTP when another sender is required and fill in the complete independent configuration.
 2. Click New Channel and choose Bark, DingTalk bot, Feishu bot, WeCom bot, Telegram, email, custom Webhook, or Agent event (Agent 事件). Enter the address or token required by that channel; the fields of each channel are listed in [Notification Events](Notification-Events).
 3. Select events. Selecting none means all events. The four automation categories—拍下改价 (price adjustment after order creation), 付款发货 (paid-order delivery), 评价赠品 (review gifts), and 求评价 (review requests)—can now be disabled independently. Other options are 掉线通知 (offline), 恢复通知 (recovered), 禁用通知 (disabled), 风控验证 (security verification), 续期通知 (renewal), 手动发货结果 (manual delivery result), 需要人工处理 (manual intervention required), 人工客服 (human agent requested by a buyer keyword), 新消息 (new buyer message), and 系统错误 (system error); when each fires is described in [Notification Events](Notification-Events). Two further categories, 未回复消息 (unanswered message) and 批量发布 (bulk-listing batch), are delivered only to "Agent 事件" channels; see [AI Agent access](AI-Agent-CLI).

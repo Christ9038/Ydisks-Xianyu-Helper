@@ -55,7 +55,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
   return (
     <div className="min-w-0 space-y-8 animate-fade-in">
       <PageHeader title="卡密库存" description="管理自动发货的卡密、链接或图片资源。">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button
             onClick={batchState.openBatchModal}
             className="px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-2xl font-bold text-gray-700 flex items-center gap-2 transition-colors"
@@ -107,9 +107,9 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
             显示 {filteredCards.length} / {cards.length} 组
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full table-fixed text-left border-collapse">
-            <thead>
+        <div className="lg:overflow-x-auto">
+          <table aria-label="卡密组" role="table" className="block w-full text-left lg:table lg:min-w-[52rem] lg:table-fixed lg:border-collapse">
+            <thead className="hidden lg:table-header-group">
               <tr className="bg-white text-gray-400 text-xs font-bold uppercase tracking-wider border-b border-gray-50">
                 <th className="w-[23%] px-5 py-5">卡密名称</th>
                 <th className="w-[8%] px-3 py-5">卡密组ID</th>
@@ -120,7 +120,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                 <th className="w-[9%] px-3 py-5 text-right">操作</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-50">
+            <tbody role="rowgroup" className="block space-y-3 p-3 lg:table-row-group lg:divide-y lg:divide-gray-50 lg:space-y-0 lg:p-0">
               {filteredCards.map(/* 当前回调处理集合中的单个元素。 */ (card) => {
                 // 计算库存或内容预览
                 let stockInfo = '';
@@ -140,26 +140,26 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                 }
 
                 return (
-                  <tr key={card.id} className="hover:bg-warning-50/50 transition-colors group">
-                    <td className="px-5 py-5 align-middle">
+                  <tr key={card.id} role="row" className="group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-line p-3 transition-colors lg:table-row lg:border-0 lg:p-0 lg:hover:bg-warning-50/50">
+                    <td className="col-span-2 min-w-0 align-middle lg:px-5 lg:py-5">
                       <div className="flex items-center gap-2.5">
                         <div className="shrink-0 rounded-xl bg-gray-50 p-2 transition-colors group-hover:bg-white">
                           <CardIcon type={card.type} />
                         </div>
-                        <span className="line-clamp-3 min-w-0 text-[13px] font-bold leading-5 text-gray-900" title={card.name}>{card.name}</span>
+                        <span className="min-w-0 text-sm font-bold leading-5 text-gray-900 [overflow-wrap:anywhere] lg:line-clamp-3 lg:text-[13px]" title={card.name}>{card.name}</span>
                       </div>
                     </td>
-                    <td className="px-3 py-5">
+                    <td className="min-w-0 lg:px-3 lg:py-5">
                       <button
                         onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => copyCardID(card.id)}
                         className="inline-flex max-w-full items-center gap-1 rounded-lg bg-gray-100 px-2 py-1.5 font-mono text-[11px] font-extrabold text-gray-700 transition-colors hover:bg-gray-200"
                         title="复制卡密组ID，用于批量铺货表格"
                       >
-                        <span className="truncate">{card.id}</span>
+                        <span className="truncate"><span className="mr-1 font-sans lg:hidden">卡密组 ID</span>{card.id}</span>
                         <Copy className="h-3 w-3 shrink-0" />
                       </button>
                     </td>
-                    <td className="px-2 py-5">
+                    <td className="lg:px-2 lg:py-5">
                       <span className={`inline-flex rounded-md px-2 py-1 text-[11px] font-bold ${
                         card.type === 'text' ? 'bg-blue-50 text-blue-600' :
                         card.type === 'data' ? 'bg-purple-50 text-purple-600' :
@@ -171,23 +171,26 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                          card.type === 'api' ? 'API' : '图片'}
                       </span>
                     </td>
-                    <td className="px-5 py-5">
+                    <td className={`col-span-2 min-w-0 lg:table-cell lg:px-5 lg:py-5 ${stockInfo ? '' : 'hidden'}`}>
+                      {stockInfo && <span className="mb-1 block text-xs text-gray-500 lg:hidden">内容 / 库存</span>}
                       <span className="line-clamp-3 break-all font-mono text-sm leading-5 text-gray-600" title={stockInfo}>
                         {stockInfo}
                       </span>
                     </td>
-                    <td className="px-5 py-5">
+                    <td className={`col-span-2 min-w-0 lg:table-cell lg:px-5 lg:py-5 ${card.description ? '' : 'hidden'}`}>
                       <span
-                        className="block truncate text-sm text-gray-500"
+                        className="block break-all text-sm text-gray-500 lg:truncate"
                         title={card.description || '-'}
                       >
                         {card.description || '-'}
                       </span>
                     </td>
-                    <td className="px-2 py-5">
+                    <td className="flex items-center gap-2 lg:table-cell lg:px-2 lg:py-5">
+                      <span className="text-xs text-gray-500 lg:hidden">{card.enabled ? '已启用' : '已停用'}</span>
                       <button
                         onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => toggleCardStatus(card)}
                         aria-label={`切换卡密 ${card.name} 状态`}
+                        aria-pressed={card.enabled}
                         className={`w-12 h-8 rounded-full relative transition-colors ${
                           card.enabled ? 'bg-green-500' : 'bg-gray-300'
                         }`}
@@ -197,13 +200,13 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                         }`}></div>
                       </button>
                     </td>
-                    <td className="px-3 py-5">
+                    <td className="lg:px-3 lg:py-5">
                       <div className="flex items-center justify-end gap-0.5">
                         {(card.type === 'data' || card.type === 'api') && (
                           <button
                             onClick={/* 打开该卡密组的库存记录弹窗。 */ () => setStockCard(card)}
                             aria-label={`查看卡密 ${card.name} 库存记录`}
-                            className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-ink"
+                            className="rounded-lg p-2.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-ink lg:p-1.5"
                             title="库存记录"
                           >
                             <ClipboardList className="w-4 h-4" />
@@ -211,7 +214,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                         )}
                         <button
                           onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => handleEdit(card)}
-                          className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-ink"
+                          className="rounded-lg p-2.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-ink lg:p-1.5"
                           title="编辑"
                         >
                           <Edit className="w-4 h-4" />
@@ -219,7 +222,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                         <button
                           onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => handleDelete(card.id)}
                           aria-label={`删除卡密 ${card.name}`}
-                          className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                          className="rounded-lg p-2.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-500 lg:p-1.5"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

@@ -18,6 +18,8 @@ Library images can be chosen directly when publishing items and editing product 
 
 ## Product templates
 
+On phones, templates appear in one column. Long names, titles, and action buttons can wrap.
+
 ### Clone an Existing Product
 
 On Product Management, choose **Save as template** on a product card or table row, confirm the library name, then open the Resource Library to edit or reuse the result. This reads the source product but does not edit or publish it. Only products in your authorized accounts can be copied; this operation requires a signed-in session and is not available to access tokens.

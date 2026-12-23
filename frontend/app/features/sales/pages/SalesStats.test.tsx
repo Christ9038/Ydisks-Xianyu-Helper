@@ -10,7 +10,7 @@ vi.mock('recharts', /* rechartsFactory 用空组件替换图表，避免 jsdom �
   // Empty 是渲染空内容的图表替身组件。
   const Empty = /* emptyComponent 不渲染任何内容。 */ () => null;
   return {
-    Area: Empty, AreaChart: Empty, CartesianGrid: Empty, Tooltip: Empty, XAxis: Empty, YAxis: Empty,
+    Area: Empty, ComposedChart: Empty, CartesianGrid: Empty, Tooltip: Empty, XAxis: Empty, YAxis: Empty,
     ResponsiveContainer: /* containerComponent 直接渲染子节点。 */ (props: { /** children 是图表子节点。 */ children: React.ReactNode }) => React.createElement('div', null, props.children),
   };
 });

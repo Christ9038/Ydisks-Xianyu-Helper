@@ -12662,6 +12662,25 @@ components:
         refunded_amount: {type: number}
         refunded_orders: {type: integer}
         daily: {type: array, items: {type: object, required: [date, sales_amount, received_amount, refunded_amount, order_count], properties: {date: {type: string}, sales_amount: {type: number}, received_amount: {type: number}, refunded_amount: {type: number}, order_count: {type: integer}}}}
+        accounts:
+          type: array
+          description: 按卖家账号和用户本地日期聚合的销售额、已收货款和退货货款。
+          items:
+            type: object
+            required: [account_id, name, daily]
+            properties:
+              account_id: {type: string}
+              name: {type: string}
+              daily:
+                type: array
+                items:
+                  type: object
+                  required: [date, amount]
+                  properties:
+                    date: {type: string, format: date}
+                    amount: {type: number, description: 当日已发货与已完成订单的金额合计（元）。}
+                    received_amount: {type: number, description: 当日已完成订单的金额合计（元）。}
+                    refunded_amount: {type: number, description: 当日已取消订单的金额合计（元）。}
     SessionStatusResponse:
       type: object
       required: [authenticated, initialized, is_admin]

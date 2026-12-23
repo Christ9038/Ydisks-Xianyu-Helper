@@ -817,6 +817,11 @@ func TestAnalyticsAdminAndPublicSuccessResponseContracts(t *testing.T) {
 	if salesResponse.SalesOrders != 1 || salesResponse.ReceivedOrders != 1 || salesResponse.RefundedOrders != 0 {
 		t.Fatalf("sales stats response=%+v", salesResponse)
 	}
+	if len(salesResponse.Accounts) != 1 || salesResponse.Accounts[0].AccountID != "acc1" ||
+		len(salesResponse.Accounts[0].Daily) != 1 || salesResponse.Accounts[0].Daily[0].Amount != 12.50 ||
+		salesResponse.Accounts[0].Daily[0].ReceivedAmount != 12.50 || salesResponse.Accounts[0].Daily[0].RefundedAmount != 0 {
+		t.Fatalf("account sales response=%+v", salesResponse.Accounts)
+	}
 
 	// 二维码生成使用测试专用平台替身。
 	setTestQRLogin(srv, &fakeQRLoginService{})
