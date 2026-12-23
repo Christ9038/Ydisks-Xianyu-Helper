@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Ydisks 闲鱼助手",
+  "short_name": "闲鱼助手",
+  "lang": "zh-CN",
+  "start_url": "/app/chat",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "icons/app-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/app-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
