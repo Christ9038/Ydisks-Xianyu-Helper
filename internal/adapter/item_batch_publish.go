@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	itemapp "xianyu-go/internal/application/items"
@@ -33,6 +34,8 @@ type ItemBatchPublishPort struct {
 	readImage ReadPublishImageFile
 	// downloadImage 下载并校验批量发布使用的远程图片。
 	downloadImage DownloadPublishImageURL
+	// uploadBlocks 按账号暂存上传阶段的平台阻断（publishUploadBlock），仅在进程内有效；sync.Map 保证并发批次安全。
+	uploadBlocks sync.Map
 }
 
 // NewItemBatchPublishPort 构造批量发布远端适配器并注入图片安全回调。
@@ -114,6 +117,11 @@ func (p *ItemBatchPublishPort) PublishRemoteRow(ctx context.Context, userID int6
 		unlock()
 		return itemapp.BatchPublishOutcome{}, errors.New("账号凭证已变化，请重试")
 	}
+	// blockedErr 表示现有凭证仍需完成账号操作，当前批次无需请求平台。
+	if blockedErr := p.blockedUpload(row.CookieID, latest); blockedErr != nil {
+		unlock()
+		return itemapp.BatchPublishOutcome{}, blockedErr
+	}
 	// initialValue、initialMetadata 用于远端返回后复核期间的凭证一致性。
 	initialValue, initialMetadata := latest.Value, latest.MetadataJSON
 	// requestCtx 承载图片上传、类目准备和最终发布共用的任务取消生命周期；最终网络请求的
@@ -146,6 +154,18 @@ func (p *ItemBatchPublishPort) PublishRemoteRow(ctx context.Context, userID int6
 		callErr = errors.Join(callErr, fmt.Errorf("保存发布响应 Cookie: %w", persistErr))
 	}
 	if callErr != nil {
+		// imageErr 表示正式发布请求之前的失败，可在修复原因后手动重试。
+		var imageErr *mtop.PublishImageUploadError
+		if errors.As(callErr, &imageErr) {
+			// uploadErr 保留具体的上传失败原因供批次展示和中止判定。
+			uploadErr := &itemapp.ImageUploadError{Err: imageErr}
+			if IsBatchAbortError(uploadErr) {
+				p.blockUpload(ctx, latest, uploadErr)
+			}
+			// 登记阻断后再恢复会话：恢复成功会更新登录态，后续批次随即放行。
+			p.recoverExpired(ctx, row.CookieID, callErr)
+			return itemapp.BatchPublishOutcome{}, uploadErr
+		}
 		p.recoverExpired(ctx, row.CookieID, callErr)
 		if ctx.Err() != nil {
 			return itemapp.BatchPublishOutcome{}, &itemapp.UncertainRemotePublishError{Err: fmt.Errorf("取消时远端发布结果未知: %w", ctx.Err())}

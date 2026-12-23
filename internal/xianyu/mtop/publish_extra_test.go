@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -659,6 +660,71 @@ func TestUploadPublishImageParseFailure(t *testing.T) {
 	_, _, err := client.uploadPublishImage(context.Background(), consignCookies, PublishImage{Data: png1})
 	if err == nil || !strings.Contains(err.Error(), "解析图片上传响应失败") {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+// TestPublishItemImagePageStopsBeforeSubmit 验证上传返回网页时不会发出商品发布请求，且日志只保留安全元数据。
+func TestPublishItemImagePageStopsBeforeSubmit(t *testing.T) {
+	// cases 覆盖通用网页、登录跳转和平台安全验证三个不同处理分支。
+	cases := []struct {
+		name   string
+		target string
+		reason string
+		kind   MTopErrorKind
+	}{
+		{"普通 HTML", "", "unexpected_html", ""},
+		{"登录跳转", "https://login.taobao.com/member/login.jhtml?api=upload-page&secret=sample-query", "login_required", MTopErrorSessionExpired},
+		{"安全验证", "https://acs.goofish.com/captcha?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+	}
+	// testCase 指定本轮上传网页类型及期望的账号状态。
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// logBuffer 保存客户端日志，便于检查原始网页和查询参数未泄露。
+			var logBuffer bytes.Buffer
+			// publishCalls 计数器用于确认最终发布接口未收到请求。
+			publishCalls := 0
+			// servePage 模拟最终返回的网页和诊断响应头。
+			servePage := func(writer http.ResponseWriter, _ *http.Request) {
+				writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+				writer.Header().Set("X-Request-ID", "upload-request-1")
+				fmt.Fprint(writer, "<!doctype html><html>sample-private-body</html>")
+			}
+			// transport 使用本地响应模拟上传状态和平台跳转。
+			transport := &dispatchTransport{handlers: map[string]http.HandlerFunc{
+				"_upload": func(writer http.ResponseWriter, request *http.Request) {
+					if testCase.target != "" {
+						http.Redirect(writer, request, testCase.target, http.StatusFound)
+						return
+					}
+					servePage(writer, request)
+				},
+				"upload-page":                   servePage,
+				"mtop.idle.pc.idleitem.publish": func(http.ResponseWriter, *http.Request) { publishCalls++ },
+			}}
+			// client 通过测试传输层处理请求，所有目标地址均不会访问公网。
+			client := &ClientImpl{HTTPClient: &http.Client{Transport: transport}, Logger: slog.New(slog.NewJSONHandler(&logBuffer, nil))}
+			// request 保存测试商品和一张待上传图片。
+			request := PublishItemRequest{Title: "测试商品", PriceCents: 100, Quantity: 1, Virtual: true, Images: []PublishImage{{Data: tinyPNG(t)}}}
+			// outcome、err 是调用真实发布流程得到的结果及错误。
+			outcome, err := client.PublishItem(context.Background(), consignCookies, request)
+			// uploadErr 用于确认错误被标记为正式发布前的图片上传失败。
+			var uploadErr *PublishImageUploadError
+			if outcome != nil || publishCalls != 0 || !errors.As(err, &uploadErr) {
+				t.Fatalf("上传失败未阻止正式发布: 发布次数=%d，错误类型=%T", publishCalls, err)
+			}
+			// kind 保存会话处理应识别的底层分类。
+			kind, _ := MTopErrorKindOf(err)
+			if kind != testCase.kind {
+				t.Fatalf("上传分类=%q，期望=%q", kind, testCase.kind)
+			}
+			// logged 是待检查的日志文本。
+			logged := logBuffer.String()
+			if !strings.Contains(logged, testCase.reason) || !strings.Contains(logged, "upload-request-1") ||
+				strings.Contains(logged, "sample-private-body") || strings.Contains(logged, "sample-query") ||
+				strings.Contains(err.Error(), "sample-private-body") || strings.Contains(err.Error(), "sample-query") {
+				t.Fatal("上传日志缺少安全元数据或泄露响应内容")
+			}
+		})
 	}
 }
 

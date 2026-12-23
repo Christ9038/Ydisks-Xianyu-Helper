@@ -1,0 +1,77 @@
+package adapter
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"time"
+
+	itemapp "xianyu-go/internal/application/items"
+	"xianyu-go/internal/db"
+	"xianyu-go/internal/xianyu/mtop"
+	"xianyu-go/internal/xianyu/protocol"
+)
+
+// uploadRiskMinHold 是图片上传触发风控后的最短暂停时长，与账号任务的风控阻断一致，不得缩短。
+const uploadRiskMinHold = 30 * time.Minute
+
+// publishUploadBlock 记录账号在图片上传阶段被平台阻断的事实；登记后不再修改。
+type publishUploadBlock struct {
+	// fingerprint 是阻断时的凭证摘要，不含明文。
+	fingerprint string
+	// loginOnly 表示摘要只覆盖登录态 Cookie；会话失效时使用，避免签名令牌轮换被当成重新登录。
+	loginOnly bool
+	// heldUntil 是最早可放行时间；零值表示只等待凭证变化。
+	heldUntil time.Time
+	// err 是触发阻断的上传错误。
+	err *itemapp.ImageUploadError
+}
+
+// uploadCredentialFingerprint 返回 credential 的凭证摘要；loginOnly 为 true 时忽略会自动轮换的 Cookie。
+func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, loginOnly bool) string {
+	if loginOnly {
+		return protocol.LoginStateDigest(credential.Value)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
+}
+
+// blockUpload 登记账号的上传阻断；before 是请求前的凭证。
+// 会话失效以请求前的登录态为准；风控与 Token 失效以响应写回后的凭证为准，避免响应自带的 Cookie 轮换直接解除阻断。
+func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.CookiePlatformRuntimeData, uploadErr *itemapp.ImageUploadError) {
+	// block 是本次阻断事实。
+	block := publishUploadBlock{loginOnly: mtop.IsSessionExpiredErr(uploadErr), err: uploadErr}
+	// credential 是作为比较基准的凭证。
+	credential := before
+	if !block.loginOnly {
+		// current、readErr 是响应写回后的凭证；读取失败时沿用请求前凭证，风控仍受最短时长约束。
+		if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID); readErr == nil {
+			credential = current
+		}
+	}
+	if mtop.IsRiskVerificationErr(uploadErr) {
+		block.heldUntil = time.Now().Add(uploadRiskMinHold)
+	}
+	block.fingerprint = uploadCredentialFingerprint(credential, block.loginOnly)
+	p.uploadBlocks.Store(before.ID, block)
+}
+
+// blockedUpload 返回账号仍被阻断的错误；凭证已变化且满足最短时长时解除阻断并返回 nil。
+func (p *ItemBatchPublishPort) blockedUpload(accountID string, credential db.CookiePlatformRuntimeData) error {
+	// entry、exists 是该账号最近一次上传阻断及其存在性。
+	entry, exists := p.uploadBlocks.Load(accountID)
+	if !exists {
+		return nil
+	}
+	// block 是阻断时的凭证摘要、最短时长和原因。
+	block := entry.(publishUploadBlock)
+	if time.Now().Before(block.heldUntil) || uploadCredentialFingerprint(credential, block.loginOnly) == block.fingerprint {
+		// condition 告诉用户何时可以重试。
+		condition := "重新登录或续期成功后再重试"
+		if !block.heldUntil.IsZero() {
+			condition = "通过验证并更新账号凭证，且至少等待 30 分钟后再重试"
+		}
+		return &itemapp.ImageUploadError{Err: fmt.Errorf("该账号已暂停批量发布，本次未请求平台，请%s：%w", condition, block.err)}
+	}
+	p.uploadBlocks.CompareAndDelete(accountID, block)
+	return nil
+}

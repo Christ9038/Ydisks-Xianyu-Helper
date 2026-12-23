@@ -107,6 +107,11 @@ func TestPublishBatchFailureCoversStableClassifications(t *testing.T) {
 	if postMessage != "收口失败" || postKind != "post_publish" {
 		t.Fatalf("post failure message=%q kind=%q", postMessage, postKind)
 	}
+	// imageMessage、imageKind 保存正式发布前的图片上传失败原因和分类。
+	imageMessage, imageKind := publishBatchFailure(&itemapp.ImageUploadError{Err: errors.New("图片上传失败")}, "running")
+	if imageMessage != "图片上传失败" || imageKind != "image_upload" {
+		t.Fatalf("图片上传失败原因=%q，分类=%q", imageMessage, imageKind)
+	}
 	// canceledMessage、canceledKind 保存普通取消批次的统一文案。
 	canceledMessage, canceledKind := publishBatchFailure(errors.New("普通失败"), "canceling")
 	if canceledMessage != "任务已取消" || canceledKind != "publish" {

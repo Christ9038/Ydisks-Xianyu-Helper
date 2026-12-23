@@ -51,6 +51,8 @@ To send different content per product (for example a cloud-drive link), referenc
 7. Review successful, failed, waiting, and in-progress rows in task details. Click “取消任务” (Cancel Task) when needed; a single product already being submitted may still finish, and the button then reads “正在保存远端结果并安全取消…”.
 8. Use “重试失败项” (Retry Failed) for retryable rows (rows whose remote result is uncertain are marked “禁止自动重试，请人工核对闲鱼商品列表” and are not retried), and click “下载结果” (Download Result) after the task ends to get the result CSV for records.
 
+An image upload failure occurs before the product publish request. Fix the reported upload problem, then use Retry Failed. If the image service requires sign-in or verification, the batch stops and later batches for the same account are held without contacting the platform. After a login expiry the hold ends once you log in again or renewal succeeds; after a security verification it ends once the account credentials change and at least 30 minutes have passed. Automatic token rotation does not count as logging in again. Restarting the service also clears the hold.
+
 ### Category priority
 
 Category priority is: row-specified category > upload-page default category fetched by keyword > automatic recognition from title, description, and images > Electronic Materials fallback. A user-specified category is never overwritten by automatic recognition. Timeouts, authentication failures, risk controls, and similar errors are reported rather than hidden by the final fallback.

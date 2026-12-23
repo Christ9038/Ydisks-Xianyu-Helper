@@ -183,6 +183,18 @@ func (e *UncertainRemotePublishError) Unwrap() error {
 	return e.Err
 }
 
+// ImageUploadError 表示图片上传失败，尚未发出正式商品发布请求。
+type ImageUploadError struct {
+	// Err 保存非敏感的上传失败原因和会话状态。
+	Err error
+}
+
+// Error 返回用户可见的上传失败原因。
+func (failure *ImageUploadError) Error() string { return failure.Err.Error() }
+
+// Unwrap 保留批次中止策略所需的会话或验证错误。
+func (failure *ImageUploadError) Unwrap() error { return failure.Err }
+
 // BatchPublishResult 是批量平台端口返回的非敏感商品结果。
 type BatchPublishResult struct {
 	// ItemID 是平台商品标识。
