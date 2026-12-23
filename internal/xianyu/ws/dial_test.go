@@ -488,12 +488,17 @@ func TestRegisterBuffersFrameBeforeResponse(t *testing.T) {
 	}
 	// got 用于本次流程后续判断的got
 	var got map[string]any
-	select {
-	case // frame 用于本次流程后续判断的frame
-	frame := <-conn.pushes:
-		got = frame.parsed
-	case <-ctx.Done():
-		t.Fatalf("read buffered frame: %v", ctx.Err())
+	for got == nil {
+		if // frame、ok 是队首推送帧及是否取到
+		frame, ok := conn.pushes.tryPop(); ok {
+			got = frame.parsed
+			break
+		}
+		select {
+		case <-conn.pushes.ready():
+		case <-ctx.Done():
+			t.Fatalf("read buffered frame: %v", ctx.Err())
+		}
 	}
 	if got["lwp"] != push["lwp"] {
 		t.Fatalf("buffered frame=%v want=%v", got, push)
