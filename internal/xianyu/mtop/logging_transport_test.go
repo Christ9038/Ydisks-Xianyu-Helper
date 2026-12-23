@@ -6,8 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,6 +107,51 @@ func TestLoggingTransportSummarizesCalls(t *testing.T) {
 		if line := findLine(out, message); !strings.Contains(line, level) {
 			t.Fatalf("%s 等级错误: %s", message, line)
 		}
+	}
+}
+
+// TestLoggingTransportReportsDialFamily 验证 IPv4、IPv6 和代理拨号失败保留实际地址族与错误链。
+func TestLoggingTransportReportsDialFamily(t *testing.T) {
+	// cases 保存模拟拨号目标及预期日志字段。
+	cases := []struct {
+		// target 是 TCP 拨号实际使用的测试 IP。
+		target string
+		// family 是日志应该报告的地址族。
+		family string
+		// proxyWrap 控制是否模拟 HTTP 代理的额外拨号错误包装。
+		proxyWrap bool
+	}{
+		{"192.0.2.1", "ipv4", false},
+		{"2001:db8::1", "ipv6", false},
+		{"2001:db8::2", "ipv6", true},
+	}
+	// testCase 是当前模拟的拨号场景。
+	for _, testCase := range cases {
+		// 子测试使用独立日志缓冲区验证当前拨号场景。
+		t.Run(testCase.target, func(t *testing.T) {
+			// dialErr 模拟操作系统返回网络不可达，保留拨号目的地址。
+			dialErr := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP(testCase.target), Port: 443}, Err: syscall.ENETUNREACH}
+			if testCase.proxyWrap {
+				dialErr = &net.OpError{Op: "proxyconnect", Net: "tcp", Err: dialErr}
+			}
+			// wrapped 模拟标准 HTTP 客户端增加的 URL 错误包装。
+			wrapped := &url.Error{Op: "Post", Err: dialErr}
+			// output 保存失败请求对应的诊断日志。
+			var output bytes.Buffer
+			// transport 使用进程内替身返回拨号错误，无需真实网络。
+			transport := loggingTransport{logger: logging.NewLogger(&output, "text"), base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, wrapped
+			})}
+			// 补充诊断后，调用方仍能用原始拨号错误判断是否降级。
+			if _, err := transport.RoundTrip(newLoggedRequest(t, context.Background())); err != wrapped {
+				t.Fatalf("原始拨号错误未保留：%v", err)
+			}
+			// entry 保存实际失败日志，以断言新增字段。
+			entry := findLine(output.String(), "MTOP 请求失败")
+			if !strings.Contains(entry, "dial_failure=network_unreachable") || !strings.Contains(entry, "dial_ip_family="+testCase.family) {
+				t.Fatalf("拨号诊断不完整：%s", entry)
+			}
+		})
 	}
 }
 
