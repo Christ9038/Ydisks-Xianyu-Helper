@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	itemapp "xianyu-go/internal/application/items"
 )
 
 // parseImportedOrders 从 HTTP 请求体解析导入的订单。
@@ -227,22 +229,10 @@ func parseXLSXOrders(raw []byte) ([]map[string]any, error) {
 	err := xmlUnmarshalXLSX(rawSheet, &ws); err != nil {
 		return nil, fmt.Errorf("解析工作表失败: %w", err)
 	}
-	// rows 用于本次流程后续判断的rows
-	rows := make([][]string, 0, len(ws.SheetData.Rows))
-	// row 表示当前遍历过程中的row
-	for _, row := range ws.SheetData.Rows {
-		// values 用于本次流程后续判断的values
-		values := []string{}
-		// cell 表示当前遍历过程中的cell
-		for _, cell := range row.Cells {
-			// idx 用于本次流程后续判断的idx
-			idx := xlsxCellIndex(cell.Ref)
-			for len(values) <= idx {
-				values = append(values, "")
-			}
-			values[idx] = xlsxCellValue(cell, shared)
-		}
-		rows = append(rows, values)
+	// rows、err 保存按列号有界展开的工作表文本行及超限错误。
+	rows, err := expandServerXLSXRows(ws.SheetData.Rows, shared)
+	if err != nil {
+		return nil, err
 	}
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("xlsx 至少需要表头和一行数据")
@@ -388,21 +378,18 @@ func xlsxCellValue(cell xlsxCell, shared []string) string {
 	return strings.TrimSpace(cell.Value)
 }
 
-// xlsxCellIndex 把 cell ref 的列部分（如 "C3" → "C"）转为 0-based 列索引。
-func xlsxCellIndex(ref string) int {
-	// idx 用于本次流程后续判断的idx
-	idx := 0
-	// r 表示当前遍历过程中的r
-	for _, r := range ref {
-		if r < 'A' || r > 'Z' {
-			break
+// expandServerXLSXRows 用共享的有界展开规则把工作表行 rows 转成文本行，列号、行数和单元格总数都有上限。
+func expandServerXLSXRows(rows []xlsxRow, shared []string) ([][]string, error) {
+	return itemapp.ExpandXLSXRows(len(rows), func(row int) ([]string, []string) {
+		// cells 是当前行的原始单元格。
+		cells := rows[row].Cells
+		// refs、texts 保存当前行单元格的引用与文本。
+		refs, texts := make([]string, len(cells)), make([]string, len(cells))
+		for /* index 表示当前单元格下标。 */ index, cell := range cells {
+			refs[index], texts[index] = cell.Ref, xlsxCellValue(cell, shared)
 		}
-		idx = idx*26 + int(r-'A'+1)
-	}
-	if idx == 0 {
-		return 0
-	}
-	return idx - 1
+		return refs, texts
+	})
 }
 
 // xmlCharData 从 innerxml 片段中抽取所有字符数据（拼接富文本格式的单元格内容）。

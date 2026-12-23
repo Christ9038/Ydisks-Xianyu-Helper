@@ -450,22 +450,19 @@ func parseXLSXSheet(raw []byte, maxRows int) ([]map[string]any, error) {
 	if err := xml.Unmarshal(part, &worksheet); err != nil {
 		return nil, fmt.Errorf("解析工作表失败: %w", err)
 	}
-	// rows 保存工作表的文本行。
-	rows := make([][]string, 0, len(worksheet.SheetData.Rows))
-	// sheetRow 表示当前工作表行。
-	for _, sheetRow := range worksheet.SheetData.Rows {
-		// values 保存当前行按列展开的文本值。
-		values := []string{}
-		// cell 表示当前行的单元格。
-		for _, cell := range sheetRow.Cells {
-			// index 表示单元格的零基列号。
-			index := xlsxCellIndex(cell.Ref)
-			for len(values) <= index {
-				values = append(values, "")
-			}
-			values[index] = xlsxCellValue(cell, shared)
+	// rows、err 保存按列号有界展开的工作表文本行及超限错误。
+	rows, err := ExpandXLSXRows(len(worksheet.SheetData.Rows), func(row int) ([]string, []string) {
+		// cells 是当前行的原始单元格。
+		cells := worksheet.SheetData.Rows[row].Cells
+		// refs、texts 保存当前行单元格的引用与文本。
+		refs, texts := make([]string, len(cells)), make([]string, len(cells))
+		for /* index 表示当前单元格下标。 */ index, cell := range cells {
+			refs[index], texts[index] = cell.Ref, xlsxCellValue(cell, shared)
 		}
-		rows = append(rows, values)
+		return refs, texts
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(rows) < 2 {
 		return nil, errors.New("xlsx 至少需要表头和一行数据")
@@ -587,23 +584,6 @@ func xlsxCellValue(cell xlsxCell, shared []string) string {
 		return strings.TrimSpace(cell.InlineStr)
 	}
 	return strings.TrimSpace(cell.Value)
-}
-
-// xlsxCellIndex 将 XLSX 单元格引用转换为零基列索引。
-func xlsxCellIndex(reference string) int {
-	// index 保存转换后的列索引。
-	index := 0
-	// char 表示单元格引用中的当前列字符。
-	for _, char := range reference {
-		if char < 'A' || char > 'Z' {
-			break
-		}
-		index = index*26 + int(char-'A'+1)
-	}
-	if index == 0 {
-		return 0
-	}
-	return index - 1
 }
 
 // xmlCharData 从富文本 XML 中拼接所有字符数据。

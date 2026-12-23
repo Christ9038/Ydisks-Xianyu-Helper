@@ -2,7 +2,10 @@ package mtop
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"sync"
+	"time"
 
 	"xianyu-go/internal/xianyu/egress"
 )
@@ -13,7 +16,34 @@ func baseTransportFor(injected *http.Client) http.RoundTripper {
 	if injected != nil {
 		return http.DefaultTransport
 	}
-	return egress.NewRoutingTransport(http.DefaultTransport)
+	return egress.NewRoutingTransport(directGatewayTransport())
+}
+
+// directGatewayTransport 按进程共享闲鱼直连传输和连接池；账号代理仍由路由器选择。
+var directGatewayTransport = sync.OnceValue(func() *http.Transport {
+	// transport 保留 Go 默认的代理、TLS、连接池和双栈拨号设置。
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// dial 保留底层双栈拨号并按启动探测结果为 MTOP 网关优先尝试 IPv4。
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		return dialGateway(ctx, network, address, preferGatewayIPv4.Load(), dial)
+	}
+	return transport
+})
+
+// dialGateway 只改变网关 TCP 握手顺序。IPv4 握手失败时仍允许原始双栈拨号，不重放 HTTP 请求。
+func dialGateway(ctx context.Context, network, address string, preferIPv4 bool, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if preferIPv4 && network == "tcp" && address == gatewayAddress {
+		// ipv4Ctx 给优先拨号固定的短预算，超时后仍可走原有双栈路径。
+		ipv4Ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		// conn、dialErr 是第一次建连的结果；连接成功即交给 HTTP Transport。
+		conn, dialErr := dial(ipv4Ctx, "tcp4", address)
+		cancel()
+		if dialErr == nil {
+			return conn, nil
+		}
+	}
+	return dial(ctx, network, address)
 }
 
 // WithAccountScope 声明后续 MTOP 请求所属的本地账号（cookies.id），出站路由据此选择该账号绑定的代理。
