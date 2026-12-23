@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"testing"
 	"time"
@@ -57,6 +58,10 @@ func sweepStore(ctx context.Context, store *Store) int {
 		// repo 是当前仓储字段，仅处理导出的指针仓储。
 		repo := storeValue.Field(fieldIndex)
 		if repo.Kind() != reflect.Pointer || !repo.CanInterface() || repo.IsNil() {
+			continue
+		}
+		// 底层连接池不是仓储：反射调用 Begin/Conn 会泄漏未结束的事务或连接并占住 SQLite 写锁。
+		if _, isPool := repo.Interface().(*sql.DB); isPool {
 			continue
 		}
 		// methodIndex 是仓储导出方法下标。
