@@ -49,7 +49,33 @@ type apiConfigDocument struct {
 	ContentType  string         `json:"content_type"`
 	ResponsePath string         `json:"response_path,omitempty"`
 	RetryEnabled bool           `json:"retry_enabled,omitempty"`
+	// Refund 是挂在同一张 API 卡上的可选退款回调配置；为空表示未配置退款 API。
+	Refund *apiRefundConfigDocument `json:"refund,omitempty"`
 }
+
+// apiRefundConfigDocument 是 API 卡退款回调的规范化配置；请求头、参数和正文可能携带第三方密钥，与发货模板同样加密保存。
+// 买家发起退款时按它回调用户服务器，服务器返回是否可以退款以及可选的回复买家文案。
+type apiRefundConfigDocument struct {
+	// Enabled 表示是否在收到退款消息时回调；关闭时保留配置但不回调。
+	Enabled bool `json:"enabled"`
+	// URL 是退款判断接口地址，只允许 HTTP(S) 且不能包含用户凭据。
+	URL string `json:"url"`
+	// Method 是请求方法，只允许 GET 或 POST，缺省 POST。
+	Method string `json:"method"`
+	// Timeout 是单次请求超时秒数，范围 1 到 60，缺省 10。
+	Timeout int `json:"timeout_seconds"`
+	// Headers 是请求头模板，值支持与发货相同的占位符。
+	Headers map[string]any `json:"headers"`
+	// Params 是查询参数模板；POST 且正文为空时沿用发货的兼容规则作为正文。
+	Params map[string]any `json:"params"`
+	// Body 是 POST 正文模板；与参数都为空时发送内置默认正文。
+	Body map[string]any `json:"body"`
+	// ContentType 是 POST 正文编码类型，缺省 application/json。
+	ContentType string `json:"content_type"`
+}
+
+// APIRefundConfig 是退款回调适配器读取的规范化退款配置；模板只在服务端内部流转。
+type APIRefundConfig = apiRefundConfigDocument
 
 // APIConfig 是自动发货适配器读取的规范化 API 请求配置；Headers 与 Params 只在服务端内部流转。
 type APIConfig = apiConfigDocument
@@ -76,8 +102,10 @@ type APIConfigSummary struct {
 	RetryEnabled      bool   `json:"retry_enabled"`
 	HeadersConfigured bool   `json:"headers_configured"`
 	ParamsConfigured  bool   `json:"params_configured"`
-	Ready             bool   `json:"ready"`
-	ValidationError   string `json:"validation_error,omitempty"`
+	// RefundConfigured 表示已配置并启用退款 API；不返回退款地址或模板。
+	RefundConfigured bool   `json:"refund_configured"`
+	Ready            bool   `json:"ready"`
+	ValidationError  string `json:"validation_error,omitempty"`
 }
 
 // SummarizeAPIConfig 将完整配置转换为不含请求模板、密钥或响应正文的查询摘要。
@@ -100,6 +128,7 @@ func SummarizeAPIConfig(raw string) APIConfigSummary {
 	summary.ResponsePath, summary.RetryEnabled = document.ResponsePath, document.RetryEnabled
 	summary.ContentType = document.ContentType
 	summary.HeadersConfigured, summary.ParamsConfigured = len(document.Headers) > 0, len(document.Params) > 0
+	summary.RefundConfigured = document.Refund != nil && document.Refund.Enabled
 	// document 已由 normalizeAPIConfig 校验通过，摘要阶段不会再产生新的校验错误。
 	_ = validateAPIConfig(document)
 	summary.Ready = true
@@ -172,6 +201,11 @@ func normalizeAPIConfigDocument(raw, existing string) (apiConfigDocument, error)
 	if fields["body"] == nil && previous != nil && previous["body"] != nil {
 		fields["body"] = previous["body"]
 	}
+	// 退款配置同样可能携带密钥：请求省略 refund 时保留历史配置，显式 null 表示清除，对象表示整体替换。
+	// refundPresent 表示本次请求是否显式提交了 refund 字段。
+	if _, refundPresent := fields["refund"]; !refundPresent && previous != nil && previous["refund"] != nil {
+		fields["refund"] = previous["refund"]
+	}
 	delete(fields, "headers_action")
 	delete(fields, "params_action")
 	// timeout 表示历史配置使用的兼容超时字段。
@@ -206,7 +240,60 @@ func normalizeAPIConfigDocument(raw, existing string) (apiConfigDocument, error)
 	if err := validateAPIConfig(document); err != nil {
 		return apiConfigDocument{}, err
 	}
+	// refund、refundErr 是补齐默认值并校验后的退款配置及其错误。
+	refund, refundErr := normalizeAPIRefundConfig(document.Refund)
+	if refundErr != nil {
+		return apiConfigDocument{}, refundErr
+	}
+	document.Refund = refund
 	return document, nil
+}
+
+// normalizeAPIRefundConfig 为退款配置补齐默认值并校验地址、方法与超时；未启用且没有地址的配置视为未配置并返回 nil。
+func normalizeAPIRefundConfig(refund *apiRefundConfigDocument) (*apiRefundConfigDocument, error) {
+	if refund == nil {
+		return nil, nil
+	}
+	// normalized 是待返回的副本，避免修改调用方持有的解码结果。
+	normalized := *refund
+	normalized.URL = strings.TrimSpace(normalized.URL)
+	if normalized.URL == "" {
+		if normalized.Enabled {
+			return nil, errors.New("启用退款 API 时必须填写退款接口地址")
+		}
+		return nil, nil
+	}
+	normalized.Method = strings.ToUpper(strings.TrimSpace(normalized.Method))
+	if normalized.Method == "" {
+		normalized.Method = "POST"
+	}
+	if normalized.Timeout == 0 {
+		normalized.Timeout = 10
+	}
+	if strings.TrimSpace(normalized.ContentType) == "" {
+		normalized.ContentType = "application/json"
+	}
+	if normalized.Headers == nil {
+		normalized.Headers = map[string]any{}
+	}
+	if normalized.Params == nil {
+		normalized.Params = map[string]any{}
+	}
+	if normalized.Body == nil {
+		normalized.Body = map[string]any{}
+	}
+	// parsed、err 是退款地址解析结果及格式错误；错误文本不回显地址。
+	parsed, err := url.Parse(normalized.URL)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, errors.New("退款 API 地址必须是 HTTP(S) 地址且不能包含用户凭据")
+	}
+	if normalized.Method != "GET" && normalized.Method != "POST" {
+		return nil, errors.New("退款 API 请求方法只能是 GET 或 POST")
+	}
+	if normalized.Timeout < 1 || normalized.Timeout > 60 {
+		return nil, errors.New("退款 API 超时时间必须在 1 到 60 秒之间")
+	}
+	return &normalized, nil
 }
 
 // mergeAPISecretField 在请求没有提交敏感模板时保留数据库中的旧值。

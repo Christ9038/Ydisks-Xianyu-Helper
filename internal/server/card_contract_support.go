@@ -24,6 +24,8 @@ type apiCardConfigResponse struct {
 	HeadersConfigured bool `json:"headers_configured"`
 	// ParamsConfigured 表示服务端是否保存了请求参数模板，但不返回模板内容。
 	ParamsConfigured bool `json:"params_configured"`
+	// RefundConfigured 表示已配置并启用退款 API，但不返回退款地址或模板。
+	RefundConfigured bool `json:"refund_configured"`
 	// Ready 表示当前配置可被规则选择和自动化执行。
 	Ready bool `json:"ready"`
 	// ValidationError 保存脱敏后的配置校验错误。
@@ -45,7 +47,7 @@ func newCardResponse(card cardsapp.Card) cardResponse {
 		apiConfig = &apiCardConfigResponse{
 			URL: summary.URL, Method: summary.Method, TimeoutSeconds: summary.TimeoutSeconds, ContentType: summary.ContentType,
 			ResponsePath: summary.ResponsePath, RetryEnabled: summary.RetryEnabled,
-			HeadersConfigured: summary.HeadersConfigured, ParamsConfigured: summary.ParamsConfigured,
+			HeadersConfigured: summary.HeadersConfigured, ParamsConfigured: summary.ParamsConfigured, RefundConfigured: summary.RefundConfigured,
 			Ready: summary.Ready, ValidationError: summary.ValidationError,
 		}
 	}

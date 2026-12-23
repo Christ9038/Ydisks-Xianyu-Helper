@@ -157,7 +157,7 @@ type chatMessageDTO struct {
 	ReadStatus int `json:"read_status"`
 	// ReadAt 是平台确认已读的 Unix 毫秒时间戳；零值表示尚未确认。
 	ReadAt int64 `json:"read_at"`
-	// SentAt 是消息发送时间的 Unix 秒。
+	// SentAt 是消息发送时间的 Unix 毫秒时间戳（历史旧数据可能是秒，前端按数值大小兼容）。
 	SentAt int64 `json:"sent_at"`
 }
 

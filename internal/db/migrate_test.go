@@ -455,6 +455,7 @@ func TestLatestMigrationsDownUpSQLite(t *testing.T) {
 		{"agent_reply_settings", "model"},
 		{"agent_reply_settings", "system_prompt"},
 		{"agent_remote_sessions", "session_id"},
+		{"api_refund_checks", "message_status"}, {"api_refund_checks", "event_key"},
 	} {
 		if !columnExists(t, d, c.table, c.col) {
 			t.Fatalf("column missing after re-up: %s.%s", c.table, c.col)

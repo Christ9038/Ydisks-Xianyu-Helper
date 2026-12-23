@@ -1,6 +1,7 @@
 import type { Dispatch,SetStateAction } from 'react';
 import type { Card,CardAppendResponse,CardBatchResponse } from './api';
 import type { LibraryImageChooserComponent } from '../../../shared/ui/imageSource';
+import type { RefundDraft } from './refundDraft';
 
 // CardListProps 描述卡密页面从应用壳接收的可选注入项。
 export interface CardListProps {
@@ -42,6 +43,8 @@ export interface AddCardForm {
   api_response_path: string;
   // api_retry_enabled 表示是否启用带幂等键的重试。
   api_retry_enabled: boolean;
+  // api_refund 是退款 API 回调草稿，创建时整体提交。
+  api_refund: RefundDraft;
 }
 
 // EditCardForm 描述编辑卡密组时的表单字段和 API 扩展字段。
@@ -64,6 +67,10 @@ export type EditCardForm = Partial<Card> & {
   api_response_path?: string;
   // api_retry_enabled 表示编辑中是否启用带幂等键的重试。
   api_retry_enabled?: boolean;
+  // api_refund 是编辑中的退款 API 回调草稿。
+  api_refund?: RefundDraft;
+  // api_refund_dirty 表示用户改过退款草稿；未改动时提交省略 refund，服务端保留已保存配置。
+  api_refund_dirty?: boolean;
   // api_headers_action 保存请求头模板的三态变更意图。
   api_headers_action?: 'retain' | 'replace' | 'clear';
   // api_params_action 保存请求参数模板的三态变更意图。
