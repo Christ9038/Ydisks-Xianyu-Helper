@@ -47,6 +47,10 @@ jobs:
       - name: 检查 OpenAPI 路由与规范
         run: go run ./tools/apicheck
 
+      # 场景登记记录在包级变量中，整包测试会被先执行的用例掩盖漏登记，必须单独运行。
+      - name: 检查 OpenAPI 成功响应契约覆盖
+        run: go test ./internal/server -run '^TestOpenAPISuccessContractCoverage$' -count=1
+
       - name: 检查文档与代码一致性
         run: go run ./tools/docscheck
 
