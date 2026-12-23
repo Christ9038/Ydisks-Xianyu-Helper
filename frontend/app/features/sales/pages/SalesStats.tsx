@@ -4,6 +4,7 @@ import { Area,AreaChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } 
 import { formatLocalDate,validateCustomDateRange } from '../../../../dateRange';
 import { type SalesTimeRange,useSalesStats } from '../hooks';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
+import { AccountSalesChart } from '../../../../shared/ui/AccountSalesChart';
 
 /** 读取设计系统颜色变量。 */
 const cssColor = (token: string, alpha?: number) => (
@@ -251,6 +252,9 @@ const SalesStats: React.FC = () => {
           )}
         </div>
       </div>
+
+      <AccountSalesChart accounts={data.accounts} loading={loading}
+        startDate={sales.dateRange?.startDate} endDate={sales.dateRange?.endDate} />
 
       {/* 按日明细 */}
       <div className="ios-card p-0 rounded-xl border-0 bg-white overflow-hidden">

@@ -246,14 +246,15 @@ func (r *AnalyticsRepository) ListValidOrders(ctx context.Context, filter analyt
 	return records, rows.Err()
 }
 
-// QuerySalesDaily 返回销售统计所需的逐单原始记录（订单号、金额、状态、创建时间），不含商品连接；总计与按日聚合都在应用层以整数分完成。
+// QuerySalesDaily 返回销售统计所需的逐单原始记录和非敏感账号名称；金额由应用层以整数分聚合。
 func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyticsapp.Filter) ([]analyticsapp.SalesDailyRecord, error) {
 	// where、args 和 amountFilter 是当前方言的订单范围条件；按日聚合在应用层解析金额，此处不复用 SQL 金额清洗。
 	where, args, _, amountFilter := r.orderScope(filter, "amount")
 	// rows、err 是销售订单原始记录查询结果及错误。
 	rows, err := r.store.Analytics.QueryContext(ctx, `
-		SELECT order_id, amount, COALESCE(order_status,'unknown'), created_at
-		FROM orders `+where+amountFilter, args...)
+		SELECT orders.order_id, orders.amount, COALESCE(orders.order_status,'unknown'), orders.created_at,
+		       COALESCE(orders.cookie_id,''), COALESCE(NULLIF(TRIM(c.remark),''), NULLIF(TRIM(c.nickname),''), orders.cookie_id,'')
+		FROM orders LEFT JOIN cookies c ON c.id=orders.cookie_id `+where+amountFilter, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +265,7 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 		// record 是当前订单的原始统计字段。
 		var record analyticsapp.SalesDailyRecord
 		if // err 是当前销售订单记录读取错误。
-		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt); err != nil {
+		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt, &record.AccountID, &record.AccountName); err != nil {
 			return nil, err
 		}
 		records = append(records, record)

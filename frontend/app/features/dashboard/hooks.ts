@@ -1,6 +1,6 @@
 import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
 import { getDateRange,getPreviousDateRange } from '../../../dateRange';
-import { getDashboardStats,getItems,getOrderAnalytics,getValidOrders } from './api';
+import { getAccountSales,getDashboardStats,getItems,getOrderAnalytics,getValidOrders,type AccountSalesSeries } from './api';
 import { buildCategoryData,buildChartData,buildItemNameMap,buildProductSalesData,buildSourceData,getMaxProductSales,getRangeLabel,getTrendPercent,isCurrentDashboardRequest } from './state';
 import type { DashboardData,DashboardRangeSelection,DashboardStatus } from './types';
 
@@ -12,6 +12,19 @@ export type UseDashboardResult = {
   /** data 表示返回数据。 */ data: DashboardData | null;
   /** status 表示状态。 */ status: DashboardStatus;
   /** chartData 表示图表数据。 */ chartData: ReturnType<typeof buildChartData>;
+  /** accountSales 只包含当前选中范围对应的账号折线数据及独立加载状态。 */
+  accountSales: {
+    /** series 是所选范围的账号销售额。 */
+    series?: AccountSalesSeries[];
+    /** startDate 是横轴首日。 */
+    startDate?: string;
+    /** endDate 是横轴末日。 */
+    endDate?: string;
+    /** loading 标记当前范围等待响应。 */
+    loading: boolean;
+    /** error 标记趋势接口单独失败。 */
+    error?: boolean;
+  };
   /** productSalesData 表示商品销量数据。 */ productSalesData: ReturnType<typeof buildProductSalesData>;
   /** sourceData 表示来源统计数据。 */ sourceData: ReturnType<typeof buildSourceData>;
   /** categoryData 表示分类统计数据。 */ categoryData: ReturnType<typeof buildCategoryData>;
@@ -41,6 +54,13 @@ export const useDashboard = (options: UseDashboardOptions): UseDashboardResult =
   // [rangeData, 解构得到当前 Hook 返回的状态和操作函数。
   // rangeData 同时记录这批数据对应的范围选择键 key，范围切换后据此识别旧数据。
   const [rangeData, setRangeData] = useState<(Pick<DashboardData, 'analytics' | 'previousAnalytics' | 'validOrders' | 'dateRange'> & { /** key 是该批数据对应的范围选择键。 */ key: string; /** selection 是该批数据对应的范围选择，用于生成准确的范围标题。 */ selection: DashboardRangeSelection }) | null>(null);
+  // salesResult 和 setSalesResult 保存带范围选择键的账号趋势，趋势失败时允许仪表盘其他请求完成。
+  const [salesResult, setSalesResult] = useState<{
+    /** 范围选择键，用于判断是否可显示这一批数据。 */
+    key: string;
+    /** 当前范围的加载状态及销售曲线。 */
+    value: UseDashboardResult['accountSales'];
+  } | null>(null);
   // [status, 解构得到当前 Hook 返回的状态和操作函数。
   const [status, setStatus] = useState<DashboardStatus>({ overview: 'idle', range: 'idle', error: '' });
   // [refreshKey, 解构得到当前 Hook 返回的状态和操作函数。
@@ -100,6 +120,26 @@ export const useDashboard = (options: UseDashboardOptions): UseDashboardResult =
     const sequence = ++requestSequence.current;
     // controller 请求取消控制器。
     const controller = new AbortController();
+    // salesKey 记录本次销售数据所属的范围，防止旧曲线显示在新日期下。
+    const salesKey = selectionKey({ range, customStartDate, customEndDate });
+    setSalesResult({ key: salesKey, value: { loading: true } });
+    getAccountSales({ start_date: dateRange.startDate, end_date: dateRange.endDate }, { signal: controller.signal })
+      .then(
+        // series 是当前选择范围的销售折线。
+        series => {
+          if (!isCurrentDashboardRequest(requestSequence.current, sequence, controller.signal)) return;
+          setSalesResult({ key: salesKey, value: {
+            loading: false, series, startDate: dateRange.startDate, endDate: dateRange.endDate,
+          } });
+        },
+      )
+      .catch(
+        // error 是趋势接口失败或被本轮控制器取消的原因。
+        error => {
+          if (!isCurrentDashboardRequest(requestSequence.current, sequence, controller.signal) || isAbortError(error)) return;
+          setSalesResult({ key: salesKey, value: { loading: false, error: true } });
+        },
+      );
     setStatus(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, range: 'loading', error: '' }));
     Promise.all([
       getOrderAnalytics({ start_date: dateRange.startDate, end_date: dateRange.endDate }, { signal: controller.signal }),
@@ -152,6 +192,7 @@ export const useDashboard = (options: UseDashboardOptions): UseDashboardResult =
     data,
     status,
     chartData,
+    accountSales: salesResult?.key === selectionKey(rangeSelection) ? salesResult.value : { loading: true },
     productSalesData,
     sourceData,
     categoryData,

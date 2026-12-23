@@ -4852,6 +4852,17 @@ export interface components {
                 refunded_amount: number;
                 order_count: number;
             }[];
+            /** @description 按卖家账号和用户本地日期聚合的销售额。 */
+            accounts?: {
+                account_id: string;
+                name: string;
+                daily: {
+                    /** Format: date */
+                    date: string;
+                    /** @description 当日已发货与已完成订单的金额合计（元）。 */
+                    amount: number;
+                }[];
+            }[];
         };
         SessionStatusResponse: {
             authenticated: boolean;

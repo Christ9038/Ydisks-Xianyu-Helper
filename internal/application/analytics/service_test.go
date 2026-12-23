@@ -346,6 +346,26 @@ func TestSalesStatsCountsDuplicateOrderOnce(t *testing.T) {
 	}
 }
 
+// TestSalesStatsGroupsByAccount 验证同名账号分开统计，并沿用本地日和金额口径。
+func TestSalesStatsGroupsByAccount(t *testing.T) {
+	// result 和 err 是含两个账号、跨时区日期及退款订单的销售报告。
+	result, err := NewService(&analyticsRepositoryFake{salesDaily: []SalesDailyRecord{
+		{OrderID: "one", AccountID: "a", AccountName: "同名", Amount: "0.10", Status: "shipped", CreatedAt: "2026-06-28 18:00:00"},
+		{OrderID: "two", AccountID: "a", AccountName: "同名", Amount: "0.20", Status: "completed", CreatedAt: "2026-06-28 19:00:00"},
+		{OrderID: "three", AccountID: "b", AccountName: "同名", Amount: "1.00", Status: "completed", CreatedAt: "2026-06-27 06:00:00"},
+		{OrderID: "four", AccountID: "a", AccountName: "同名", Amount: "30.00", Status: "cancelled", CreatedAt: "2026-06-28 18:00:00"},
+	}}).SalesStats(context.Background(), Query{UserID: 1, Location: time.FixedZone("UTC+8", 8*3600)})
+	if err != nil || len(result.Accounts) != 2 {
+		t.Fatalf("账号销售统计=%+v err=%v", result.Accounts, err)
+	}
+	if result.Accounts[0].AccountID != "a" || result.Accounts[0].Name != "同名" ||
+		len(result.Accounts[0].Daily) != 1 || result.Accounts[0].Daily[0] != (AccountSalesDay{Date: "2026-06-29", Amount: 0.30}) ||
+		result.Accounts[1].AccountID != "b" || len(result.Accounts[1].Daily) != 1 ||
+		result.Accounts[1].Daily[0] != (AccountSalesDay{Date: "2026-06-27", Amount: 1}) {
+		t.Fatalf("账号销售明细=%+v", result.Accounts)
+	}
+}
+
 // TestSalesStatsEmptyAndCentsHelpers 验证无订单时返回零值结果，以及分到元的换算。
 func TestSalesStatsEmptyAndCentsHelpers(t *testing.T) {
 	// result、err 是无订单时的销售统计结果。

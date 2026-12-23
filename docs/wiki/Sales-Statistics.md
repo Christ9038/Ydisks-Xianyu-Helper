@@ -22,6 +22,8 @@ A second row shows **Total cost (CNY)** and **Gross profit (CNY)**. Total cost a
 
 Below the cards you get a **daily trend chart** and a **daily detail table** (order count, sales, received, refunded). The empty state means no shipped, completed or cancelled orders exist in the range.
 
+**Sales by account** compares daily sales amounts over the same date range. Overlapping zero-sales segments share a gray line. The tooltip shows each visible account's amount. Select an account in the legend to hide or restore its line.
+
 ## How amounts are calculated
 
 - Amounts are summed in integer **cents** (no floating-point accumulation) and only converted to yuan for display, so totals and the daily table always agree to the cent. A third decimal place, if the platform ever sends one, is rounded half-up to the cent.
