@@ -37,7 +37,14 @@ type accountTaskRiskBlock struct {
 	blockedAt time.Time
 	// minHold 是解除前必须保持的最短时长；风控为 accountTaskRiskMinHold，会话类失效为零，只等待凭证变化。
 	minHold time.Duration
+	// loginOnly 表示 fingerprint 只覆盖登录态 Cookie；会话失效时忽略签名令牌等自动轮换值，避免失败响应的写回被当成重新登录。
+	loginOnly bool
+	// notified 表示本次阻断已发送过暂停通知，仅延期任务使用。
+	notified bool
 }
+
+// errAccountTaskSessionInvalid 表示凭证仍是已确认失效的会话，本次没有请求平台。
+var errAccountTaskSessionInvalid = errors.New("账号 Session 已失效，已停止自动化 API 请求，等待续期或重新登录")
 
 // errAccountTaskCredentialRenewed 表示本轮任务因凭证已续期而提前结束，等待后续扫描使用新凭证重试。
 var errAccountTaskCredentialRenewed = errors.New("账号任务凭证已续期，等待下一轮重试")
@@ -145,7 +152,7 @@ func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *
 		return true, nil
 	}
 	// current、fingerprintErr 是当前凭证指纹及读取错误；无法确认凭证变化时不得放行。
-	current, fingerprintErr := c.accountCredentialFingerprint(ctx, accountID)
+	current, fingerprintErr := c.holdFingerprint(ctx, accountID, block.loginOnly)
 	if fingerprintErr != nil {
 		return true, fingerprintErr
 	}
@@ -190,13 +197,17 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	}
 	// 手动执行是用户明确发起的单次操作，视为用户已确认风控解除；若平台仍要求验证，本次执行会重新登记阻断。
 	c.riskBlocked.Delete(accountID)
-	c.deferredBlocked.Delete(accountID)
+	// loginBefore 是执行前的登录态指纹；延期任务的暂停要等本次执行证明平台可用后才解除。
+	loginBefore := c.loginCredentialFingerprint(ctx, accountID)
 	// settings、err 用于本次流程后续判断的settings、err
 	settings, err := c.repository.Get(ctx, accountID)
 	if err != nil {
 		return AccountTaskSummary{TaskType: taskType}, err
 	}
-	return c.runConfiguredAccountTask(ctx, settings, taskType)
+	// summary、runErr 是本次手动执行结果。
+	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType)
+	c.settleDeferredHoldAfterManualRun(ctx, accountID, loginBefore, runErr)
+	return summary, runErr
 }
 
 // runConfiguredAccountTask 封装运行Configured账号任务业务协调。
@@ -206,7 +217,7 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 		return AccountTaskSummary{TaskType: taskType}, err
 	} else if blocked {
 		return AccountTaskSummary{TaskType: taskType, Skipped: 1, Message: "Session 已失效，等待续期或重新登录"},
-			fmt.Errorf("账号 Session 已失效，已停止自动化 API 请求，等待续期或重新登录")
+			errAccountTaskSessionInvalid
 	}
 	// summary 用于本次流程后续判断的summary
 	var (

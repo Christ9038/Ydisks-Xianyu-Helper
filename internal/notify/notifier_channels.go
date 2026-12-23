@@ -374,7 +374,7 @@ func (n *Notifier) sendEmailWithUser(cfg map[string]any, message string, channel
 		"",
 		message,
 	}, "\r\n")
-	return sendPublicSMTP(ctx, addr, server, auth, from.Address, recipient.Address, []byte(msg), smtpTransportOptions{
+	return sendGuardedSMTP(ctx, addr, server, auth, from.Address, recipient.Address, []byte(msg), smtpTransportOptions{
 		UseSTARTTLS:    useTLS && !useSSL,
 		UseImplicitTLS: useSSL,
 	})
@@ -386,8 +386,8 @@ type smtpTransportOptions struct {
 	UseImplicitTLS bool
 }
 
-// sendPublicSMTP 封装sendPublicSMTP业务协调。
-func sendPublicSMTP(ctx context.Context, addr, server string, auth smtp.Auth, from, to string, message []byte, options ...smtpTransportOptions) error {
+// sendGuardedSMTP 通过受统一出站策略约束的连接完成一次 SMTP 投递；ctx 限制连接与会话时长，错误不包含认证信息。
+func sendGuardedSMTP(ctx context.Context, addr, server string, auth smtp.Auth, from, to string, message []byte, options ...smtpTransportOptions) error {
 	// rawPort、err 用于本次流程后续判断的原始Port、err
 	_, rawPort, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -399,7 +399,7 @@ func sendPublicSMTP(ctx context.Context, addr, server string, auth smtp.Auth, fr
 		return fmt.Errorf("SMTP 端口无效")
 	}
 	// conn、err 用于本次流程后续判断的conn、err
-	conn, err := dialPublicSMTP(ctx, "tcp", addr, 10*time.Second)
+	conn, err := dialSMTP(ctx, "tcp", addr, 10*time.Second)
 	if err != nil {
 		return fmt.Errorf("连接 SMTP 服务器失败: %w", err)
 	}

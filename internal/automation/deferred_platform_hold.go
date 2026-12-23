@@ -2,46 +2,138 @@ package automation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/xianyu/mtop"
+	"xianyu-go/internal/xianyu/protocol"
 )
 
+// rotatingCookieNames 是平台响应会自动轮换、不能证明用户已重新登录的 Cookie：MTOP 签名令牌、风控放行票据和设备指纹。
+var rotatingCookieNames = []string{"_m_h5_c", "_m_h5_tk", "_m_h5_tk_enc", "x5sec", "x5secdata", "isg", "l", "tfstk", "cna", "mtop_partitioned_detect"}
+
 // noteDeferredPlatformBlock 在延期任务返回平台阻断错误时登记跨扫描的账号级阻断；其他错误不处理。
-// fingerprintBefore 是执行前的凭证指纹：会话类失效以它为准，执行中已成功续期的账号下一轮即可恢复；
-// 风控以执行后的指纹为准并保持至少 accountTaskRiskMinHold，避免平台响应自带的 Cookie 轮换被当成用户已处理。
-func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, accountID, fingerprintBefore string, taskErr error) {
+// loginBefore 是执行前的登录态指纹：会话失效以它为准，执行中已成功续期的账号下一轮即可恢复；
+// 风控与 Token 失效以执行后的完整指纹为准，风控另须保持至少 accountTaskRiskMinHold，避免响应自带的 Cookie 轮换被当成用户已处理。
+func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, accountID, loginBefore string, taskErr error) {
 	if !isPlatformBlockErr(taskErr) {
 		return
 	}
-	// block 是本次登记的阻断事实，指纹为空时只能由手动执行任务或重启解除。
-	block := accountTaskRiskBlock{fingerprint: fingerprintBefore, blockedAt: time.Now()}
-	if mtop.IsRiskVerificationErr(taskErr) {
+	// block 是本次登记的阻断事实；指纹为空时由 ensureDeferredHoldBaseline 在后续检查中补记基准。
+	block := accountTaskRiskBlock{blockedAt: time.Now()}
+	// risk 表示本次阻断是平台风控。
+	risk := mtop.IsRiskVerificationErr(taskErr)
+	if risk {
 		block.minHold = accountTaskRiskMinHold
-		// after、afterErr 是执行后的凭证指纹及读取错误；不可读时保持阻断。
+	}
+	if !risk && mtop.IsSessionExpiredErr(taskErr) {
+		block.loginOnly, block.fingerprint = true, loginBefore
+	} else {
+		// after、afterErr 是执行后的完整凭证指纹及读取错误；读取失败时留空等待补记。
 		after, afterErr := c.accountCredentialFingerprint(ctx, accountID)
-		if afterErr != nil {
-			after = ""
+		if afterErr == nil {
+			block.fingerprint = after
 		}
-		block.fingerprint = after
 	}
 	c.deferredBlocked.Store(accountID, block)
 }
 
-// deferredCredentialFingerprint 返回执行延期任务前的凭证指纹；读取失败返回空串，表示无法判断凭证变化。
-func (c *accountTaskCoordinator) deferredCredentialFingerprint(ctx context.Context, accountID string) string {
+// settleDeferredHoldAfterManualRun 按手动执行结果处理延期任务的暂停：平台仍阻断时按新错误续记并沿用已通知标记，
+// 本地已知会话失效时原样保留，其余情况视为用户确认恢复而解除。账号原本没有暂停时不新增登记。
+func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Context, accountID, loginBefore string, runErr error) {
+	// stored、found 是执行前登记的阻断。
+	stored, found := c.deferredBlocked.Load(accountID)
+	if !found || errors.Is(runErr, errAccountTaskSessionInvalid) {
+		return
+	}
+	if !isPlatformBlockErr(runErr) || errors.Is(runErr, errAccountTaskCredentialRenewed) {
+		c.deferredBlocked.Delete(accountID)
+		return
+	}
+	c.noteDeferredPlatformBlock(ctx, accountID, loginBefore, runErr)
+	if stored.(accountTaskRiskBlock).notified {
+		c.markDeferredHoldNotified(accountID)
+	}
+}
+
+// markDeferredHoldNotified 标记账号当前阻断已通知；期间阻断被解除或重新登记时不改动。
+func (c *accountTaskCoordinator) markDeferredHoldNotified(accountID string) {
+	// stored、found 是当前阻断事实。
+	stored, found := c.deferredBlocked.Load(accountID)
+	if !found {
+		return
+	}
+	// block 是带通知标记的副本。
+	block := stored.(accountTaskRiskBlock)
+	block.notified = true
+	c.deferredBlocked.CompareAndSwap(accountID, stored, block)
+}
+
+// holdFingerprint 返回与阻断登记口径一致的当前凭证指纹；loginOnly 为 true 时只覆盖登录态 Cookie。
+func (c *accountTaskCoordinator) holdFingerprint(ctx context.Context, accountID string, loginOnly bool) (string, error) {
+	if !loginOnly {
+		return c.accountCredentialFingerprint(ctx, accountID)
+	}
+	// data、err 是最小凭证视图及读取错误。
+	data, err := c.repository.GetCookieRuntimeData(ctx, accountID)
+	if err != nil {
+		return "", err
+	}
+	// values 是去掉自动轮换项后的登录态 Cookie。
+	values := protocol.TransCookies(data.Value)
+	// name 是不参与比较的 Cookie 名。
+	for _, name := range rotatingCookieNames {
+		delete(values, name)
+	}
+	// raw、marshalErr 是键有序的稳定编码，只用于计算摘要。
+	raw, marshalErr := json.Marshal(values)
+	if marshalErr != nil {
+		return "", marshalErr
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+// loginCredentialFingerprint 返回当前登录态指纹；读取失败返回空串，表示无法判断凭证变化。
+func (c *accountTaskCoordinator) loginCredentialFingerprint(ctx context.Context, accountID string) string {
 	// fingerprint、err 是当前指纹及读取错误。
-	fingerprint, err := c.accountCredentialFingerprint(ctx, accountID)
+	fingerprint, err := c.holdFingerprint(ctx, accountID, true)
 	if err != nil {
 		return ""
 	}
 	return fingerprint
 }
 
+// ensureDeferredHoldBaseline 为登记时未能读到凭证指纹的阻断补记基准；读取仍失败则保持为空。
+// 补记只提供后续比较的基准，不解除阻断：此刻无法证明凭证已经更新。
+func (c *accountTaskCoordinator) ensureDeferredHoldBaseline(ctx context.Context, accountID string) {
+	// stored、found 是当前阻断事实。
+	stored, found := c.deferredBlocked.Load(accountID)
+	if !found {
+		return
+	}
+	// block 是可修改的阻断副本。
+	block := stored.(accountTaskRiskBlock)
+	if block.fingerprint != "" {
+		return
+	}
+	// current、err 是当前指纹及读取错误。
+	current, err := c.holdFingerprint(ctx, accountID, block.loginOnly)
+	if err != nil {
+		return
+	}
+	block.fingerprint = current
+	// 仅在期间没有重新登记或手动解除时写回，避免恢复已被用户解除的阻断。
+	c.deferredBlocked.CompareAndSwap(accountID, stored, block)
+}
+
 // deferredAccountHeld 报告账号的延期任务是否仍须暂停；指纹读取失败时保持暂停并记录原因。
 func (s *Scheduler) deferredAccountHeld(ctx context.Context, accountID string) bool {
+	// 先补记缺失的指纹基准，否则用户更新凭证后也无法解除暂停。
+	s.center.taskRunner.ensureDeferredHoldBaseline(ctx, accountID)
 	// held、err 是阻断判定及凭证读取错误。
 	held, err := s.center.taskRunner.platformHoldActive(ctx, &s.center.taskRunner.deferredBlocked, accountID)
 	if err != nil {
@@ -55,14 +147,16 @@ func (s *Scheduler) deferredAccountHeld(ctx context.Context, accountID string) b
 func (s *Scheduler) releaseHeldDeferredTask(ctx context.Context, pending db.DeferredAutomationTask) error {
 	s.center.logger.Info("账号被平台阻断，延期任务暂停执行", "task_id", pending.ID, "account", pending.CookieID)
 	// stored、found 是当前阻断事实，其登记时间构成同一次阻断共享的通知键。
-	if stored, found := s.center.taskRunner.deferredBlocked.Load(pending.CookieID); found {
-		// key 保证同一次阻断无论暂停多少任务、扫描多少轮都只通知一次。
+	if stored, found := s.center.taskRunner.deferredBlocked.Load(pending.CookieID); found && !stored.(accountTaskRiskBlock).notified {
+		// key 是本次阻断的通知键，防止同时处理的多条任务重复入队。
 		key := fmt.Sprintf("manual-intervention:deferred-hold:%s:%d", pending.CookieID, stored.(accountTaskRiskBlock).blockedAt.UnixNano())
 		// notifyCtx、cancel 给通知入队独立的短时预算。
 		notifyCtx, cancel := newAutomationRunCompensationContext(ctx)
 		s.center.notifications.notifyManualIntervention(notifyCtx, Task{AccountID: pending.CookieID, TriggerType: pending.TriggerType}, "延期自动化任务暂停",
-			"账号触发平台风控或登录失效，延期任务已全部暂停；请通过验证并更新 Cookie 或重新登录，急需发货的订单请手动处理", key)
+			"账号触发平台风控或登录失效，延期任务已全部暂停；请通过验证并更新 Cookie 或重新登录；更新后仍未恢复时，请在该账号的“自动评价与每日擦亮”中手动执行一次任务。急需发货的订单请手动处理", key)
 		cancel()
+		// 通知发送成功后 outbox 会删除去重键，因此由阻断记录自身保证只通知一次。
+		s.center.taskRunner.markDeferredHoldNotified(pending.CookieID)
 	}
 	// releaseErr 是归还领取的错误。
 	if releaseErr := s.center.store.Automation.ReleaseDeferredTask(ctx, pending.ID, pending.ClaimVersion, time.Now().UTC().Add(deferredHoldRecheck).Unix()); releaseErr != nil {

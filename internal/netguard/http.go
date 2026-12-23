@@ -458,6 +458,13 @@ func ProxyHostAllowed(ip net.IP) bool {
 	return !DefaultPublicOnly() || IsPublicIP(ip)
 }
 
+// DialConfiguredContext 连接用户配置的非 HTTP 服务（如 SMTP）：只解析一次 DNS 并直接连接已校验的 IP；
+// 始终拒绝链路本地与云元数据等网段，公网限制开启时只允许公网地址。
+func DialConfiguredContext(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
+	return dialContextWithPolicy(ctx, network, address, timeout, ProxyHostAllowed,
+		"目标地址不被允许（链路本地等保留地址始终拒绝，开启公网限制后仅允许公网）", "连接服务器失败")
+}
+
 // DialProxyContext 连接用户配置的代理主机：只解析一次 DNS 并直接连接已校验的 IP，避免 DNS rebinding，
 // 且拒绝链路本地与云元数据地址；公网限制开启时只允许公网地址。
 func DialProxyContext(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {

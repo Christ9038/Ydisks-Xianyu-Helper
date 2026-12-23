@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,9 +54,30 @@ func TestLoginEmailSharesUsernameLimit(t *testing.T) {
 			t.Fatalf("第 %d 次状态=%d", index, code)
 		}
 	}
-	// code 是改用邮箱后的状态码，必须已被限制。
-	if code := attempt(0, `{"email":"`+admin.Email+`","password":"wrong-password"}`); code != http.StatusTooManyRequests {
+	// correct 是已锁定账号的邮箱加正确密码；必须仍被拒绝，且响应与未知邮箱一致。
+	correct, _ := json.Marshal(map[string]string{"email": admin.Email, "password": "pw"})
+	if code := attempt(0, string(correct)); code != http.StatusUnauthorized { // code 是锁定期间的状态码。
 		t.Fatalf("邮箱登录未共享上限: %d", code)
+	}
+	// email 依次是真实邮箱与未知邮箱；空密码和耗尽上限的响应必须相同，不能借此判断邮箱归属。
+	for _, email := range []string{admin.Email, "unknown@example.com"} {
+		if code := attempt(0, `{"email":"`+email+`","password":""}`); code != http.StatusBadRequest { // code 是空密码状态码。
+			t.Fatalf("%s 空密码状态=%d", email, code)
+		}
+		// already 是该邮箱已经计入的失败次数。
+		already := 0
+		if email == admin.Email {
+			already = 1
+		}
+		// index 耗尽邮箱自身的上限。
+		for index := already; index < loginFailuresPerPrincipal; index++ {
+			if code := attempt(index, `{"email":"`+email+`","password":"wrong-password"}`); code != http.StatusUnauthorized { // code 是未达上限的状态码。
+				t.Fatalf("%s 第 %d 次状态=%d", email, index, code)
+			}
+		}
+		if code := attempt(0, `{"email":"`+email+`","password":"wrong-password"}`); code != http.StatusTooManyRequests { // code 是达到上限的状态码。
+			t.Fatalf("%s 达到上限后状态=%d", email, code)
+		}
 	}
 	// code 是未知邮箱的状态码，仍按邮箱独立计数。
 	if code := attempt(0, `{"email":"nobody@example.com","password":"wrong-password"}`); code != http.StatusUnauthorized {
@@ -112,7 +134,7 @@ func TestPasswordChangeAttemptsAreLimited(t *testing.T) {
 	for index := 0; index < loginFailuresPerPrincipal; index++ {
 		srv.loginLimiter.failure("198.51.100.2", "password-check:admin", time.Now())
 	}
-	if len(srv.loginLimiter.buckets) != 2 {
+	if len(srv.loginLimiter.buckets) != 3 {
 		t.Fatalf("改密失败混入登录限流桶: %d", len(srv.loginLimiter.buckets))
 	}
 	srv.passwordCheckLimiter.success("", "admin")

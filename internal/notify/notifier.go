@@ -96,8 +96,8 @@ type Notifier struct {
 // newOutboundHTTPClient 用于本次流程后续判断的newOutboundHTTPClient
 var newOutboundHTTPClient = func() *http.Client { return netguard.ConfiguredHTTPClient(10 * time.Second) }
 
-// dialPublicSMTP 用于本次流程后续判断的dialPublicSMTP
-var dialPublicSMTP = netguard.DialPublicContext
+// dialSMTP 按统一出站策略连接邮件服务器：默认允许内网，开启公网限制后仅允许公网；仅测试可替换。
+var dialSMTP = netguard.DialConfiguredContext
 
 // New 构造不带可选配置的通知器，保持旧调用方签名不变。
 func New(cookieID string, store *db.Store, logger *slog.Logger) *Notifier {
