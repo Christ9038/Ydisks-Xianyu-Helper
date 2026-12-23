@@ -30,7 +30,7 @@ type APIAccessToken struct {
 	LastUsedAt int64
 	// RevokedAt 是撤销时间；0 表示尚未撤销。
 	RevokedAt int64
-	// WriteLimitPerHour 是每小时允许的写请求次数；0 表示不限（仅升级前签发的令牌）。
+	// WriteLimitPerHour 是每小时允许的写请求次数；0 表示不限。
 	WriteLimitPerHour int
 }
 
