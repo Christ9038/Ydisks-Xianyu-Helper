@@ -148,6 +148,7 @@ WHERE o.order_status IN `+pendingShipStatusSQLList()+`
                     WHERE r.order_id=o.order_id AND r.cookie_id=o.cookie_id AND r.trigger_type='order_paid'
                       AND NOT (r.status='canceled' AND r.error_message LIKE '`+ObsoleteRunReasonMarker+`%'
                                AND r.action_started=0 AND r.sent_count=0 AND r.action_cursor=0 AND r.delivery_proof=''))
+   AND NOT EXISTS (SELECT 1 FROM order_paid_deliveries d WHERE d.order_id=o.order_id AND d.cookie_id=o.cookie_id)
    AND EXISTS (SELECT 1 FROM automation_rules r2
                 WHERE (r2.cookie_id=o.cookie_id OR r2.cookie_id IS NULL) AND r2.trigger_type='order_paid'
                   AND EXISTS (SELECT 1 FROM cookies owner WHERE owner.id=o.cookie_id AND owner.user_id=r2.user_id)

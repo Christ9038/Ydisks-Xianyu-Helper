@@ -118,7 +118,7 @@ export const BatchCardImportModal: React.FC<CardBatchModalProps> = ({
                   <div className="space-y-2">
                     <label className="block text-sm font-bold text-gray-800">卡密号（每行一个）</label>
                     <textarea value={state.appendContent} onChange={handleAppendContentChange} placeholder={'VIP-001\nVIP-002\nVIP-003'} className="w-full ios-input px-4 py-3 rounded-xl text-sm font-mono h-40 resize-y" />
-                    <p className="text-xs text-gray-500">预览：{state.appendPreview.length} 个有效卡密，空行自动忽略。</p>
+                    <p className="text-xs text-gray-500">预览：{state.appendPreview.length} 个有效卡密{state.appendDuplicateCount > 0 ? `（已去掉 ${state.appendDuplicateCount} 个重复行）` : ''}，空行自动忽略；已在库存或已售出的卡密会自动跳过。</p>
                   </div>
                   {state.appendError && (
                     <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700 flex items-center justify-between gap-3">
@@ -126,7 +126,7 @@ export const BatchCardImportModal: React.FC<CardBatchModalProps> = ({
                       <button type="button" onClick={handleRetryAppend} disabled={state.batchBusy} className="font-bold whitespace-nowrap">重试</button>
                     </div>
                   )}
-                  {state.appendResult && <div className="rounded-xl bg-green-50 border border-green-200 p-3 text-sm text-green-700 font-bold">已追加 {state.appendResult.added} 个卡密</div>}
+                  {state.appendResult && <div className="rounded-xl bg-green-50 border border-green-200 p-3 text-sm text-green-700 font-bold">已追加 {state.appendResult.added} 个卡密{state.appendResult.skipped > 0 ? `，跳过 ${state.appendResult.skipped} 个已在库存或已售出的卡密` : ''}</div>}
                 </>
               )}
             </div>

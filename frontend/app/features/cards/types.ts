@@ -95,8 +95,11 @@ export interface CardBatchError {
 // CardBatchResult 保存批量创建接口返回的成功、失败统计或错误说明。
 export type CardBatchResult = CardBatchResponseResult | CardBatchError | null;
 
-// CardAppendResult 保存批量追加接口返回的新增数量。
-export type CardAppendResult = Pick<CardAppendResponse, 'added'> | null;
+// CardAppendResult 保存批量追加接口返回的新增数量，以及因已在库存或已售出被服务端跳过的数量。
+export type CardAppendResult = (Pick<CardAppendResponse, 'added'> & {
+  // skipped 是因已在库存或已售出被服务端跳过的卡密数量。
+  skipped: number;
+}) | null;
 
 // CardBatchState 描述批量创建和追加弹窗的全部短暂 UI 状态。
 export interface CardBatchState {
@@ -128,8 +131,10 @@ export interface CardBatchState {
   appendResult: CardAppendResult;
   // appendError 保存追加失败说明，供用户重试。
   appendError: string;
-  // appendPreview 是按行过滤空白后的追加预览。
+  // appendPreview 是按行过滤空白并去重后的追加预览。
   appendPreview: string[];
+  // appendDuplicateCount 是追加文本中重复出现、提交时会被去掉的行数。
+  appendDuplicateCount: number;
   // openBatchModal 重置批量状态并打开弹窗。
   openBatchModal: () => void;
   // closeBatchModal 关闭弹窗并取消未完成的批量请求。
