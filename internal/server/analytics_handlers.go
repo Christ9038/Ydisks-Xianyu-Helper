@@ -154,16 +154,20 @@ type accountSalesResponse struct {
 	AccountID string `json:"account_id"`
 	// Name 是账号备注、昵称或账号 ID。
 	Name string `json:"name"`
-	// Daily 是按自然日排序的销售额。
+	// Daily 是按自然日排序的三项金额。
 	Daily []accountSalesDayResponse `json:"daily"`
 }
 
-// accountSalesDayResponse 是折线上的一个自然日销售额。
+// accountSalesDayResponse 是账号在一个自然日的三项销售金额。
 type accountSalesDayResponse struct {
 	// Date 是浏览器时区的 YYYY-MM-DD 日期。
 	Date string `json:"date"`
 	// Amount 是已发货与已完成的订单总额（元）。
 	Amount float64 `json:"amount"`
+	// ReceivedAmount 是已完成订单的金额合计（元）。
+	ReceivedAmount float64 `json:"received_amount"`
+	// RefundedAmount 是已取消订单的金额合计（元）。
+	RefundedAmount float64 `json:"refunded_amount"`
 }
 
 // salesStatsResponseFromApplication 将应用销售统计映射为 HTTP DTO。
@@ -185,7 +189,10 @@ func salesStatsResponseFromApplication(result analyticsapp.SalesStats) salesStat
 		days := make([]accountSalesDayResponse, 0, len(account.Daily))
 		// day 是当前账号的一个本地日期及金额。
 		for _, day := range account.Daily {
-			days = append(days, accountSalesDayResponse{Date: day.Date, Amount: day.Amount})
+			days = append(days, accountSalesDayResponse{
+				Date: day.Date, Amount: day.Amount,
+				ReceivedAmount: day.ReceivedAmount, RefundedAmount: day.RefundedAmount,
+			})
 		}
 		accounts = append(accounts, accountSalesResponse{AccountID: account.AccountID, Name: account.Name, Daily: days})
 	}

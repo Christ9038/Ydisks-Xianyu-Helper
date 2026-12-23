@@ -5,7 +5,7 @@ import { accountSalesPoints, AccountSalesChart, sharedZeroOwners } from './Accou
 
 vi.mock('recharts',
   // 测试替身省略依赖浏览器尺寸的图层，页面仍渲染交互图例。
-  () => Object.fromEntries(['CartesianGrid', 'Line', 'LineChart', 'ResponsiveContainer', 'Tooltip', 'XAxis', 'YAxis'].map(
+  () => Object.fromEntries(['Area', 'CartesianGrid', 'Curve', 'Line', 'ComposedChart', 'ResponsiveContainer', 'Tooltip', 'XAxis', 'YAxis'].map(
     // component 是不参与此测试绘制的图表组件名。
     component => [component, /* 替身不创建依赖布局的图表节点。 */ () => null],
   )),
@@ -13,8 +13,11 @@ vi.mock('recharts',
 
 // accounts 模拟两条曲线，其中两个日期各只有一个账号产生销售。
 const accounts = [
-  { id: 'a', name: '主账号', days: [{ date: '2026-12-01', amount: 12.5 }, { date: '2026-12-02', amount: 0 }] },
-  { id: 'b', name: '课程号', days: [{ date: '2026-12-05', amount: 7 }] },
+  { id: 'a', name: '主账号', days: [
+    { date: '2026-12-01', amount: 12.5, receivedAmount: 8, refundedAmount: 0 },
+    { date: '2026-12-02', amount: 0, receivedAmount: 0, refundedAmount: 3 },
+  ] },
+  { id: 'b', name: '课程号', days: [{ date: '2026-12-05', amount: 7, receivedAmount: 2, refundedAmount: 0 }] },
 ];
 
 test('时间轴保留日期间距，无订单日期补零',
@@ -27,6 +30,8 @@ test('时间轴保留日期间距，无订单日期补零',
       point => point.amounts,
     )).toEqual([[0, 0], [12.5, 0], [0, 0], [0, 0], [0, 0], [0, 7], [0, 0]]);
     expect(accountSalesPoints(accounts)).toHaveLength(5);
+    expect(accountSalesPoints(accounts, '', '', 'receivedAmount')[0].amounts).toEqual([8, 0]);
+    expect(accountSalesPoints(accounts, '', '', 'refundedAmount')[1].amounts).toEqual([3, 0]);
     expect(accountSalesPoints([])).toEqual([]);
   },
 );
@@ -63,6 +68,10 @@ test('按账号独立隐藏和恢复折线，并提示加载失败',
     fireEvent.click(first);
     expect(first.getAttribute('aria-pressed')).toBe('false');
     expect(second.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '退货货款' }));
+    expect(screen.getByRole('button', { name: '销售额' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: '退货货款' }).getAttribute('aria-pressed')).toBe('true');
+    expect(first.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(first);
     expect(first.getAttribute('aria-pressed')).toBe('true');
     chart.rerender(<AccountSalesChart loading={false} error={true} retry={retry} />);

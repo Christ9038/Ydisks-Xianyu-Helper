@@ -51,7 +51,7 @@ const Notifications: React.FC<NotificationsProps> = ({ isAdmin = false, feishuBi
 
       {/* 提示条挂到 body：页面容器的入场动画会形成层叠上下文，留在容器内会被弹窗遮罩盖住。
           居中由外层承担：入场动画的 transform 会覆盖元素自身的水平位移。 */}
-      {notificationState.toast && createPortal(<div role="status" className="fixed inset-x-0 bottom-8 z-[10000] flex justify-center px-4"><div className={`px-5 py-3 rounded-xl shadow-lg font-bold text-sm flex items-center gap-2 animate-fade-in text-white ${notificationState.toast.type === 'success' ? 'bg-success-500' : 'bg-danger-500'}`}>{notificationState.toast.type === 'success' ? <Check className="w-4 h-4" /> : <X className="w-4 h-4" />}{notificationState.toast.text}</div></div>, document.body)}
+      {notificationState.toast && createPortal(<div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom)+0.75rem)] z-[10000] flex justify-center px-4 lg:bottom-8"><div className={`flex min-w-0 items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-lg animate-fade-in ${notificationState.toast.type === 'success' ? 'bg-success-500' : 'bg-danger-500'}`}>{notificationState.toast.type === 'success' ? <Check className="h-4 w-4 shrink-0" /> : <X className="h-4 w-4 shrink-0" />}<span className="min-w-0 [overflow-wrap:anywhere]">{notificationState.toast.text}</span></div></div>, document.body)}
     </div>
   );
 };

@@ -104,7 +104,7 @@ func TestCardsRepositoryAppendDataMapping(t *testing.T) {
 	}
 	// got、getErr 保存追加后的卡券记录及读取错误。
 	got, getErr := repository.Get(ctx, cardID)
-	if getErr != nil || got.DataContent != "A\n\nB\n\nC" {
+	if getErr != nil || got.DataContent != "A\n\nB\nC" {
 		t.Fatalf("追加内容未正确映射 card=%+v err=%v", got, getErr)
 	}
 }

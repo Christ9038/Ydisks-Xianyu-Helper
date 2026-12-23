@@ -13,18 +13,22 @@ export type SalesDateRange = {
 /** 销售接口的传输结构，供共享图表和销售页面适配。 */
 type SalesReport = components['schemas']['SalesStatsResponse'];
 
-/** 一条按账号标识区分的日销售额曲线。 */
+/** 一个账号的日销售额、已收货款和退货货款。 */
 export type AccountSalesSeries = {
   /** 稳定标识用于隐藏或恢复同一曲线。 */
   id: string;
   /** 用户备注优先的账号显示名称。 */
   name: string;
-  /** 成交订单归属日期及其销售额（元）。 */
+  /** 订单归属日期及其三项日金额。 */
   days: {
     /** 订单所归属的本地自然日。 */
     date: string;
     /** 当天的销售额，单位为元。 */
     amount: number;
+    /** 已完成订单的金额，单位为元。 */
+    receivedAmount: number;
+    /** 已取消订单的金额，单位为元。 */
+    refundedAmount: number;
   }[];
 };
 
@@ -43,5 +47,15 @@ export const readSalesReport = (range: SalesDateRange, options?: RequestControlO
 export const toAccountSalesSeries = (report: SalesReport): AccountSalesSeries[] =>
   (report.accounts ?? []).map(
     // account 是某个卖家在本次日期范围内的销售统计。
-    account => ({ id: account.account_id, name: account.name || account.account_id, days: account.daily }),
+    account => ({
+      id: account.account_id,
+      name: account.name || account.account_id,
+      days: account.daily.map(
+        // day 是账号在一个自然日的三项金额，旧响应缺少的新增字段按零展示。
+        day => ({
+          date: day.date, amount: day.amount,
+          receivedAmount: day.received_amount ?? 0, refundedAmount: day.refunded_amount ?? 0,
+        }),
+      ),
+    }),
   );

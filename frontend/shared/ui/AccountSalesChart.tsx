@@ -1,6 +1,17 @@
-import { useState } from 'react';
-import { CartesianGrid, Dot, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type DotItemDotProps, type LineDrawShapeProps } from 'recharts';
+import { useId, useState } from 'react';
+import { Area, Curve, Dot, Line, type DotItemDotProps, type LineDrawShapeProps } from 'recharts';
 import type { AccountSalesSeries } from '../api-contract/analytics';
+import { salesDateTick, SalesTrendChart } from './SalesTrendChart';
+
+/** 账号曲线可切换的金额字段及与按日汇总一致的标签。 */
+const metricLabels = {
+  amount: '销售额',
+  receivedAmount: '已收货款',
+  refundedAmount: '退货货款',
+} as const;
+
+/** 当前比较的金额字段。 */
+type AccountSalesMetric = keyof typeof metricLabels;
 
 /** 把 YYYY-MM-DD 转成 UTC 日期坐标，避免夏令时造成日期间距不等。 */
 const dateCoordinate = (date: string): number => Date.parse(date + 'T00:00:00Z') / 86_400_000;
@@ -12,22 +23,16 @@ const axisDate = (day: number): string => new Date(day * 86_400_000).toISOString
 const compareDays = (left: number, right: number): number => left - right;
 
 /** 日期轴只展示月和日，提示框保留完整日期。 */
-const formatDateTick = (day: number): string => axisDate(day).slice(5);
-
-/** 金额轴按人民币元显示，使用千分位。 */
-const formatAmountTick = (amount: number): string => `¥${amount.toLocaleString('zh-CN')}`;
-
-/** 金额提示保留两位小数。 */
-const formatAmountTooltip = (amount: unknown): string => `¥${Number(amount).toFixed(2)}`;
+const formatDateTick = (day: number): string => salesDateTick(axisDate(day));
 
 /** 提示框标签展示完整的订单归属日期。 */
 const formatDateTooltip = (day: unknown): string => axisDate(Number(day));
 
-/** 将日销售额映射到时间轴。销售日期前后补零，避免跨无订单日期插值。 */
-export const accountSalesPoints = (accounts: AccountSalesSeries[], startDate = '', endDate = '') => {
+/** 将所选日金额映射到时间轴。订单日期前后补零，避免跨无订单日期插值。 */
+export const accountSalesPoints = (accounts: AccountSalesSeries[], startDate = '', endDate = '', metric: AccountSalesMetric = 'amount') => {
   // range 包含各账号的销售日期。
   const dates = new Set<number>();
-  // amounts 以账号和日期查找当天销售额，无订单时金额为零。
+  // amounts 按账号和日期读取所选指标，无订单时金额为零。
   const amounts = accounts.map(
     // account 是当前曲线所属的账号。
     account => new Map(account.days.map(
@@ -36,7 +41,7 @@ export const accountSalesPoints = (accounts: AccountSalesSeries[], startDate = '
         // day 是当前销售日期的横轴坐标。
         const day = dateCoordinate(entry.date);
         dates.add(day);
-        return [day, entry.amount];
+        return [day, entry[metric]];
       },
     )),
   );
@@ -84,9 +89,9 @@ export const sharedZeroOwners = (points: ReturnType<typeof accountSalesPoints>, 
 /** 根据图表坐标绘制账号曲线。重叠的零值只由归属账号画成浅灰色。 */
 const accountLine = (owners: ReturnType<typeof sharedZeroOwners>, accountIndex: number, data: ReturnType<typeof accountSalesPoints>) =>
   // 曲线属性含 Recharts 计算的坐标及账号颜色。
-  ({ points = [], stroke, strokeWidth, clipPath }: LineDrawShapeProps) => {
-    // colored 保存用账号颜色描边的路径。
-    let colored = '';
+  ({ points = [], type, stroke, strokeWidth, clipPath }: LineDrawShapeProps) => {
+    // colored 保存从共享零值段之间切出的连续数据点。
+    const colored: (typeof points)[number][] = [];
     // gray 保存该账号负责绘制的共享零值路径。
     let gray = '';
     points.forEach(
@@ -97,15 +102,18 @@ const accountLine = (owners: ReturnType<typeof sharedZeroOwners>, accountIndex: 
         const previous = points[index - 1];
         // owner 是共享零值段的绘制账号下标。
         const owner = owners[index];
-        // segment 使用图表坐标连接相邻日期。
-        const segment = `M${previous.x},${previous.y}L${point.x},${point.y}`;
-        if (owner === accountIndex) gray += segment;
-        else if (owner === undefined || data[index - 1].amounts[accountIndex] !== 0 || data[index].amounts[accountIndex] !== 0) colored += segment;
+        if (owner !== undefined && data[index - 1].amounts[accountIndex] === 0 && data[index].amounts[accountIndex] === 0) {
+          if (owner === accountIndex) gray += `M${previous.x},${previous.y}L${point.x},${point.y}`;
+          if (colored.at(-1)?.x != null) colored.push({ x: null, y: null });
+          return;
+        }
+        if (colored.at(-1) !== previous) colored.push(previous);
+        colored.push(point);
       },
     );
     return <g clipPath={clipPath} fill="none" strokeLinecap="round" strokeWidth={strokeWidth}>
       {gray && <path d={gray} stroke="rgb(var(--color-neutral-400))" />}
-      {colored && <path d={colored} stroke={stroke} />}
+      {colored.length > 0 && <Curve type={type} points={colored} stroke={stroke} />}
     </g>;
   };
 
@@ -129,12 +137,16 @@ type AccountSalesChartProps = {
   retry?: () => void;
 };
 
-/** 比较各账号在所选范围内的日销售额，可点按账号名称隐藏曲线。 */
+/** 比较各账号在所选范围内的三项日金额，可点按账号名称隐藏曲线。 */
 export const AccountSalesChart = ({ accounts = [], startDate, endDate, loading, error, retry }: AccountSalesChartProps) => {
+  // gradientId 避免不同图表实例的渐变定义发生冲突。
+  const gradientId = useId();
+  // metric 和 setMetric 用于在三项日金额之间切换。
+  const [metric, setMetric] = useState<AccountSalesMetric>('amount');
   // hiddenIDs 和 setHiddenIDs 保存当前页面手动隐藏的账号。
   const [hiddenIDs, setHiddenIDs] = useState<Set<string>>(() => new Set());
   // points 是对齐到同一时间轴的销售金额。
-  const points = accountSalesPoints(accounts, startDate, endDate);
+  const points = accountSalesPoints(accounts, startDate, endDate, metric);
   // visibleIndexes 是图例当前启用的账号在金额数组中的下标。
   const visibleIndexes = accounts.flatMap(
     // account、index 用于筛出未隐藏的账号下标。
@@ -159,44 +171,60 @@ export const AccountSalesChart = ({ accounts = [], startDate, endDate, loading, 
   return (
     <section className="ios-card min-w-0 rounded-xl p-4 sm:p-8">
       <h3 className="text-xl font-bold text-gray-900">各账号销售趋势</h3>
-      <p className="mb-4 mt-1 text-sm text-gray-500">按订单创建日统计已发货和已完成订单的销售额。浅灰线表示多个账号同时为零。</p>
+      <p className="mb-4 mt-1 text-sm text-gray-500">按订单创建日统计。浅灰线表示多个账号在当前指标上同时为零。</p>
       {loading ? <p role="status" className="py-8 text-center text-sm text-gray-500">正在加载账号销售数据…</p> :
         error ? <p role="alert" className="py-8 text-center text-sm text-red-600">账号销售趋势加载失败 {retry && <button type="button" className="font-bold underline" onClick={retry}>重试趋势</button>}</p> :
           points.length === 0 ? <p className="py-8 text-center text-sm text-gray-500">所选时间范围内暂无账号销售数据</p> : (
             <>
+              <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="账号趋势指标">
+                {(Object.keys(metricLabels) as AccountSalesMetric[]).map(
+                  // key 是按钮所选择的金额指标。
+                  key => <button key={key} type="button" aria-pressed={metric === key}
+                    className="rounded-lg border border-line px-3 py-1.5 text-sm font-bold text-ink aria-pressed:border-brand aria-pressed:bg-brand aria-pressed:text-white"
+                    onClick={/* 切换金额指标，同时保留账号图例的选择。 */ () => setMetric(key)}>
+                    {metricLabels[key]}
+                  </button>,
+                )}
+              </div>
               <div className="mb-2 flex flex-wrap gap-2">
                 {accounts.map(
                   // account 和 index 分别提供图例名称与系列颜色。
                   (account, index) => (
                     <button key={account.id} type="button" title={account.id}
                       aria-pressed={!hiddenIDs.has(account.id)}
-                      className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-sm aria-pressed:bg-gray-50 aria-[pressed=false]:opacity-50"
+                      className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-gray-200 px-3 py-1.5 text-left text-sm aria-pressed:bg-gray-50 aria-[pressed=false]:opacity-50"
                       onClick={/* 点击图例改变当前账号曲线的可见性。 */ () => toggleAccount(account.id)}>
-                      <span className="size-2.5 rounded-full" style={{ backgroundColor: colorFor(index) }} />
-                      {account.name}
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorFor(index) }} />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{account.name}</span>
                     </button>
                   ),
                 )}
               </div>
-              <div className="h-64 w-full sm:h-80">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={points} margin={{ top: 12, right: 12, bottom: 8, left: 0 }}>
-                    <CartesianGrid vertical={false} stroke="rgb(var(--color-neutral-200))" strokeDasharray="3 3" />
-                    <XAxis type="number" dataKey="day" domain={['dataMin', 'dataMax']} allowDecimals={false}
-                      axisLine={false} tickLine={false} tickMargin={8} minTickGap={24}
-                      tickFormatter={formatDateTick} />
-                    <YAxis width={64} axisLine={false} tickLine={false} domain={[0, 'auto']}
-                      tickFormatter={formatAmountTick} />
-                    <Tooltip labelFormatter={formatDateTooltip} formatter={formatAmountTooltip} />
-                    {accounts.map(
-                      // account 和 index 决定曲线标识、金额列与提示名称。
-                      (account, index) => <Line key={account.id} dataKey={`amounts[${index}]`} name={account.name}
-                        hide={hiddenIDs.has(account.id)} stroke={colorFor(index)} strokeWidth={2}
-                        shape={accountLine(owners, index, points)} dot={salesDot} activeDot={false} isAnimationActive={false} />,
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
+              <SalesTrendChart data={points} formatDateLabel={formatDateTooltip}
+                dateAxis={{ type: 'number', dataKey: 'day', domain: ['dataMin', 'dataMax'], allowDecimals: false, tickFormatter: formatDateTick }}>
+                <defs>
+                  {accounts.map(
+                    // index 对应当前账号的曲线颜色和渐变定义。
+                    (account, index) => <linearGradient key={account.id} id={`${gradientId}-${index}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={colorFor(index)} stopOpacity={0.5} />
+                      <stop offset="95%" stopColor={colorFor(index)} stopOpacity={0} />
+                    </linearGradient>,
+                  )}
+                </defs>
+                {accounts.map(
+                  // 渐变区域复用曲线数据；金额由对应折线提供给提示框。
+                  (account, index) => <Area key={account.id}
+                    dataKey={/* point 提供填充金额，独立于折线序列的提示框键。 */ (point: (typeof points)[number]) => point.amounts[index]} type="monotone"
+                    baseValue={0} hide={hiddenIDs.has(account.id)} stroke="none" fill={`url(#${gradientId}-${index})`}
+                    fillOpacity={1} dot={false} activeDot={false} tooltipType="none" isAnimationActive={false} />,
+                )}
+                {accounts.map(
+                  // account 和 index 决定曲线标识、金额列与提示名称。
+                  (account, index) => <Line key={account.id} dataKey={`amounts[${index}]`} name={`${account.name} · ${metricLabels[metric]}`}
+                    type="monotone" hide={hiddenIDs.has(account.id)} stroke={colorFor(index)} strokeWidth={2}
+                    shape={accountLine(owners, index, points)} dot={salesDot} activeDot={false} isAnimationActive={false} />,
+                )}
+              </SalesTrendChart>
             </>
           )}
     </section>

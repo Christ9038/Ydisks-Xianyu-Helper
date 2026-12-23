@@ -22,7 +22,7 @@
 ## Add batch cards
 
 - Enter one card per line when creating a batch-inventory group.
-- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored.
+- For an existing batch-inventory group, click Batch Import, switch to the "Add cards to one group" tab (往单个组充卡密), choose the target group, enter one card per line and click Append; blank lines are ignored, repeated lines in one submission are kept once, and cards already in stock or already sold are skipped automatically; the result shows how many were added and skipped.
 - Check the success and failed-row counts after import. Do not import the same batch twice.
 
 ## Batch-create card groups
@@ -58,6 +58,8 @@ An API card can also carry a "refund API" that helps decide whether a buyer's co
 - **Seeing the result**: the refund notice in Chat shows the refund API result. The "去鱼小铺退货" button appears only when every API card group in the order has a refund API and answered refundable; if some group has none, the notice says only part of the codes could be checked. While a call is still running, the page refreshes the result by itself.
 
 ## Edit, disable, or delete
+
+On phones, each card group shows its name, group ID, type, and stock in a separate card. Tap the group ID to copy it.
 
 - Disabling a group prevents automation from using it; use this during maintenance or when inventory is low.
 - Changing the delay affects future deliveries only.

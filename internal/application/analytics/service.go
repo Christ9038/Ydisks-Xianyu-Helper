@@ -288,7 +288,7 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 	total := salesCents{}
 	// dailyMap 按用户本地日期累计三项指标与订单数。
 	dailyMap := make(map[string]*salesCents)
-	// accounts 按卖家账号累计每天的销售额（分）。
+	// accounts 按卖家账号累计每天的三项金额（分）。
 	accounts := make(map[string]*accountSalesCents)
 	// seen 记录已计入的订单号，防止同一订单被重复累计。
 	seen := make(map[string]struct{}, len(records))
@@ -329,14 +329,20 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 			dailyMap[date] = day
 		}
 		day.add(status, cents)
-		if record.AccountID != "" && (status == "shipped" || status == "completed") {
-			// account 是当前订单所属账号的累计销售额。
+		if record.AccountID != "" {
+			// account 是当前订单所属账号的日累计金额。
 			account := accounts[record.AccountID]
 			if account == nil {
-				account = &accountSalesCents{name: record.AccountName, daily: make(map[string]int64)}
+				account = &accountSalesCents{name: record.AccountName, daily: make(map[string]*salesCents)}
 				accounts[record.AccountID] = account
 			}
-			account.daily[date] += cents
+			// accountDay 是该账号在当日的统计累加器。
+			accountDay := account.daily[date]
+			if accountDay == nil {
+				accountDay = &salesCents{}
+				account.daily[date] = accountDay
+			}
+			accountDay.add(status, cents)
 		}
 	}
 	// dates 是待输出的日期列表。
@@ -369,25 +375,28 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 	}, nil
 }
 
-// accountSalesCents 保存单个卖家账号的日销售额，金额单位为分。
+// accountSalesCents 保存单个卖家账号的日统计，金额单位为分。
 type accountSalesCents struct {
 	// name 是账号的备注或平台昵称。
 	name string
-	// daily 按用户本地日期保存销售额。
-	daily map[string]int64
+	// daily 按用户本地日期保存三项累计金额。
+	daily map[string]*salesCents
 }
 
 // buildAccountSales 将已有的日累计值转换为按账号和日期稳定排序的元金额。
 func buildAccountSales(accounts map[string]*accountSalesCents) []AccountSales {
 	// series 保存供页面比较的账号走势。
 	series := make([]AccountSales, 0, len(accounts))
-	// id 和 account 分别为账号标识及其日累计销售额。
+	// id 和 account 分别为账号标识及其日累计金额。
 	for id, account := range accounts {
-		// daily 保存当前账号按日期排列的销售额。
+		// daily 保存当前账号按日期排列的三项金额。
 		daily := make([]AccountSalesDay, 0, len(account.daily))
-		// date 和 cents 是当前日期及其销售额（分）。
-		for date, cents := range account.daily {
-			daily = append(daily, AccountSalesDay{Date: date, Amount: centsToYuan(cents)})
+		// date 和 amounts 是当前日期及其三项金额（分）。
+		for date, amounts := range account.daily {
+			daily = append(daily, AccountSalesDay{
+				Date: date, Amount: centsToYuan(amounts.sales),
+				ReceivedAmount: centsToYuan(amounts.received), RefundedAmount: centsToYuan(amounts.refunded),
+			})
 		}
 		// left 和 right 是用于按日期升序比较的两个下标。
 		sort.Slice(daily, func(left, right int) bool { return daily[left].Date < daily[right].Date })

@@ -22,7 +22,9 @@ A second row shows **Total cost (CNY)** and **Gross profit (CNY)**. Total cost a
 
 Below the cards you get a **daily trend chart** and a **daily detail table** (order count, sales, received, refunded). The empty state means no shipped, completed or cancelled orders exist in the range.
 
-**Sales by account** compares daily sales amounts over the same date range. Overlapping zero-sales segments share a gray line. The tooltip shows each visible account's amount. Select an account in the legend to hide or restore its line.
+The daily trend and account trend share smooth curves, gradient fills, responsive axes and tooltips. On narrow screens the axes use compact labels, and the tooltip shows the full date and amount.
+
+**Sales by account** compares daily sales, received payments or refunded payments over the same date range. Choose one metric to compare accounts. Overlapping zero-value segments share a gray line. The tooltip shows the account, metric and amount. Select an account in the legend to hide or restore its line.
 
 ## How amounts are calculated
 

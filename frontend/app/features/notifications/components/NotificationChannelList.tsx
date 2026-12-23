@@ -57,11 +57,11 @@ export const NotificationChannelList: React.FC<NotificationChannelListProps> = (
     // Icon 是当前渠道类型对应的图标组件。
     const Icon = meta.icon;
     return (
-      <div key={channel.id} className="ios-card rounded-xl p-5 bg-white flex items-center gap-4">
+      <div key={channel.id} className="ios-card grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-xl bg-white p-4 sm:flex sm:items-center sm:gap-4 sm:p-5">
         <div className="w-11 h-11 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0"><Icon className="w-5 h-5 text-gray-600" /></div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-gray-900 truncate">{channel.name}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 max-w-full font-bold text-gray-900 [overflow-wrap:anywhere]">{channel.name}</span>
             <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">{meta.label}</span>
             {!channel.enabled && <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-400 font-medium">已停用</span>}
           </div>
@@ -74,17 +74,17 @@ export const NotificationChannelList: React.FC<NotificationChannelListProps> = (
               (value, index) => <span key={index} className="mr-3">{String(value).length > 40 ? `${String(value).slice(0, 40)}…` : String(value)}</span>,
             )}
           </div>
-          <div className="text-xs text-gray-400 mt-1 truncate">订阅：{notificationEventSummary(channel.event_types)}</div>
+          <div className="mt-1 text-xs leading-5 text-gray-500 [overflow-wrap:anywhere]">订阅：{notificationEventSummary(channel.event_types)}</div>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-          <button data-channel-id={channel.id} onClick={handleToggleClick} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${channel.enabled ? 'bg-green-50 text-green-700 hover:bg-green-100' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
+        <div className="col-span-2 flex flex-wrap items-center gap-2 border-t border-line pt-3 sm:shrink-0 sm:border-0 sm:pt-0">
+          <button data-channel-id={channel.id} onClick={handleToggleClick} className={`min-h-11 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors sm:min-h-0 ${channel.enabled ? 'bg-green-50 text-green-700 hover:bg-green-100' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}>
             {channel.enabled ? '启用中' : '已停用'}
           </button>
-          <button data-channel-id={channel.id} onClick={handleTestClick} disabled={testingId === channel.id} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 text-brand hover:bg-blue-100 transition-colors flex items-center gap-1 disabled:opacity-50">
+          <button data-channel-id={channel.id} onClick={handleTestClick} disabled={testingId === channel.id} className="flex min-h-11 items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-brand transition-colors hover:bg-blue-100 disabled:opacity-50 sm:min-h-0">
             {testingId === channel.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}测试
           </button>
-          <button data-channel-id={channel.id} onClick={handleEditClick} className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 transition-colors" title="编辑"><Edit2 className="w-4 h-4" /></button>
-          <button data-channel-id={channel.id} onClick={handleDeleteClick} className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 flex items-center justify-center text-red-500 transition-colors" title="删除"><Trash2 className="w-4 h-4" /></button>
+          <button data-channel-id={channel.id} onClick={handleEditClick} className="flex h-11 w-11 items-center justify-center rounded-lg bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 sm:h-8 sm:w-8" title="编辑"><Edit2 className="w-4 h-4" /></button>
+          <button data-channel-id={channel.id} onClick={handleDeleteClick} className="flex h-11 w-11 items-center justify-center rounded-lg bg-red-50 text-red-500 transition-colors hover:bg-red-100 sm:h-8 sm:w-8" title="删除"><Trash2 className="w-4 h-4" /></button>
         </div>
       </div>
     );

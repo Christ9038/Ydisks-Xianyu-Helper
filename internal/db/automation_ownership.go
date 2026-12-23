@@ -106,15 +106,17 @@ func (a *AutomationRules) TryStartRun(ctx context.Context, run AutomationRun) (i
 	return runID, started, nil
 }
 
-// allowOrderDeliveryRun 在付款发货运行创建前检查跨触发来源的订单执行权。
+// allowOrderDeliveryRun 在付款发货运行创建前检查跨触发来源、跨规则的订单执行权。
 // 自动事件与人工补发可以使用不同幂等键，但同一账号订单不能同时产生两条有副作用的发货运行；
-// 仅允许人工入口接管历史上没有发送内容且没有凭证快照的空运行。
+// 同一幂等键只有在规则也相同时才视为本运行的重领，其他规则留下的同键运行只要产生过副作用就拒绝。
+// 运行随规则物理删除后，order_paid_deliveries 中的独立发货事实继续阻止自动入口二次发货；
+// 仅允许人工入口接管历史上没有发送内容且没有凭证快照的空运行，人工入口也不受独立发货事实限制。
 func allowOrderDeliveryRun(ctx context.Context, transaction *sql.Tx, run AutomationRun) (bool, error) {
 	if run.TriggerType != "order_paid" || strings.TrimSpace(run.OrderID) == "" {
 		return true, nil
 	}
 	// rows 保存同一账号订单的付款发货历史；查询在账号/订单写锁内执行，避免检查与插入之间出现空窗。
-	rows, queryErr := transaction.QueryContext(ctx, `SELECT trigger_key,status,sent_count,delivery_proof
+	rows, queryErr := transaction.QueryContext(ctx, `SELECT rule_id,trigger_key,status,sent_count,delivery_proof,action_cursor,action_started
 		FROM automation_runs WHERE cookie_id=? AND order_id=? AND trigger_type=?`, run.CookieID, run.OrderID, run.TriggerType)
 	if queryErr != nil {
 		return false, queryErr
@@ -122,17 +124,27 @@ func allowOrderDeliveryRun(ctx context.Context, transaction *sql.Tx, run Automat
 	defer rows.Close()
 	// manual 表示当前入口是否是人工完整发货；它可以处理旧版本遗留的无快照成功或零发送失败运行。
 	manual := strings.HasPrefix(run.TriggerKey, "manual_delivery:")
+	// ownRunExists 表示同一规则同一幂等键的运行已经存在，此时由唯一键和重领条件决定执行权。
+	ownRunExists := false
 	for rows.Next() {
+		// ruleID 保存历史运行所属规则，用于区分本运行重领与其他规则的同键运行。
+		var ruleID int64
 		// triggerKey、status、proof 保存历史运行的最小防重字段，不解密或输出凭证内容。
 		var triggerKey, status, proof string
-		// sentCount 保存历史运行已经发送的消息数量，用于识别旧版零发送失败记录。
-		var sentCount int
+		// sentCount、cursor、started 保存历史运行已发送数量、动作游标与动作在途标记，用于识别没有副作用的空运行。
+		var sentCount, cursor, started int
 		// scanErr 保存历史运行防重字段的读取错误。
-		scanErr := rows.Scan(&triggerKey, &status, &sentCount, &proof)
+		scanErr := rows.Scan(&ruleID, &triggerKey, &status, &sentCount, &proof, &cursor, &started)
 		if scanErr != nil {
 			return false, scanErr
 		}
-		if triggerKey == run.TriggerKey {
+		if triggerKey == run.TriggerKey && ruleID == run.RuleID {
+			ownRunExists = true
+			continue
+		}
+		// inert 表示历史运行已结束且确定没有任何外部副作用，不能代表订单已经发货。
+		inert := (status == "failed" || status == "canceled") && sentCount == 0 && cursor == 0 && started == 0 && strings.TrimSpace(proof) == ""
+		if triggerKey == run.TriggerKey && inert {
 			continue
 		}
 		if manual && strings.TrimSpace(proof) == "" && (status == "success" || (status == "failed" && sentCount == 0)) {
@@ -145,7 +157,18 @@ func allowOrderDeliveryRun(ctx context.Context, transaction *sql.Tx, run Automat
 	if rowsErr != nil {
 		return false, rowsErr
 	}
-	return true, nil
+	if manual || ownRunExists {
+		return true, nil
+	}
+	// delivered 保存独立发货事实；它在规则及其运行被物理删除后仍然保留。
+	var delivered int
+	// factErr 保存发货事实读取错误，失败时不授权外部动作。
+	factErr := transaction.QueryRowContext(ctx, `SELECT COUNT(*) FROM order_paid_deliveries WHERE order_id=? AND cookie_id=?`,
+		run.OrderID, run.CookieID).Scan(&delivered)
+	if factErr != nil {
+		return false, factErr
+	}
+	return delivered == 0, nil
 }
 
 // StartRunAction 为 a 中 runID 的 attempt 代次和 cursor 游标领取动作；ctx 控制取消，leaseExpiresAt 是 UTC 租约截止秒数。

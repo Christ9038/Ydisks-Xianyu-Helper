@@ -4852,7 +4852,7 @@ export interface components {
                 refunded_amount: number;
                 order_count: number;
             }[];
-            /** @description 按卖家账号和用户本地日期聚合的销售额。 */
+            /** @description 按卖家账号和用户本地日期聚合的销售额、已收货款和退货货款。 */
             accounts?: {
                 account_id: string;
                 name: string;
@@ -4861,6 +4861,10 @@ export interface components {
                     date: string;
                     /** @description 当日已发货与已完成订单的金额合计（元）。 */
                     amount: number;
+                    /** @description 当日已完成订单的金额合计（元）。 */
+                    received_amount?: number;
+                    /** @description 当日已取消订单的金额合计（元）。 */
+                    refunded_amount?: number;
                 }[];
             }[];
         };
