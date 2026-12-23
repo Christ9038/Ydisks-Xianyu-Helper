@@ -4,6 +4,8 @@
 
 ## Online chat
 
+To install a Home Screen app, open the management console over HTTPS in a supported mobile browser and choose **Install app** or **Add to Home Screen**. The icon launches Chat in a standalone window where supported. Sign in as usual if prompted.
+
 Open Chat to see an account tab at the top. Each account has an isolated conversation list and message state. The lower area uses a standard two-column layout: conversations on the left and the current message window on the right.
 
 The **All Accounts** tab combines the local conversation caches of all accounts authorized to the current user, including disabled accounts. Each row identifies its account. Conversations sort by most recent activity, with stable account/conversation tie-breakers; identical conversation IDs from different accounts remain separate. Selection, unread receipts and sends always use the conversation's actual account. Disabled accounts remain read-only until enabled and connected.
