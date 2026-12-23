@@ -67,6 +67,7 @@ func TestPaidDeliveryRejectedAcrossRules(t *testing.T) {
 	// accountRule、itemRule 分别模拟先发货的账号级规则和之后新建的商品级规则。
 	accountRule := seedPaidDeliveryRule(t, store, userID, cookieID, "账号级发货")
 	deliverPaidRun(t, store, accountRule, cookieID, "cross-rule-order")
+	// itemRule 是之后新建的商品级规则。
 	itemRule := seedPaidDeliveryRule(t, store, userID, cookieID, "商品级发货")
 	if tryPaidRun(t, store, itemRule, cookieID, "cross-rule-order") {
 		t.Fatal("其他规则已发货的订单不应再被新规则发货")
@@ -121,7 +122,7 @@ func TestPaidDeliveryFactSurvivesRuleDelete(t *testing.T) {
 			}
 			// runs 统计级联删除后剩余的运行，证明旧运行已真实消失。
 			var runs int
-			if readErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_runs WHERE order_id=?`, "deleted-rule-order").Scan(&runs); readErr != nil || runs != 0 {
+			if /* readErr 保存剩余运行计数查询错误。 */ readErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_runs WHERE order_id=?`, "deleted-rule-order").Scan(&runs); readErr != nil || runs != 0 {
 				t.Fatalf("运行应随规则物理删除: count=%d err=%v", runs, readErr)
 			}
 			// rebuiltRule 是用户重建的同类规则。

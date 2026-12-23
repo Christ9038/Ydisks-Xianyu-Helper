@@ -245,9 +245,9 @@ func TestAPIDeliveryDoRequestResponseBranches(t *testing.T) {
 		t.Fatalf("默认内容类型: %q", contentType)
 	}
 	status, body = http.StatusOK, `{"data":null}`
-	// err、res 依次为：保存本步骤调用返回的错误，用于断言预期的成功或失败路径；保存被测函数返回的结果对象，用于断言其内容。
-	if res, err := client.doAPIRequest(context.Background(), config, server.URL, nil, nil, 1); err != nil || res.Content != `{"data":null}` {
-		t.Fatalf("data 为 null 回退到整个文档文本: %+v %v", res, err)
+	// err、res 依次为：data 为 null 时必须报错并标记已发出，交给人工核对，不能把整份响应当成卡密。
+	if res, err := client.doAPIRequest(context.Background(), config, server.URL, nil, nil, 1); err == nil || res.Content != "" || !res.Dispatched {
+		t.Fatalf("data 为 null 应转人工核对: %+v %v", res, err)
 	}
 	status, body = http.StatusInternalServerError, strings.Repeat("x", int(apiDeliveryResponseLimit)+1)
 	// err、res 依次为：保存本步骤调用返回的错误，用于断言预期的成功或失败路径；保存被测函数返回的结果对象，用于断言其内容。

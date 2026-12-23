@@ -89,7 +89,10 @@ export interface CardBatchError {
 export type CardBatchResult = CardBatchResponseResult | CardBatchError | null;
 
 // CardAppendResult 保存批量追加接口返回的新增数量，以及因已在库存或已售出被服务端跳过的数量。
-export type CardAppendResult = (Pick<CardAppendResponse, 'added'> & { skipped: number }) | null;
+export type CardAppendResult = (Pick<CardAppendResponse, 'added'> & {
+  // skipped 是因已在库存或已售出被服务端跳过的卡密数量。
+  skipped: number;
+}) | null;
 
 // CardBatchState 描述批量创建和追加弹窗的全部短暂 UI 状态。
 export interface CardBatchState {

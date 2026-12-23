@@ -557,7 +557,7 @@ func decodeWholeAPIJSON(decoder *json.Decoder, document *any) bool {
 func apiResponseReportsFailure(object map[string]any) bool {
 	// key 表示常见的业务成功标记字段名。
 	for _, key := range []string{"success", "ok"} {
-		if flag, isBool := object[key].(bool); isBool && !flag {
+		if /* flag、isBool 保存该字段的布尔值及类型判断。 */ flag, isBool := object[key].(bool); isBool && !flag {
 			return true
 		}
 	}
@@ -567,7 +567,7 @@ func apiResponseReportsFailure(object map[string]any) bool {
 // usableAPICardValue 判断 value 能否作为卡密发给买家：非空字符串、数字、非空对象或数组可用；
 // null、布尔值、空字符串、空对象和空数组都不是卡密。
 func usableAPICardValue(value any) bool {
-	switch typed := value.(type) {
+	switch /* typed 是按动态类型断言后的响应值。 */ typed := value.(type) {
 	case nil, bool:
 		return false
 	case string:

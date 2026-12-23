@@ -343,7 +343,7 @@ func (c *Cards) AppendBatchData(ctx context.Context, cardID int64, content strin
 		fresh := make([]string, 0, len(candidates))
 		// line 表示当前待判断的卡密行。
 		for _, line := range candidates {
-			if _, seen := known[line]; !seen {
+			if /* seen 表示该卡密已在库存或售出台账中出现。 */ _, seen := known[line]; !seen {
 				fresh = append(fresh, line)
 			}
 		}
@@ -383,7 +383,7 @@ func uniqueTrimmedLines(lines []string) []string {
 		if trimmed == "" {
 			continue
 		}
-		if _, duplicate := seen[trimmed]; duplicate {
+		if /* duplicate 表示该卡密在本次提交中已经出现过。 */ _, duplicate := seen[trimmed]; duplicate {
 			continue
 		}
 		seen[trimmed] = struct{}{}
@@ -399,7 +399,7 @@ func (c *Cards) knownBatchDataLines(ctx context.Context, cardID int64, stock str
 	known := map[string]struct{}{}
 	// line 表示当前库存行。
 	for _, line := range splitLines(stock) {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
+		if /* trimmed 是去除首尾空白后的库存卡密。 */ trimmed := strings.TrimSpace(line); trimmed != "" {
 			known[trimmed] = struct{}{}
 		}
 	}
@@ -412,10 +412,10 @@ func (c *Cards) knownBatchDataLines(ctx context.Context, cardID int64, stock str
 	for rows.Next() {
 		// sold 保存一条台账记录的卡密内容。
 		var sold string
-		if scanErr := rows.Scan(&sold); scanErr != nil {
+		if /* scanErr 保存台账内容读取错误。 */ scanErr := rows.Scan(&sold); scanErr != nil {
 			return nil, scanErr
 		}
-		if trimmed := strings.TrimSpace(sold); trimmed != "" {
+		if /* trimmed 是去除首尾空白后的台账卡密。 */ trimmed := strings.TrimSpace(sold); trimmed != "" {
 			known[trimmed] = struct{}{}
 		}
 	}
