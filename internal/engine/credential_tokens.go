@@ -98,8 +98,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			// latestRuntimeData 和 reloadErr 保存网络请求完成后的最新凭证视图及重读错误。
 			latestRuntimeData, reloadErr := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
 			if reloadErr != nil {
-				a.setLastTokenStatus(tokenRefreshFailedAPI)
-				a.clearCurrentToken()
+				c.failTokenAPI()
 				return "", "", reloadErr
 			}
 			if latestRuntimeData.Value != cookieStr || latestRuntimeData.MetadataJSON != metadataJSON {
@@ -125,8 +124,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		requestCookies := cookieStr
 		cookieStr, persistErr = a.adoptTokenResponseCookies(ctx, cookieStr, res)
 		if persistErr != nil {
-			a.setLastTokenStatus(tokenRefreshFailedAPI)
-			a.clearCurrentToken()
+			c.failTokenAPI()
 			return "", "", fmt.Errorf("保存 token 响应 Cookie: %w", persistErr)
 		}
 		if res != nil && cookieStr != requestCookies && cookieStr != res.UpdatedCookies {
@@ -134,8 +132,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			// latestMetadata、metadataErr 是与最新凭证对应的 metadata 及读取失败原因。
 			latestMetadata, metadataErr := a.store.Cookies.GetCookieMetadata(ctx, a.CookieID)
 			if metadataErr != nil {
-				a.setLastTokenStatus(tokenRefreshFailedAPI)
-				a.clearCurrentToken()
+				c.failTokenAPI()
 				return "", "", metadataErr
 			}
 			metadataJSON = latestMetadata
@@ -153,17 +150,11 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			}
 			if // recovered、ok 用于本次流程后续判断的recovered、ok
 			recovered, ok := a.tryTokenCaptchaRecovery(ctx, cookieStr, deviceID, err); ok {
-				cookieStr = recovered.UpdatedCookies
-				if a.store != nil && a.store.Cookies != nil {
-					// 滑块恢复已改写 Cookie 与 metadata，必须重载完整快照，否则下一轮会误判凭证被并发修改而丢弃有效 Token。
-					// recoveredData、recoveredErr 是恢复后落库的最新凭证视图及读取错误。
-					recoveredData, recoveredErr := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
-					if recoveredErr != nil {
-						a.setLastTokenStatus(tokenRefreshFailedAPI)
-						a.clearCurrentToken()
-						return "", "", recoveredErr
-					}
-					cookieStr, metadataJSON = recoveredData.Value, recoveredData.MetadataJSON
+				// reloadErr 是恢复后重载完整凭证快照的错误。
+				var reloadErr error
+				if cookieStr, metadataJSON, reloadErr = c.reloadRecoveredCredential(ctx, recovered.UpdatedCookies, metadataJSON); reloadErr != nil {
+					c.failTokenAPI()
+					return "", "", reloadErr
 				}
 				riskRecovered = true
 				// 重取地址时即使拿到了 accessToken，参考实现也不会直接采用；
@@ -187,8 +178,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			return "", "", err
 		}
 		if res == nil || strings.TrimSpace(res.AccessToken) == "" {
-			a.setLastTokenStatus(tokenRefreshFailedAPI)
-			a.clearCurrentToken()
+			c.failTokenAPI()
 			a.clearTokenCache(ctx)
 			return "", "", fmt.Errorf("token API 未返回结果")
 		}
@@ -199,8 +189,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		// credentialFP、fingerprintErr 用于本次流程后续判断的credentialFP、fingerprintErr
 		credentialFP, fingerprintErr := a.databaseCredentialFingerprint(ctx, cookieStr)
 		if fingerprintErr != nil {
-			a.setLastTokenStatus(tokenRefreshFailedAPI)
-			a.clearCurrentToken()
+			c.failTokenAPI()
 			a.clearTokenCache(ctx)
 			return "", "", fmt.Errorf("绑定 token 凭证状态: %w", fingerprintErr)
 		}
@@ -209,6 +198,28 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 	}
 
 	return "", "", a.failTokenRefresh(ctx, lastRiskErr)
+}
+
+// failTokenAPI 登记本次 Token 刷新因接口或本地读写失败而结束，并清除连接级 Token。
+func (c *credentialCoordinator) failTokenAPI() {
+	c.account.setLastTokenStatus(tokenRefreshFailedAPI)
+	c.account.clearCurrentToken()
+}
+
+// reloadRecoveredCredential 返回验证恢复后的 Cookie 与 metadata。恢复流程已改写两者，必须重载完整快照，
+// 否则下一轮会误判凭证被并发修改而丢弃有效 Token；没有数据库时沿用恢复结果 cookieStr 与原 metadataJSON。
+func (c *credentialCoordinator) reloadRecoveredCredential(ctx context.Context, cookieStr, metadataJSON string) (string, string, error) {
+	// a 是本凭证协调器绑定的账号 facade。
+	a := c.account
+	if a.store == nil || a.store.Cookies == nil {
+		return cookieStr, metadataJSON, nil
+	}
+	// data、err 是恢复后落库的最新凭证视图及读取错误。
+	data, err := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
+	if err != nil {
+		return "", "", err
+	}
+	return data.Value, data.MetadataJSON, nil
 }
 
 // requestPlatformToken 使用具备凭证快照能力的客户端请求 Token；旧客户端保持扁平 Cookie 兼容路径。
