@@ -586,7 +586,7 @@ var nonPriceNumberPrefixRe = regexp.MustCompile(`(?:\d\s*[:：点月]|第)\s*$`)
 var purchaseCountPrefixRe = regexp.MustCompile(`(?:买|拍)\s*$`)
 
 // dealClosingSuffixRe 匹配“给你”之后直接结束或以成交语气收尾，此时数字是报价。
-var dealClosingSuffixRe = regexp.MustCompile(`^\s*(?:给你|给您|卖你|卖您|卖给你|成交|拿走|出给你)(?:$|[\s，。,.!！~～；;?？]|了|吧|好了|算了|得了|卖|成交)`)
+var dealClosingSuffixRe = regexp.MustCompile(`^\s*(?:给你|给您|卖你|卖您|卖给你|成交|拿走|出给你)(?:$|[\s，。、,.!！~～；;?？]|[了吧哈啦哦喔噢呀呢喽咯嘛哒啊]|好了|算了|得了|卖|成交)`)
 
 // maxPurchaseCount 是按件数理解的数字上限，更大的数字一律按报价核对。
 const maxPurchaseCount = 9
@@ -626,8 +626,8 @@ func offeredAmounts(reply string) []offeredAmount {
 		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) {
 			continue
 		}
-		// purchaseCount 表示数字是购买件数而不是报价。
-		purchaseCount := value <= maxPurchaseCount && purchaseCountPrefixRe.MatchString(prefix) && !dealClosingSuffixRe.MatchString(reply[digitsEnd:])
+		// purchaseCount 表示数字是购买件数而不是报价；带小数点的一定是金额。
+		purchaseCount := value <= maxPurchaseCount && !strings.Contains(digits, ".") && purchaseCountPrefixRe.MatchString(prefix) && !dealClosingSuffixRe.MatchString(reply[digitsEnd:])
 		if match[6] >= 0 && (purchaseCount || nonPriceNumberPrefixRe.MatchString(prefix)) {
 			// 只有“数字+给你”这种没有货币单位的写法才可能是时间或件数。
 			continue

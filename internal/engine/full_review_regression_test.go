@@ -21,6 +21,7 @@ func TestUnsafeOfferedPriceUnderstandsAmountMeaning(t *testing.T) {
 		"免运费50元给你": true, "免运费90元给你": false, "不包邮费50元给你": true,
 		"不能再便宜了最少90元": false, "不能再优惠了至少90元": false, "不能再降了最少50元": true,
 		"买2给你包邮": false, "拍2给您一起发": false,
+		"拍8.8给你包邮": true, "买6.6给您发货": true, "那你拍5给你哈": true, "拍5给你啦": true, "买5给你、马上发": true,
 		"你诚心买50给你": true, "今天拍50给你": true, "买2给你优惠": false, "买5给你": true,
 		"可以给您优惠至少5元": false, "便宜最少30元": true, "优惠不少于5元": false,
 	}
