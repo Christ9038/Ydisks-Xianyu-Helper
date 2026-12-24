@@ -556,7 +556,22 @@ var discountAmountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|
 var serviceAmountPrefixRe = regexp.MustCompile(`(?:运费|邮费|快递费|配送费|补差价|差价|补|满)(?:是|为|要|需要|需|大概|约)?\s*$`)
 
 // rejectedAmountSuffixRe 匹配紧跟金额之后的拒绝用语：正文在否定买家出价，不是向买家报价（“50元卖不了”）。
-var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
+var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能(?:卖|出|给|接受|成交|答应|同意)|不能\s*(?:$|[，。,.!！~～；;])|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
+
+// floorAmountPrefixRe 匹配“最少950元”“至少950元”：数字是成交价下限，不是优惠幅度。
+var floorAmountPrefixRe = regexp.MustCompile(`(?:最少|至少|不少|不能少)(?:了|于)?\s*$`)
+
+// inclusiveServicePrefixRe 匹配“连运费50元”“包邮费50元”：数字是包含运费的总价，仍按成交价核对。
+var inclusiveServicePrefixRe = regexp.MustCompile(`(?:连|包|免)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// includedServicePrefixRe 匹配“含运费”：单独出现时数字是运费本身，只有后面紧跟成交用语才是总价。
+var includedServicePrefixRe = regexp.MustCompile(`含(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// dealSuffixRe 匹配紧跟数字之后的成交用语。
+var dealSuffixRe = regexp.MustCompile(`^\s*(?:元|块)?钱?\s*(?:给你|给您|卖|成交|拿走|出给你)`)
+
+// nonPriceNumberPrefixRe 匹配没有货币单位的数字前的时间、日期或件数写法（“8:30给你”“买2给你”），这类数字不是报价。
+var nonPriceNumberPrefixRe = regexp.MustCompile(`(?:\d\s*[:：点月]|买|拍|第)\s*$`)
 
 // offeredAmount 是正文中一处与成交价有关的金额。
 type offeredAmount struct {
@@ -572,12 +587,12 @@ func offeredAmounts(reply string) []offeredAmount {
 	var amounts []offeredAmount
 	// match 是当前金额的整体与分组字节区间。
 	for _, match := range offeredPriceRe.FindAllStringSubmatchIndex(reply, -1) {
-		// digits 是三种写法中实际命中的数字文本。
-		digits := ""
+		// digits、digitsEnd 是三种写法中实际命中的数字文本及其结束位置。
+		digits, digitsEnd := "", 0
 		for // group 遍历三种金额写法对应的分组。
 		group := 1; group <= 3; group++ {
 			if match[2*group] >= 0 {
-				digits = reply[match[2*group]:match[2*group+1]]
+				digits, digitsEnd = reply[match[2*group]:match[2*group+1]], match[2*group+1]
 			}
 		}
 		// value、err 是数字解析结果；超长数字等无法解析的写法跳过。
@@ -587,10 +602,16 @@ func offeredAmounts(reply string) []offeredAmount {
 		}
 		// prefix、suffix 是金额两侧正文，用于判断该金额的语义。
 		prefix, suffix := reply[:match[0]], reply[match[1]:]
-		if serviceAmountPrefixRe.MatchString(prefix) || rejectedAmountSuffixRe.MatchString(suffix) {
+		// totalPrice 表示数字虽紧跟运费用语，但实际是包含运费的成交总价。
+		totalPrice := inclusiveServicePrefixRe.MatchString(prefix) || includedServicePrefixRe.MatchString(prefix) && dealSuffixRe.MatchString(reply[digitsEnd:])
+		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) {
 			continue
 		}
-		amounts = append(amounts, offeredAmount{value: value, discount: discountAmountPrefixRe.MatchString(prefix)})
+		if match[6] >= 0 && nonPriceNumberPrefixRe.MatchString(prefix) {
+			// 只有“数字+给你”这种没有货币单位的写法才可能是时间或件数。
+			continue
+		}
+		amounts = append(amounts, offeredAmount{value: value, discount: discountAmountPrefixRe.MatchString(prefix) && !floorAmountPrefixRe.MatchString(prefix)})
 	}
 	return amounts
 }

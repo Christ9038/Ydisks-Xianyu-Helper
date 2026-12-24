@@ -14,6 +14,9 @@ func TestUnsafeOfferedPriceUnderstandsAmountMeaning(t *testing.T) {
 		"90元给你": false, "50元给你": true, "¥50 可以": true, "50给你": true,
 		"可以优惠5元": false, "优惠30元": true, "优惠到90元": false, "优惠到50元": true,
 		"运费10元": false, "50元卖不了": false, "有3件库存": false,
+		"最少90元": false, "至少50元": true, "50元真的不能再低了": true, "50元不能卖": false, "50元不能，抱歉": false,
+		"连运费50元给你": true, "含运费50元给你": true, "含运费10元": false,
+		"90元可以，今晚8:30给你发货": false, "明天8点30给您": false, "价格：50给你": true,
 	}
 	// reply、unsafe 是当前正文与期望结论。
 	for reply, unsafe := range cases {
@@ -56,6 +59,30 @@ func TestRejectedOutgoingRestoresManualTakeover(t *testing.T) {
 	tracker.restoreManual("chat", stale)
 	if !tracker.isPaused("chat", time.Minute) {
 		t.Fatal("撤销旧标记不能清除更新的人工介入")
+	}
+}
+
+// TestOutgoingSettleKeepsPendingReplyUntilSent 验证登记人工发送不取消待回复，只有发送被接受或结果不确定后才取消，自动发送从不取消。
+func TestOutgoingSettleKeepsPendingReplyUntilSent(t *testing.T) {
+	// account 只装配防抖分发器。
+	account := &Account{}
+	account.debounceTimers = map[string]*debounceEntry{"chat": {}}
+	// tracker 是人工介入跟踪器。
+	tracker, _ := newTestManualTakeover()
+	// coordinator 绑定账号与跟踪器。
+	coordinator := &outgoingMessageCoordinator{account: account, manualTakeover: tracker}
+	// ctx 是人工发送上下文。
+	ctx := context.Background()
+	// mark 是被平台拒绝的人工发送标记。
+	mark := coordinator.noteOutgoing(ctx, "chat", "text", "你好")
+	coordinator.rollbackOutgoing(ctx, "chat", "text", "你好", mark)
+	coordinator.settleOutgoing(WithAutomaticReply(ctx), "chat")
+	if len(account.debounceTimers) != 1 {
+		t.Fatal("未送达的人工消息不得丢弃待回复")
+	}
+	coordinator.settleOutgoing(ctx, "chat")
+	if len(account.debounceTimers) != 0 {
+		t.Fatal("人工消息送达后应取消待回复")
 	}
 }
 

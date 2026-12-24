@@ -333,3 +333,34 @@ func TestRenewEdgeBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestRefreshTokenRiskRecoveryIsNotBlocked 验证刚完成或已被新凭证取代的风控验证不算失败，只有验证后仍反复要求验证才登记风控。
+func TestRefreshTokenRiskRecoveryIsNotBlocked(t *testing.T) {
+	// risk 是平台要求验证的错误。
+	risk := &mtop.RiskVerificationError{Ret: []string{"FAIL_SYS_USER_VALIDATE"}, VerificationURL: "https://verify.example"}
+	// rounds 描述三轮请求：r 为风控，c 为请求期间凭证被并发替换；want 表示是否应按风控失败。
+	for rounds, want := range map[string]bool{"ccr": false, "rcc": false, "crr": true, "rrr": true} {
+		t.Run(rounds, func(t *testing.T) {
+			// store 是该账号的隔离数据库。
+			var store *db.Store
+			// calls 是已完成的请求轮数。
+			calls := 0
+			// client 按 rounds 逐轮返回风控或替换凭证。
+			client := &tokenFnMtop{fn: func(context.Context, string, string) (*mtop.RefreshResult, error) {
+				calls++
+				if rounds[calls-1] == 'r' {
+					return nil, risk
+				}
+				return okToken(), store.Cookies.UpdateValueExisting(context.Background(), "cid", "unb=123; _m_h5_tk=v"+strings.Repeat("x", calls)+";")
+			}}
+			// acc 是被测账号，风控验证总能恢复。
+			var acc *Account
+			acc, store = gapCredentialAccount(t, client)
+			acc.handler = &tokenRecoveredHandler{}
+			// err 是三轮用尽后的错误。
+			if _, _, err := acc.refreshToken(context.Background()); err == nil || calls != 3 || mtop.IsRiskVerificationErr(err) != want {
+				t.Fatalf("calls=%d err=%v want risk=%v", calls, err, want)
+			}
+		})
+	}
+}

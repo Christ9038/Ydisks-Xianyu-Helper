@@ -235,6 +235,9 @@ func (r automationRunCoordinator) executeRuleReporting(ctx context.Context, task
 func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task, rule db.AutomationRule) (preparedTask Task, run *db.AutomationRun, skipped bool, err error) {
 	// reviewErr 阻止已退款或身份变化的旧任务创建、恢复求评价运行。
 	if reviewErr := r.validateReviewRequestOrder(ctx, task); reviewErr != nil {
+		if settled, settleErr := r.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价时的收口结果。
+			return task, nil, settleErr == nil, settleErr
+		}
 		return Task{}, nil, false, reviewErr
 	}
 	// AllowAllItems 固化当前规则的显式全商品授权；恢复历史运行时仍以当前有效规则授权为准，不从订单规格推断通配范围。
@@ -333,6 +336,13 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	// planErr 表示重领的运行已有进度但冻结计划不可用，不能把旧游标套用到现行规则上。
 	planErr := restoreFrozenRunPlan(&preparedTask, createdRun)
 	if planErr == nil {
+		if createdRun.AttemptCount > 1 && runHasNoProgress(createdRun) {
+			// 重领的零进度运行改用现行计划，快照必须同步，否则后续恢复会把新游标套到旧计划上。
+			if snapshotErr := r.store.Automation.UpdateRunSnapshot(ctx, createdRun.ID, createdRun.AttemptCount, string(rawJSON)); snapshotErr != nil { // snapshotErr 是快照写入错误，失败时不执行外部动作。
+				return Task{}, nil, false, &preparationError{err: fmt.Errorf("更新重领运行的动作计划: %w", snapshotErr)}
+			}
+			createdRun.RawEventJSON = string(rawJSON)
+		}
 		return preparedTask, createdRun, false, nil
 	}
 	// reason 是写入人工核对记录并通知用户的原因。
@@ -352,8 +362,11 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 }
 
 // restoreFrozenRunPlan 用运行创建时冻结的动作计划替换按现行规则重新生成的计划；数字游标只对冻结计划有意义。
-// 新建运行的快照就是本次计划，替换没有影响；已有进度而快照缺失、损坏或身份不符时返回错误，零进度运行则沿用现行计划。
+// 零进度运行沿用现行计划，使用户改正规则后的重试立即生效；已有进度而快照缺失、损坏或身份不符时返回错误。
 func restoreFrozenRunPlan(task *Task, run *db.AutomationRun) error {
+	if runHasNoProgress(run) {
+		return nil
+	}
 	// frozen 是运行创建时保存的任务快照。
 	var frozen Task
 	// parseErr 保存快照解析错误。
@@ -362,13 +375,18 @@ func restoreFrozenRunPlan(task *Task, run *db.AutomationRun) error {
 		task.ActionPlan = frozen.ActionPlan
 		return nil
 	}
-	if run.ActionCursor == 0 && run.SentCount == 0 {
-		return nil
-	}
 	if parseErr != nil {
 		return parseErr
 	}
 	return errors.New("运行快照缺少动作计划或与运行身份不一致")
+}
+
+// runHasNoProgress 判断运行尚未推进游标、发送消息，也没有已取得但未发出的卡密；只有此时才能更换动作计划。
+func runHasNoProgress(run *db.AutomationRun) bool {
+	// proof 是运行保存的发货内容快照。
+	proof := run.DeliveryProof
+	return run.ActionCursor == 0 && run.SentCount == 0 && proof.TradeText == "" && len(proof.PicList) == 0 && len(proof.Messages) == 0 &&
+		proof.PreparedUnits == 0 && proof.UnknownUnits == 0 && !proof.RefillPending && len(proof.SkippedTemplateMessages) == 0
 }
 
 // paidEventAlreadySettled 判断新到的付款事件是否已由同一规则处理到不可重领的终态（success 或 needs_review）。

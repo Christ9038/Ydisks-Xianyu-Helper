@@ -61,6 +61,16 @@ func TestRestoreFrozenRunPlan(t *testing.T) {
 	if err := restoreFrozenRunPlan(&task, &db.AutomationRun{CookieID: "acc", OrderID: "o", RawEventJSON: "{}"}); err != nil || task.ActionPlan[0].CardID != 9 { // err 保存恢复错误。
 		t.Fatalf("零进度运行应沿用现行计划: %v", err)
 	}
+	task = current()
+	if err := restoreFrozenRunPlan(&task, &db.AutomationRun{CookieID: "acc", OrderID: "o", RawEventJSON: string(frozen)}); err != nil || task.ActionPlan[0].CardID != 9 { // err 保存恢复错误。
+		t.Fatalf("零进度运行不得沿用改正前的计划: %+v err=%v", task.ActionPlan, err)
+	}
+	task = current()
+	// prepared 是已取得卡密但尚未发出的运行，更换计划会让已扣减的卡密作废。
+	prepared := &db.AutomationRun{CookieID: "acc", OrderID: "o", RawEventJSON: string(frozen), DeliveryProof: db.AutomationDeliveryProof{PreparedUnits: 1}}
+	if err := restoreFrozenRunPlan(&task, prepared); err != nil || task.ActionPlan[0].CardID != 1 { // err 保存恢复错误。
+		t.Fatalf("已取得卡密的运行应使用冻结计划: %+v err=%v", task.ActionPlan, err)
+	}
 	// raw 是无法用于已有进度运行的快照。
 	for _, raw := range []string{"{}", "{broken", strings.Replace(string(frozen), `"acc"`, `"other"`, 1)} {
 		task = current()
@@ -234,5 +244,54 @@ func TestPolishStopsWhenAccountPaused(t *testing.T) {
 	summary, err := newAccountTaskFlowCoordinator(repository, client).runAutoPolish(context.Background(), db.AccountTaskSettings{CookieID: "account"}, time.Now(), true)
 	if err == nil || summary.Success != 1 || repository.markPolishCalls != 0 {
 		t.Fatalf("暂停后应停止: summary=%+v err=%v", summary, err)
+	}
+}
+
+// TestReclaimedRunUsesCorrectedRule 验证发送前失败的运行在规则改正后重领，按新规则执行并同步运行快照。
+func TestReclaimedRunUsesCorrectedRule(t *testing.T) {
+	// fixture、cleanup 提供真实协调器与本地假发送器。
+	fixture, cleanup := newPaidGateFixture(t)
+	defer cleanup()
+	fixture.seedOrder(t, "corrected", "completed", true)
+	// ctx 是同步测试上下文。
+	ctx := context.Background()
+	// base、readErr 是夹具规则及读取错误，用于取得属主。
+	base, readErr := fixture.store.Automation.Get(ctx, fixture.ruleID)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	// task 是求评价任务，动作计划由规则生成。
+	task := Task{Source: "scheduler", AccountID: "gate-acc", OrderID: "corrected", ItemID: "gate-item", BuyerID: "gate-buyer", ChatID: "gate-chat", TriggerType: TriggerReviewMissingTimeout, Raw: map[string]any{"attempt": 1}}
+	// ruleID、createErr 是文案有误的规则及创建错误。
+	ruleID, createErr := fixture.store.Automation.Create(ctx, db.AutomationRuleInput{UserID: base.UserID, CookieID: task.AccountID, ItemID: task.ItemID, Name: "改正规则", TriggerType: TriggerReviewMissingTimeout, Enabled: true, Actions: []db.AutomationActionInput{{ActionType: ActionSendText, MessageTemplate: "旧文案", Enabled: true}}})
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	// rule、ruleErr 是完整规则及读取错误。
+	rule, ruleErr := fixture.store.Automation.Get(ctx, ruleID)
+	if ruleErr != nil {
+		t.Fatal(ruleErr)
+	}
+	fixture.sender.err = ErrMessageNotSent
+	if firstErr := fixture.center.executeRule(ctx, task, *rule); firstErr == nil { // firstErr 是首次发送失败。
+		t.Fatal("首次发送应失败")
+	}
+	fixture.sender.err = nil
+	// sentBefore 是首次失败时假发送器已记录的次数。
+	sentBefore := len(fixture.sender.texts)
+	if _, dueErr := fixture.store.DB.ExecContext(ctx, `UPDATE automation_runs SET next_retry_at=0 WHERE rule_id=?`, ruleID); dueErr != nil { // dueErr 是提前重试时间的写入错误。
+		t.Fatal(dueErr)
+	}
+	rule.Actions[0].MessageTemplate = "新文案"
+	if retryErr := fixture.center.executeRule(ctx, task, *rule); retryErr != nil { // retryErr 是重领执行错误。
+		t.Fatal(retryErr)
+	}
+	// snapshot 是重领后保存的运行快照。
+	var snapshot string
+	if scanErr := fixture.store.DB.QueryRowContext(ctx, `SELECT raw_event_json FROM automation_runs WHERE rule_id=?`, ruleID).Scan(&snapshot); scanErr != nil { // scanErr 是快照读取错误。
+		t.Fatal(scanErr)
+	}
+	if len(fixture.sender.texts) != sentBefore+1 || !strings.Contains(snapshot, "新文案") || strings.Contains(snapshot, "旧文案") {
+		t.Fatalf("sends=%d before=%d snapshot=%s", len(fixture.sender.texts), sentBefore, snapshot)
 	}
 }

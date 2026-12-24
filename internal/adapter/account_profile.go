@@ -118,8 +118,8 @@ func (p *AccountProfilePort) persistProfileSession(ctx context.Context, detail *
 		return "", false, true, loadErr
 	}
 	if latest == nil || latest.Value != detail.Value || latest.MetadataJSON != detail.MetadataJSON {
-		// 请求期间账号已重新登录或续期，旧会话的响应 Cookie 不得覆盖新凭证。
-		return "", false, false, nil
+		// 请求期间账号已重新登录或续期，旧会话的响应 Cookie 不得覆盖新凭证；按已处理返回，避免调用方再走扁平 Cookie 兼容写回。
+		return "", false, true, nil
 	}
 	return PersistCookieSessionLocked(ctx, p.repository, latest, session)
 }

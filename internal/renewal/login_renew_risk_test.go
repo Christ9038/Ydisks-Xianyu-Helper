@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestLoginRenewReportsRiskAndIgnoresStaleVerdict 验证风控结果会要求停止批次；检查期间凭证已更新时忽略旧凭证的失败结论。
@@ -52,5 +54,68 @@ func TestLoginRenewReportsRiskAndIgnoresStaleVerdict(t *testing.T) {
 		}
 		server.Close()
 		cleanup()
+	}
+}
+
+// TestLoginRenewRiskHoldLetsOtherAccountsProgress 验证风控账号只中止当轮，后续轮次跳过它并检查其他账号。
+func TestLoginRenewRiskHoldLetsOtherAccountsProgress(t *testing.T) {
+	// store、cleanup 是隔离数据库及清理函数。
+	store, cleanup := newSchedulerTestStore(t)
+	defer cleanup()
+	createSchedulerAccount(t, store, "a-risk", "unb=1; _m_h5_tk=old_1")
+	createSchedulerAccount(t, store, "b-normal", "unb=2; _m_h5_tk=old_2")
+	// seen 按顺序记录被检查的账号。
+	var seen []string
+	// server 对第一个账号返回风控，其余返回成功。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Cookie"), "unb=1") {
+			seen = append(seen, "a-risk")
+			_, _ = w.Write([]byte(`{"ret":["RGV587_ERROR::SM::哎哟喂,被挤爆啦"],"data":{"url":"https://h5api.m.goofish.com/punish"}}`))
+			return
+		}
+		seen = append(seen, "b-normal")
+		_, _ = w.Write([]byte(loginSuccessBody))
+	}))
+	defer server.Close()
+	// scheduler 指向本地桩服务。
+	scheduler := loginScheduler(store, server)
+	scheduler.executeLoginRenew(context.Background())
+	if strings.Join(seen, ",") != "a-risk" {
+		t.Fatalf("风控必须中止本批次: %v", seen)
+	}
+	scheduler.executeLoginRenew(context.Background())
+	if strings.Join(seen, ",") != "a-risk,b-normal" {
+		t.Fatalf("下一轮应跳过风控账号: %v", seen)
+	}
+}
+
+// TestRiskHoldRequiresNewCredentialAndMinimumTime 验证解除风控暂停须同时满足凭证变化与最短时长。
+func TestRiskHoldRequiresNewCredentialAndMinimumTime(t *testing.T) {
+	// manager 是独立冷却状态。
+	manager := NewCooldownManager()
+	if manager.IsRiskHeld("cid", "old") {
+		t.Fatal("未登记的账号不应暂停")
+	}
+	manager.MarkRisk("cid", "old")
+	if !manager.IsRiskHeld("cid", "new") {
+		t.Fatal("时长不足时应保持暂停")
+	}
+	// hold 是把登记时刻提前后的暂停状态。
+	hold := manager.riskByCookie["cid"]
+	hold.at = time.Now().Add(-riskHoldMinimum)
+	manager.riskByCookie["cid"] = hold
+	if !manager.IsRiskHeld("cid", "old") || manager.IsRiskHeld("cid", "new") {
+		t.Fatal("只有凭证变化才可解除")
+	}
+	manager.MarkRisk("cid", "old")
+	manager.Reset("cid")
+	if manager.IsRiskHeld("cid", "old") {
+		t.Fatal("重置应清除暂停")
+	}
+	// empty 是空管理器，所有操作都应安全。
+	var empty *CooldownManager
+	empty.MarkRisk("cid", "old")
+	if empty.IsRiskHeld("cid", "old") {
+		t.Fatal("空管理器不应暂停账号")
 	}
 }

@@ -164,3 +164,72 @@ func TestReviewRequestStoredStateBoundary(t *testing.T) {
 		t.Fatal("boundary validation must never send")
 	}
 }
+
+// TestReviewedOrderCancelsReviewRequestRun 验证买家已评价后，等待中的求评价运行被取消收口，任务按跳过返回且不再发送。
+func TestReviewedOrderCancelsReviewRequestRun(t *testing.T) {
+	// entry 是携带运行主键的任务进入系统的两条路径：延期重放与恢复扫描。
+	for _, entry := range []string{"deferred", "recovery"} {
+		t.Run(entry, func(t *testing.T) {
+			// fixture、cleanup 提供真实协调器与本地假发送器。
+			fixture, cleanup := newPaidGateFixture(t)
+			defer cleanup()
+			fixture.seedOrder(t, "reviewed", "completed", true)
+			// ctx 是同步测试上下文。
+			ctx := context.Background()
+			// base、readErr 是夹具规则及读取错误，用于取得属主。
+			base, readErr := fixture.store.Automation.Get(ctx, fixture.ruleID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			// task 是求评价任务。
+			task := Task{Source: "scheduler", AccountID: "gate-acc", OrderID: "reviewed", ItemID: "gate-item", BuyerID: "gate-buyer", ChatID: "gate-chat", TriggerType: TriggerReviewMissingTimeout, Raw: map[string]any{"attempt": 1}}
+			// reviewID、createErr 是带延迟的求评价规则及创建错误。
+			reviewID, createErr := fixture.store.Automation.Create(ctx, db.AutomationRuleInput{UserID: base.UserID, CookieID: task.AccountID, ItemID: task.ItemID, Name: "已评价收口", TriggerType: TriggerReviewMissingTimeout, Enabled: true, Actions: []db.AutomationActionInput{{ActionType: ActionSendText, MessageTemplate: "请评价", Enabled: true, DelaySeconds: 60}}})
+			if createErr != nil {
+				t.Fatal(createErr)
+			}
+			// rule、ruleErr 是完整规则及读取错误。
+			rule, ruleErr := fixture.store.Automation.Get(ctx, reviewID)
+			if ruleErr != nil {
+				t.Fatal(ruleErr)
+			}
+			if delayErr := fixture.center.executeRule(ctx, task, *rule); !errors.Is(delayErr, errAutomationDeferred) { // delayErr 应表明运行已进入延迟队列。
+				t.Fatalf("expected delayed run: %v", delayErr)
+			}
+			// reviewErr 是写入买家评价事实的错误。
+			if _, reviewErr := fixture.store.DB.ExecContext(ctx, `UPDATE orders SET buyer_reviewed_at='2026-12-23 00:00:00' WHERE order_id=?`, task.OrderID); reviewErr != nil {
+				t.Fatal(reviewErr)
+			}
+			// runID 是等待中的运行主键。
+			var runID int64
+			if scanErr := fixture.store.DB.QueryRowContext(ctx, `SELECT id FROM automation_runs WHERE rule_id=?`, reviewID).Scan(&runID); scanErr != nil { // scanErr 是运行读取错误。
+				t.Fatal(scanErr)
+			}
+			task.Raw["automation_run_id"] = runID
+			// resultErr 是重放结果，已评价必须视为正常跳过。
+			var resultErr error
+			if entry == "deferred" {
+				resultErr = fixture.center.HandleTask(ctx, task)
+			} else {
+				resultErr = fixture.center.executeRule(ctx, task, *rule)
+			}
+			// run、runErr 是收口后的运行及读取错误。
+			run, runErr := fixture.store.Automation.GetRun(ctx, runID)
+			if resultErr != nil || runErr != nil || run.Status != "canceled" || len(fixture.sender.texts) != 0 {
+				t.Fatalf("result=%v run=%+v runErr=%v sends=%d", resultErr, run, runErr, len(fixture.sender.texts))
+			}
+			// repeatErr 验证运行已收口后重复投递仍安全跳过。
+			if repeatErr := fixture.center.HandleTask(ctx, task); repeatErr != nil {
+				t.Fatal(repeatErr)
+			}
+			delete(task.Raw, "automation_run_id")
+			if freshErr := fixture.center.HandleTask(ctx, task); freshErr != nil { // freshErr 验证没有既有运行的新任务同样跳过。
+				t.Fatal(freshErr)
+			}
+			task.Raw["automation_run_id"] = runID + 999
+			if missingErr := fixture.center.HandleTask(ctx, task); missingErr == nil { // missingErr 验证运行读取失败不会被当作已收口。
+				t.Fatal("运行不存在时应返回错误")
+			}
+		})
+	}
+}

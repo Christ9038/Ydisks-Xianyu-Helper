@@ -82,8 +82,11 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		credentialUnlock()
 		credentialLocked = false
 	}
-	// lastRiskErr 保存本次流程最近一次平台风控错误；重试用尽时据此登记账号风控阻断，而不是当作普通失败继续重试。
+	// lastRiskErr 保存验证恢复后平台再次要求验证的风控错误；重试用尽时据此登记账号风控阻断。
+	// 刚完成且尚未用新凭证复查的验证不算失败，凭证被并发替换后也重新计算，避免把已恢复的账号停掉。
 	var lastRiskErr error
+	// riskRecovered 表示上一轮已经完成风控验证，等待用新凭证复查。
+	riskRecovered := false
 	for // captchaRetry 用于本次流程后续判断的captcha重试
 	captchaRetry := 0; captchaRetry < 3; captchaRetry++ {
 		// res、err 保存本轮平台 Token 请求结果及其传输或业务失败原因。
@@ -103,6 +106,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 				// 并发流程已经更新凭证，丢弃旧请求的 Token 和 Cookie 响应，下一轮使用最新快照重试。
 				cookieStr = latestRuntimeData.Value
 				metadataJSON = latestRuntimeData.MetadataJSON
+				lastRiskErr, riskRecovered = nil, false
 				credentialUnlock()
 				credentialLocked = false
 				continue
@@ -135,10 +139,13 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 				return "", "", metadataErr
 			}
 			metadataJSON = latestMetadata
+			lastRiskErr, riskRecovered = nil, false
 			continue
 		}
 		if err != nil && mtop.IsRiskVerificationErr(err) {
-			lastRiskErr = err
+			if riskRecovered {
+				lastRiskErr = err
+			}
 			// 风控恢复是外部调用，不能在共享凭证锁内执行。
 			if credentialLocked {
 				credentialUnlock()
@@ -158,6 +165,7 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 					}
 					cookieStr, metadataJSON = recoveredData.Value, recoveredData.MetadataJSON
 				}
+				riskRecovered = true
 				// 重取地址时即使拿到了 accessToken，参考实现也不会直接采用；
 				// 它会清缓存后重新走一次标准 token 请求。
 				continue
@@ -609,7 +617,7 @@ func (c *credentialCoordinator) updateCookie(ctx context.Context, cookieStr stri
 	return nil
 }
 
-// failTokenRefresh 在重试用尽后清理 Token 并登记失败原因；lastRiskErr 非空表示遇到过平台风控。
+// failTokenRefresh 在重试用尽后清理 Token 并登记失败原因；lastRiskErr 非空表示完成验证后平台仍再次要求验证。
 func (a *Account) failTokenRefresh(ctx context.Context, lastRiskErr error) error {
 	a.clearCurrentToken()
 	a.clearTokenCache(ctx)
@@ -618,7 +626,7 @@ func (a *Account) failTokenRefresh(ctx context.Context, lastRiskErr error) error
 		a.setLastTokenStatus(tokenRefreshFailedCaptcha)
 		return fmt.Errorf("滑块验证重试次数已达上限: %w", lastRiskErr)
 	}
-	// 没有遇到风控，仅因凭证被并发流程连续更新而放弃本次请求，按普通失败退避后重试。
+	// 凭证被并发流程连续更新，或最后一轮刚完成验证还没有机会复查：按普通失败退避后用最新凭证重试。
 	a.setLastTokenStatus(tokenRefreshFailedAPI)
 	return errors.New("请求 token 期间登录凭证持续变化")
 }

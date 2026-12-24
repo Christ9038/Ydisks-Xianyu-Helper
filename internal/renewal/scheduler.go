@@ -22,6 +22,7 @@ const (
 	apiCookieRenewInterval = 4 * time.Hour
 	accountRequestInterval = time.Minute
 	sessionExpiredCooldown = 300 * time.Second
+	riskHoldMinimum        = 30 * time.Minute // 风控暂停的最短时长，还须凭证已变化才解除
 	passwordLoginCooldown  = 300 * time.Second
 	passwordErrorCooldown  = 5 * time.Hour
 	// legacySchedulerWaitTimeout 是兼容无 Context 停止与等待入口的最长收束预算。
@@ -278,7 +279,11 @@ func (s *Scheduler) executeLoginRenew(ctx context.Context) {
 			s.logger.Debug("login_renew session 冷却中，跳过", "account", account.ID)
 			continue
 		}
+		if s.cooldown.IsRiskHeld(account.ID, account.Value) {
+			continue
+		}
 		if s.loginRenewOne(ctx, batchID, account) {
+			s.holdRiskAccount(ctx, account)
 			s.logger.Warn("login_renew 触发平台风控验证，已停止本批次其余账号", "account", account.ID)
 			return
 		}

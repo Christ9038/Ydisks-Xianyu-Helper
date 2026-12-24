@@ -54,11 +54,16 @@ func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, m
 	// previous 是人工接管登记前的旧标记，发送失败时用于还原。
 	previous, _ := c.manualTakeover.manualSince(chatID)
 	c.manualTakeover.markManual(chatID, at)
-	if c.account != nil {
-		// 网页人工已经回答：与官方客户端人工回复一致，取消等待中的合并回复和未提交的生成，避免助手紧接着再答一次。
-		c.account.cancelPendingReply(chatID)
-	}
 	return manualMark{at: at, previous: previous}
+}
+
+// settleOutgoing 在平台接受消息或结果不确定时调用：网页人工已经回答，与官方客户端人工回复一致，
+// 取消等待中的合并回复和未提交的生成，避免助手紧接着再答一次；明确未发送时不得调用，否则买家既等不到人工也等不到自动回复。
+func (c *outgoingMessageCoordinator) settleOutgoing(ctx context.Context, chatID string) {
+	if c == nil || c.manualTakeover == nil || c.account == nil || isAutomaticSend(ctx) {
+		return
+	}
+	c.account.cancelPendingReply(chatID)
 }
 
 // sendText 使用当前已注册 WebSocket 发送文本，并在平台接受后通知可选的聊天旁路。
@@ -99,9 +104,11 @@ func (c *outgoingMessageCoordinator) sendText(ctx context.Context, chatID, toUse
 			c.rollbackOutgoing(ctx, chatID, "text", text, manual)
 		} else {
 			echoWaiter.cancel()
+			c.settleOutgoing(ctx, chatID)
 		}
 		return classified
 	}
+	c.settleOutgoing(ctx, chatID)
 	// err 是自身回显确认失败原因；失败时必须把发送结果交给上层人工核对。
 	if err := c.confirmOutgoingEcho(ctx, echoWaiter, chatID); err != nil {
 		return err
@@ -161,9 +168,11 @@ func (c *outgoingMessageCoordinator) sendImage(ctx context.Context, chatID, toUs
 			c.rollbackOutgoing(ctx, chatID, "image", imageURL, manual)
 		} else {
 			echoWaiter.cancel()
+			c.settleOutgoing(ctx, chatID)
 		}
 		return classified
 	}
+	c.settleOutgoing(ctx, chatID)
 	return c.confirmOutgoingEcho(ctx, echoWaiter, chatID)
 }
 
@@ -248,9 +257,12 @@ func (c *outgoingMessageCoordinator) sendItemCard(ctx context.Context, chatID, t
 		classified := classifyPlatformSendError(sendErr)
 		if errors.Is(classified, automation.ErrMessageNotSent) {
 			c.rollbackOutgoing(ctx, chatID, "item", "", manual)
+		} else {
+			c.settleOutgoing(ctx, chatID)
 		}
 		return classified
 	}
+	c.settleOutgoing(ctx, chatID)
 	// contentBytes 是与本地 item 消息格式一致的规范出站正文。
 	contentBytes, marshalErr := json.Marshal(struct {
 		ItemID   string `json:"item_id"`
