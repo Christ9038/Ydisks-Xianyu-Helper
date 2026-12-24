@@ -558,6 +558,9 @@ var serviceAmountPrefixRe = regexp.MustCompile(`(?:运费|邮费|快递费|配�
 // rejectedAmountSuffixRe 匹配紧跟金额之后的拒绝用语：正文在否定买家出价，不是向买家报价（“50元卖不了”）。
 var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能(?:卖|出|给|接受|成交|答应|同意)|不能\s*(?:$|[，。,.!！~～；;])|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
 
+// lowerBoundPrefixRe 匹配“低于60元不卖”：后面的拒绝用语针对更低的价格，60 元本身是卖家开出的底价。
+var lowerBoundPrefixRe = regexp.MustCompile(`(?:低于|少于|小于|不到|不足|不够|没到|没有)\s*[¥￥]?\s*$`)
+
 // flooredDiscountPrefixRe 匹配“优惠至少5元”“便宜最少5元”：减价词在前，数字仍是优惠幅度。
 var flooredDiscountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|减|降价|降|省|让利|让)(?:了|你|您)?(?:最少|至少|不少)(?:了|于)?\s*$`)
 
@@ -623,7 +626,7 @@ func offeredAmounts(reply string) []offeredAmount {
 		// totalPrice 表示数字虽紧跟运费用语，但实际是包含运费的成交总价。
 		totalPrice := includedServicePrefixRe.MatchString(prefix) && dealSuffixRe.MatchString(reply[digitsEnd:]) ||
 			inclusiveServicePrefixRe.MatchString(prefix) && !excludedServicePrefixRe.MatchString(prefix)
-		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) {
+		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) && !lowerBoundPrefixRe.MatchString(prefix) {
 			continue
 		}
 		// purchaseCount 表示数字是购买件数而不是报价；带小数点的一定是金额。
