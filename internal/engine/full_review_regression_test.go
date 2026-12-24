@@ -109,7 +109,7 @@ func TestOutgoingSettleKeepsPendingReplyUntilSent(t *testing.T) {
 	if len(turns.chats) != 0 {
 		t.Fatal("没有等待消息的会话应释放")
 	}
-	account.messageDispatcher.resumePendingReply("chat")
+	account.resumePendingReply("chat")
 	if account.debounceTimers["chat"] != nil {
 		t.Fatal("没有等待消息时不应重新计时")
 	}
