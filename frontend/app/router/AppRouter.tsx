@@ -58,12 +58,13 @@ export const AppRouter: React.FC = () => {
     navigate(route);
   };
 
-  /** handleLogout 注销服务端会话；失败仍由 Provider 清理本地认证状态。 */
+  /** handleLogout 注销服务端会话；失败时会话仍有效，提示用户重试。 */
   const handleLogout = async (): Promise<void> => {
     try {
       await signOut();
     } catch (error /* error 是注销请求失败原因，仅记录通用错误对象而不输出敏感会话内容。 */) {
       console.error('退出登录失败', error);
+      window.alert('退出登录失败，当前仍处于登录状态，请重试');
     }
   };
 

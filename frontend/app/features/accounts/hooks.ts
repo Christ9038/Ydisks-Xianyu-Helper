@@ -43,6 +43,8 @@ export const useAccountsData = (): AccountsDataResult => {
   const accountLoadGeneration = useRef(0);
   // accountLoadAbort 保存当前账号加载请求的取消控制器。
   const accountLoadAbort = useRef<AbortController | null>(null);
+  // accountsLoaded 表示已成功加载过账号；之后的刷新不再切到整页加载，否则会卸载打开中的弹窗并丢弃其草稿。
+  const accountsLoaded = useRef(false);
 
   // loadAccounts 并行读取账号详情和 AI 设置，并只提交最新请求结果。
   const loadAccounts = useCallback(
@@ -54,7 +56,7 @@ export const useAccountsData = (): AccountsDataResult => {
     // controller 让新刷新开始时主动取消旧的网络请求。
     const controller = new AbortController();
     accountLoadAbort.current = controller;
-    setLoading(true);
+    if (!accountsLoaded.current) setLoading(true);
     try {
       // options 将同一个取消信号传给两个彼此独立的请求。
       const options = { signal: controller.signal };
@@ -68,6 +70,7 @@ export const useAccountsData = (): AccountsDataResult => {
       // allAISettings 是按账号 ID 索引的 AI 配置快照。
       const allAISettings = aiResult.status === 'fulfilled' ? aiResult.value : {};
       if (aiResult.status === 'rejected') console.error('加载 AI 设置失败:', aiResult.reason);
+      accountsLoaded.current = true;
       setAccounts(mergeAccountAISettings(detailsResult.value, allAISettings));
     } catch (error /* 账号加载错误 */) {
       if (generation === accountLoadGeneration.current && !controller.signal.aborted) {

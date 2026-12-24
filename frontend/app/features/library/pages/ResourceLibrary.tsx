@@ -223,7 +223,12 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
       {editing !== undefined && (
         <TemplateEditorDialog key={editing?.id ?? 'new'} template={editing} busy={templates.busy} options={options} categoryField={categoryField} cardCreateDialog={cardCreateDialog} libraryImageChooser={libraryImageChooser} onReloadCards={options.reloadCards}
           onClose={/* 关闭并丢弃草稿。 */ () => setEditing(undefined)}
-          onSave={/* 保存成功后关闭编辑器。 */ async body => { if (await templates.save(editing?.id ?? null, body)) setEditing(undefined); }} />
+          saveError={templates.error}
+          onSave={/* 保存成功后关闭编辑器；保存期间已改为编辑其他模板时保持其打开。 */ async body => {
+            // target 是发起保存时正在编辑的模板。
+            const target = editing;
+            if (await templates.save(target?.id ?? null, body)) setEditing(/* current 是保存完成时正在编辑的模板。 */ current => current === target ? undefined : current);
+          }} />
       )}
       {importing && (
         <TemplateImportDialog onClose={/* 关闭导入弹窗。 */ () => setImporting(false)} onImported={/* 刷新列表并勾选新模板。 */ ids => void acceptImported(ids)} />

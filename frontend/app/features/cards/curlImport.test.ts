@@ -48,4 +48,23 @@ describe('parseCurlCommand', /* suiteCallback 覆盖 cURL 导入到 API 卡密�
     expect(/* putCall 触发不支持 HTTP 方法的失败分支。 */ () => parseCurlCommand('curl -X PUT https://api.example.com/code')).toThrow('当前 API 卡密只支持 GET 或 POST');
     expect(/* rawTextCall 触发不能由键值编辑器无损表达的原始文本正文分支。 */ () => parseCurlCommand("curl https://api.example.com/code -H 'Content-Type: text/plain' -d 'raw body'")).toThrow('不能无损导入');
   });
+
+  test('长选项的值不会被当成地址，-A、-b、-u 转为请求头', /* 验证独立参数形式的长选项与认证信息。 */ () => {
+    // config 是地址位于最后、长选项在前的命令解析结果。
+    const config = parseCurlCommand("curl --request POST --header 'X-Key: a' --data 'k=v' --compressed -sSL -A agent -b 'sid=1' -u 'user:密' https://api.example.com/code");
+    expect(config).toMatchObject({ url: 'https://api.example.com/code', method: 'POST', body: JSON.stringify({ k: 'v' }) });
+    expect(JSON.parse(config.headers)).toEqual({ 'X-Key': 'a', 'User-Agent': 'agent', Cookie: 'sid=1', Authorization: 'Basic dXNlcjrlr4Y=' });
+  });
+
+  test('--data-urlencode 按编码前的内容导入，双引号内的反斜杠保留', /* 验证编码与引号语义。 */ () => {
+    expect(JSON.parse(parseCurlCommand("curl https://a.example/x --data-urlencode 'k=a+b&c'").body)).toEqual({ k: 'a+b&c' });
+    expect(JSON.parse(parseCurlCommand('curl https://a.example/x -d "{\\"t\\":\\"a\\nb\\"}"').body)).toEqual({ t: 'a\nb' });
+  });
+
+  test('无法还原的选项明确拒绝', /* 验证不静默改变请求。 */ () => {
+    // command 是一条无法无损导入的命令。
+    for (const /* command 是待拒绝的命令。 */ command of ['curl --cert c.pem https://a.example', 'curl -b jar.txt https://a.example', 'curl -u user https://a.example', "curl -d '@body.json' https://a.example", "curl --data-urlencode 'k@file' https://a.example"]) {
+      expect(/* 解析当前命令。 */ () => parseCurlCommand(command)).toThrow(CurlImportError);
+    }
+  });
 });

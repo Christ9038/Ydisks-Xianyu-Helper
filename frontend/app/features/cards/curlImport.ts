@@ -33,9 +33,39 @@ const supportedContentTypes = new Set([
 
 // ignoredOptionsWithValue 保存不改变当前 API 卡密语义、但会占用下一个命令行参数的常见 cURL 选项。
 const ignoredOptionsWithValue = new Set([
-  '--connect-timeout', '--max-time', '--retry', '--user-agent', '--cookie', '--referer', '--proxy', '--user', '--output', '--request-target',
-  '-m', '-A', '-b', '-e', '-o', '-u', '-x',
+  '--connect-timeout', '--max-time', '--retry', '--retry-delay', '--retry-max-time', '--proxy', '--output', '--write-out',
+  '-m', '-o', '-w', '-x',
 ]);
+
+// ignoredFlags 保存不带参数、且不改变请求内容的 cURL 开关；未列出的选项一律拒绝，避免把其参数误当成地址或静默改变请求。
+const ignoredFlags = new Set([
+  '--compressed', '--silent', '--show-error', '--insecure', '--location', '--include', '--verbose', '--fail', '--fail-with-body',
+  '--globoff', '--http1.0', '--http1.1', '--http2', '--http3', '--ipv4', '--ipv6', '--no-progress-meter', '--progress-bar', '--tcp-nodelay',
+]);
+
+// headerOptions 把等价于单个请求头的 cURL 选项映射为请求头名称。
+const headerOptions = new Map([['-A', 'User-Agent'], ['--user-agent', 'User-Agent'], ['-e', 'Referer'], ['--referer', 'Referer'], ['-b', 'Cookie'], ['--cookie', 'Cookie']]);
+
+// basicAuthorization 把 -u 的“用户名:密码”转换为 Basic 认证请求头值。
+const basicAuthorization = (credentials: string): string => {
+  if (!credentials.includes(':')) throw new CurlImportError('-u 必须使用“用户名:密码”格式');
+  // binary 是 UTF-8 字节对应的二进制字符串，供 btoa 编码。
+  const binary = Array.from(new TextEncoder().encode(credentials), /* byte 是一个 UTF-8 字节。 */ byte => String.fromCharCode(byte)).join('');
+  return `Basic ${btoa(binary)}`;
+};
+
+// encodeDataOption 按不同 --data 选项的语义生成正文片段；从文件读取的形式无法在浏览器中还原。
+const encodeDataOption = (option: string, raw: string): string => {
+  if (option !== '--data-raw' && raw.startsWith('@')) throw new CurlImportError('暂不支持从文件读取请求正文，请改为直接填写内容');
+  if (option !== '--data-urlencode') return raw;
+  // separatorIndex 是名称与待编码内容之间第一个等号的位置，没有时整体作为内容编码。
+  const separatorIndex = raw.indexOf('=');
+  if (separatorIndex < 0) {
+    if (raw.includes('@')) throw new CurlImportError('暂不支持从文件读取请求正文，请改为直接填写内容');
+    return encodeURIComponent(raw);
+  }
+  return `${raw.slice(0, separatorIndex)}${separatorIndex > 0 ? '=' : ''}${encodeURIComponent(raw.slice(separatorIndex + 1))}`;
+};
 
 // tokenizeCurl 按 shell 的单引号、双引号和反斜杠规则拆分 cURL 文本，但不会执行变量展开或命令替换。
 const tokenizeCurl = (command: string): string[] => {
@@ -59,7 +89,8 @@ const tokenizeCurl = (command: string): string[] => {
         continue;
       }
       if (nextCharacter !== undefined) {
-        current += nextCharacter;
+        // 双引号内反斜杠只转义这四个字符，其余情况原样保留，否则 JSON 中的 \n 会变成字母 n。
+        current += quote === 'double' && !'"\\$`'.includes(nextCharacter) ? character + nextCharacter : nextCharacter;
         hasCurrent = true;
         characterIndex += 1;
         continue;
@@ -189,25 +220,42 @@ export const parseCurlCommand = (command: string): CurlAPIConfig => {
     const value = (name: string): string => inlineValue ?? consumeOptionValue(tokens, tokenIndex, name);
     // usesNextValue 表示当前选项采用独立参数值，循环结束后需跳过该参数。
     const usesNextValue = inlineValue === undefined;
+    // attached 是 -Hvalue 这类紧跟在短选项后的值，存在时不占用下一个参数。
+    const attached = !option.startsWith('--') && option.length > 2 ? option.slice(2) : undefined;
 
-    if (option === '-X' || option === '--request' || option.startsWith('-X')) {
-      rawMethod = option.startsWith('-X') && option.length > 2 ? option.slice(2) : value(option);
-      if (usesNextValue && option.length === 2) tokenIndex += 1;
+    if (option === '--request' || option.startsWith('-X')) {
+      rawMethod = attached ?? value(option);
+      if (usesNextValue && attached === undefined) tokenIndex += 1;
       continue;
     }
-    if (option === '-H' || option === '--header' || option.startsWith('-H')) {
+    if (option === '--header' || option.startsWith('-H')) {
       // rawHeader 保存当前 cURL Header 原文。
-      const rawHeader = option.startsWith('-H') && option.length > 2 ? option.slice(2) : value(option);
+      const rawHeader = attached ?? value(option);
       // name、headerValue 分别是规范化后的 Header 名称和值。
       const [name, headerValue] = parseHeader(rawHeader);
       if (name.toLowerCase() === 'content-type') rawContentType = headerValue;
       else headers[name] = headerValue;
-      if (usesNextValue && option.length === 2) tokenIndex += 1;
+      if (usesNextValue && attached === undefined) tokenIndex += 1;
       continue;
     }
-    if (option === '-d' || option === '--data' || option === '--data-raw' || option === '--data-binary' || option === '--data-ascii' || option === '--data-urlencode' || option.startsWith('-d')) {
-      data.push(option.startsWith('-d') && option.length > 2 ? option.slice(2) : value(option));
-      if (usesNextValue && option.length === 2) tokenIndex += 1;
+    if (option === '--data' || option === '--data-raw' || option === '--data-binary' || option === '--data-ascii' || option === '--data-urlencode' || option.startsWith('-d')) {
+      data.push(encodeDataOption(option, attached ?? value(option)));
+      if (usesNextValue && attached === undefined) tokenIndex += 1;
+      continue;
+    }
+    if (option === '-u' || option === '--user') {
+      headers.Authorization = basicAuthorization(value(option));
+      if (usesNextValue) tokenIndex += 1;
+      continue;
+    }
+    // headerName 是当前选项等价的请求头名称，非此类选项时为空。
+    const headerName = headerOptions.get(option);
+    if (headerName) {
+      // headerValue 是该选项携带的请求头值；-b 不含等号时表示从文件读取 Cookie。
+      const headerValue = value(option);
+      if (headerName === 'Cookie' && !headerValue.includes('=')) throw new CurlImportError('暂不支持从文件读取 Cookie，请改为“名称=值”格式');
+      headers[headerName] = headerValue;
+      if (usesNextValue) tokenIndex += 1;
       continue;
     }
     if (option === '--url') {
@@ -224,7 +272,8 @@ export const parseCurlCommand = (command: string): CurlAPIConfig => {
       if (usesNextValue) tokenIndex += 1;
       continue;
     }
-    if (option.startsWith('-')) continue;
+    if (ignoredFlags.has(option) || /^-[sSkLivfgN#0-46]+$/.test(option)) continue;
+    if (option.startsWith('-')) throw new CurlImportError(`暂不支持导入 cURL 选项 ${option}，请删除后重试或手动填写接口配置`);
     if (!rawURL) rawURL = token;
   }
   if (!rawURL) throw new CurlImportError('cURL 命令缺少 API 地址');

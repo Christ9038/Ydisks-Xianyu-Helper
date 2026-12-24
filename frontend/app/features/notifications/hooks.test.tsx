@@ -98,7 +98,7 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
       // toggleAction 切换渠道启用状态。
       async () => hook.result.current.handleToggleEnabled(channelFixture),
     );
-    expect(updateChannelMock).toHaveBeenCalledWith('channel-1', { enabled: false }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(updateChannelMock).toHaveBeenCalledWith('channel-1', { enabled: false });
     await act(
       // testAction 发送渠道测试通知。
       async () => hook.result.current.handleTest(channelFixture),
@@ -239,8 +239,35 @@ describe('useNotifications', /* 当前回调处理通知渠道、SMTP 和动作�
       // deleteAction 删除已存在的渠道。
       async () => hook.result.current.handleDelete(channelFixture),
     );
-    expect(deleteChannelMock).toHaveBeenCalledWith('channel-1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(deleteChannelMock).toHaveBeenCalledWith('channel-1');
     expect(hook.result.current.toast).toEqual({ type: 'success', text: '已删除' });
+  });
+
+  test('SMTP 配置读取失败时拒绝保存，避免用空表单清空已有配置', /* 当前回调验证读取失败后的保存保护。 */ async () => {
+    getSmtpMock.mockRejectedValueOnce(new Error('读取失败'));
+    // hook 是首次读取 SMTP 失败的管理员通知状态。
+    const hook = renderHook(/* 创建管理员通知 Hook。 */ () => useNotifications(true));
+    await waitFor(/* 等待读取失败提示。 */ () => expect(hook.result.current.smtpError).not.toBe(''));
+    await act(/* 尝试保存空表单。 */ async () => hook.result.current.handleSaveSmtp());
+    expect(updateSmtpMock).not.toHaveBeenCalled();
+    expect(hook.result.current.smtp).toEqual(smtpFixture);
+    await act(/* 重新读取成功后可以保存。 */ async () => hook.result.current.handleSaveSmtp());
+    expect(updateSmtpMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('连续切换两个渠道互不取消，各自按目标状态更新', /* 当前回调验证独立动作不共用取消器。 */ async () => {
+    getChannelsMock.mockResolvedValue({ success: true, data: [channelFixture, { ...channelFixture, id: 'channel-2' }] });
+    // releases 依次保存两次更新的完成器。
+    const releases: Array<() => void> = [];
+    updateChannelMock.mockImplementation(/* 两次更新都保持未完成。 */ () => new Promise(/* resolve 放行一次更新。 */ resolve => { releases.push(/* 完成当前更新。 */ () => resolve({ success: true })); }));
+    // hook 是普通用户通知状态。
+    const hook = renderHook(/* 创建通知 Hook。 */ () => useNotifications(false));
+    await waitFor(/* 等待渠道加载完成。 */ () => expect(hook.result.current.channels).toHaveLength(2));
+    // tasks 是两次并行的切换。
+    let tasks: Promise<void>[] = [];
+    act(/* 连续切换两个渠道。 */ () => { tasks = hook.result.current.channels.map(/* channel 是待切换渠道。 */ channel => hook.result.current.handleToggleEnabled(channel)); });
+    await act(/* 放行两次更新。 */ async () => { releases.forEach(/* release 完成一次更新。 */ release => release()); await Promise.all(tasks); });
+    expect(hook.result.current.channels.map(/* channel 是更新后的渠道。 */ channel => channel.enabled)).toEqual([false, false]);
   });
 
   test('测试通知失败时清理测试状态并展示错误', /* 当前回调验证通知发送失败路径。 */ async () => {

@@ -155,7 +155,7 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
     fireEvent.change(screen.getByDisplayValue('20.00'), { target: { value: '30.00' } });
     fireEvent.click(screen.getByText('保存更改'));
     await waitFor(/* updateAssertion 等待订单编辑 API 完成。 */ () => expect(orderListMocks.updateOrder).toHaveBeenCalled());
-    expect(orderListMocks.updateOrder).toHaveBeenCalledWith('order-1', expect.objectContaining({ order_status: 'pending_ship', buyer_id: 'buyer-2', amount: '30.00' }));
+    expect(orderListMocks.updateOrder).toHaveBeenCalledWith('order-1', { buyer_id: 'buyer-2', amount: '30.00' });
     expect(orderListMocks.loadOrders).toHaveBeenCalled();
   });
 

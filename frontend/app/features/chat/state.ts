@@ -77,6 +77,23 @@ export const mergeChatSessions = (current: ChatSession[], incoming: ChatSession[
   ));
 };
 
+/** 用新的首页会话替换列表时保留正在打开的会话；该会话可能来自后续分页，丢失后页面会自动跳到另一位买家。 */
+export const retainOpenSession = (previous: ChatSession[], next: ChatSession[], openChatID: string): ChatSession[] => {
+  if (!openChatID || next.some(/* session 是新首页中的会话。 */ session => session.chat_id === openChatID)) return next;
+  // open 是旧列表中正在打开的会话。
+  const open = previous.find(/* session 是替换前的会话。 */ session => session.chat_id === openChatID);
+  return open ? mergeChatSessions(next, [open]) : next;
+};
+
+/** 重连后把最新一页消息并入当前消息；两者没有重叠说明中间有缺口，返回 null 由调用方整页替换并重置分页。 */
+export const mergeResyncedMessages = (current: ChatMessage[], latest: ChatMessage[]): ChatMessage[] | null => {
+  if (latest.length === 0) return current;
+  // known 是当前已展示消息的去重键。
+  const known = new Set(current.map(/* message 是当前已展示消息。 */ message => message.message_key));
+  if (!latest.some(/* message 是最新一页中的消息。 */ message => known.has(message.message_key))) return null;
+  return latest.reduce(mergeLiveMessage, current).slice().sort(/* left、right 按发送时间升序排列；同时间保持原顺序。 */ (left, right) => left.sent_at - right.sent_at);
+};
+
 /** 对端普通入站消息到达时，把此前同会话的已发送出站消息同步为已读。 */
 export const markOutgoingMessagesReadByIncoming = (current: ChatMessage[], incoming: ChatMessage): ChatMessage[] => {
   if (incoming.direction !== 'incoming' || incoming.message_type === 'system' || incoming.sent_at <= 0) return current;

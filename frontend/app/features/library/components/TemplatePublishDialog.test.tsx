@@ -101,4 +101,17 @@ describe('TemplatePublishDialog', /* 先预检再确认的发布流程。 */ () 
     await waitFor(/* 等待预检请求。 */ () => expect(api.previewTemplatePublish).toHaveBeenCalled());
     expect(vi.mocked(api.previewTemplatePublish).mock.calls[0][0]).not.toHaveProperty('location');
   });
+
+  test('预检未完成时更换账号，旧预检结果不展示且可立即重新预检', /* 在途失效。 */ async () => {
+    // resolveOld 控制旧预检返回时机。
+    let resolveOld!: (value: Awaited<ReturnType<typeof api.previewTemplatePublish>>) => void;
+    vi.mocked(api.previewTemplatePublish).mockReturnValueOnce(new Promise(/* resolve 保存旧预检完成器。 */ resolve => { resolveOld = resolve; }));
+    render(<TemplatePublishDialog templates={[template]} accounts={accounts} onClose={vi.fn()} onStarted={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText('店铺1'));
+    fireEvent.click(screen.getByText('生成预检'));
+    fireEvent.click(screen.getByLabelText('店铺2'));
+    expect((screen.getByText('生成预检') as HTMLButtonElement).disabled).toBe(false);
+    resolveOld({ previewId: 'old', total: 1, valid: 1, invalid: 0, rows: [] });
+    await waitFor(/* 旧结果到达后仍不能确认发布。 */ () => expect((screen.getByText('确认发布') as HTMLButtonElement).disabled).toBe(true));
+  });
 });

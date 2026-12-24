@@ -68,3 +68,9 @@ test('AI 协议与图片识别开关归一，连接测试快照包含协议',
     expect(isCurrentAIConnectionTest({ ai_api_url: 'https://u', ai_api_key: 'k', ai_model: 'm', ai_api_protocol: 'anthropic' }, snapshot, 'd')).toBe(true);
     expect(isCurrentAIConnectionTest({ ai_api_url: 'https://u', ai_api_key: 'k', ai_model: 'm' }, snapshot, 'd')).toBe(false);
   });
+
+test('留空的密钥框表示沿用已保存密钥，不提交空串',
+  // 空串在服务端表示清除密钥，设置页的占位文案承诺留空保留。
+  () => {
+    expect(buildPersistableSettings({ ai_api_key: '', ai_model: '' })).toEqual({ ai_model: '' });
+  });

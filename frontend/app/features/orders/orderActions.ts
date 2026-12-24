@@ -74,6 +74,8 @@ export interface OrderActionsState {
   syncingOrderId: string | null;
   // deletingOrderId 保存当前正在删除的订单号。
   deletingOrderId: string | null;
+  // syncing 表示当前筛选条件下的批量同步是否正在执行。
+  syncing: boolean;
   // handleSync 同步当前筛选条件下的订单。
   handleSync: () => Promise<void>;
   // handleShip 打开发货弹窗并选择待发货订单。
@@ -143,8 +145,19 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const [syncingOrderId, setSyncingOrderId] = useState<string | null>(null);
   // deletingOrderId 保存当前正在删除的订单号。
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  // syncing 表示当前筛选条件下的批量同步是否正在执行，用于阻止重复点击产生重复平台请求。
+  const [syncing, setSyncing] = useState(false);
   // syncGeneration 区分连续发起的批量刷新，旧任务完成后不得覆盖最新一次用户操作的列表和提示。
   const syncGeneration = useRef(0);
+  // syncBusy 在状态提交前同步拦截同一筛选条件下的重复同步。
+  const syncBusy = useRef(false);
+  // originalOrder 保存打开编辑弹窗时的订单，保存时只提交用户改过的字段，避免旧快照覆盖期间到达的新状态。
+  const originalOrder = useRef<Order | null>(null);
+  // latestLoadOrders 始终指向当前页码和筛选条件的刷新函数；长耗时动作完成后不得按发起时的旧条件刷新列表。
+  const latestLoadOrders = useRef(loadOrders);
+  latestLoadOrders.current = loadOrders;
+  // reloadOrders 按当前页面条件刷新订单列表。
+  const reloadOrders = useCallback(/* 当前回调转交给最新的列表刷新函数。 */ (): Promise<void> => latestLoadOrders.current(), []);
 
   // shipGeneration 绑定当前发货弹窗；关闭、换单或卸载会使旧结果失效，平台动作本身继续完成。
   const shipGeneration = useRef(0);
@@ -175,18 +188,25 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
 
   // 筛选切换或卸载时使旧同步代次失效；后台任务继续执行，其晚到结果不能刷新旧列表或提示用户。
   useEffect(/* 同步结果归属于当前账号与状态筛选，cleanup 结束该筛选上下文的所有旧代次。 */ () => {
-    return () => { syncGeneration.current += 1; }; // 清理当前筛选上下文，不创建新的后台同步任务。
+    return /* 清理当前筛选上下文并解除忙碌状态，不创建新的后台同步任务。 */ () => {
+      syncGeneration.current += 1;
+      syncBusy.current = false;
+      setSyncing(false);
+    };
   }, [accountFilter, filter]);
 
   // handleSync 同步当前筛选条件下的订单并刷新列表。
   const handleSync = useCallback(/* syncAction 执行当前筛选条件下的订单同步。 */ async () => {
+    if (syncBusy.current) return;
+    syncBusy.current = true;
+    setSyncing(true);
 		// generation 是本次批量同步的代次；仅仍为最新代次的结果允许更新界面。
 		const generation = ++syncGeneration.current;
     try {
       // result 保存订单同步接口返回的结果说明。
       const result = await syncOrders(accountFilter || undefined, filter);
 			if (generation !== syncGeneration.current) return;
-      await loadOrders();
+      await reloadOrders();
 			if (generation !== syncGeneration.current) return;
       // message 依据结构化失败和恢复统计生成，避免旧后端成功文案掩盖未完成项。
       const message = formatOrderSyncResult(result);
@@ -195,15 +215,27 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
 			if (generation !== syncGeneration.current) return;
       if (error instanceof OrderRefreshStillRunningError) {
         // 后台任务仍在运行且已入库前序订单页：刷新列表展示已同步部分，并说明任务未被取消，不当作失败。
-        await loadOrders();
+        await reloadOrders();
         if (generation !== syncGeneration.current) return;
         alert(error.message);
         return;
       }
       console.error('同步订单失败:', error);
       alert(orderErrorMessage(error, '同步失败，请重试'));
+    } finally {
+      if (generation === syncGeneration.current) {
+        syncBusy.current = false;
+        setSyncing(false);
+      }
     }
-  }, [accountFilter, filter, loadOrders]);
+  }, [accountFilter, filter, reloadOrders]);
+
+  // reportClosedDialogResult 处理弹窗关闭或换单后才返回的平台动作：动作本身已经生效，因此仍刷新列表，失败时单独提示。
+  const reportClosedDialogResult = useCallback(/* succeeded 是动作是否成功；message 是带订单号的结果说明。 */ (succeeded: boolean, message: string): void => {
+    if (!mounted.current) return;
+    void reloadOrders();
+    if (!succeeded) alert(message);
+  }, [reloadOrders]);
 
   // handleShip 打开发货弹窗并选择待发货订单。
   const handleShip = useCallback(/* shipAction 打开发货弹窗并保存订单号。 */ (orderId: string) => {
@@ -224,9 +256,12 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     try {
       // response 保存订单批量发货接口响应。
       let response = await manualShipOrder([shipOrderId], mode);
-      if (generation !== shipGeneration.current) return;
       // result 保存当前订单的发货结果行。
       let result = response.results?.[0];
+      if (generation !== shipGeneration.current) {
+        reportClosedDialogResult(result?.success === true, `订单 ${shipOrderId}：${result?.message || '发货失败'}`);
+        return;
+      }
       if (result?.status === 'needs_confirmation') {
         // 订单曾发过货（可能来自改挂前的账号），用户二次确认后才带确认标记重新提交，否则不执行任何动作。
         if (!window.confirm(`${result.message}\n\n确定仍要完整发货吗？`)) {
@@ -234,23 +269,31 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
           return;
         }
         response = await manualShipOrder([shipOrderId], mode, true);
-        if (generation !== shipGeneration.current) return;
         result = response.results?.[0];
+        if (generation !== shipGeneration.current) {
+          reportClosedDialogResult(result?.success === true, `订单 ${shipOrderId}：${result?.message || '发货失败'}`);
+          return;
+        }
       }
       if (result?.success) {
         setShipResult({ success: true, message: result.message });
-        void loadOrders();
+        void reloadOrders();
       } else {
         setShipResult({ success: false, message: result?.message || '发货失败' });
       }
     } catch (/* error 表示订单发货请求异常。 */ error: unknown) {
-      if (generation !== shipGeneration.current) return;
-      setShipResult({ success: false, message: orderErrorMessage(error, '请求失败') });
+      // message 是发货请求失败的用户可见原因。
+      const message = orderErrorMessage(error, '请求失败');
+      if (generation !== shipGeneration.current) {
+        reportClosedDialogResult(false, `订单 ${shipOrderId} 发货失败：${message}`);
+        return;
+      }
+      setShipResult({ success: false, message });
     } finally {
       shipBusy.current = false;
       if (mounted.current) setShipLoading(false);
     }
-  }, [loadOrders, shipOrderId]);
+  }, [reloadOrders, reportClosedDialogResult, shipOrderId]);
 
   // handleAdjustPrice 打开指定订单的改价弹窗，草稿预填当前金额；换单会使上一弹窗的迟到结果失效。
   const handleAdjustPrice = useCallback(/* adjustPriceOpenAction 打开订单改价弹窗并预填当前金额。 */ (order: Order) => {
@@ -279,20 +322,24 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
       // result 保存改价接口归一后的结果。
       const result = await adjustOrderPrice(priceOrder.order_id, parsed.price);
       if (generation !== priceGeneration.current) {
-        // 弹窗已关闭或换单，平台改价已生效，仍刷新列表让金额与平台一致。
-        if (mounted.current) void loadOrders();
+        reportClosedDialogResult(true, result.message);
         return;
       }
       setPriceResult({ success: true, message: result.message });
-      void loadOrders();
+      void reloadOrders();
     } catch (/* error 表示订单改价请求异常。 */ error: unknown) {
-      if (generation !== priceGeneration.current) return;
-      setPriceResult({ success: false, message: orderErrorMessage(error, '改价失败，请重试') });
+      // message 是改价请求失败的用户可见原因。
+      const message = orderErrorMessage(error, '改价失败，请重试');
+      if (generation !== priceGeneration.current) {
+        reportClosedDialogResult(false, `订单 ${priceOrder.order_id} 改价失败：${message}`);
+        return;
+      }
+      setPriceResult({ success: false, message });
     } finally {
       priceBusy.current = false;
       if (mounted.current) setPriceLoading(false);
     }
-  }, [loadOrders, priceDraft, priceOrder]);
+  }, [priceDraft, priceOrder, reloadOrders, reportClosedDialogResult]);
 
   // closePriceModal 关闭订单改价弹窗；使旧结果失效，不假装撤销已提交的改价。
   const closePriceModal = useCallback(/* closePriceAction 关闭订单改价弹窗。 */ () => {
@@ -309,6 +356,7 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
 
   // handleEdit 打开指定订单的编辑弹窗并复制编辑草稿。
   const handleEdit = useCallback(/* editAction 打开订单编辑弹窗。 */ (order: Order) => {
+    originalOrder.current = order;
     setEditingOrder({ ...order });
     setShowEditModal(true);
   }, []);
@@ -322,27 +370,31 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const handleSaveEdit = useCallback(/* saveEditAction 保存订单编辑草稿。 */ async () => {
     if (!editingOrder?.order_id) return;
     try {
-      // updateData 保存映射到订单更新接口的字段。
+      // original 是打开弹窗时的订单；changed 判断某个字段是否被用户改过。
+      const original = originalOrder.current;
+      // changed 只接受有值且与原订单不同的字段。
+      const changed = (key: keyof Order): boolean => editingOrder[key] !== undefined && editingOrder[key] !== original?.[key];
+      // updateData 只保存用户改过的字段；整份提交会把编辑期间到达的新状态、金额写回旧值。
       const updateData: Partial<Order> = {};
-      if (editingOrder.status !== undefined) updateData.order_status = editingOrder.status;
-      if (editingOrder.buyer_id !== undefined) updateData.buyer_id = editingOrder.buyer_id;
-      if (editingOrder.amount !== undefined) updateData.amount = editingOrder.amount;
-      if (editingOrder.receiver_name !== undefined) updateData.receiver_name = editingOrder.receiver_name;
-      if (editingOrder.receiver_phone !== undefined) updateData.receiver_phone = editingOrder.receiver_phone;
-      if (editingOrder.receiver_address !== undefined) updateData.receiver_address = editingOrder.receiver_address;
-      if (editingOrder.item_id !== undefined) updateData.item_id = editingOrder.item_id;
-      if (editingOrder.quantity !== undefined) updateData.quantity = editingOrder.quantity;
-      if (editingOrder.item_title !== undefined) updateData.item_title = editingOrder.item_title;
+      if (changed('status')) updateData.order_status = editingOrder.status;
+      if (changed('buyer_id')) updateData.buyer_id = editingOrder.buyer_id;
+      if (changed('amount')) updateData.amount = editingOrder.amount;
+      if (changed('receiver_name')) updateData.receiver_name = editingOrder.receiver_name;
+      if (changed('receiver_phone')) updateData.receiver_phone = editingOrder.receiver_phone;
+      if (changed('receiver_address')) updateData.receiver_address = editingOrder.receiver_address;
+      if (changed('item_id')) updateData.item_id = editingOrder.item_id;
+      if (changed('quantity')) updateData.quantity = editingOrder.quantity;
+      if (changed('item_title')) updateData.item_title = editingOrder.item_title;
 
-      await updateOrder(editingOrder.order_id, updateData);
+      if (Object.keys(updateData).length > 0) await updateOrder(editingOrder.order_id, updateData);
       setShowEditModal(false);
       setEditingOrder(null);
-      await loadOrders();
+      await reloadOrders();
     } catch (/* error 表示订单编辑请求异常。 */ error: unknown) {
       console.error('更新订单失败:', error);
       alert('更新失败，请重试');
     }
-  }, [editingOrder, loadOrders]);
+  }, [editingOrder, reloadOrders]);
 
   // handleSyncSingle 同步指定的单笔订单并刷新列表。
   const handleSyncSingle = useCallback(/* singleSyncAction 执行单笔订单同步。 */ async (orderId: string) => {
@@ -351,7 +403,7 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
       // result 保存单笔订单同步接口响应。
       const result = await syncSingleOrder(orderId);
       if (result.success) {
-        await loadOrders();
+        await reloadOrders();
       } else {
         alert(result.message || '同步失败');
       }
@@ -361,7 +413,7 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     } finally {
       setSyncingOrderId(null);
     }
-  }, [loadOrders]);
+  }, [reloadOrders]);
 
   // handleDelete 删除指定订单并在当前页为空时回退页码。
   const handleDelete = useCallback(/* deleteAction 删除订单并处理分页回退。 */ async (orderId: string) => {
@@ -414,6 +466,7 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     priceResult,
     syncingOrderId,
     deletingOrderId,
+    syncing,
     handleSync,
     handleShip,
     executeShip,

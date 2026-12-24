@@ -129,6 +129,11 @@ export const useChatMetadata = (activeAccountID: string, selectedSession: ChatSe
       setNoteEditing(false);
       return undefined;
     }
+    // 换买家时先清空上一位买家的备注和草稿，读取失败也不会把旧内容显示或保存到新买家名下。
+    setBuyerNote(null);
+    setNoteDraft('');
+    setNoteEditing(false);
+    setNoteDialogOpen(false);
     // controller 保存本次买家备注请求的取消控制器。
     const controller = new AbortController();
     noteControllerRef.current = controller;
@@ -159,11 +164,14 @@ export const useChatMetadata = (activeAccountID: string, selectedSession: ChatSe
     // content 保存去除首尾空白后的待创建文本，内部换行保持原样。
     const content = quickReplyDraft.trim();
     if (!activeAccountID || !content || quickReplyBusy) return;
+    // sequence 是当前账号的快捷回复代次；切换账号后，新建结果不得插入另一个账号的列表。
+    const sequence = quickReplySequenceRef.current;
     setQuickReplyBusy(true);
     setMetadataError('');
     try {
       // reply 保存服务端创建并返回的快捷回复。
       const reply = await createChatQuickReply(activeAccountID, content);
+      if (sequence !== quickReplySequenceRef.current) return;
       setQuickReplies(/* 当前回调将新建记录插入按最新优先排列的列表。 */ current => [reply, ...current]);
       setQuickReplyDraft('');
     } catch (/* createError 保存创建快捷回复失败原因。 */ createError) {
@@ -176,11 +184,14 @@ export const useChatMetadata = (activeAccountID: string, selectedSession: ChatSe
   /** 新增图片快捷回复，沿用文字快捷回复的忙碌保护与错误提示。 */
   const addImageQuickReply = useCallback(/* 当前回调提交图片库中选中的图片。 */ async (libraryImageId: number): Promise<void> => {
     if (!activeAccountID || libraryImageId <= 0 || quickReplyBusy) return;
+    // sequence 是当前账号的快捷回复代次，含义与文字快捷回复一致。
+    const sequence = quickReplySequenceRef.current;
     setQuickReplyBusy(true);
     setMetadataError('');
     try {
       // reply 保存服务端创建并返回的图片快捷回复。
       const reply = await createChatImageQuickReply(activeAccountID, libraryImageId);
+      if (sequence !== quickReplySequenceRef.current) return;
       setQuickReplies(/* 当前回调将新建记录插入按最新优先排列的列表。 */ current => [reply, ...current]);
     } catch (/* createError 保存创建图片快捷回复失败原因。 */ createError) {
       if (!isChatAbortError(createError)) setMetadataError(createError instanceof Error ? createError.message : '添加图片快捷回复失败');
@@ -259,16 +270,19 @@ export const useChatMetadata = (activeAccountID: string, selectedSession: ChatSe
     // buyerID 保存当前会话的稳定买家标识；会话切换后不允许把旧备注写到新买家。
     const buyerID = selectedSession?.account_role === 'seller' ? (selectedSession.buyer_user_id || '') : '';
     if (!activeAccountID || !buyerID || noteSaving) return;
+    // sequence 是当前买家的备注代次；切换账号或买家后，旧保存结果不得写到新买家的界面。
+    const sequence = noteSequenceRef.current;
     setNoteSaving(true);
     setMetadataError('');
     try {
       // note 保存服务端标准化并持久化后的买家备注。
       const note = await saveChatBuyerNote(activeAccountID, buyerID, noteDraft);
+      if (sequence !== noteSequenceRef.current) return;
       setBuyerNote(note);
       setNoteDraft(note.content);
       setNoteEditing(false);
     } catch (/* saveError 保存备注保存失败原因。 */ saveError) {
-      if (!isChatAbortError(saveError)) setMetadataError(saveError instanceof Error ? saveError.message : '保存买家备注失败');
+      if (sequence === noteSequenceRef.current && !isChatAbortError(saveError)) setMetadataError(saveError instanceof Error ? saveError.message : '保存买家备注失败');
     } finally {
       setNoteSaving(false);
     }

@@ -175,4 +175,26 @@ describe('useChatMetadata', /* 当前回调覆盖账号快捷回复与买家备�
     expect(hook.result.current.quickReplies[0]?.id).toBe(9);
     hook.unmount();
   });
+
+  test('保存备注期间切换买家，旧结果不写入新买家且可继续编辑', /* 当前回调验证备注归属隔离。 */ async () => {
+    // releaseSave 放行旧买家的保存。
+    let releaseSave!: () => void;
+    saveBuyerNoteMock.mockReturnValueOnce(new Promise(/* resolve 保存完成器。 */ resolve => { releaseSave = /* 完成旧保存。 */ () => resolve({ account_id: 'account-1', buyer_id: 'buyer-1', content: '旧买家备注', updated_at: 3 }); }));
+    // second 是另一位买家的会话。
+    const second = { ...sessionFixture, chat_id: 'chat-2', peer_user_id: 'buyer-2', buyer_user_id: 'buyer-2' };
+    // hook 的会话可在保存期间切换。
+    const hook = renderHook(/* props 是当前账号与会话。 */ (props: MetadataHookProps) => useChatMetadata(props.accountID, props.session), { initialProps: { accountID: 'account-1', session: sessionFixture } });
+    await waitFor(/* 等待旧买家备注。 */ () => expect(hook.result.current.buyerNote?.content).toBe('偏好顺丰'));
+    // task 是旧买家的保存任务。
+    let task!: Promise<void>;
+    act(/* 提交旧买家备注。 */ () => { task = hook.result.current.saveBuyerNote(); });
+    getBuyerNoteMock.mockRejectedValueOnce(new Error('读取失败'));
+    await act(/* 切换到新买家，其备注读取失败。 */ async () => hook.rerender({ accountID: 'account-1', session: second }));
+    expect(hook.result.current.buyerNote).toBeNull();
+    expect(hook.result.current.noteDraft).toBe('');
+    await act(/* 放行旧保存。 */ async () => { releaseSave(); await task; });
+    expect(hook.result.current.buyerNote).toBeNull();
+    expect(hook.result.current.noteSaving).toBe(false);
+    hook.unmount();
+  });
 });

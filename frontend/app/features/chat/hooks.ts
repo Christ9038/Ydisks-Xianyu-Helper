@@ -6,7 +6,7 @@ import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
 import { useConversationHandoff } from './useConversationHandoff';
-import { aggregateChatSessions,collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,messageTime } from './state';
+import { aggregateChatSessions,collectChatReadReceipts,filterChatSessions,formatClock,isChatAbortError,isCurrentChatRequest,markOutgoingMessagesReadByIncoming,mergeChatSessions,mergeLiveMessage,mergeOlderMessages,mergeResyncedMessages,messageTime,retainOpenSession } from './state';
 import type { ChatFeatureState,ChatLiveState,SessionsByAccount } from './types';
 import type { ChatDeepLink } from '../../../shared/browser/chatDeepLink';
 import { libraryImageContentUrl,type LibraryImageChoice } from '../../../shared/ui/imageSource';
@@ -122,6 +122,9 @@ export type UseChatResult = ChatFeatureState & {
   messageTime: typeof messageTime;
 };
 
+/** CHAT_RESYNC_MIN_INTERVAL_MS 是断线重连后两次补齐之间的最短间隔（毫秒）。 */
+const CHAT_RESYNC_MIN_INTERVAL_MS = 30_000;
+
 /**
  * 统一管理聊天账号、会话、消息分页、实时连接和发送重试状态。
  * initialChatLink 是通知深链传入的一次性账号与会话目标；初始加载优先选中该目标，用户后续主动操作会覆盖并清除它。
@@ -195,6 +198,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   );
   // sessionsByAccountRef 保存最近一次已提交的本地会话快照，实时消息只用它判断是否允许平台补齐。
   const sessionsByAccountRef = useRef<SessionsByAccount>({});
+  // messagesRef 保存最近一次提交的当前会话消息，供重连补齐判断是否存在缺口。
+  const messagesRef = useRef<ChatMessage[]>([]);
   // scrollRef 指向消息滚动容器。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // scrollContextRef 保存滚动上下文。
@@ -269,6 +274,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     if (activeChatID && suppressAutoSelectAccountRef.current === activeAccountID) suppressAutoSelectAccountRef.current = '';
   }, [activeAccountID, activeChatID]);
   useLayoutEffect(/* 当前回调在浏览器处理下一条实时事件前同步已经提交的会话列表快照。 */ () => { sessionsByAccountRef.current = sessionsByAccount; }, [sessionsByAccount]);
+  useLayoutEffect(/* 当前回调同步已提交的消息快照。 */ () => { messagesRef.current = messages; }, [messages]);
   useEffect(/* 当前副作用仅在账号或会话切换时清空草稿、重试来源和错误，防止旧上下文的内容或重试动作被发送到新会话。 */ () => {
     setDraft('');
     setRetryText(null);
@@ -299,7 +305,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
           ? { ...session, unread_count: 0 }
           : session
       ));
-      setSessionsByAccount(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, [accountID]: sessions }));
+      setSessionsByAccount(/* current 是刷新前的会话映射；正在打开的会话即使不在首页也必须保留。 */ current => ({ ...current, [accountID]: retainOpenSession(current[accountID] || [], sessions, accountID === activeAccountRef.current ? activeChatRef.current : '') }));
       setContactCursors(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, [accountID]: page.next_cursor }));
       setStoredContactCursors(/* 当前回调写入本地联系人首页的下一键集游标。 */ current => ({ ...current, [accountID]: page.next_stored_cursor }));
       setPlatformHasMoreContacts(/* 当前回调写入平台联系人是否还有下一页。 */ current => ({ ...current, [accountID]: page.platform_has_more ?? page.has_more }));
@@ -332,7 +338,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
 			if (!isCurrentChatRequest(sessionSequence.current, sequence, controller.signal)) return [];
 			// sessions 保存本地会话列表，并保留当前会话已读投影。
 			const sessions = page.sessions.map(/* session 保存当前本地恢复遍历的会话。 */ session => accountID === activeAccountRef.current && session.chat_id === activeChatRef.current ? { ...session, unread_count: 0 } : session);
-			setSessionsByAccount(/* current 保存本地恢复后的账号会话映射。 */ current => ({ ...current, [accountID]: sessions }));
+			setSessionsByAccount(/* current 保存本地恢复前的账号会话映射；已删除会话不在旧列表中，因此不会被保留。 */ current => ({ ...current, [accountID]: retainOpenSession(current[accountID] || [], sessions, accountID === activeAccountRef.current ? activeChatRef.current : '') }));
 			setStoredContactCursors(/* current 保存本地联系人下一页游标。 */ current => ({ ...current, [accountID]: page.next_stored_cursor }));
 			setStoredHasMoreContacts(/* current 保存本地联系人是否仍有下一页。 */ current => ({ ...current, [accountID]: page.stored_has_more ?? page.has_more }));
 			return sessions;
@@ -362,9 +368,15 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
           runtime_state: statuses[account.id]?.state || (account.enabled ? 'connecting' : 'disabled'),
           runtime_connected: statuses[account.id]?.connected === true,
         }));
-        // sessionPages 会话Pages，负责当前功能中的对应处理。
-        const sessionPages = await Promise.all(withRuntime.map(/* account 是当前用户授权账号，仅读取本地会话缓存。 */ async account => [account.id, await getChatSessionPage(account.id, undefined, { signal: controller.signal })] as const));
+        // sessionResults 是各账号会话首页的独立读取结果。
+        const sessionResults = await Promise.allSettled(withRuntime.map(/* account 是当前用户授权账号，仅读取本地会话缓存。 */ async account => [account.id, await getChatSessionPage(account.id, undefined, { signal: controller.signal })] as const));
         if (controller.signal.aborted) return;
+        // failedResult 是首个读取失败的账号结果；只有全部失败才中止初始化，单个账号失败不影响其余账号。
+        const failedResult = sessionResults.find(/* result 是单个账号的读取结果。 */ (result): result is PromiseRejectedResult => result.status === 'rejected');
+        if (failedResult && sessionResults.every(/* result 是单个账号的读取结果。 */ result => result.status === 'rejected')) throw failedResult.reason;
+        if (failedResult) console.error('部分账号会话读取失败:', failedResult.reason);
+        // sessionPages 是读取成功的账号与其会话首页。
+        const sessionPages = sessionResults.flatMap(/* result 是单个账号的读取结果。 */ result => result.status === 'fulfilled' ? [result.value] : []);
         setAccounts(withRuntime);
         setSessionsByAccount(Object.fromEntries(sessionPages.map(/* 当前回调处理集合中的单个元素。 */ ([id, page]) => [id, page.sessions])));
         setContactCursors(Object.fromEntries(sessionPages.map(/* 当前回调处理集合中的单个元素。 */ ([id, page]) => [id, page.next_cursor])));
@@ -465,8 +477,13 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       olderController.current?.abort();
       skipNextMessageScrollRef.current = false;
       setMessages([]);
+      setMessagesLoading(false);
       return;
     }
+    // 立即清空上一会话的消息，加载中或加载失败时不得在新买家名下显示旧买家的对话。
+    setMessages([]);
+    setHasOlder(false);
+    setHistoryCursor(undefined);
     // sequence 请求序号。
     const sequence = ++messageSequence.current;
     messageController.current?.abort();
@@ -511,6 +528,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => {
     sendController.current?.abort();
     sendSequence.current += 1;
+    // 被取消的发送不再更新状态，必须在这里解除忙碌，否则新会话无法发送。
+    setSending(false);
   }, [activeAccountID, activeChatID]);
 
   useEffect(/* 当前回调使会话切换前创建的图片预览失效。 */ () => {
@@ -523,6 +542,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     olderSequence.current += 1;
     olderController.current?.abort();
     skipNextMessageScrollRef.current = false;
+    // 被取消的分页不再更新状态，必须在这里解除忙碌，否则新会话无法翻看历史。
+    setOlderLoading(false);
   }, [activeAccountID, activeChatID]);
 
   useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => /* 当前回调同步 React 副作用和资源生命周期。 */ () => {
@@ -623,17 +644,75 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     if (!knownInLoadedSessions) void reloadSessions(accountID);
   }, [reloadSessions]);
 
+  /** resyncAfterReconnect 补齐断线期间漏收的内容：各账号只读一次本地会话首页，仅对正在打开的会话读取一次最新消息。 */
+  const resyncAfterReconnect = useCallback(/* signal 在页面卸载或下一轮补齐开始时取消。 */ async (signal: AbortSignal): Promise<void> => {
+    // accountIDs 是已加载会话列表的账号。
+    const accountIDs = Object.keys(sessionsByAccountRef.current);
+    // accountID、chatID 是补齐开始时正在打开的会话；sequence 是其消息代次，切换会话后结果作废。
+    const accountID = activeAccountRef.current, chatID = activeChatRef.current, sequence = messageSequence.current;
+    await Promise.allSettled([
+      ...accountIDs.map(/* id 是当前补齐的账号；默认不刷新平台，只读取本地缓存。 */ async id => {
+        // page 是该账号最新的本地会话首页。
+        const page = await getChatSessionPage(id, undefined, { signal });
+        if (signal.aborted) return;
+        setSessionsByAccount(/* current 是补齐前的会话映射；按会话合并，保留已加载的后续分页。 */ current => ({ ...current, [id]: mergeChatSessions(current[id] || [], page.sessions.filter(/* session 跳过正在删除的会话。 */ session => !(deletingAccountIDRef.current === id && deletingSessionIDRef.current === session.chat_id))).map(/* session 对正在打开的会话保持已读。 */ session => id === activeAccountRef.current && session.chat_id === activeChatRef.current ? { ...session, unread_count: 0 } : session) }));
+      }),
+      (/* 正在打开的会话只读取一次最新消息。 */ async () => {
+        if (!accountID || !chatID) return;
+        // page 是正在打开会话的最新消息页。
+        const page = await getChatMessagePage(accountID, chatID, undefined, undefined, { signal });
+        if (signal.aborted || sequence !== messageSequence.current) return;
+        reportChatRead(accountID, chatID, collectChatReadReceipts(page.messages, chatID), { signal });
+        // merged 为空表示断线期间的消息超过一页，整页替换并重置历史游标，避免留下看不见的缺口。
+        const merged = mergeResyncedMessages(messagesRef.current, page.messages);
+        if (!merged) {
+          setHasOlder(page.has_more);
+          setHistoryCursor(page.next_cursor);
+        }
+        setMessages(merged ?? page.messages);
+      })(),
+    ]);
+  }, []);
+
   useEffect(/* 当前副作用订阅认证应用壳唯一连接发布的事件，聊天页卸载时取消订阅而不关闭全局连接。 */ () => {
+    // disconnected 表示订阅期间连接曾经断开；只有断开后重新在线才需要补齐。
+    let disconnected = false;
+    // timer 是等待执行的补齐任务；lastResyncAt 是上次补齐开始的毫秒时间。
+    let timer: number | null = null, lastResyncAt = 0;
+    // controller 控制在途补齐请求的取消。
+    let controller: AbortController | null = null;
+    /** scheduleResync 安排一次补齐；连接反复抖动时合并为每 30 秒最多一次，避免频繁读取平台历史。 */
+    const scheduleResync = (): void => {
+      if (timer !== null) return;
+      timer = window.setTimeout(/* 到达允许时间后执行补齐。 */ () => {
+        timer = null;
+        lastResyncAt = Date.now();
+        controller?.abort();
+        controller = new AbortController();
+        void resyncAfterReconnect(controller.signal);
+      }, Math.max(0, lastResyncAt + CHAT_RESYNC_MIN_INTERVAL_MS - Date.now()));
+    };
     /** handleLiveEvent 根据事件类型分别同步连接状态或消息内容。 */
     const handleLiveEvent = (event: Parameters<Parameters<typeof subscribeToChatLiveEvents>[0]>[0]): void => {
       if (event.type === 'connection') {
         setLiveState(event.state);
+        if (event.state === 'offline') disconnected = true;
+        else if (event.state === 'online' && disconnected) {
+          disconnected = false;
+          scheduleResync();
+        }
         return;
       }
       handleLiveMessage(event.message);
     };
-    return subscribeToChatLiveEvents(handleLiveEvent);
-  }, [handleLiveMessage]);
+    // unsubscribe 取消实时事件订阅。
+    const unsubscribe = subscribeToChatLiveEvents(handleLiveEvent);
+    return /* 页面卸载时取消订阅、待执行的补齐和在途请求。 */ () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [handleLiveMessage, resyncAfterReconnect]);
 
   // showJumpToBottom 表示用户已向上翻看历史，需要显示回到底部按钮；由滚动位置驱动，只在跨越阈值时变化。
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
@@ -731,7 +810,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       // result 处理结果。
       const result = await sendChatMessage({ account_id: activeAccountID, chat_id: selectedSession.chat_id, peer_user_id: selectedSession.peer_user_id, peer_name: selectedSession.peer_name, item_id: selectedSession.item_id, item_title: selectedSession.item_title, text }, { signal: controller.signal });
       if (!isCurrentChatRequest(sendSequence.current, sequence, controller.signal)) return;
-      if (clearDraft) setDraft('');
+      if (clearDraft) setDraft(/* current 是响应到达时的草稿；发送期间新输入的内容必须保留。 */ current => current.trim() === text ? '' : current);
       setRetryText(null);
       setMessages(/* 当前回调处理用户交互或异步状态变化。 */ current => mergeLiveMessage(current, result.message));
     } catch (/* sendError 表示发送错误。 */ sendError) {
@@ -743,7 +822,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
 		// resolved 保存已确认或待确认的不可普通重试消息。
 		const resolved = confirmed || uncertain;
         if (resolved) {
-          if (clearDraft) setDraft('');
+          if (clearDraft) setDraft(/* current 是响应到达时的草稿；发送期间新输入的内容必须保留。 */ current => current.trim() === text ? '' : current);
           setRetryText(null);
           setMessages(/* 当前回调把已确认或待确认的消息合并到当前会话。 */ current => mergeLiveMessage(current, resolved));
           setSendNotice(confirmed ? '消息已发送，但本地状态同步失败，请刷新会话确认状态。' : '发送结果待确认，请先到闲鱼核对，避免重复发送。');

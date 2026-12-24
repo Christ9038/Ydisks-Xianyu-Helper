@@ -278,12 +278,15 @@ export const cancelOrderRefreshJob = async (jobId: string, options?: RequestCont
   }), options);
 };
 
+// orderPlatformActionTimeoutMs 是会排队等待账号限流并多次访问平台的订单动作超时；默认 30 秒会在平台动作仍在执行时误报失败。
+const orderPlatformActionTimeoutMs = 300_000;
+
 // syncSingleOrder 同步单个订单。
 export const syncSingleOrder = async (orderId: string): Promise<OrderSingleRefreshResponse> => {
   return runContractRequest(/* signal 是本次单订单刷新请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/refresh', {
     params: { path: { order_id: orderId } },
     signal,
-  }));
+  }), { timeoutMs: orderPlatformActionTimeoutMs });
 };
 
 // manualShipOrder 手动发货订单；confirmPriorDelivery 为 true 表示用户已确认订单曾发过货仍要完整发货。
@@ -296,7 +299,7 @@ export const manualShipOrder = async (orderIds: string[], shipMode: 'status_only
         confirm_prior_delivery: confirmPriorDelivery,
       },
       signal,
-    }));
+    }), { timeoutMs: orderPlatformActionTimeoutMs });
     return normalizeOrderBatchResponse(response);
 }
 
@@ -308,7 +311,7 @@ export const adjustOrderPrice = async (orderId: string, price: string): Promise<
     params: { path: { order_id: orderId } },
     body: { price },
     signal,
-  }));
+  }), { timeoutMs: orderPlatformActionTimeoutMs });
   return {
     orderId: response.order_id,
     amount: response.amount,
@@ -390,6 +393,6 @@ export const sendOrderReviewGift = async (orderId: string): Promise<OrderReviewG
   const result = await runContractRequest(/* signal 是本次补发请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/orders/{order_id}/review-gift', {
     params: { path: { order_id: orderId } },
     signal,
-  }));
+  }), { timeoutMs: orderPlatformActionTimeoutMs });
   return { status: result.data.status === 'queued' ? 'queued' : 'sent', startedRules: result.data.started_rules };
 };

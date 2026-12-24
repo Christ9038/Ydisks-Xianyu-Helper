@@ -1247,7 +1247,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                 <label className="block text-sm font-bold text-gray-700 mb-2">闲鱼账号</label>
                 <select
                   value={defaultForm.cookie_id}
-                  onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setDefaultForm({ ...defaultForm, cookie_id: event.target.value })}
+                  onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => { if (event.target.value) void openDefaultReplyModal(event.target.value); }}
                   className="w-full ios-input px-4 py-3 rounded-xl"
                 >
                   <option value="">选择账号</option>

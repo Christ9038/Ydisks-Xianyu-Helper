@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { listDeliveryTemplates } from '../api';
+import { listDeliveryTemplates, updateDeliveryTemplate } from '../api';
 import type { DeliveryTemplate } from '../types';
 import DeliveryTemplates from './DeliveryTemplates';
 
@@ -74,5 +74,22 @@ describe('DeliveryTemplates 页面组合行为', /* 当前回调验证模板编�
     fireEvent.click(editButton);
 
     expect(screen.getByText('编辑发货模板 · T12')).toBeTruthy();
+  });
+
+  test('保存期间改为编辑另一份模板时，旧保存结果不关闭新编辑器', /* 当前回调验证保存绑定编辑会话。 */ async () => {
+    // first、second 是列表中的两份模板。
+    const first: DeliveryTemplate = { id: 1, name: '模板一', enabled: true, messages: [{ id: 1, content: 'a' }], keys: [], custom_keys: [] } as never, second: DeliveryTemplate = { ...first, id: 2, name: '模板二' };
+    listDeliveryTemplatesMock.mockResolvedValue([first, second]);
+    // release 放行第一份模板的保存。
+    let release!: () => void;
+    vi.mocked(updateDeliveryTemplate).mockReturnValueOnce(new Promise(/* resolve 完成保存。 */ resolve => { release = /* 完成第一份模板保存。 */ () => resolve(first as never); }));
+    render(<DeliveryTemplates />);
+    await screen.findByText('模板二');
+    fireEvent.click(screen.getAllByText('编辑')[0]);
+    fireEvent.click(screen.getByRole('button', { name: /保存/ }));
+    fireEvent.click(screen.getByLabelText('关闭编辑器'));
+    fireEvent.click(screen.getAllByText('编辑')[1]);
+    await act(/* 放行旧保存。 */ async () => release());
+    expect(screen.getByDisplayValue('模板二')).toBeTruthy();
   });
 });

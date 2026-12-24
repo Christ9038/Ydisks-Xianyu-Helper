@@ -23,31 +23,72 @@ export type RuleCoverageFilter = '' | 'any' | AutomationTriggerType;
 const ruleTakesEffect = (rule: ShippingRule): boolean => {
   if (!rule.enabled) return false;
   if (rule.sku_migration_status && rule.sku_migration_status !== 'ready') return false;
-  if (rule.trigger_type === 'order_paid' && !rule.item_id) {
-    try {
-      // scope 是账号级发货规则的配置对象，只读取 allow_all_items 确认标记。
-      const scope = JSON.parse(rule.config_json || '{}') as {
-        /** allow_all_items 是用户对账号级发货规则适用全部商品的确认标记。 */
-        allow_all_items?: unknown;
-      };
-      return scope.allow_all_items === true;
-    } catch {
-      return false;
-    }
-  }
-  return true;
+  // scope 是规则的商品范围；配置损坏的规则不会被后端命中。
+  const scope = parseRuleScope(rule);
+  if (!scope) return false;
+  return rule.trigger_type !== 'order_paid' || Boolean(rule.item_id) || scope.nameMatch !== null || scope.allowAllItems;
 };
+
+/** RuleScope 是规则配置中的商品范围。 */
+interface RuleScope {
+  /** allowAllItems 表示用户已确认账号级发货规则适用于全部商品。 */
+  allowAllItems: boolean;
+  /** nameMatch 是商品名称条件，为空表示不按名称匹配。 */
+  nameMatch: { /** name 是标题必须包含的文本。 */ name: string; /** multi 表示只匹配多规格商品。 */ multi: boolean } | null;
+}
+
+/** parseRuleScope 解析规则的商品范围，校验条件与后端 ParseProductMatch 一致；配置无效时返回 null。 */
+const parseRuleScope = (rule: ShippingRule): RuleScope | null => {
+  // config 是规则配置对象。
+  let config: Record<string, unknown>;
+  try {
+    // parsed 是解析后的配置，只接受对象。
+    const parsed: unknown = JSON.parse(rule.config_json || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    config = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  // allowAllItems 是全部商品确认标记。
+  const allowAllItems = config.allow_all_items === true;
+  if (!config.product_match_mode) return { allowAllItems, nameMatch: null };
+  // name 是去除首尾空白的标题条件。
+  const name = typeof config.product_name === 'string' ? config.product_name.trim() : '';
+  if (config.product_match_mode !== 'name' || !name || (config.product_spec !== 'single' && config.product_spec !== 'multi')) return null;
+  return { allowAllItems, nameMatch: { name, multi: config.product_spec === 'multi' } };
+};
+
+/** inItemScope 按后端顺序从同类触发器规则中选出适用于商品的一组：专属规则优先，其次名称匹配规则，最后是通用规则。 */
+const inItemScope = (item: Item, rules: ShippingRule[]): ShippingRule[] => {
+  // owned 是属于该账号或适用于全部账号、且名称条件成立的规则。
+  const owned = rules.filter(/* rule 是待判断归属与名称条件的规则。 */ rule => {
+    if (rule.cookie_id && rule.cookie_id !== item.cookie_id) return false;
+    // scope 是该规则的商品范围。
+    const scope = parseRuleScope(rule);
+    if (!scope) return false;
+    return !scope.nameMatch || ((item.item_title || '').includes(scope.nameMatch.name) && Boolean(Number(item.is_multi_spec)) === scope.nameMatch.multi);
+  });
+  // itemLevel 是仅属于该商品的规则。
+  const itemLevel = owned.filter(/* rule 判断是否为该商品的专属规则。 */ rule => rule.item_id === item.item_id);
+  if (itemLevel.length > 0) return itemLevel;
+  // accountLevel 是未指定商品的规则。
+  const accountLevel = owned.filter(/* rule 判断是否未指定商品。 */ rule => !rule.item_id);
+  // named 是名称匹配规则，优先于全部商品规则。
+  const named = accountLevel.filter(/* rule 判断是否带名称条件。 */ rule => Boolean(parseRuleScope(rule)?.nameMatch));
+  return named.length > 0 ? named : accountLevel;
+};
+
+/** linkedRulesForItem 返回商品卡片展示的关联规则（含未启用规则）；每类触发器分别按后端范围口径选取，互不遮盖。 */
+export const linkedRulesForItem = (item: Item, rules: ShippingRule[]): ShippingRule[] => (
+  TRADE_AUTOMATION_TRIGGERS.flatMap(/* entry 是一类交易自动化触发器。 */ entry => inItemScope(item, rules.filter(/* rule 保留同触发类型的规则。 */ rule => (rule.trigger_type || 'order_paid') === entry.trigger)))
+);
 
 /**
  * countTriggerRules 按后端匹配顺序统计商品在某类触发器下生效的规则条数：
- * 优先返回该商品自己的有效规则数，没有时回退到账号级有效规则数。
+ * 优先返回该商品自己的有效规则数，没有时回退到名称匹配规则，再回退到账号级或全部账号的有效规则数。
  */
 export const countTriggerRules = (item: Item, trigger: AutomationTriggerType, rules: ShippingRule[]): number => {
-  // scoped 是同账号、同触发类型且当前会生效的候选规则。
-  const scoped = rules.filter(/* rule 是待判断的自动化规则。 */ rule => rule.cookie_id === item.cookie_id && rule.trigger_type === trigger && ruleTakesEffect(rule));
-  // itemLevel 是仅属于该商品的有效规则。
-  const itemLevel = scoped.filter(/* rule 判断是否为该商品的专属规则。 */ rule => rule.item_id === item.item_id);
-  return itemLevel.length > 0 ? itemLevel.length : scoped.filter(/* rule 判断是否为账号级规则。 */ rule => !rule.item_id).length;
+  return inItemScope(item, rules.filter(/* rule 保留同触发类型且当前会生效的规则。 */ rule => rule.trigger_type === trigger && ruleTakesEffect(rule))).length;
 };
 
 /** itemHasTrigger 判断商品是否被某类触发器覆盖，即 countTriggerRules 大于 0。 */

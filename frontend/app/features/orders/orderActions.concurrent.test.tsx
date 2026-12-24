@@ -62,11 +62,13 @@ test.each(['account', 'status', 'search', 'page', 'roundtrip'])('删除期间切
   hook.unmount();
 });
 
-test.each(['success', 'failure', 'unmount'])('旧发货 %s 结果不得写入另一弹窗或刷新旧列表', /* outcome 指定请求终态或卸载方式。 */ async outcome => {
+test.each(['success', 'failure', 'unmount'])('旧发货 %s 结果不写入另一弹窗，但仍刷新列表并提示失败', /* outcome 指定请求终态或卸载方式。 */ async outcome => {
   // pending 控制旧订单发货完成时机。
   const pending = deferred<Awaited<ReturnType<typeof manualShipOrder>>>();
   vi.mocked(manualShipOrder).mockReturnValue(pending.promise);
-  // loadOrders 记录过期发货是否错误刷新列表。
+  // alertSpy 检查弹窗关闭后的失败提示。
+  const alertSpy = vi.spyOn(window, 'alert').mockImplementation(/* 屏蔽本地提示。 */ () => undefined);
+  // loadOrders 记录发货后的列表刷新。
   const loadOrders = vi.fn().mockResolvedValue(undefined);
   // hook 是当前订单动作状态实例。
   const hook = renderHook(/* 创建可切换弹窗的动作状态。 */ () => useOrderActions({ orders: [], page: 1, accountFilter: '', filter: 'all', setPage: vi.fn(), loadOrders }));
@@ -84,7 +86,9 @@ test.each(['success', 'failure', 'unmount'])('旧发货 %s 结果不得写入另
     else pending.resolve({ partial_failure: false, message: '完成', success_count: 1, failed_count: 0, results: [{ success: true, message: '订单 A 发货成功' }] });
     await task;
   });
-  expect(loadOrders).not.toHaveBeenCalled();
+  expect(loadOrders).toHaveBeenCalledTimes(outcome === 'unmount' ? 0 : 1);
+  if (outcome === 'failure') expect(alertSpy).toHaveBeenCalledExactlyOnceWith('订单 a 发货失败：旧订单失败');
+  else expect(alertSpy).not.toHaveBeenCalled();
   if (outcome !== 'unmount') {
     expect(hook.result.current.shipOrderId).toBe('b');
     expect(hook.result.current.shipResult).toBeNull();

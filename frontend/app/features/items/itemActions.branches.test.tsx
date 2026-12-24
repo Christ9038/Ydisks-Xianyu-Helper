@@ -244,4 +244,22 @@ describe('useItemActions 分支', /* 当前套件覆盖校验提示、异常路�
     expect(hook.result.current.locationLoading).toBe(false);
     hook.unmount();
   });
+
+  test('写入成功但列表刷新失败时关闭表单并提示不要重复提交', /* 当前回调验证刷新失败不会被当成发布失败。 */ async () => {
+    // hook 是商品动作 Hook。
+    const hook = renderHook(/* 渲染商品动作 Hook。 */ () => useHarness('account-1'));
+    harnessState.loadItems.mockRejectedValue(new Error('刷新失败'));
+    act(/* 打开发布弹窗并填写表单。 */ () => { hook.result.current.setShowPublishModal(true); hook.result.current.setPublishForm(validForm()); });
+    vi.mocked(api.publishItem).mockResolvedValueOnce({ success: true, item_id: 'new-1' } as never);
+    await act(/* 发布商品。 */ async () => hook.result.current.handlePublishItem());
+    expect(hook.result.current.showPublishModal).toBe(false);
+    expect(hook.result.current.publishForm.title).toBe('');
+    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('商品已发布，但列表刷新失败'));
+    expect(harnessState.onConfigureDelivery).toHaveBeenCalledTimes(1);
+    act(/* 填写手动添加表单。 */ () => { hook.result.current.setShowAddModal(true); hook.result.current.setAddForm(/* form 是当前添加表单。 */ form => ({ ...form, cookie_id: 'account-1', item_id: 'x' })); });
+    await act(/* 添加商品。 */ async () => hook.result.current.handleAddItem());
+    expect(hook.result.current.showAddModal).toBe(false);
+    expect(alertMock).toHaveBeenLastCalledWith(expect.stringContaining('商品已添加，但列表刷新失败'));
+    hook.unmount();
+  });
 });

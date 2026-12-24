@@ -6,7 +6,6 @@ canRetryBatch,
 canStartBatch,
 categoryCandidatesOf,
 isBatchInProgress,
-isCurrentBatchRequest,
 selectActivePublishBatch,
 toBatchFallbackCategory,
 } from './batchState';
@@ -42,14 +41,6 @@ describe('ItemList batch state',
     expect(canRetryBatch({ id: 'batch-1', retryable: 2, status: 'failed' })).toBe(true);
     expect(canRetryBatch({ id: 'batch-1', retryable: 2, status: 'running' })).toBe(false);
     expect(canRetryBatch({ id: 'batch-1', retryable: 0, status: 'failed' })).toBe(false);
-    });
-
-  // 新任务代次产生后，旧轮询响应必须被视为过期并丢弃。
-  test('rejects an expired polling response',
-    // 过期响应场景回调验证轮询代次门禁。
-    () => {
-    expect(isCurrentBatchRequest(1, 2)).toBe(false);
-    expect(isCurrentBatchRequest(2, 2)).toBe(true);
     });
 
   // 已完成历史不能覆盖新任务上传流程，运行任务仍可恢复。

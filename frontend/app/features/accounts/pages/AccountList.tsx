@@ -127,7 +127,7 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
   } = accountSubmodules;
 
   // qrLogin 集中管理二维码弹窗状态、轮询、风控验证和异步资源收束。
-  const qrLogin = useAccountQRCodeLogin({ onLoginSuccess: loadAccounts });
+  const qrLogin = useAccountQRCodeLogin({ onLoginSuccess: /* 扫码会改变账号与代理的绑定，两份列表必须一起刷新，否则新账号会显示在错误的标签页。 */ async () => { await Promise.all([loadAccounts(), proxyState.reload()]); } });
   // qrViewState 解构二维码弹窗向页面展示和触发操作所需的最小状态。
   const {
     showQRModal,
@@ -238,8 +238,13 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
 
   // handleToggle 切换账号启用状态。
   const handleToggle = async (id: string, currentStatus: boolean) => {
-    await updateAccountStatus(id, !currentStatus);
-    loadAccounts();
+    try {
+      await updateAccountStatus(id, !currentStatus);
+    } catch (/* error 是启停请求失败原因，仅转换为界面提示。 */ error) {
+      console.error('切换账号状态失败:', error);
+      alert(error instanceof Error && error.message ? error.message : '切换账号状态失败，请重试');
+    }
+    await loadAccounts();
   };
 
   // openDeleteDialog 打开账号删除确认框。
@@ -267,6 +272,7 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
       await deleteAccount(account.id);
       setAccounts(/* 当前回调处理集合中的单个元素。 */ current => current.filter(/* 当前回调处理集合中的单个元素。 */ item => item.id !== account.id));
       setDeleteDialogAccount(null);
+      void proxyState.reload();
     } catch (/* error 保存账号删除请求的失败原因，仅转换为界面提示。 */ error: any) {
       console.error('删除账号失败:', error);
       setDeleteError(error?.message || '删除账号失败，请稍后重试');

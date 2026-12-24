@@ -45,10 +45,6 @@ export interface BatchRetryGate {
 export const canRetryBatch = (detail?: BatchRetryGate | null): boolean =>
   Boolean(detail?.id && Number(detail.retryable || 0) > 0 && !isBatchInProgress(detail.status));
 
-// isCurrentBatchRequest 判断轮询响应是否仍属于当前任务请求代次。
-export const isCurrentBatchRequest = (requestGeneration: number, currentGeneration: number): boolean =>
-  requestGeneration === currentGeneration;
-
 // batchStatusText 将后端批量状态转换为中文展示文本。
 export const batchStatusText = (status?: string): string => {
   switch (status) {

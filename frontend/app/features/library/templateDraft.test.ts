@@ -115,4 +115,18 @@ describe('templateDraft', /* 草稿转换与校验的纯逻辑测试。 */ () =>
     expect(draft.itemGroupId).toBe('g1');
     expect(toRequest(draft).item_group_id).toBe('g1');
   });
+
+  test('规格名或规格值改名时动作跟随到新范围，删除规格值时才清理', /* 改名迁移。 */ () => {
+    // draft 为每个组合配置不同卡密组。
+    const draft = multiDraft();
+    draft.automation.paidDelivery = { enabled: true, actions: specScopes(draft).map(/* scope、index 为每个组合配置不同卡密。 */ (scope, index) => ({ ...newAction('send_card', scope), cardId: index + 1 })) };
+    // renamed 把颜色维度改名并把“红”改为“大红”。
+    const renamed = [{ ...colorSpec, name: '色彩', values: [{ valueId: 'v1', value: '大红' }, { valueId: 'v2', value: '蓝' }] }, sizeSpec];
+    // next 是改名后的草稿。
+    const next = reconcileDraftSpecs(draft, renamed, reconcilePublishSkuRows(renamed, draft.skuRows));
+    expect(next.automation.paidDelivery.actions.map(/* action 取范围与卡密。 */ action => [action.specName, action.specValue, action.cardId])).toEqual([['色彩；尺码', '大红；S', 1], ['色彩；尺码', '大红；M', 2], ['色彩；尺码', '蓝；S', 3], ['色彩；尺码', '蓝；M', 4]]);
+    // reduced 删除“大红”。
+    const reduced = [{ ...renamed[0], values: [{ valueId: 'v2', value: '蓝' }] }, sizeSpec];
+    expect(reconcileDraftSpecs(next, reduced, reconcilePublishSkuRows(reduced, next.skuRows)).automation.paidDelivery.actions.map(/* action 取卡密。 */ action => action.cardId)).toEqual([3, 4]);
+  });
 });

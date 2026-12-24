@@ -45,11 +45,11 @@ const normalizeSettings = (settings: Record<string, unknown>): SystemSettings =>
 
 /** 修改当前管理员的密码。 */
 export const changePassword = async (currentPassword: string, newPassword: string): Promise<OperationResponse> =>
-  runContractRequest(/* signal 是本次管理员密码更新请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/session/password', { body: { current_password: currentPassword, new_password: newPassword }, signal }));
+  runContractRequest(/* signal 是本次管理员密码更新请求的超时与取消控制信号。 */ signal => contractClient.POST('/api/v1/session/password', { body: { current_password: currentPassword, new_password: newPassword }, signal }), { skipAuthLogout: true });
 
 /** 修改当前管理员的登录名称与可选密码。 */
 export const updateLoginCredentials = async (data: { /** 当前密码用于服务端重新验证身份。 */ current_password: string; /** 新的管理员名称。 */ new_username: string; /** 可选的新密码。 */ new_password?: string }, options?: RequestControlOptions): Promise<OperationResponse> =>
-  runContractRequest(/* signal 是本次管理员凭据更新请求的超时与取消控制信号。 */ signal => contractClient.PUT('/api/v1/session/credentials', { body: data, signal }), options);
+  runContractRequest(/* signal 是本次管理员凭据更新请求的超时与取消控制信号。 */ signal => contractClient.PUT('/api/v1/session/credentials', { body: data, signal }), { ...options, skipAuthLogout: true });
 
 /** 获取系统设置；仅保留敏感值是否已配置的状态，不接收敏感明文。 */
 export const getSystemSettings = async (options?: RequestControlOptions): Promise<SystemSettings> => {

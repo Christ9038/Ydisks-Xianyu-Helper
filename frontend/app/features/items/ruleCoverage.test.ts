@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { Item, ShippingRule } from './models';
-import { countTriggerRules, itemHasTrigger, matchesRuleCoverageFilter, paginateItems } from './ruleCoverage';
+import { countTriggerRules, itemHasTrigger, linkedRulesForItem, matchesRuleCoverageFilter, paginateItems } from './ruleCoverage';
 
 // itemFixture 是账号 acc1 下的商品 i1。
 const itemFixture = { cookie_id: 'acc1', item_id: 'i1' } as Item;
@@ -80,5 +80,32 @@ describe('paginateItems', /* 覆盖分页切片与页码修正。 */ () => {
     expect(paginateItems(numbers, 99).page).toBe(3);
     expect(paginateItems(numbers, 0).page).toBe(1);
     expect(paginateItems([], 5)).toEqual({ rows: [], page: 1, totalPages: 1 });
+  });
+});
+
+describe('规则范围与后端匹配一致', /* 覆盖全部账号规则与名称匹配规则。 */ () => {
+  // named 是标题包含“会员”的单规格商品规则，适用于全部账号。
+  const named = ruleOf({ id: 'named', cookie_id: '', item_id: '', config_json: '{"product_match_mode":"name","product_name":" 会员 ","product_spec":"single"}' });
+  // member 是标题匹配的单规格商品。
+  const member = { ...itemFixture, item_title: '月度会员', is_multi_spec: false } as Item;
+
+  test('全部账号的名称规则覆盖标题与规格都匹配的商品', /* 名称条件视为已限定范围，无需全部商品确认。 */ () => {
+    expect(itemHasTrigger(member, 'order_paid', [named])).toBe(true);
+    expect(itemHasTrigger({ ...member, item_title: '其他' } as Item, 'order_paid', [named])).toBe(false);
+    expect(itemHasTrigger({ ...member, is_multi_spec: true } as Item, 'order_paid', [named])).toBe(false);
+    expect(itemHasTrigger(itemFixture, 'order_paid', [named])).toBe(false);
+    expect(itemHasTrigger(member, 'order_paid', [{ ...named, config_json: '{"product_match_mode":"name"}' }])).toBe(false);
+    expect(itemHasTrigger(member, 'order_paid', [{ ...named, config_json: '[]' }])).toBe(false);
+  });
+
+  test('卡片关联规则按触发器分别选取：专属、名称、通用依次优先', /* 不同触发器互不遮盖。 */ () => {
+    // generic 是通用规则；review 是另一触发器的账号级规则。
+    const generic = ruleOf({ id: 'generic', item_id: '', enabled: false }), review = ruleOf({ id: 'review', item_id: '', trigger_type: 'buyer_reviewed' });
+    // ids 提取关联规则标识。
+    const ids = (rules: ShippingRule[]): string[] => linkedRulesForItem(member, rules).map(/* rule 取标识。 */ rule => rule.id);
+    expect(ids([generic, named, review])).toEqual(['named', 'review']);
+    expect(ids([generic, review])).toEqual(['generic', 'review']);
+    expect(ids([generic, named, ruleOf({ id: 'own' }), review])).toEqual(['own', 'review']);
+    expect(ids([ruleOf({ cookie_id: 'acc2', item_id: '' })])).toEqual([]);
   });
 });
