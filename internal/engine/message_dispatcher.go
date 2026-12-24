@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"xianyu-go/internal/automation"
@@ -46,6 +47,24 @@ type messageDispatcher struct {
 	beginTask func() (context.Context, func(), bool)
 	// recordMessage 更新账号最近收消息时间。
 	recordMessage func(time.Time)
+	// arrivals 是本账号消息到达序号计数器，在接收 goroutine 上递增。
+	arrivals atomic.Uint64
+}
+
+// chatPersistRetryDelays 是买家消息落库失败后的重试间隔；全部失败后撤销去重标记，允许平台重推时重新处理。
+var chatPersistRetryDelays = []time.Duration{200 * time.Millisecond, time.Second}
+
+// messageArrival 保存一条消息在接收 goroutine 上固定的到达顺序，不受后续并发排队影响。
+type messageArrival struct {
+	// sequence 是账号内递增的到达序号。
+	sequence uint64
+	// observedAt 是到达时的 Unix 毫秒时间。
+	observedAt int64
+}
+
+// nextArrival 为一条刚收到的消息分配到达序号与时间；可并发调用。
+func (d *messageDispatcher) nextArrival() messageArrival {
+	return messageArrival{sequence: d.arrivals.Add(1), observedAt: time.Now().UTC().UnixMilli()}
 }
 
 // MessageQueueLimit 是并发槽位满时最多排队等待的普通聊天消息数；超出后才丢弃并告警。
@@ -135,6 +154,8 @@ func (d *messageDispatcher) dispatch(decrypted map[string]any) {
 		return
 	}
 	d.recordMessage(time.Now())
+	// arrival 必须在接收 goroutine 上固定，后台任务抢占处理槽位的先后不代表买家发送顺序。
+	arrival := d.nextArrival()
 	// dispatch 运行在 WebSocket 接收 goroutine 上，必须立即返回：等待处理槽位放到
 	// 后台 goroutine 里，避免订单事件排队时卡住 ACK、踢下线识别和后续收包。
 	// 系统业务事件不能丢弃，始终排队等待槽位；普通聊天最多排队 MessageQueueLimit 条，
@@ -164,7 +185,7 @@ func (d *messageDispatcher) dispatch(decrypted map[string]any) {
 			<-d.chatQueue
 		}
 		defer func() { <-d.sem }()
-		d.handleMessageContext(ctx, decrypted)
+		d.handleArrivedMessage(ctx, decrypted, arrival)
 	}()
 }
 
@@ -179,13 +200,18 @@ func (d *messageDispatcher) handleMessage(decrypted map[string]any) {
 	d.handleMessageContext(ctx, decrypted)
 }
 
-// handleMessageContext 将系统事件和聊天消息分别交给对应业务链。
+// handleMessageContext 为同步调用方分配到达顺序后处理一条消息。
 func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted map[string]any) {
+	d.handleArrivedMessage(ctx, decrypted, d.nextArrival())
+}
+
+// handleArrivedMessage 将系统事件和聊天消息分别交给对应业务链；arrival 是接收时固定的到达顺序。
+func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted map[string]any, arrival messageArrival) {
 	// 每条消息的处理链都带账号标识，系统事件分支再补充订单与触发类型，聊天分支由回复链补充 chat_id。
 	ctx = logging.With(ctx, slog.String("account", d.cookieID))
 	ctx = mtop.WithAccountScope(ctx, d.cookieID)
 	// observedAt 在分类和防抖之前固定消息的本地接纳顺序，后续数据库写入延迟不会改变它与删除动作的先后关系。
-	observedAt := time.Now().UTC().UnixMilli()
+	observedAt := arrival.observedAt
 	// receipt、ok 保存解析出的平台已读回执及是否命中已读事件格式。
 	if receipt, ok := extractMessageReadEvent(decrypted); ok {
 		receipt.AccountID = d.cookieID
@@ -247,15 +273,44 @@ func (d *messageDispatcher) handleMessageContext(ctx context.Context, decrypted 
 	chat := extractChatMessage(decrypted, d.cookieID, d.currentCookie())
 	if chat != nil && chat.Text != "" {
 		chat.ObservedAt = observedAt
+		chat.arrival = arrival.sequence
 		if !d.markAndCheckDedup(decrypted, chat) {
 			return
 		}
-		d.receiveChat(ctx, *chat)
+		if !d.receiveChat(ctx, *chat) {
+			// 消息没有落库成功：撤销去重标记，平台重推同一消息时仍能补录，而不是被静默跳过。
+			d.forgetDedup(dedupMessageID(decrypted, chat))
+		}
 	}
 }
 
-// markAndCheckDedup 提取消息 ID，检查有效期内是否已经处理。
-func (d *messageDispatcher) markAndCheckDedup(decrypted map[string]any, chat *ChatMessage) bool {
+// forgetDedup 删除一条去重记录；仅用于业务处理确定失败的消息。
+func (d *messageDispatcher) forgetDedup(messageID string) {
+	d.dedupMu.Lock()
+	defer d.dedupMu.Unlock()
+	delete(d.processed, messageID)
+}
+
+// persistIncoming 调用业务处理器落库并通知，失败时按 chatPersistRetryDelays 有限重试；落库按消息标识幂等，重试不会重复通知。
+func (d *messageDispatcher) persistIncoming(ctx context.Context, handler Handler, chat ChatMessage) error {
+	// err 保存最近一次处理失败原因。
+	err := handler.HandleChatMessage(ctx, chat)
+	// delay 是当前重试前的等待时长。
+	for _, delay := range chatPersistRetryDelays {
+		if err == nil {
+			return nil
+		}
+		// sleepErr 表示账号停止等原因取消了重试等待。
+		if sleepErr := sleepCtx(ctx, delay); sleepErr != nil {
+			return err
+		}
+		err = handler.HandleChatMessage(ctx, chat)
+	}
+	return err
+}
+
+// dedupMessageID 返回消息的稳定去重标识；平台未提供消息 ID 时由会话、正文和创建时间组成。
+func dedupMessageID(decrypted map[string]any, chat *ChatMessage) string {
 	// msgID 用于本次流程后续判断的msgID
 	msgID := extractMessageID(decrypted)
 	if msgID == "" {
@@ -270,7 +325,13 @@ func (d *messageDispatcher) markAndCheckDedup(decrypted map[string]any, chat *Ch
 		}
 		msgID = chat.ChatID + "_" + chat.Text + "_" + createTime
 	}
+	return msgID
+}
 
+// markAndCheckDedup 提取消息 ID，检查有效期内是否已经处理。
+func (d *messageDispatcher) markAndCheckDedup(decrypted map[string]any, chat *ChatMessage) bool {
+	// msgID 是本条消息的稳定去重标识。
+	msgID := dedupMessageID(decrypted, chat)
 	d.dedupMu.Lock()
 	defer d.dedupMu.Unlock()
 	// now 用于本次流程后续判断的now
@@ -336,21 +397,21 @@ func (d *messageDispatcher) scheduleDebouncedReply(chat ChatMessage) {
 // 登记为等待合并的消息并顶替该会话尚未提交的回复生成，然后重置“合并等待”安静计时。
 // 买家在账号配置的合并等待时长内没有再发消息，计时器到期后才把这一批消息合并回复；
 // 从一批消息的第一条算起最迟 MessageDebounceMaxWait 必定到期，避免买家持续连发导致一直不回复。
-// ctx 必须来自账号生命周期任务；chat 是已完成去重的买家入站消息。
-func (d *messageDispatcher) receiveChat(ctx context.Context, chat ChatMessage) {
+// ctx 必须来自账号生命周期任务；chat 是已完成去重的买家入站消息。返回 false 表示消息落库最终失败。
+func (d *messageDispatcher) receiveChat(ctx context.Context, chat ChatMessage) bool {
 	// 接收链路的日志统一带账号与会话，落库失败与回复决策无需再逐条补参。
 	ctx = logging.With(ctx, slog.String("account", d.cookieID), slog.String("chat_id", chat.ChatID), slog.String("item_id", chat.ItemID))
 	ctx = mtop.WithAccountScope(ctx, d.cookieID)
 	// handler 是当前业务处理器，负责消息落库与新消息通知。
 	if handler := d.currentHandler(); handler != nil {
 		// err 是落库或通知失败原因；失败时不进入自动回复，与历史行为一致。
-		if err := handler.HandleChatMessage(ctx, chat); err != nil {
+		if err := d.persistIncoming(ctx, handler, chat); err != nil {
 			d.logger.ErrorContext(ctx, "处理聊天消息失败", "err", err)
-			return
+			return false
 		}
 	}
 	if d.reply == nil {
-		return
+		return true
 	}
 	// 先登记等待消息再读取窗口配置：登记会立刻取消同会话尚未提交的生成，不必等数据库读取。
 	d.reply.enqueueIncoming(chat)
@@ -369,6 +430,10 @@ func (d *messageDispatcher) receiveChat(ctx context.Context, chat ChatMessage) {
 			old.timer.Stop()
 		}
 		firstAt = old.firstAt
+		if old.lastMsg.arrival > chat.arrival {
+			// 更晚到达的消息已先完成落库，资格核验仍以买家最新一条为准。
+			chat = old.lastMsg
+		}
 	}
 	// delay 是距离计时器到期的时长：合并窗口，但不得超过从批次起点算起的硬上限。
 	delay := window
@@ -380,6 +445,7 @@ func (d *messageDispatcher) receiveChat(ctx context.Context, chat ChatMessage) {
 	entry := &debounceEntry{lastMsg: chat, deadline: now, firstAt: firstAt}
 	d.debounceTimers[chat.ChatID] = entry
 	entry.timer = time.AfterFunc(delay, func() { d.fireDebounced(chat.ChatID, entry.deadline) })
+	return true
 }
 
 // fireDebounced 在合并等待到期后开始一个回复轮次；deadline 不匹配说明计时器已被更新的消息替换，直接忽略。

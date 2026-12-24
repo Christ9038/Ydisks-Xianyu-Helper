@@ -246,8 +246,9 @@ func (s *Scheduler) scan(ctx context.Context) {
 		// orders、err 用于本次流程后续判断的orders、err
 		orders, err := s.center.store.Automation.DueReviewRequestOrdersAfter(ctx, afterOrderID, 200)
 		if err != nil {
+			// 求评价查询失败只放弃本轮求评价，后面的待发货兜底不受影响。
 			s.center.logger.Warn("扫描求评价计划任务失败", "err", err)
-			return
+			break
 		}
 		// order 表示当前遍历过程中的订单
 		for _, order := range orders {
@@ -316,7 +317,7 @@ func (s *Scheduler) scan(ctx context.Context) {
 		afterOrderID = orders[len(orders)-1].OrderID
 	}
 	// pendingCtx 为两条待发货扫描共享的单轮预算；任一慢任务达到预算都会把后续工作留给下一轮。
-	pendingCtx, pendingCancel := context.WithTimeout(ctx, s.pendingShipScanBudgetValue())
+	pendingCtx, pendingCancel := pendingShipScanContext(ctx, s.pendingShipScanBudgetValue())
 	// pendingTasksLeft 保存两条待发货扫描共享的单轮任务额度，避免两条扫描合计突破上限。
 	pendingTasksLeft := s.pendingShipScanMaxTasksValue()
 	// 待发货兜底扫描：付款系统消息丢失时，订单不会有任何运行记录，必须由订单状态补触发。
@@ -343,7 +344,7 @@ func (s *Scheduler) scanPendingShipResumes(ctx context.Context) {
 		return
 	}
 	// scanCtx 为直接调用该扫描入口时提供的独立单轮预算；正式调度由 scan 传入共享预算上下文。
-	scanCtx, cancel := context.WithTimeout(ctx, s.pendingShipScanBudgetValue())
+	scanCtx, cancel := pendingShipScanContext(ctx, s.pendingShipScanBudgetValue())
 	defer cancel()
 	s.scanPendingShipResumesWithContext(scanCtx)
 }
@@ -465,7 +466,7 @@ func (s *Scheduler) scanPendingShipResumesWithContextAndLimit(ctx context.Contex
 				"account", candidate.Order.CookieID, "order_id", candidate.Order.OrderID,
 				"run_id", candidate.RunID, "action_cursor", candidate.ActionCursor, "previous_status", candidate.Status)
 			// taskCtx 限制单次执行预算，上游接口挂起时不能让分钟级扫描被永久拖住。
-			taskCtx, cancel := context.WithTimeout(ctx, pendingShipTaskTimeout)
+			taskCtx, cancel := pendingShipTaskContext(ctx)
 			// task 携带运行快照里冻结的动作计划与运行标识：执行链必须沿用运行创建时的计划，
 			// 不能把数字游标套用到管理员后来修改过的规则上。
 			// task 是从本地卖家订单和已冻结运行计划恢复的任务；显式标记卖家，避免被 WS 未知角色门禁误拦截。
@@ -613,9 +614,20 @@ func (s *Scheduler) runRecoveryTasks(ctx context.Context) error {
 		task.Raw["automation_run_id"] = run.ID
 		task.Raw["automation_rule_id"] = run.RuleID
 		// executeErr 保存恢复运行本轮执行的最终结果，用于区分成功、延期和失败。
+		// loginBefore 是执行前的登录态指纹，平台阻断时用于判断账号后来是否重新登录。
+		loginBefore := s.center.taskRunner.loginCredentialFingerprint(ctx, run.CookieID)
+		// executeErr 保存恢复运行本轮执行的最终结果。
 		executeErr := s.center.executeRule(ctx, task, *rule)
 		if isPlatformBlockErr(executeErr) {
 			blockedAccounts[run.CookieID] = struct{}{}
+		}
+		// prepErr 表示运行已领取但前置准备失败，运行仍停留在 running，必须在此推迟或转人工。
+		var prepErr *preparationError
+		if errors.As(executeErr, &prepErr) {
+			// 前置准备只读取平台数据，被阻断后登记账号级暂停，直到凭证变化才继续请求。
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, run.CookieID, loginBefore, executeErr)
+			resultErr = errors.Join(resultErr, s.settleRecoveryPreparationFailure(ctx, run.ID, executeErr))
+			continue
 		}
 		switch {
 		case executeErr == nil:
@@ -628,6 +640,34 @@ func (s *Scheduler) runRecoveryTasks(ctx context.Context) error {
 		}
 	}
 	return resultErr
+}
+
+// recoveryPreparationMaxAttempts 是恢复运行因前置准备失败而推迟的代次上限，达到后转人工处理。
+const recoveryPreparationMaxAttempts = 6
+
+// settleRecoveryPreparationFailure 收口已领取但前置准备失败的恢复运行：未达上限时推迟 10 分钟，
+// 达到上限时转人工处理并通知，避免无法补全事实的订单无限重试且用户毫不知情。
+func (s *Scheduler) settleRecoveryPreparationFailure(ctx context.Context, runID int64, cause error) error {
+	// settleCtx、cancel 给本地状态写入独立预算，扫描取消时也要完成收口。
+	settleCtx, cancel := newAutomationRunCompensationContext(ctx)
+	defer cancel()
+	// run、readErr 是领取后的最新运行，用于按当前代次条件更新。
+	run, readErr := s.center.store.Automation.GetRun(settleCtx, runID)
+	if readErr != nil {
+		return fmt.Errorf("读取前置失败的恢复运行: %w", readErr)
+	}
+	if run.Status != "running" || run.ActionStarted {
+		return nil
+	}
+	if run.AttemptCount >= recoveryPreparationMaxAttempts && !isPlatformBlockErr(cause) {
+		return s.quarantineRunForReview(settleCtx, *run, fmt.Sprintf("前置准备连续失败，已停止自动恢复: %v", cause))
+	}
+	s.center.logger.Warn("自动化恢复任务前置准备失败，已推迟", "run_id", runID, "attempt", run.AttemptCount, "err", cause)
+	// postponeErr 保存推迟写入失败的原因；失败时租约到期后仍会再次扫描。
+	if postponeErr := s.center.store.Automation.PostponeRecoveryRun(settleCtx, runID, run.AttemptCount, time.Now().UTC().Add(10*time.Minute).Unix()); postponeErr != nil {
+		return fmt.Errorf("推迟前置失败的恢复运行: %w", postponeErr)
+	}
+	return nil
 }
 
 // quarantineRunForReview 将恢复运行置为人工核对并发送运维通知；写入失败时返回统一 needs_review 错误，禁止调用方误认为状态已收口。

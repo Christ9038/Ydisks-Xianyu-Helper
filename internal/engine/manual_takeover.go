@@ -104,6 +104,61 @@ func (t *manualTakeoverTracker) recordSystemSend(chatID, messageType, content st
 	t.evictOldestSystemChatLocked()
 }
 
+// manualMark 描述一次网页人工发送对人工介入标记的替换：at 是新标记时间，previous 是旧标记时间（零值表示原本没有）。
+type manualMark struct {
+	// at 是本次写入的标记时间；零值表示没有写入。
+	at time.Time
+	// previous 是写入前仍有效的标记时间。
+	previous time.Time
+}
+
+// forgetSystemSend 删除最近一条与类型和正文相同的系统发送记录，用于平台明确拒绝的发送。
+func (t *manualTakeoverTracker) forgetSystemSend(chatID, messageType, content string) {
+	if t == nil {
+		return
+	}
+	// key、wantType、wantContent 是归一化后的会话标识、消息类型与正文，与登记时保持一致。
+	key, wantType, wantContent := normalizeOutgoingIdentity(chatID), normalizeOutgoingEchoType(messageType), strings.TrimSpace(content)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// records 是该会话尚未被回显消费的系统发送记录。
+	records := t.systemSent[key]
+	for // index 从最新一条向前查找，避免删掉更早且仍等待回显的同文消息。
+	index := len(records) - 1; index >= 0; index-- {
+		if records[index].messageType != wantType || records[index].content != wantContent {
+			continue
+		}
+		records = append(records[:index], records[index+1:]...)
+		if len(records) == 0 {
+			delete(t.systemSent, key)
+		} else {
+			t.systemSent[key] = records
+		}
+		return
+	}
+}
+
+// restoreManual 撤销 mark 对应的人工介入标记；期间已有更新的人工回复时保持不变。
+func (t *manualTakeoverTracker) restoreManual(chatID string, mark manualMark) {
+	if t == nil || mark.at.IsZero() {
+		return
+	}
+	// key 是归一化后的会话标识。
+	key := normalizeOutgoingIdentity(chatID)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// current、ok 是当前标记时间及其是否存在。
+	if current, ok := t.lastManualAt[key]; !ok || !current.Equal(mark.at) {
+		return
+	}
+	if mark.previous.IsZero() {
+		delete(t.lastManualAt, key)
+	} else {
+		t.lastManualAt[key] = mark.previous
+	}
+	t.advanceHandoffLocked(key)
+}
+
 // observeOwnEcho 判定一条自身 WebSocket 回显是否为人工发送；是则记录人工介入时间并返回 true。
 // sentAt 是平台消息创建时间（零值表示未知）；本系统发出的消息会消费一条登记并返回 false。
 // 判定原则是宁可漏判人工也不误判：误判会让 AI 被自己的回复暂停。

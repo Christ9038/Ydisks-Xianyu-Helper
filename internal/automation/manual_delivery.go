@@ -157,8 +157,9 @@ func (c *Center) handleExistingManualDelivery(ctx context.Context, task Task, ru
 			sent, replayErr := c.claimAndReplayDeliveryProof(ctx, task, run)
 			return true, sent, replayErr
 		}
-		if run.Status == "failed" && run.SentCount == 0 {
-			return true, 0, fmt.Errorf("上次人工发货尚未发送任何内容，正在等待安全重试；请稍后重新发起完整发货")
+		if run.Status == "failed" && run.SentCount == 0 && run.ActionCursor == 0 && !strings.HasPrefix(run.ErrorMessage, db.NoRetryErrorPrefix) {
+			// 上次人工发货确定没有发出任何内容，也没有取卡结果需要核对，本次请求可以直接重新执行。
+			return false, 0, nil
 		}
 		return true, 0, fmt.Errorf("上次人工发货结果不确定且没有可安全重发的内容快照，请先在自动化异常中核对")
 	}
@@ -225,14 +226,23 @@ func (c *Center) executeManualDeliveryRule(ctx context.Context, task Task, rule 
 		if existingErr != nil {
 			return 0, existingErr
 		}
-		// sent、handlingErr 保存已有人工运行的快照补发数量和处理失败原因。
-		_, sent, handlingErr := c.handleExistingManualDelivery(ctx, plannedTask, existingRun)
+		// handled、sent、handlingErr 保存已有人工运行是否已处理、快照补发数量和处理失败原因。
+		handled, sent, handlingErr := c.handleExistingManualDelivery(ctx, plannedTask, existingRun)
+		if !handled {
+			return 0, fmt.Errorf("该订单的人工完整发货刚被其他请求领取，请稍后刷新查看结果")
+		}
 		return sent, handlingErr
 	}
 	// run、runErr 保存刚创建运行的可比较代次及读取失败原因。
 	run, runErr := c.store.Automation.GetRun(ctx, runID)
 	if runErr != nil {
 		return 0, runErr
+	}
+	if run.AttemptCount > 1 {
+		// 重领零进度的人工运行时按现行规则重新生成了计划，快照必须同步更新，后续补发才会使用同一份计划。
+		if snapshotErr := c.store.Automation.UpdateRunSnapshot(ctx, runID, run.AttemptCount, string(rawJSON)); snapshotErr != nil {
+			return 0, c.finishManualDeliveryRun(runID, run.AttemptCount, 0, fmt.Errorf("更新人工发货运行快照: %w", snapshotErr))
+		}
 	}
 	// sent、deferred、executeErr 保存运行执行的发货数量、延迟标志和动作失败原因。
 	sent, deferred, executeErr := c.executeRunActions(ctx, plannedTask, rule.ID, run, plannedTask.ActionPlan, true)
@@ -444,6 +454,15 @@ func (c *Center) refillPartialDeliveryProof(ctx context.Context, task Task, run 
 	// refillTask 固定为单个订单单位，避免把原订单数量再次乘入剩余数量。
 	refillTask := task
 	refillTask.Quantity = "1"
+	// frozen 是运行创建时的任务快照：全商品授权只存在于快照，丢失后多规格订单的补取会被误判为规格不匹配；
+	// 规格只在当前任务缺失时沿用快照，订单规格确实变化时仍须停止补取。
+	var frozen Task
+	if json.Unmarshal([]byte(run.RawEventJSON), &frozen) == nil {
+		refillTask.AllowAllItems = frozen.AllowAllItems
+		if strings.TrimSpace(refillTask.SpecName) == "" && strings.TrimSpace(refillTask.SpecValue) == "" {
+			refillTask.SpecName, refillTask.SpecValue = frozen.SpecName, frozen.SpecValue
+		}
+	}
 	// refillAction 按尚缺单位数执行，数量不再乘入原订单数量。
 	refillAction.DeliveryCount = remaining
 	// pendingProof 在任何库存消费前保存占用；崩溃、取消或后续快照写入失败都不会丢失该保护。

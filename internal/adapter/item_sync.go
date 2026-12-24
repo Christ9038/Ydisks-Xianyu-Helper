@@ -54,13 +54,21 @@ func (r *ItemSyncRepository) OwnsAccount(ctx context.Context, userID int64, cook
 	return ownerID == userID, nil
 }
 
+// itemSyncPersistTimeout 是平台请求结束后写回 Cookie 与商品快照的独立时限。
+const itemSyncPersistTimeout = 30 * time.Second
+
+// syncAllTimeout 按允许读取的页数计算全量同步时限；每页都要等待账号级节流，固定两分钟读不完多页商品。
+func syncAllTimeout(maxPages int) time.Duration {
+	return 2*time.Minute + time.Duration(max(maxPages, 0))*10*time.Second
+}
+
 // SyncAll 读取平台商品全集、使用列表卡片的多规格标记并完成本地 reconcile。
 func (r *ItemSyncRepository) SyncAll(ctx context.Context, query itemapp.SyncQuery) (itemapp.SyncAllResult, error) {
 	if r.logger != nil {
 		r.logger.Info("开始全量同步商品，多规格判断来源为列表 isSKU 字段", "account_id", query.CookieID, "page_size", query.PageSize, "max_pages", query.MaxPages)
 	}
 	// requestCtx、cancel 控制全量同步的最长执行时间。
-	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	requestCtx, cancel := context.WithTimeout(ctx, syncAllTimeout(query.MaxPages))
 	defer cancel()
 	// latest、cookieValue、requestContext、session、unlock 保存远端请求使用的凭证快照及锁。
 	latest, cookieValue, requestContext, session, unlock, err := r.begin(requestCtx, query)
@@ -72,24 +80,27 @@ func (r *ItemSyncRepository) SyncAll(ctx context.Context, query itemapp.SyncQuer
 	// result、callErr 保存平台全集结果和调用错误。
 	result, callErr := r.mtopClient().FetchAllItems(requestContext, cookieValue, query.PageSize, query.MaxPages)
 	// latest、session 和 callErr 通过重新加锁的提交阶段处理平台 Cookie 变化。
-	latest, session, callErr, err = r.finishRemote(requestCtx, query, latest, session, callErr)
+	// persistCtx、persistCancel 给本地写回独立预算：平台请求耗尽时限或页面关闭都不能丢掉平台已换发的 Cookie。
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), itemSyncPersistTimeout)
+	defer persistCancel()
+	latest, session, callErr, err = r.finishRemote(persistCtx, query, latest, session, callErr)
 	if err != nil {
 		return itemapp.SyncAllResult{}, err
 	}
 	if callErr != nil {
-		r.recoverExpired(requestCtx, query.CookieID, callErr)
+		r.recoverExpired(persistCtx, query.CookieID, callErr)
 		return itemapp.SyncAllResult{}, syncStageError(itemapp.SyncErrorPlatform, callErr)
 	}
 	if result == nil {
 		return itemapp.SyncAllResult{}, syncStageError(itemapp.SyncErrorPlatform, errors.New("商品列表接口未返回结果"))
 	}
 	// persistErr 保存列表请求完成后的 Cookie 会话提交错误；列表卡片已包含同步所需的多规格布尔标记。
-	persistErr := r.persistAfterListResponse(requestCtx, query, latest, session, cookieValue, result.UpdatedCookies)
+	persistErr := r.persistAfterListResponse(persistCtx, query, latest, session, cookieValue, result.UpdatedCookies)
 	if persistErr != nil {
 		return itemapp.SyncAllResult{}, persistErr
 	}
 	// syncResult、syncErr 保存本地全集 reconcile 结果及错误。
-	syncResult, syncErr := r.syncItems(requestCtx, query.CookieID, result.Items)
+	syncResult, syncErr := r.syncItems(persistCtx, query.CookieID, result.Items)
 	if syncErr != nil {
 		return itemapp.SyncAllResult{}, syncStageError(itemapp.SyncErrorPersistence, syncErr)
 	}

@@ -553,6 +553,16 @@ func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.
 	var lastError string
 	// item 表示当前遍历过程中的商品
 	for _, item := range items.Items {
+		// allowed、allowedErr 是当前账号是否仍可执行自动化及读取错误；整批擦亮可能持续很久，停用或暂停必须立即生效。
+		allowed, allowedErr := c.accountAutomationAllowed(ctx, settings.CookieID)
+		if allowedErr != nil || !allowed {
+			// stopErr 说明批次提前结束的原因。
+			stopErr := allowedErr
+			if stopErr == nil {
+				stopErr = errors.New("账号已暂停或停用，擦亮已停止")
+			}
+			return summary, errors.Join(stopErr, c.finishAccountTaskRun(ctx, runKey, "failed", summary.Success, summary.Failed, stopErr.Error(), time.Now().UTC().Add(10*time.Minute).Unix()))
+		}
 		// result、polishErr 用于本次流程后续判断的result、polishErr
 		result, polishErr := c.client().PolishItem(credential.requestContext, current, item.ID)
 		if polishErr != nil || result == nil || !result.Success {

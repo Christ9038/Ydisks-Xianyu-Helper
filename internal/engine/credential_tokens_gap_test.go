@@ -129,8 +129,8 @@ func TestRefreshTokenFailureBranches(t *testing.T) {
 		var acc *Account
 		acc, store = gapCredentialAccount(t, client)
 		// err 保存 refreshToken 调用返回的错误，随后断言它是否符合该场景的预期
-		if _, _, err := acc.refreshToken(ctx); err == nil || !strings.Contains(err.Error(), "重试次数已达上限") {
-			t.Fatalf("应报重试耗尽: %v", err)
+		if _, _, err := acc.refreshToken(ctx); err == nil || !strings.Contains(err.Error(), "登录凭证持续变化") || mtop.IsRiskVerificationErr(err) {
+			t.Fatalf("仅凭证变化应报持续变化且不归类为风控: %v", err)
 		}
 	})
 	t.Run("响应Cookie写回失败", func(t *testing.T) {
@@ -177,12 +177,16 @@ func TestAdoptTokenResponseCookiesBranches(t *testing.T) {
 		// complete 是声明快照完整但 Jar 为空的响应。
 		complete := &mtop.RefreshResult{UpdatedCookies: "unb=123", CookieSnapshotComplete: true}
 		// cookie 保存被测函数返回的 Cookie 字符串 ；err 保存 adoptTokenResponseCookies 调用返回的错误，随后断言它是否符合该场景的预期
-		if cookie, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err != nil || cookie != "unb=123" {
+		if cookie, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err != nil || cookie == "unb=123" {
+			t.Fatalf("凭证已被并发流程替换时应保留数据库最新值: %q %v", cookie, err)
+		}
+		// 以数据库当前值作为请求快照时才允许写回。
+		if cookie, err := acc.adoptTokenResponseCookies(ctx, acc.currentCookieStr(), complete); err != nil || cookie != "unb=123" { // cookie、err 是写回结果。
 			t.Fatalf("完整快照应写回: %q %v", cookie, err)
 		}
 		blockCookieUpdates(t, store)
 		// err 保存 adoptTokenResponseCookies 调用返回的错误，随后断言它是否符合该场景的预期
-		if _, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err == nil {
+		if _, err := acc.adoptTokenResponseCookies(ctx, "unb=123", complete); err == nil {
 			t.Fatal("写回失败应报错")
 		}
 	})
@@ -221,7 +225,7 @@ func TestTokenCaptchaRecoveryBranches(t *testing.T) {
 	}
 	blockCookieUpdates(t, store)
 	// ok 表示 tryTokenCaptchaRecovery 是否按预期完成动作
-	if _, ok := acc.tryTokenCaptchaRecovery(ctx, "a=1", "dev", riskErr); ok {
+	if _, ok := acc.tryTokenCaptchaRecovery(ctx, acc.currentCookieStr(), "dev", riskErr); ok {
 		t.Fatal("写回失败应放弃恢复")
 	}
 }

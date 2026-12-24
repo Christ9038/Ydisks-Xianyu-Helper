@@ -100,13 +100,39 @@ func (s *Scheduler) paidRecoveryReady(ctx context.Context, task Task, run db.Aut
 	return true, nil
 }
 
+// pendingShipScanParentKey 是扫描上下文中保存调度器父上下文的键类型。
+type pendingShipScanParentKey struct{}
+
+// pendingShipScanContext 创建受单轮预算约束的扫描上下文，并记住不含预算的父上下文，供单个任务派生自己的时限。
+func pendingShipScanContext(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(parent, pendingShipScanParentKey{}, parent), budget)
+}
+
+// pendingShipTaskContext 为单个兜底任务派生完整的执行时限：扫描预算只决定是否再开始新任务，
+// 不得在发卡或确认发货途中取消已经开始的任务；调度器停止时仍会立即取消。返回的函数必须调用以释放资源。
+func pendingShipTaskContext(scanCtx context.Context) (context.Context, context.CancelFunc) {
+	// parent、ok 是调度器父上下文；直接传入普通上下文的调用方沿用其自身取消边界。
+	parent, ok := scanCtx.Value(pendingShipScanParentKey{}).(context.Context)
+	if !ok {
+		return context.WithTimeout(scanCtx, pendingShipTaskTimeout)
+	}
+	// taskCtx 保留扫描上下文中的日志字段，但不继承其预算取消。
+	taskCtx, cancel := context.WithTimeout(context.WithoutCancel(scanCtx), pendingShipTaskTimeout)
+	// stop 解除父上下文取消监听。
+	stop := context.AfterFunc(parent, cancel)
+	return taskCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 // scanPendingShipDeliveries 兜底扫描没有付款运行的待发货订单并补触发自动发货。
 func (s *Scheduler) scanPendingShipDeliveries(ctx context.Context) {
 	if ctx == nil {
 		return
 	}
 	// scanCtx、cancel 为直接调用入口提供独立预算及释放函数。
-	scanCtx, cancel := context.WithTimeout(ctx, s.pendingShipScanBudgetValue())
+	scanCtx, cancel := pendingShipScanContext(ctx, s.pendingShipScanBudgetValue())
 	defer cancel()
 	_ = s.scanPendingShipDeliveriesWithContextAndLimit(scanCtx, s.pendingShipScanMaxTasksValue())
 }
@@ -205,7 +231,7 @@ func (s *Scheduler) scanPendingShipDeliveriesWithContextAndLimit(ctx context.Con
 			leftTasks--
 			s.center.logger.Info("付款系统消息缺失，按订单状态补触发自动发货", "account", order.CookieID, "order_id", order.OrderID, "item_id", order.ItemID)
 			// taskCtx、cancel 为单个兜底任务提供执行预算及释放函数。
-			taskCtx, cancel := context.WithTimeout(ctx, pendingShipTaskTimeout)
+			taskCtx, cancel := pendingShipTaskContext(ctx)
 			// task 保存待发货订单转换后的自动化任务载荷。
 			// task 是由本地待发货订单扫描构造的可信卖家任务；它不依赖 WS 卡片中的 role 字段。
 			task := Task{Source: "scheduler", AccountID: order.CookieID, OrderRole: OrderRoleSeller, TriggerType: TriggerOrderPaid, ChatID: order.ChatID, OrderID: order.OrderID, ItemID: order.ItemID, BuyerID: order.BuyerID, Text: "付款系统消息缺失，按订单状态补触发自动发货", Raw: map[string]any{"source": "scheduler", "order_id": order.OrderID}}

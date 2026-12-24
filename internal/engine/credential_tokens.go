@@ -91,6 +91,8 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		credentialUnlock()
 		credentialLocked = false
 	}
+	// lastRiskErr 保存本次流程最近一次平台风控错误；重试用尽时据此登记账号风控阻断，而不是当作普通失败继续重试。
+	var lastRiskErr error
 	for // captchaRetry 用于本次流程后续判断的captcha重试
 	captchaRetry := 0; captchaRetry < 3; captchaRetry++ {
 		// res、err 保存本轮平台 Token 请求结果及其传输或业务失败原因。
@@ -124,13 +126,28 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		}
 		// persistErr 用于本次流程后续判断的persistErr
 		var persistErr error
+		// requestCookies 是本次请求使用的 Cookie 快照，用于识别响应因凭证已更新而未被采用。
+		requestCookies := cookieStr
 		cookieStr, persistErr = a.adoptTokenResponseCookies(ctx, cookieStr, res)
 		if persistErr != nil {
 			a.setLastTokenStatus(tokenRefreshFailedAPI)
 			a.clearCurrentToken()
 			return "", "", fmt.Errorf("保存 token 响应 Cookie: %w", persistErr)
 		}
+		if res != nil && cookieStr != requestCookies && cookieStr != res.UpdatedCookies {
+			// 登录凭证在响应写回前已被并发流程替换：旧响应的 Token 不能绑定到新凭证，使用最新凭证重新请求。
+			// latestMetadata、metadataErr 是与最新凭证对应的 metadata 及读取失败原因。
+			latestMetadata, metadataErr := a.store.Cookies.GetCookieMetadata(ctx, a.CookieID)
+			if metadataErr != nil {
+				a.setLastTokenStatus(tokenRefreshFailedAPI)
+				a.clearCurrentToken()
+				return "", "", metadataErr
+			}
+			metadataJSON = latestMetadata
+			continue
+		}
 		if err != nil && mtop.IsRiskVerificationErr(err) {
+			lastRiskErr = err
 			// 风控恢复是外部调用，不能在共享凭证锁内执行。
 			if credentialLocked {
 				credentialUnlock()
@@ -139,6 +156,17 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			if // recovered、ok 用于本次流程后续判断的recovered、ok
 			recovered, ok := a.tryTokenCaptchaRecovery(ctx, cookieStr, deviceID, err); ok {
 				cookieStr = recovered.UpdatedCookies
+				if a.store != nil && a.store.Cookies != nil {
+					// 滑块恢复已改写 Cookie 与 metadata，必须重载完整快照，否则下一轮会误判凭证被并发修改而丢弃有效 Token。
+					// recoveredData、recoveredErr 是恢复后落库的最新凭证视图及读取错误。
+					recoveredData, recoveredErr := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
+					if recoveredErr != nil {
+						a.setLastTokenStatus(tokenRefreshFailedAPI)
+						a.clearCurrentToken()
+						return "", "", recoveredErr
+					}
+					cookieStr, metadataJSON = recoveredData.Value, recoveredData.MetadataJSON
+				}
 				// 重取地址时即使拿到了 accessToken，参考实现也不会直接采用；
 				// 它会清缓存后重新走一次标准 token 请求。
 				continue
@@ -193,10 +221,16 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 		return res.AccessToken, cookieStr, nil
 	}
 
-	a.setLastTokenStatus(tokenRefreshFailedCaptcha)
 	a.clearCurrentToken()
 	a.clearTokenCache(ctx)
-	return "", "", fmt.Errorf("滑块验证重试次数已达上限")
+	if lastRiskErr != nil {
+		a.markTokenCaptchaFailure()
+		a.setLastTokenStatus(tokenRefreshFailedCaptcha)
+		return "", "", fmt.Errorf("滑块验证重试次数已达上限: %w", lastRiskErr)
+	}
+	// 没有遇到风控，仅因凭证被并发流程连续更新而放弃本次请求，按普通失败退避后重试。
+	a.setLastTokenStatus(tokenRefreshFailedAPI)
+	return "", "", errors.New("请求 token 期间登录凭证持续变化")
 }
 
 // requestPlatformToken 使用具备凭证快照能力的客户端请求 Token；旧客户端保持扁平 Cookie 兼容路径。
@@ -242,42 +276,67 @@ func (c *credentialCoordinator) adoptTokenResponseCookies(ctx context.Context, c
 		return cookieStr, nil
 	}
 	if a.store != nil && a.store.Cookies != nil {
-		metadata, detailErr := a.store.Cookies.GetCookieMetadata(ctx, a.CookieID) // metadata 只包含 token 响应 Cookie 合并所需的快照信息。
-		if detailErr != nil {
-			return cookieStr, detailErr
+		// updatedCookies、metadata、adopted、persistErr 是临界区内的合并结果、是否由本次响应写入及失败原因。
+		updatedCookies, metadata, adopted, persistErr := c.persistTokenResponseCookies(ctx, cookieStr, res)
+		if persistErr != nil {
+			return cookieStr, persistErr
 		}
-		// metadata 已在 repository 层按账号作用域解密，不读取旧 Cookie 或登录秘密。
-		// 下面继续根据响应类型合并已有快照，并由 UpdateRenewalCookie 统一持久化。
-		// 错误返回和运行时状态更新顺序保持原有 token 响应语义。
-		// 只有 token 响应本身发生变化时才进入后续快照合并逻辑。
-		if res.CookieSnapshotComplete {
-			// snapshot 用于本次流程后续判断的snapshot
-			snapshot := cookierefresh.NormalizeSnapshot(res.CookieSnapshot)
-			if snapshot == nil {
-				snapshot = []cookierefresh.BrowserCookie{}
-			}
-			metadata = cookierefresh.MetadataWithSnapshot(metadata, snapshot)
-		} else if // snapshot、snapshotOK 用于本次流程后续判断的snapshot、snapshotOK
-		snapshot, snapshotOK := cookierefresh.SnapshotFromMetadataOK(metadata); snapshotOK {
-			// 扁平结果不能凭空证明 Jar 完整；仅在已有权威 Jar 时按已知
-			// Domain/Path 身份对值做兼容合并。
-			snapshot = cookierefresh.ReconcileSnapshotWithCookieString(snapshot, res.UpdatedCookies)
-			metadata = cookierefresh.MetadataWithSnapshot(metadata, snapshot)
-		} else {
-			metadata = cookierefresh.MetadataWithoutSnapshot(metadata)
+		a.replaceCredentialState(updatedCookies, credentialStateFingerprint(updatedCookies, metadata))
+		if adopted {
+			// 通知会进入 Handler，必须在释放凭证锁之后执行。
+			a.notifyCredentialUpdated(ctx)
 		}
-		if // err 用于本次流程后续判断的err
-		err := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, res.UpdatedCookies, metadata, time.Now().Unix()); err != nil {
-			return cookieStr, err
-		}
-		a.replaceCredentialState(res.UpdatedCookies, credentialStateFingerprint(res.UpdatedCookies, metadata))
-		a.notifyCredentialUpdated(ctx)
-		return res.UpdatedCookies, nil
+		return updatedCookies, nil
 	}
 	if res.UpdatedCookies != cookieStr {
 		a.replaceCookieStr(res.UpdatedCookies)
 	}
 	return res.UpdatedCookies, nil
+}
+
+// persistTokenResponseCookies 在账号凭证锁内把 Token 响应 Cookie 合并进数据库；requestCookies 是发起请求时的 Cookie 快照。
+// 数据库凭证已被扫码登录等并发流程更新时不写入，返回最新凭证与 adopted=false，避免旧响应覆盖新登录态。
+func (c *credentialCoordinator) persistTokenResponseCookies(ctx context.Context, requestCookies string, res *mtop.RefreshResult) (string, string, bool, error) {
+	// a 是本凭证协调器绑定的账号 facade，提供凭证仓储与账号凭证锁。
+	a := c.account
+	// unlock 释放账号级凭证锁；临界区内只有本地数据库读写。
+	unlock := a.store.LockAccountCredentials(a.CookieID)
+	defer unlock()
+	// latest、loadErr 是锁内重读的最新凭证视图及读取失败原因。
+	latest, loadErr := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
+	if loadErr != nil {
+		return "", "", false, loadErr
+	}
+	// metadata 只包含 token 响应 Cookie 合并所需的快照信息。
+	metadata := latest.MetadataJSON
+	if latest.Value != requestCookies && latest.Value != res.UpdatedCookies {
+		return latest.Value, metadata, false, nil
+	}
+	// metadata 已在 repository 层按账号作用域解密，不读取旧 Cookie 或登录秘密。
+	// 下面继续根据响应类型合并已有快照，并由 UpdateRenewalCookie 统一持久化。
+	// 错误返回和运行时状态更新顺序保持原有 token 响应语义。
+	// 只有 token 响应本身发生变化时才进入后续快照合并逻辑。
+	if res.CookieSnapshotComplete {
+		// snapshot 用于本次流程后续判断的snapshot
+		snapshot := cookierefresh.NormalizeSnapshot(res.CookieSnapshot)
+		if snapshot == nil {
+			snapshot = []cookierefresh.BrowserCookie{}
+		}
+		metadata = cookierefresh.MetadataWithSnapshot(metadata, snapshot)
+	} else if // snapshot、snapshotOK 用于本次流程后续判断的snapshot、snapshotOK
+	snapshot, snapshotOK := cookierefresh.SnapshotFromMetadataOK(metadata); snapshotOK {
+		// 扁平结果不能凭空证明 Jar 完整；仅在已有权威 Jar 时按已知
+		// Domain/Path 身份对值做兼容合并。
+		snapshot = cookierefresh.ReconcileSnapshotWithCookieString(snapshot, res.UpdatedCookies)
+		metadata = cookierefresh.MetadataWithSnapshot(metadata, snapshot)
+	} else {
+		metadata = cookierefresh.MetadataWithoutSnapshot(metadata)
+	}
+	// err 是合并结果落库失败的原因；失败时调用方保留原凭证。
+	if err := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, res.UpdatedCookies, metadata, time.Now().Unix()); err != nil {
+		return "", "", false, err
+	}
+	return res.UpdatedCookies, metadata, true, nil
 }
 
 // tryTokenCaptchaRecovery 封装try令牌CaptchaRecovery业务协调。

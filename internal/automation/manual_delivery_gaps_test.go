@@ -200,7 +200,8 @@ func TestHandleExistingManualDeliveryMatrix(t *testing.T) {
 	}{
 		{"执行中", db.AutomationRun{Status: "running"}, "正在执行"},
 		{"补取占用", db.AutomationRun{Status: "failed", DeliveryProof: db.AutomationDeliveryProof{RefillPending: true}}, "补取卡密"},
-		{"失败未发送", db.AutomationRun{Status: "failed"}, "尚未发送"},
+		{"失败未发送但禁止重试", db.AutomationRun{Status: "failed", ErrorMessage: db.NoRetryErrorPrefix + " x"}, "不确定"},
+		{"失败未发送但已有进度", db.AutomationRun{Status: "failed", ActionCursor: 1}, "不确定"},
 		{"失败已发送无快照", db.AutomationRun{Status: "failed", SentCount: 1}, "不确定"},
 		{"人工核对无快照", db.AutomationRun{Status: "needs_review"}, "不确定"},
 		{"已完成", db.AutomationRun{Status: "success"}, "已完成完整发货"},
@@ -217,6 +218,13 @@ func TestHandleExistingManualDeliveryMatrix(t *testing.T) {
 			}
 		})
 	}
+	t.Run("确定未发送时允许重新执行", func(t *testing.T) {
+		// handled、sent、err 保存零进度失败运行的处理结论。
+		handled, sent, err := center.handleExistingManualDelivery(context.Background(), Task{}, &db.AutomationRun{Status: "failed"})
+		if handled || sent != 0 || err != nil {
+			t.Fatalf("handled=%v sent=%d err=%v", handled, sent, err)
+		}
+	})
 	t.Run("有快照时进入补发领取", func(t *testing.T) {
 		// ctx、store、center2、order、cleanup 保存人工发货夹具。
 		ctx, store, center2, _, _, order, cleanup := newManualDeliveryFixture(t, "existing-proof")

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"xianyu-go/internal/db"
 	"xianyu-go/internal/logging"
 	"xianyu-go/internal/xianyu/egress"
 	"xianyu-go/internal/xianyu/mtop"
@@ -58,8 +59,12 @@ func (c *connectionCoordinator) run(parent context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		// 账号是否被禁用。
-		if !a.store.Cookies.GetStatus(ctx, a.CookieID) {
+		// enabled、statusErr 是账号当前启用状态及等待被取消的原因；数据库瞬时故障不会被当成“已禁用”。
+		enabled, statusErr := c.waitAccountStatus(ctx)
+		if statusErr != nil {
+			return statusErr
+		}
+		if !enabled {
 			a.logger.Info("账号已禁用，停止主循环")
 			return nil
 		}
@@ -260,6 +265,32 @@ func (c *connectionCoordinator) handleWSOpenFailure(ctx context.Context, openErr
 	return sleepCtx(ctx, a.dialRetryDelay())
 }
 
+// waitAccountStatus 读取账号启用状态；账号不存在按停用处理。数据库读取失败时按拨号退避持续重试，
+// 避免一次瞬时故障让启用中的账号永久退出连接循环；仅 ctx 取消时返回错误。
+func (c *connectionCoordinator) waitAccountStatus(ctx context.Context) (bool, error) {
+	// a 是当前连接协调器绑定的账号 facade。
+	a := c.account
+	for // failures 是本次等待内连续读取失败的次数，决定退避时长。
+	failures := 1; ; failures++ {
+		// enabled、err 保存启用状态及读取失败原因。
+		enabled, err := a.store.Cookies.Status(ctx, a.CookieID)
+		if err == nil {
+			return enabled, nil
+		}
+		if errors.Is(err, db.ErrNotFound) {
+			return false, nil
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		a.logger.Warn("读取账号启用状态失败，稍后重试", "failures", failures, "err", err)
+		// sleepErr 表示退避等待被账号停止取消。
+		if sleepErr := sleepCtx(ctx, a.statusRetryDelay(failures)); sleepErr != nil {
+			return false, sleepErr
+		}
+	}
+}
+
 // prepareRun 建立账号生命周期、记录 worker 并执行首次 API 续期；返回 false 表示账号已禁用。
 func (c *connectionCoordinator) prepareRun(ctx context.Context, cancel context.CancelFunc) (bool, error) {
 	// a 是当前连接协调器绑定的账号 facade；生命周期只能在它完整构造后开始。
@@ -267,9 +298,16 @@ func (c *connectionCoordinator) prepareRun(ctx context.Context, cancel context.C
 	if !a.lifecycle.start(ctx, cancel) {
 		return false, context.Canceled
 	}
-	if a.store != nil && a.store.Cookies != nil && !a.store.Cookies.GetStatus(ctx, a.CookieID) {
-		a.logger.Info("账号在启动续期前已禁用")
-		return false, nil
+	if a.store != nil && a.store.Cookies != nil {
+		// enabled、statusErr 是账号启用状态及等待被取消的原因。
+		enabled, statusErr := c.waitAccountStatus(ctx)
+		if statusErr != nil {
+			return false, statusErr
+		}
+		if !enabled {
+			a.logger.Info("账号在启动续期前已禁用")
+			return false, nil
+		}
 	}
 	// 风控阻断必须在启动续期和 Token 请求之前检查：续期后重启、进程重启都不得再次请求平台。
 	if blockMessage := a.tokenRiskBlockMessage(ctx, time.Now()); blockMessage != "" {
@@ -304,6 +342,7 @@ func (c *connectionCoordinator) markConnectionOnline(ctx context.Context, conn W
 	// offlineSince 保存该离线周期起始时间，用于恢复通知中的持续时长诊断。
 	offlineSince := a.offlineSince
 	a.offlineNotified = false
+	a.loginRequiredNotified = false
 	a.offlineSince = time.Time{}
 	a.lastOfflineReason = ""
 	a.runtimeMu.Unlock()
@@ -360,7 +399,7 @@ func (c *connectionCoordinator) handleTokenAcquisitionFailure(ctx context.Contex
 		a.logger.Warn("token API 检测到 Session 过期，停止重试并开始即时续期", "err", tokenErr)
 		a.clearTokenCache(ctx)
 		a.setRuntimeState(RuntimeReconnecting, reason)
-		a.notifyOffline(ctx, reason+"："+errString(tokenErr))
+		a.notifyRecoveringOffline(ctx, reason+"："+errString(tokenErr))
 		if a.handler != nil && a.handler.OnPasswordLoginRefresh(ctx, a.CookieID) {
 			a.reloadCookieFromDB(ctx)
 			a.clearCurrentToken()

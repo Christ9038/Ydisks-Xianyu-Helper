@@ -158,10 +158,24 @@ func (a *Account) tokenRetryDelay() time.Duration {
 	if failures > 1 {
 		delay = 2 * time.Minute
 	}
-	if !expiresAt.IsZero() && time.Until(expiresAt) <= 2*time.Minute {
+	// remaining 是现有 Token 的剩余有效期；只有仍有效且即将到期时才缩短间隔，
+	// 已经过期后继续每 30 秒请求只会在平台异常期间形成高频访问。
+	if remaining := time.Until(expiresAt); !expiresAt.IsZero() && remaining > 0 && remaining <= 2*time.Minute {
 		delay = 30 * time.Second
 	}
 	return delay
+}
+
+// statusRetryDelay 返回第 failures 次读取账号启用状态失败后的本地退避时长；复用拨号退避序列与测试注入点，不涉及平台请求。
+func (a *Account) statusRetryDelay(failures int) time.Duration {
+	a.runtimeMu.Lock()
+	// override 是测试注入的退避函数；生产环境为 nil。
+	override := a.dialRetryDelayFn
+	a.runtimeMu.Unlock()
+	if override != nil {
+		return override(failures)
+	}
+	return dialBackoff(failures)
 }
 
 // notifyTransportReady 封装notifyTransportReady业务协调。

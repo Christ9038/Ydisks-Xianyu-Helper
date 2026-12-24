@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"xianyu-go/internal/db"
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
@@ -339,8 +340,15 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 			credentialUnlock()
 		}
 	}()
-	if a.store != nil && a.store.Cookies != nil && !a.store.Cookies.GetStatus(ctx, a.CookieID) {
-		return false, nil
+	if a.store != nil && a.store.Cookies != nil {
+		// enabled、statusErr 是账号启用状态及读取失败原因；读取失败按本次续期失败返回，不当作账号已禁用。
+		enabled, statusErr := a.store.Cookies.Status(ctx, a.CookieID)
+		if statusErr != nil && !errors.Is(statusErr, db.ErrNotFound) {
+			return false, statusErr
+		}
+		if !enabled {
+			return false, nil
+		}
 	}
 	a.mu.Lock()
 	// cookieStr 用于本次流程后续判断的登录凭证Str

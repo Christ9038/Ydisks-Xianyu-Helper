@@ -41,6 +41,9 @@ type accountRuntimeState struct {
 	authExpiredAlerted bool
 	// offlineNotified 表示当前离线周期是否已经发送过离线通知。
 	offlineNotified bool
+	// loginRequiredNotified 表示当前离线周期是否已经发送过“需要重新登录”的终态通知；
+	// 与 offlineNotified 分开记录，先前的“正在重试”通知不会压掉需要人工处理的终态通知。
+	loginRequiredNotified bool
 	// offlineSince 是当前离线周期的起始时间。
 	offlineSince time.Time
 	// lastOfflineReason 是当前离线周期最后一次记录的原因。

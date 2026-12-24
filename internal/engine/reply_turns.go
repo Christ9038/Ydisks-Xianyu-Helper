@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,6 +123,15 @@ func (t *ReplyTurn) Context(fallback context.Context) context.Context {
 	return t.ctx
 }
 
+// SendContext 返回单次平台发送使用的账号生命周期上下文，不随买家新消息取消；nil 接收者原样返回 fallback。
+// 账号停止仍会取消它；调用方在两次发送之间自行检查 Context 是否已被顶替。
+func (t *ReplyTurn) SendContext(fallback context.Context) context.Context {
+	if t == nil {
+		return fallback
+	}
+	return t.parent
+}
+
 // Superseded 报告本轮次是否已被新消息或人工介入顶替；nil 接收者恒为 false。
 func (t *ReplyTurn) Superseded() bool {
 	if t == nil {
@@ -218,7 +228,12 @@ func (c *replyTurnCoordinator) enqueue(m ChatMessage) {
 	// state 是该会话的合并状态。
 	state := c.stateLocked(m.ChatID)
 	c.seq++
-	state.pending = append(state.pending, pendingMessage{seq: c.seq, msg: m, at: now})
+	// position 是按到达顺序插入的位置：并发落库可能让后到的消息先登记，合并文字必须仍按买家发送顺序排列。
+	position := len(state.pending)
+	for m.arrival > 0 && position > 0 && state.pending[position-1].msg.arrival > m.arrival {
+		position--
+	}
+	state.pending = slices.Insert(state.pending, position, pendingMessage{seq: c.seq, msg: m, at: now})
 	// overflow 是超出等待消息条数上限的条数，超出的最旧消息被丢弃。
 	if overflow := len(state.pending) - replyPendingMaxMessages; overflow > 0 {
 		state.pending = append(state.pending[:0], state.pending[overflow:]...)
@@ -260,9 +275,12 @@ func (c *replyTurnCoordinator) begin(parent context.Context, chatID string) (*Re
 	state := c.chats[chatID]
 	// messages 是本轮消费的等待消息快照，按到达顺序排列。
 	messages := make([]ChatMessage, 0, len(state.pending))
+	// maxSeq 是本批消息的最大登记序号；等待消息按到达顺序排列，最后一条不一定序号最大。
+	var maxSeq uint64
 	// item 表示当前遍历的等待消息。
 	for _, item := range state.pending {
 		messages = append(messages, item.msg)
+		maxSeq = max(maxSeq, item.seq)
 	}
 	// turnCtx、cancel 是本轮次随新消息取消的上下文及其取消函数。
 	turnCtx, cancel := context.WithCancel(parent)
@@ -270,7 +288,7 @@ func (c *replyTurnCoordinator) begin(parent context.Context, chatID string) (*Re
 	turn := &ReplyTurn{
 		coordinator: c, chatID: chatID, id: agentclient.NewTurnID(), replacesID: state.replaced,
 		parent: parent, ctx: turnCtx, cancel: cancel, done: make(chan struct{}),
-		maxSeq: state.pending[len(state.pending)-1].seq,
+		maxSeq: maxSeq,
 	}
 	state.replaced = ""
 	state.turn = turn

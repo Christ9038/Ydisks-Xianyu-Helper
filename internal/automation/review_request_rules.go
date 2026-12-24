@@ -69,7 +69,7 @@ const reviewBasisCompleted = "completed"
 // effectiveLookbackHours 返回实际生效的回溯窗口小时数。
 //
 // 未显式配置时取「走完全部求评流程所需时长 + 24 小时」，让正常流程不受影响，
-// 同时过滤规则停用期间积压的历史订单；显式配置小于首次等待时长时上调到首次等待时长，
+// 同时过滤规则停用期间积压的历史订单；显式配置不大于首次等待时长时上调到首次等待时长加 24 小时，
 // 避免规则永远无法触发。
 func (c reviewRuleConfig) effectiveLookbackHours() int {
 	// minHours 是正常走完全部求评次数所需的最短时长。
@@ -77,8 +77,9 @@ func (c reviewRuleConfig) effectiveLookbackHours() int {
 	if c.MaxLookbackHours <= 0 {
 		return minHours + 24
 	}
-	if c.MaxLookbackHours < c.AfterShippedHours {
-		return c.AfterShippedHours
+	if c.MaxLookbackHours <= c.AfterShippedHours {
+		// 回溯窗口不大于首次等待时长时，订单到期的同一刻就已超出窗口，规则永远不会触发；至少保留 24 小时的发送机会。
+		return c.AfterShippedHours + 24
 	}
 	return c.MaxLookbackHours
 }

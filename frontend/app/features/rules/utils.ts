@@ -106,7 +106,7 @@ export const reviewWaitHours = (raw: unknown) => {
 };
 
 // reviewLookbackHours 返回求评价规则实际生效的回溯窗口小时数，口径与后端 effectiveLookbackHours 一致：
-// 未显式配置时为「走完全部求评流程所需时长 + 24 小时」，显式值不得小于首次等待时长。
+// 未显式配置时为「走完全部求评流程所需时长 + 24 小时」，显式值不大于首次等待时长时按首次等待时长加 24 小时计算。
 export const reviewLookbackHours = (raw?: string) => {
   // current 是求评价配置的已有字段。
   const current = parseJSONObject(raw);
@@ -119,7 +119,7 @@ export const reviewLookbackHours = (raw?: string) => {
   // explicit 是用户显式配置的回溯窗口小时数，非正值视为未配置。
   const explicit = Number(current.max_lookback_hours);
   if (!(explicit > 0)) return afterShipped + (attempts - 1) * repeat + 24;
-  return Math.max(explicit, afterShipped);
+  return explicit > afterShipped ? explicit : afterShipped + 24;
 };
 
 // buildReviewConfig 规范化求评价规则的时间参数，并应用编辑器的局部修改。

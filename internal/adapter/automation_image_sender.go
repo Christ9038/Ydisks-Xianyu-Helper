@@ -194,7 +194,8 @@ func downloadAutomationImage(ctx context.Context, rawURL string) ([]byte, string
 	}
 	// contentType 保存响应媒体类型；缺失或通用类型时使用实际图片字节识别。
 	contentType := strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0])
-	if contentType == "" || contentType == "application/octet-stream" {
+	if !strings.HasPrefix(strings.ToLower(contentType), "image/") {
+		// 对象存储常返回 binary/octet-stream 等通用类型，是否为图片以实际字节为准。
 		contentType = http.DetectContentType(data)
 	}
 	if !strings.HasPrefix(strings.ToLower(contentType), "image/") {

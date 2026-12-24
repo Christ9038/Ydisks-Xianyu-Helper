@@ -137,6 +137,10 @@ func (a *LongLoginAdapter) persist(ctx context.Context, detail *accountapp.Crede
 		}
 		return false, loadErr
 	}
+	if latest.Value != detail.Value || latest.MetadataJSON != detail.MetadataJSON {
+		// 请求期间账号已重新登录或续期，旧会话的响应 Cookie 不得合并进新凭证。
+		return false, nil
+	}
 	// metadata 保存合并响应 Cookie 后的加密元数据。
 	metadata := latest.MetadataJSON
 	// snapshot、hasSnapshot 保存现有完整 Cookie Jar及其权威标志。

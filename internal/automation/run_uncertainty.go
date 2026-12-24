@@ -99,6 +99,17 @@ func restorePendingUncertainty(task Task) *uncertainActionState {
 	return &uncertainActionState{reason: reason, err: errors.New(errText)}
 }
 
+// deliveryFullyHandedOver 判断结果不确定的发货动作是否已把计划内的全部内容交给传输层：
+// 不确定的单位必须有已准备好的原文（区别于取卡接口超时等根本没有内容的情况），且已发送、不确定与按模板跳过的份数覆盖计划总数。
+func deliveryFullyHandedOver(result actionExecutionResult) bool {
+	// merged 汇总本动作已确认与待核对的凭证。
+	merged := mergeShipmentDeliveryProof(result.proof, result.reviewProof)
+	if merged.refillPending || merged.unknownUnits == 0 || len(result.reviewProof.messages) == 0 {
+		return false
+	}
+	return merged.expectedUnits > 0 && merged.preparedUnits+merged.unknownUnits+len(merged.skippedTemplateMessages) >= merged.expectedUnits
+}
+
 // tryContinueAfterUncertain 尝试在消息动作结果不确定时放行后续幂等状态动作。
 // 参数 task 是本次运行的任务快照（放行时会把待核对原因写入其中，指针语义）；
 // ctx 是调用方取消边界；run 提供运行 ID 与代次号；ruleID 仅用于日志定位；
@@ -124,6 +135,10 @@ func (r automationRunCoordinator) tryContinueAfterUncertain(
 	actionErr error,
 ) (*uncertainActionState, shipmentDeliveryProof, error) {
 	if !continueAfterUncertainActionEnabled() || !canContinueAfterUncertainAction(actions[cursor+1:]) {
+		return nil, deliveryProof, nil
+	}
+	// 确认发货只能发生在全部内容都已交给买家之后：仍有未取卡、未发送的份数时维持整链熔断，不得把部分发货标记为已发货。
+	if !deliveryFullyHandedOver(actionResult) {
 		return nil, deliveryProof, nil
 	}
 	// 调用方上下文已取消（例如扫描预算耗尽）时不能再放行后续状态动作：检查点推进与确认发货都会因取消失败，

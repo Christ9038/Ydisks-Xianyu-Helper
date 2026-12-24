@@ -58,9 +58,9 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
     expect(reviewLookbackHours()).toBe(96);
     // 多次求评：48 + 2*12 + 24 = 96。
     expect(reviewLookbackHours('{"after_shipped_hours":48,"repeat_interval_hours":12,"max_attempts":3}')).toBe(96);
-    // 显式值生效，且不得小于首次等待时长。
+    // 显式值生效；不大于首次等待时长时上调到首次等待时长加 24 小时。
     expect(reviewLookbackHours('{"max_lookback_hours":200}')).toBe(200);
-    expect(reviewLookbackHours('{"after_shipped_hours":48,"max_lookback_hours":10}')).toBe(48);
+    expect(reviewLookbackHours('{"after_shipped_hours":48,"max_lookback_hours":10}')).toBe(72);
     // 非正值视为未配置。
     expect(reviewLookbackHours('{"max_lookback_hours":-5}')).toBe(96);
     // 显式窗口随其他字段编辑被保留，未配置时不写入。

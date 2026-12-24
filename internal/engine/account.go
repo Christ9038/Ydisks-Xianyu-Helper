@@ -162,7 +162,9 @@ type ChatMessage struct {
 	ItemID       string
 	// ObservedAt 是 WebSocket 分发器首次接纳消息的 Unix 毫秒时间，防抖期间保持不变，用于和本地会话删除排序。
 	ObservedAt int64
-	Raw        map[string]any // 解密后的完整消息
+	// arrival 是接收 goroutine 分配的本账号内递增到达序号，只用于合并回复时恢复买家发送顺序；0 表示未分配。
+	arrival uint64
+	Raw     map[string]any // 解密后的完整消息
 	// Parts 是同一次回复所合并的全部买家原始消息，按到达顺序排列；只在合并批次中设置，单条消息为空。
 	// 设置后 Text 是这些消息合并后的文字，其余身份字段取自最新一条。
 	Parts []ChatMessage
@@ -603,7 +605,15 @@ func (a *Account) markAuthExpired() bool {
 
 // notifyOffline 封装notifyOffline业务协调。
 func (a *Account) notifyOffline(ctx context.Context, reason string) {
-	if !a.markOfflineNotified(reason) {
+	// 保证离线周期已登记，连接恢复后才会发送恢复通知；是否发送终态通知由独立标记决定。
+	a.markOfflineNotified(reason)
+	a.runtimeMu.Lock()
+	// alreadyNotified 表示本离线周期已经发过“需要重新登录”通知。
+	alreadyNotified := a.loginRequiredNotified
+	a.loginRequiredNotified = true
+	a.lastOfflineReason = reason
+	a.runtimeMu.Unlock()
+	if alreadyNotified {
 		return
 	}
 	a.alertEvent(ctx, EventAccountOffline, AlertLevelWarn, "账号已掉线，需要重新登录",

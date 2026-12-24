@@ -691,7 +691,8 @@ func orderCookieUpdate(detail *orderapp.PlatformRuntimeData, session *mtop.Cooki
 	// value、snapshot、changed 保存会话当前 Cookie、快照及变化状态。
 	value, snapshot, changed := session.State()
 	if snapshot == nil {
-		return orderapp.RefreshCookieUpdate{Value: value, Changed: changed, Handled: false}
+		// 历史扁平会话没有完整 Jar；平台换发了 Cookie 时仍必须写回，否则下一次请求继续使用已被替换的凭证。
+		return orderapp.RefreshCookieUpdate{Value: value, MetadataJSON: cookierefresh.MetadataWithoutSnapshot(detail.MetadataJSON), Changed: changed, Handled: changed}
 	}
 	// metadata 保存包含最新 Cookie 快照的账号元数据。
 	metadata := cookierefresh.MetadataWithSnapshot(detail.MetadataJSON, snapshot)

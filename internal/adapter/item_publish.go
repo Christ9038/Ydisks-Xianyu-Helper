@@ -221,6 +221,11 @@ func (p *ItemPublishPort) Publish(ctx context.Context, input itemapp.PublishInpu
 	return p.publish(ctx, input, true)
 }
 
+// publishTimeout 返回单商品发布的总时限；图片逐张串行上传且受账号节流约束，固定时限会让多图商品必然失败。
+func publishTimeout(imageCount int) time.Duration {
+	return 2*time.Minute + time.Duration(imageCount)*20*time.Second
+}
+
 // publish 执行一次商品发布；会话恢复成功时最多用新凭证重试一次。
 func (p *ItemPublishPort) publish(ctx context.Context, input itemapp.PublishInput, allowRetry bool) (itemapp.PublishOutcome, error) {
 	if p == nil || p.store == nil || p.store.Cookies == nil {
@@ -235,7 +240,7 @@ func (p *ItemPublishPort) publish(ctx context.Context, input itemapp.PublishInpu
 		return itemapp.PublishOutcome{}, errors.New("账号凭证已变化，请重试")
 	}
 	// requestCtx、cancel 控制单商品平台发布的最长执行时间。
-	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	requestCtx, cancel := context.WithTimeout(ctx, publishTimeout(len(input.Images)+len(input.SpecImages)))
 	defer cancel()
 	// images 保存应用图片转换后的平台图片请求。
 	images := make([]mtop.PublishImage, 0, len(input.Images))

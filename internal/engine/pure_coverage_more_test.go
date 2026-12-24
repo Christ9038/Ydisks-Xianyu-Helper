@@ -94,12 +94,12 @@ func TestEngineAITextHelpersCoverOfferAndTruncation(t *testing.T) {
 		t.Fatal("最低价无效或禁用折扣时边界异常")
 	}
 	// zeroMinimumUnsafe 表示最低价为零时的越界判定结果。
-	_, zeroMinimumUnsafe := unsafeOfferedPrice("报价 89 元", 0)
+	_, zeroMinimumUnsafe := unsafeOfferedPrice("报价 89 元", 100, 0)
 	if zeroMinimumUnsafe {
 		t.Fatal("最低价为零时不应判定越界")
 	}
 	// equalMinimumUnsafe 表示报价等于最低价时的越界判定结果。
-	_, equalMinimumUnsafe := unsafeOfferedPrice("报价 90 元", 90)
+	_, equalMinimumUnsafe := unsafeOfferedPrice("报价 90 元", 100, 90)
 	if equalMinimumUnsafe {
 		t.Fatal("等于最低价不应判定越界")
 	}

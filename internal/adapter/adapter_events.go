@@ -180,9 +180,10 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 	if a.store != nil && a.store.RiskLogs != nil {
 		if // id、err 用于本次流程后续判断的id、err
 		id, err := a.store.RiskLogs.Add(ctx, db.RiskControlLog{
-			CookieID:         cookieID,
-			EventType:        "slider_captcha",
-			EventDescription: "触发场景: Token刷新, URL: " + verificationURL,
+			CookieID:  cookieID,
+			EventType: "slider_captcha",
+			// 验证地址的查询参数带有一次性会话凭证，落库前只保留源站与路径。
+			EventDescription: "触发场景: Token刷新, URL: " + logsafe.URL(verificationURL),
 			ProcessingStatus: "processing",
 		}); err == nil {
 			logID = id
@@ -195,6 +196,8 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 	showBrowser := false
 	// metadataJSON 用于本次流程后续判断的metadataJSON
 	metadataJSON := ""
+	// loadedCookies 是验证开始时数据库中的 Cookie，写回前用于识别凭证是否已被其他流程替换。
+	loadedCookies := cookieStr
 	if a.store == nil || a.store.Cookies == nil {
 		a.OnAccountEvent(ctx, cookieID, engine.EventSecurityVerification, engine.AlertLevelWarn,
 			"token 风控验证无法保存", "账号存储未初始化，无法保存验证后的 Cookie。")
@@ -203,6 +206,7 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 
 	if // d、err 用于本次流程后续判断的d、err
 	d, err := a.store.Cookies.GetCookiePlatformRuntimeData(ctx, cookieID); err == nil {
+		loadedCookies = d.Value
 		showBrowser = d.ShowBrowser
 		metadataJSON = d.MetadataJSON
 	}
@@ -318,8 +322,19 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 	if snapshotComplete {
 		updatedMetadata = cookierefresh.MetadataWithSnapshot(metadataJSON, cookieSnapshot)
 	}
-	if // err 用于本次流程后续判断的err
-	err := a.store.Cookies.UpdateRenewalCookie(ctx, cookieID, newCookies, updatedMetadata, time.Now().Unix()); err != nil {
+	// currentCookies、superseded、err 是验证期间被扫码登录等流程替换的最新 Cookie、是否放弃写入及保存失败原因。
+	currentCookies, superseded, err := a.saveCaptchaCookies(ctx, cookieID, cookieStr, loadedCookies, newCookies, updatedMetadata)
+	if err == nil && superseded {
+		a.logger.Info("滑块验证期间登录凭证已更新，放弃旧会话的验证结果", "account", cookieID)
+		if a.store.RiskLogs != nil {
+			_ = a.store.RiskLogs.Update(ctx, logID, db.RiskControlLog{
+				ProcessingStatus: "success", ProcessingResult: "验证期间登录凭证已更新，沿用最新凭证",
+				CaptchaEngine: captchaEngine, DurationMS: time.Since(start).Milliseconds(),
+			})
+		}
+		return &mtop.RefreshResult{UpdatedCookies: currentCookies}, true
+	}
+	if err != nil {
 		a.logger.Warn("保存 token 风控恢复 Cookie 失败", "account", cookieID, "err", err)
 		if a.store != nil && a.store.RiskLogs != nil {
 			_ = a.store.RiskLogs.Update(ctx, logID, db.RiskControlLog{
@@ -575,10 +590,33 @@ func (a *Adapter) OnPasswordLoginRefresh(ctx context.Context, cookieID string) b
 	return false
 }
 
+// saveCaptchaCookies 在账号凭证锁内保存滑块验证后的 Cookie。requestCookies、loadedCookies 是验证开始时运行时与数据库的凭证；
+// 数据库凭证已不是其中任何一个时说明验证期间完成了重新登录，返回最新 Cookie 与 superseded=true 且不写入。
+func (a *Adapter) saveCaptchaCookies(ctx context.Context, cookieID, requestCookies, loadedCookies, newCookies, metadataJSON string) (string, bool, error) {
+	// unlock 释放账号凭证锁；临界区内只有本地数据库读写。
+	unlock := a.store.LockAccountCredentials(cookieID)
+	defer unlock()
+	// latest、err 是锁内重读的最新 Cookie 及读取失败原因。
+	latest, err := a.store.Cookies.GetValue(ctx, cookieID)
+	if err != nil {
+		return "", false, err
+	}
+	if latest != requestCookies && latest != loadedCookies {
+		return latest, true, nil
+	}
+	return "", false, a.store.Cookies.UpdateRenewalCookie(ctx, cookieID, newCookies, metadataJSON, time.Now().Unix())
+}
+
 // RecoverExpiredCredential 供自动化外部动作在平台明确拒绝旧 Session 后恢复凭证。
 func (a *Adapter) RecoverExpiredCredential(ctx context.Context, cookieID string) bool {
-	return a.OnPasswordLoginRefresh(ctx, cookieID)
+	// renewCtx 脱离触发方的取消：续期结果由所有等待者共享，单个任务或请求结束不能让运行中的账号被判定为续期失败。
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialRecoveryTimeout)
+	defer cancel()
+	return a.OnPasswordLoginRefresh(renewCtx, cookieID)
 }
+
+// credentialRecoveryTimeout 是一次共享协议续期的最长时间。
+const credentialRecoveryTimeout = time.Minute
 
 // OnCredentialUpdated 接收账号运行时保存的新凭证并唤醒失败任务。
 func (a *Adapter) OnCredentialUpdated(ctx context.Context, cookieID string) {

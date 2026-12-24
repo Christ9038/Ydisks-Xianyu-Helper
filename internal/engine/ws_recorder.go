@@ -28,6 +28,8 @@ type wsRecorder struct {
 	started atomic.Bool
 	// queue 是有界的报文内存队列，满时丢弃诊断记录而不阻塞 WS。
 	queue chan db.WSMessage
+	// cleanupEvery 仅供测试缩短保留期清理周期；零值使用默认周期。
+	cleanupEvery time.Duration
 }
 
 // newWSRecorder 构造 WebSocket 报文记录组件；数据库能力缺失时返回 nil。
@@ -80,16 +82,10 @@ func (r *wsRecorder) start(ctx context.Context) {
 		r.started.Store(true)
 		go func() {
 			defer close(r.done)
-			// cleanupCtx 是清理历史报文时的有限时长上下文。
-			cleanupCtx, cleanupCancel := context.WithTimeout(ctx, WSRecordWriteTimeout)
-			// deleted 是本次清理删除的历史报文数量。
-			deleted, cleanupErr := r.store.WSMessages.DeleteBefore(cleanupCtx, r.cookieID, time.Now().Add(-WSRecordRetention))
-			cleanupCancel()
-			if cleanupErr != nil && ctx.Err() == nil {
-				r.logger.Warn("清理过期 WS 报文失败", "cookie_id", r.cookieID, "err", cleanupErr)
-			} else if deleted > 0 {
-				r.logger.Debug("已清理过期 WS 报文", "cookie_id", r.cookieID, "deleted", deleted)
-			}
+			r.cleanupExpired(ctx)
+			// cleanupTicker 让长期运行的账号持续执行保留期清理，而不是只在启动时清理一次。
+			cleanupTicker := time.NewTicker(r.cleanupInterval())
+			defer cleanupTicker.Stop()
 
 			// ticker 定期触发队列刷盘。
 			ticker := time.NewTicker(WSRecordFlushInterval)
@@ -123,6 +119,8 @@ func (r *wsRecorder) start(ctx context.Context) {
 					}
 				case <-ticker.C:
 					flush()
+				case <-cleanupTicker.C:
+					r.cleanupExpired(ctx)
 				}
 			}
 		}()
@@ -150,5 +148,34 @@ func (r *wsRecorder) waitContext(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// wsRecordCleanupInterval 是长期运行期间清理过期报文的周期。
+const wsRecordCleanupInterval = time.Hour
+
+// cleanupInterval 返回保留期清理周期；测试可通过 cleanupEvery 缩短。
+func (r *wsRecorder) cleanupInterval() time.Duration {
+	if r.cleanupEvery > 0 {
+		return r.cleanupEvery
+	}
+	return wsRecordCleanupInterval
+}
+
+// cleanupExpired 删除本账号超过保留期的报文；失败只记录日志，下个周期继续。
+func (r *wsRecorder) cleanupExpired(ctx context.Context) {
+	// cleanupCtx、cancel 限制单次清理的数据库时间。
+	cleanupCtx, cancel := context.WithTimeout(ctx, WSRecordWriteTimeout)
+	defer cancel()
+	// deleted、err 是清理条数及失败原因。
+	deleted, err := r.store.WSMessages.DeleteBefore(cleanupCtx, r.cookieID, time.Now().Add(-WSRecordRetention))
+	if err != nil {
+		if ctx.Err() == nil {
+			r.logger.Warn("清理过期 WS 报文失败", "cookie_id", r.cookieID, "err", err)
+		}
+		return
+	}
+	if deleted > 0 {
+		r.logger.Debug("已清理过期 WS 报文", "cookie_id", r.cookieID, "deleted", deleted)
 	}
 }

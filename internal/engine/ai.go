@@ -243,7 +243,7 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 		// markerUnsafe 表示结构化报价突破最低价或高于商品标价，必须和正文越界同样拦截。
 		markerUnsafe := markerOK && (markerPrice+0.0001 < minimumPrice || markerPrice > itemPrice+0.0001)
 		if // offered、unsafe 用于本次流程后续判断的offered、unsafe
-		offered, unsafe := unsafeOfferedPrice(reply, minimumPrice); unsafe || markerUnsafe {
+		offered, unsafe := unsafeOfferedPrice(reply, itemPrice, minimumPrice); unsafe || markerUnsafe {
 			if markerUnsafe {
 				offered = markerPrice
 			}
@@ -543,10 +543,59 @@ var strongBargainMessageRe = regexp.MustCompile(`(?i)(便宜|优惠|少点|最�
 var serviceAmountMessageRe = regexp.MustCompile(`(?i)(运费|邮费|快递费|配送费|偏远地区|补运费|运费补差)`)
 
 // numericBargainMessageRe 匹配没有服务费用上下文时的显式金额议价句式。
-var numericBargainMessageRe = regexp.MustCompile(`(?i)(能不能.*(?:元|块)|\d+(?:\.\d+)?\s*(?:元|块).*(?:卖|行|可以))`)
+// 买家常省略货币单位（“80卖吗”“50行不行”），此时要求数字紧跟成交疑问词，避免把数量、尺码等数字当成报价。
+var numericBargainMessageRe = regexp.MustCompile(`(?i)(能不能.*(?:元|块)|\d+(?:\.\d+)?\s*(?:元|块).*(?:卖|行|可以)|\d+(?:\.\d+)?\s*(?:卖不卖|能卖|可卖|卖吗|卖么|卖不|出吗|出不出|行不行|行吗|行么|成交|包邮吗|可以不|可以吗|可以么))`)
 
-// offeredPriceRe 用于本次流程后续判断的offeredPriceRe
-var offeredPriceRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:元|块)`)
+// offeredPriceRe 匹配正文中的金额写法：货币符号在前（“¥50”）、单位在后（“50元”），或数字紧跟成交用语（“50给你”）。
+// 三个分组依次对应三种写法的数字部分，每次匹配只有一个非空。
+var offeredPriceRe = regexp.MustCompile(`[¥￥]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:元|块)|(\d+(?:\.\d+)?)\s*(?:给你|给您|卖你|卖您|卖给你|成交|拿走|出给你)`)
+
+// discountAmountPrefixRe 匹配紧邻金额之前的减价用语：此时数字是优惠幅度而不是成交价（“优惠5元”）。
+// “优惠到50元”“降至50元”以“到/至”结尾，不会命中，仍按成交价处理。
+var discountAmountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|减|降价|降|省|少收|少|让利|让)(?:了|你|您|个)?\s*$`)
+
+// serviceAmountPrefixRe 匹配紧邻金额之前的运费、补差、满减门槛用语：这类数字与商品成交价无关。
+var serviceAmountPrefixRe = regexp.MustCompile(`(?:运费|邮费|快递费|配送费|补差价|差价|补|满)(?:是|为|要|需要|需|大概|约)?\s*$`)
+
+// rejectedAmountSuffixRe 匹配紧跟金额之后的拒绝用语：正文在否定买家出价，不是向买家报价（“50元卖不了”）。
+var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
+
+// offeredAmount 是正文中一处与成交价有关的金额。
+type offeredAmount struct {
+	// value 是元为单位的金额。
+	value float64
+	// discount 为 true 表示 value 是优惠幅度，实际成交价为商品标价减去该值。
+	discount bool
+}
+
+// offeredAmounts 提取正文中的成交报价与优惠幅度，跳过运费、满减门槛以及对买家出价的明确拒绝。
+func offeredAmounts(reply string) []offeredAmount {
+	// amounts 保存按出现顺序提取的有效金额。
+	var amounts []offeredAmount
+	// match 是当前金额的整体与分组字节区间。
+	for _, match := range offeredPriceRe.FindAllStringSubmatchIndex(reply, -1) {
+		// digits 是三种写法中实际命中的数字文本。
+		digits := ""
+		for // group 遍历三种金额写法对应的分组。
+		group := 1; group <= 3; group++ {
+			if match[2*group] >= 0 {
+				digits = reply[match[2*group]:match[2*group+1]]
+			}
+		}
+		// value、err 是数字解析结果；超长数字等无法解析的写法跳过。
+		value, err := strconv.ParseFloat(digits, 64)
+		if err != nil {
+			continue
+		}
+		// prefix、suffix 是金额两侧正文，用于判断该金额的语义。
+		prefix, suffix := reply[:match[0]], reply[match[1]:]
+		if serviceAmountPrefixRe.MatchString(prefix) || rejectedAmountSuffixRe.MatchString(suffix) {
+			continue
+		}
+		amounts = append(amounts, offeredAmount{value: value, discount: discountAmountPrefixRe.MatchString(prefix)})
+	}
+	return amounts
+}
 
 // executableOfferRe 只接受模型按约定输出的单个两位小数自动改价标记。
 var executableOfferRe = regexp.MustCompile(`\[\[AUTO_PRICE:(\d+(?:\.\d{1,2})?)\]\]`)
@@ -635,11 +684,9 @@ func priceToCents(price float64) int64 {
 
 // replyContainsOfferedPrice 判断内部执行价格是否与买家可见正文中的元/块报价一致。
 func replyContainsOfferedPrice(reply string, target float64) bool {
-	// match 是正文中当前待比较的显式价格匹配结果。
-	for _, match := range offeredPriceRe.FindAllStringSubmatch(reply, -1) {
-		// price 是买家可见的报价金额；err 表示该匹配无法解析为数值。
-		price, err := strconv.ParseFloat(match[1], 64)
-		if err == nil && math.Abs(price-target) < 0.0001 {
+	// amount 是正文中当前待比较的金额；优惠幅度不是成交价，不参与一致性判断。
+	for _, amount := range offeredAmounts(reply) {
+		if !amount.discount && math.Abs(amount.value-target) < 0.0001 {
 			return true
 		}
 	}
@@ -664,17 +711,18 @@ func minimumAllowedPrice(price float64, maxDiscountPercent, maxDiscountAmount in
 	return math.Ceil(minimum*100-0.0000001) / 100
 }
 
-// unsafeOfferedPrice 封装unsafeOfferedPrice业务协调。
-func unsafeOfferedPrice(reply string, minimum float64) (float64, bool) {
-	if minimum <= 0 {
-		return 0, false
-	}
-	// match 表示当前遍历过程中的match
-	for _, match := range offeredPriceRe.FindAllStringSubmatch(reply, -1) {
-		// value、err 用于本次流程后续判断的value、err
-		value, err := strconv.ParseFloat(match[1], 64)
-		if err == nil && value+0.0001 < minimum {
-			return value, true
+// unsafeOfferedPrice 返回正文中第一处低于最低价的成交报价；优惠幅度按 itemPrice 折算为成交价后比较。
+// itemPrice 小于等于 0 表示商品标价未知，此时没有依据计算底价，任何报价或优惠都视为越界。
+func unsafeOfferedPrice(reply string, itemPrice, minimum float64) (float64, bool) {
+	// amount 是当前待核对的金额。
+	for _, amount := range offeredAmounts(reply) {
+		// offered 是折算后的成交价。
+		offered := amount.value
+		if amount.discount {
+			offered = itemPrice - amount.value
+		}
+		if itemPrice <= 0 || offered+0.0001 < minimum {
+			return offered, true
 		}
 	}
 	return 0, false

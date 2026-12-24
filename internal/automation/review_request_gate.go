@@ -22,6 +22,9 @@ func (r automationRunCoordinator) validateReviewRequestOrder(ctx context.Context
 	if order.CookieID != task.AccountID || order.BuyerID != task.BuyerID || order.ChatID != task.ChatID {
 		return fmt.Errorf("%w: 求评价订单账号或收件身份已变化", errActionNotPerformed)
 	}
+	if strings.TrimSpace(order.BuyerReviewedAt) != "" {
+		return fmt.Errorf("%w: 买家已经评价，不再求评价", errActionNotPerformed)
+	}
 	// status 复用数字状态码归一化；已关闭包含退款成功，不得因历史发货标记继续索评。
 	status := db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus))
 	switch status {

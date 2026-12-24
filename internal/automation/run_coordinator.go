@@ -402,7 +402,45 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	if getErr != nil {
 		return Task{}, nil, false, getErr
 	}
-	return preparedTask, createdRun, false, nil
+	// planErr 表示重领的运行已有进度但冻结计划不可用，不能把旧游标套用到现行规则上。
+	planErr := restoreFrozenRunPlan(&preparedTask, createdRun)
+	if planErr == nil {
+		return preparedTask, createdRun, false, nil
+	}
+	// reason 是写入人工核对记录并通知用户的原因。
+	reason := "运行已有发货进度，但创建时的动作计划无法恢复，已停止自动重放，请人工核对: " + planErr.Error()
+	// quarantineCtx 保证人工核对状态与通知在请求取消后仍能落库。
+	quarantineCtx, quarantineCancel := newAutomationRunCompensationContext(ctx)
+	defer quarantineCancel()
+	// quarantineErr 保存人工核对状态写入错误。
+	if quarantineErr := r.store.Automation.QuarantineRunResult(quarantineCtx, createdRun.ID, createdRun.AttemptCount, createdRun.SentCount, reason); quarantineErr != nil {
+		return Task{}, nil, false, errors.Join(errAutomationNeedsReview, planErr, quarantineErr)
+	}
+	if r.hasNotifier() {
+		r.notifyResult(quarantineCtx, preparedTask, createdRun.ID, "needs_review", createdRun.SentCount, reason)
+	}
+	r.audit.runFinished(ctx, preparedTask, rule.ID, createdRun.ID, db.AuditStatusNeedsReview, createdRun.SentCount, reason)
+	return preparedTask, nil, true, nil
+}
+
+// restoreFrozenRunPlan 用运行创建时冻结的动作计划替换按现行规则重新生成的计划；数字游标只对冻结计划有意义。
+// 新建运行的快照就是本次计划，替换没有影响；已有进度而快照缺失、损坏或身份不符时返回错误，零进度运行则沿用现行计划。
+func restoreFrozenRunPlan(task *Task, run *db.AutomationRun) error {
+	// frozen 是运行创建时保存的任务快照。
+	var frozen Task
+	// parseErr 保存快照解析错误。
+	parseErr := json.Unmarshal([]byte(run.RawEventJSON), &frozen)
+	if parseErr == nil && frozen.AccountID == run.CookieID && frozen.OrderID == run.OrderID && len(frozen.ActionPlan) > 0 {
+		task.ActionPlan = frozen.ActionPlan
+		return nil
+	}
+	if run.ActionCursor == 0 && run.SentCount == 0 {
+		return nil
+	}
+	if parseErr != nil {
+		return parseErr
+	}
+	return errors.New("运行快照缺少动作计划或与运行身份不一致")
 }
 
 // paidEventAlreadySettled 判断新到的付款事件是否已由同一规则处理到不可重领的终态（success 或 needs_review）。
@@ -487,6 +525,20 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 				// leaseErr 保存延期运行续租失败的原因。
 				if leaseErr := r.store.Automation.RenewRunLease(ctx, run.ID, run.AttemptCount, dueAt.Add(5*time.Minute).Unix()); leaseErr != nil {
 					return sent, false, leaseErr
+				}
+				// 运行快照同步记录延迟游标与已确定的好评文案：延迟结束后若因连接未就绪等原因没有发出，
+				// 恢复扫描从该快照重试时不会重新等待整段延迟或重新生成文案。
+				// snapshot 是去除敏感 Cookie 的任务副本。
+				snapshot := task
+				snapshot.CookieStr = ""
+				// snapshotJSON、snapshotErr 是快照序列化结果及错误。
+				snapshotJSON, snapshotErr := json.Marshal(snapshot)
+				if snapshotErr != nil {
+					return sent, false, snapshotErr
+				}
+				// saveErr 保存运行快照写入失败的原因。
+				if saveErr := r.store.Automation.UpdateRunSnapshot(ctx, run.ID, run.AttemptCount, string(snapshotJSON)); saveErr != nil {
+					return sent, false, saveErr
 				}
 				// deferErr 保存延迟任务写入失败的原因。
 				if deferErr := r.deferTask(ctx, task, dueAt.Unix()); deferErr != nil {
@@ -611,12 +663,16 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 			}
 			advance.DeliveryProof = &persistedProof
 		}
+		// advanceCtx 保证外部动作完成后的检查点在调用方取消时仍能落库，否则已发出的内容会被当成未完成。
+		advanceCtx, advanceCancel := newAutomationRunCompensationContext(ctx)
 		// err 表示外部动作完成后推进检查点的数据库错误；失败时必须隔离运行避免重复执行。
-		if err := r.store.Automation.AdvanceRunAction(ctx, advance); err != nil {
+		err = r.store.Automation.AdvanceRunAction(advanceCtx, advance)
+		advanceCancel()
+		if err != nil {
 			// quarantineCtx 保证检查点写入失败后的隔离状态不被已取消的动作上下文阻断。
 			quarantineCtx, quarantineCancel := newAutomationRunCompensationContext(ctx)
 			// quarantineErr 保存检查点失败后的人工核对状态。
-			quarantineErr := r.store.Automation.QuarantineRun(quarantineCtx, run.ID, run.AttemptCount, "动作已执行但检查点保存失败，请人工核对，禁止自动重放: "+err.Error())
+			quarantineErr := r.store.Automation.QuarantineRunResultWithProof(quarantineCtx, run.ID, run.AttemptCount, sent+n, "动作已执行但检查点保存失败，请人工核对，禁止自动重放: "+err.Error(), advance.DeliveryProof)
 			quarantineCancel()
 			if quarantineErr != nil {
 				r.logger.Error("保存检查点异常的人工核对状态失败", "run_id", run.ID, "err", quarantineErr)
