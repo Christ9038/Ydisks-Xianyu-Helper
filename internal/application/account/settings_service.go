@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 var (
@@ -239,7 +240,7 @@ func (s *SettingsService) restartIfEnabled(ctx context.Context, userID int64, ac
 		return nil
 	}
 	// compensationErr 保存重启失败后写回停用状态的错误；两个错误共同决定调用方是否需要人工恢复。
-	compensationErr := s.setStatusLocked(ctx, userID, accountID, false, "runtime_restart_failed")
+	compensationErr := s.compensateDisabled(ctx, userID, accountID, "runtime_restart_failed")
 	return fmt.Errorf("%w: %v", ErrRuntimeStartUnavailable, errors.Join(restartErr, compensationErr))
 }
 
@@ -249,6 +250,14 @@ func (s *SettingsService) setStatusLocked(ctx context.Context, userID int64, acc
 	unlock := s.repository.LockCredentials(accountID)
 	defer unlock()
 	return s.repository.SetStatusOwned(ctx, userID, accountID, enabled, reason)
+}
+
+// compensateDisabled 在运行时启动失败后把账号写回停用；使用独立的 5 秒预算，请求取消正是启动失败的常见原因，不能让补偿一起失败。
+func (s *SettingsService) compensateDisabled(ctx context.Context, userID int64, accountID, reason string) error {
+	// writeCtx、cancel 是脱离请求取消的短时写入上下文。
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.setStatusLocked(writeCtx, userID, accountID, false, reason)
 }
 
 // UpdateLoginInfo 保存账号用户名、密码和浏览器显示设置；既有密码不会被应用层读取。
@@ -308,7 +317,7 @@ func (s *SettingsService) SetStatus(ctx context.Context, userID int64, accountID
 	// restartErr 保存启用后实例未能启动的原因；补偿为停用使持久化与运行时状态不再矛盾。
 	if restartErr := s.runtime.Restart(ctx, accountID); restartErr != nil {
 		// compensationErr 保存补偿写入失败；错误仍返回给 HTTP 层，避免伪造启用成功。
-		compensationErr := s.setStatusLocked(ctx, userID, accountID, false, "runtime_start_failed")
+		compensationErr := s.compensateDisabled(ctx, userID, accountID, "runtime_start_failed")
 		result.RuntimeError = fmt.Errorf("%w: %v", ErrRuntimeStartUnavailable, errors.Join(restartErr, compensationErr))
 	}
 	return result, nil

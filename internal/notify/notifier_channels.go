@@ -463,7 +463,9 @@ func sendGuardedSMTP(ctx context.Context, addr, server string, auth smtp.Auth, f
 	err := w.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// 服务器确认 DATA 后邮件已经投递，告别失败不能再当成发送失败，否则重试会重复发信。
+	_ = client.Quit()
+	return nil
 }
 
 // parseConfigBool 封装parse配置Bool业务协调。

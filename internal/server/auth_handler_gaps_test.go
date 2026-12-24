@@ -149,8 +149,18 @@ func TestLoginHandlerGapBranches(t *testing.T) {
 	if rec := post(`{"username":"bob"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("missing password status=%d", rec.Code)
 	}
-	// 连续失败触发限流。
-	port.loginSID, port.loginUser, port.loginErr = "", nil, errors.New("bad")
+	// 与密码无关的故障返回 500，且不占用失败次数。
+	port.loginSID, port.loginUser, port.loginErr = "", nil, errors.New("db down")
+	for range loginFailuresPerPrincipal + 2 {
+		// body 分别覆盖用户名和邮箱登录。
+		for _, body := range []string{`{"username":"victim","password":"x"}`, `{"email":"a@b.c","password":"x"}`} {
+			if rec := post(body); rec.Code != http.StatusInternalServerError { // rec 保存故障响应。
+				t.Fatalf("故障应返回 500 且不限流: %d", rec.Code)
+			}
+		}
+	}
+	// 连续密码错误触发限流。
+	port.loginErr = accountapp.ErrPasswordMismatch
 	// limited 记录是否观察到 429。
 	limited := false
 	// i 循环序号，用于生成不同的测试数据

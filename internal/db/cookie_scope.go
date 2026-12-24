@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
+
+	"xianyu-go/internal/logsafe"
 )
 
 // ErrInvalidUserID 表示调用方没有提供可用于所有权过滤的正数用户 ID。
@@ -31,6 +34,8 @@ func (c *Cookies) ListEnabledRuntimeCredentials(ctx context.Context) ([]RuntimeC
 		return nil, err
 	}
 	defer rows.Close()
+	// firstDecryptErr 是首个解密失败；单个账号密文损坏只跳过该账号，全部失败说明数据密钥不可用，必须整体报错。
+	var firstDecryptErr error
 	// credentials 保存供账号 supervisor 启动运行实例的最小明文凭证集合。
 	credentials := make([]RuntimeCookieCredential, 0)
 	for rows.Next() {
@@ -46,11 +51,25 @@ func (c *Cookies) ListEnabledRuntimeCredentials(ctx context.Context) ([]RuntimeC
 		var decryptErr error
 		credential.Value, decryptErr = c.codec.decrypt("cookie", credential.ID, encryptedValue)
 		if decryptErr != nil {
-			return nil, fmt.Errorf("解密账号 %s Cookie: %w", credential.ID, decryptErr)
+			firstDecryptErr = skipUndecryptable(firstDecryptErr, "账号 Cookie", credential.ID, decryptErr)
+			continue
 		}
 		credentials = append(credentials, credential)
 	}
+	if len(credentials) == 0 && firstDecryptErr != nil {
+		return nil, firstDecryptErr
+	}
 	return credentials, rows.Err()
+}
+
+// skipUndecryptable 记录被跳过的损坏密文并返回首个解密错误；first 是此前已记录的首个错误，
+// kind 与 id 标识记录类别和编号（日志中脱敏），不输出密文或明文。
+func skipUndecryptable(first error, kind, id string, cause error) error {
+	slog.Default().Error("密文解密失败，已跳过该记录", "kind", kind, "id", logsafe.ID(id), "err", cause)
+	if first != nil {
+		return first
+	}
+	return fmt.Errorf("解密%s: %w", kind, cause)
 }
 
 // CookieSummary 表示不包含 Cookie、密码和加密 metadata 的账号摘要。

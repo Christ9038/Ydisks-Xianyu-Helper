@@ -70,8 +70,8 @@ func (s *Service) PublishContext(ctx context.Context, accountID string, event Ev
 	ownerID := int64(0)
 	// ownerStore 和 ok 保存可选动态归属查询端口及支持状态。
 	if ownerStore, ok := s.repository.(ownerRepository); ok {
-		// ownerCtx 和 cancel 限制归属查询最多等待三秒。
-		ownerCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		// ownerCtx 和 cancel 限制归属查询最多等待三秒；不继承调用方取消，避免一个请求中断就断开所有用户的订阅。
+		ownerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		// ownerErr 保存归属查询基础设施错误。
 		var ownerErr error
 		ownerID, ownerErr = ownerStore.GetOwnerID(ownerCtx, accountID)

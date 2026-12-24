@@ -56,8 +56,30 @@ func xlsxSingleWorksheet(archive *zip.Reader) (*zip.File, error) {
 	if len(workbook.Sheets.Items) != 1 {
 		return nil, errors.New("批量铺货 XLSX 仅支持一个工作表，请删除多余工作表或另存为单工作表 CSV/XLSX 后重试")
 	}
-	// sheetDeclaration 保存唯一工作表的关系引用。
-	sheetDeclaration := workbook.Sheets.Items[0]
+	return xlsxDeclaredWorksheet(archive, workbook.Sheets.Items[0])
+}
+
+// FirstXLSXWorksheet 返回 archive 中按 workbook 顺序排在最前的工作表。压缩包条目顺序与用户看到的标签顺序无关，
+// 不能直接取第一个条目；仅当文件没有 workbook 声明时（第三方精简导出）才退回按条目顺序查找。
+func FirstXLSXWorksheet(archive *zip.Reader) (*zip.File, error) {
+	// workbook 保存 workbook.xml 反序列化后的工作表声明。
+	var workbook xlsxWorkbook
+	// workbookPart、err 分别保存 workbook.xml 内容及读取失败原因。
+	workbookPart, err := readXLSXPartNamed(archive, "xl/workbook.xml")
+	if err == nil && xml.Unmarshal(workbookPart, &workbook) == nil && len(workbook.Sheets.Items) > 0 {
+		return xlsxDeclaredWorksheet(archive, workbook.Sheets.Items[0])
+	}
+	// file 是当前压缩包条目。
+	for _, file := range archive.File {
+		if strings.HasPrefix(file.Name, "xl/worksheets/sheet") && strings.HasSuffix(file.Name, ".xml") {
+			return file, nil
+		}
+	}
+	return nil, errors.New("xlsx 中未找到工作表")
+}
+
+// xlsxDeclaredWorksheet 通过 workbook 关系文件把工作表声明 sheetDeclaration 定位到 archive 内的 XML 条目。
+func xlsxDeclaredWorksheet(archive *zip.Reader, sheetDeclaration xlsxWorkbookSheet) (*zip.File, error) {
 	if strings.TrimSpace(sheetDeclaration.Name) == "" || strings.TrimSpace(sheetDeclaration.RelationshipID) == "" {
 		return nil, errors.New("XLSX 工作表结构无效")
 	}

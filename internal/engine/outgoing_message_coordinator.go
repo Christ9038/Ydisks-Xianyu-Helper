@@ -51,6 +51,7 @@ func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, m
 	}
 	// at 是本次人工发送时刻；previous 是被它替换的旧标记。
 	at := c.manualTakeover.now()
+	// previous 是人工接管登记前的旧标记，发送失败时用于还原。
 	previous, _ := c.manualTakeover.manualSince(chatID)
 	c.manualTakeover.markManual(chatID, at)
 	if c.account != nil {

@@ -39,12 +39,12 @@ func TestClosedDatabaseHandlersCoverReadErrorMappings(t *testing.T) {
 			}
 		})
 	}
-	// getSettingRecorder 保存用户设置单键查询在数据库关闭后的兼容空值响应。
+	// getSettingRecorder 保存用户设置单键查询在数据库关闭后的错误响应；不能返回空值冒充“未设置”。
 	getSettingRecorder := httptest.NewRecorder()
 	// getSettingRequest 保存用户设置单键查询请求。
 	getSettingRequest := requestWithServerSession(http.MethodGet, "/user-settings/missing", nil)
 	server.getUserSetting(getSettingRecorder, getSettingRequest)
-	if getSettingRecorder.Code != http.StatusOK {
+	if getSettingRecorder.Code != http.StatusInternalServerError {
 		t.Fatalf("关闭数据库用户设置单键查询 status=%d", getSettingRecorder.Code)
 	}
 }

@@ -337,7 +337,6 @@ func TestSendGuardedSMTPProtocolFailures(t *testing.T) {
 		{"rcpt", smtpScript{replies: map[string]string{"RCPT": "550 no\r\n"}}, smtpTransportOptions{}, nil},
 		{"data", smtpScript{replies: map[string]string{"DATA": "554 no\r\n"}}, smtpTransportOptions{}, nil},
 		{"dataend", smtpScript{replies: map[string]string{"DATAEND": "554 rejected\r\n"}}, smtpTransportOptions{}, nil},
-		{"quit", smtpScript{replies: map[string]string{"QUIT": "421 bye\r\n"}}, smtpTransportOptions{}, nil},
 	}
 	// tc 是当前失败阶段。
 	for _, tc := range cases {
@@ -347,6 +346,11 @@ func TestSendGuardedSMTPProtocolFailures(t *testing.T) {
 		if err := sendGuardedSMTP(ctx, addr, "127.0.0.1", tc.auth, "a@e.com", "b@e.com", []byte("hi"), tc.options); err == nil {
 			t.Fatalf("%s 阶段必须失败", tc.name)
 		}
+	}
+	// quitAddr 是接收邮件后在 QUIT 阶段报错的服务；邮件已投递，不能返回失败引发重复发信。
+	quitAddr := serveScriptedSMTP(t, smtpScript{replies: map[string]string{"QUIT": "421 bye\r\n"}})
+	if err := sendGuardedSMTP(ctx, quitAddr, "127.0.0.1", nil, "a@e.com", "b@e.com", []byte("hi"), smtpTransportOptions{}); err != nil { // err 应为空。
+		t.Fatalf("邮件已接收时不应报错: %v", err)
 	}
 	// 隐式 TLS：服务器返回明文问候导致握手失败。
 	addr := serveScriptedSMTP(t, smtpScript{})

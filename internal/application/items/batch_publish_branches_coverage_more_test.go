@@ -135,7 +135,7 @@ func (repository *batchRunBranchRepository) FinalizeCanceled(context.Context, st
 }
 
 // FinalizeInterrupted 返回注入的中断收口结果。
-func (repository *batchRunBranchRepository) FinalizeInterrupted(context.Context, string, string, string) (string, bool, error) {
+func (repository *batchRunBranchRepository) FinalizeInterrupted(context.Context, string, string, string, string) (string, bool, error) {
 	repository.interruptedCalls++
 	return repository.interruptedStatus, repository.interruptedApplied, repository.interruptedErr
 }

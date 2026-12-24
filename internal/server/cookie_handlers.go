@@ -716,7 +716,11 @@ func (s *Server) getCookiePauseDuration(w http.ResponseWriter, r *http.Request) 
 	// sess 是当前请求的认证会话，用于让应用服务再次确认账号归属。
 	sess := authSess(r)
 	// pauseState 保存应用层返回的非敏感暂停状态。
-	pauseState, _ := s.accountSettingsApplication().GetPause(r.Context(), sess.UserID, cid)
+	pauseState, err := s.accountSettingsApplication().GetPause(r.Context(), sess.UserID, cid)
+	if err != nil {
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取暂停状态失败", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, pauseDurationResponse{
 		PauseDuration: pauseState.Duration, PausedUntil: pauseState.PausedUntil, Paused: pauseState.Paused,
 	})

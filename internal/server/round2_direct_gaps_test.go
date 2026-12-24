@@ -157,7 +157,7 @@ func TestOwnershipAndAccountTaskGuards(t *testing.T) {
 	}
 	srv.applications.accountSummaries = nil
 	// recorder 是调用 "GET" "/cookies/acc1/auto-confirm" 得到的响应记录，其状态码用于断言该场景的错误映射
-	if recorder := serveChatCoverageRequest(handler, cookie, "GET", "/cookies/acc1/auto-confirm", ""); recorder.Code != http.StatusNotFound {
+	if recorder := serveChatCoverageRequest(handler, cookie, "GET", "/cookies/acc1/auto-confirm", ""); recorder.Code != http.StatusInternalServerError {
 		t.Errorf("missing summary service => %d", recorder.Code)
 	}
 	srv.applications.accountSummaries = real

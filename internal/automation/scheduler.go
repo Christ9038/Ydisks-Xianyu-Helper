@@ -660,7 +660,14 @@ func (s *Scheduler) settleRecoveryPreparationFailure(ctx context.Context, runID 
 		return nil
 	}
 	if run.AttemptCount >= recoveryPreparationMaxAttempts && !isPlatformBlockErr(cause) {
-		return s.quarantineRunForReview(settleCtx, *run, fmt.Sprintf("前置准备连续失败，已停止自动恢复: %v", cause))
+		// reason 是写入人工核对记录并通知用户的原因。
+		reason := fmt.Sprintf("前置准备连续失败，已停止自动恢复: %v", cause)
+		// 本轮刚领取的运行仍在租约内，按当前代次隔离；代次不符说明已被其他执行者接管。
+		if quarantineErr := s.center.store.Automation.QuarantineRunResult(settleCtx, run.ID, run.AttemptCount, run.SentCount, reason); quarantineErr != nil {
+			return fmt.Errorf("前置失败的恢复运行转人工核对: %w", quarantineErr)
+		}
+		s.center.notifyRunNeedsReview(settleCtx, *run, reason)
+		return nil
 	}
 	s.center.logger.Warn("自动化恢复任务前置准备失败，已推迟", "run_id", runID, "attempt", run.AttemptCount, "err", cause)
 	// postponeErr 保存推迟写入失败的原因；失败时租约到期后仍会再次扫描。

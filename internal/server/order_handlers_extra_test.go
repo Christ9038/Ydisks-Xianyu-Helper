@@ -266,7 +266,7 @@ func TestRefreshOrdersSoftDeletesOrdersMissingFromSellerList(t *testing.T) {
 	defer cleanup()
 	// ctx 用于本次流程后续判断的ctx
 	ctx := context.Background()
-	_, _ = store.DB.ExecContext(ctx, `INSERT INTO orders (order_id,item_id,buyer_id,cookie_id,order_status) VALUES ('buyer-order','buy-item','seller-account','acc1','pending_ship')`)
+	_, _ = store.DB.ExecContext(ctx, `INSERT INTO orders (order_id,item_id,buyer_id,cookie_id,order_status,created_at) VALUES ('buyer-order','buy-item','seller-account','acc1','pending_ship',?)`, time.Now().UTC().Add(-time.Hour).Format(time.DateTime))
 	setTestMTop(srv, withMTopTransport(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if strings.Contains(req.URL.Query().Get("api"), "order.detail") {
 			// body 用于本次流程后续判断的请求体

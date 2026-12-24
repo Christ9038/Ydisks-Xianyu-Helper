@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -66,6 +67,14 @@ func openAIDisableThinkingField(model string) (string, any, bool) {
 	default:
 		return "", nil, false
 	}
+}
+
+// alwaysThinkingPattern 匹配收到 thinking.type=disabled 会返回 400 的 Claude 模型：Fable、Mythos 全系，以及 5.5 起的 Opus 与 Sonnet。
+var alwaysThinkingPattern = regexp.MustCompile(`claude-(?:fable|mythos)-|claude-(?:opus|sonnet)-5-[5-9](?:\D|$)`)
+
+// anthropicThinkingAlwaysOn 判断 model 是否不允许关闭思考；兼容带厂商前缀或日期后缀的模型名。
+func anthropicThinkingAlwaysOn(model string) bool {
+	return alwaysThinkingPattern.MatchString(strings.ToLower(model))
 }
 
 // openAIBodyPatchRoundTripper 包装底层传输器，在发出 OpenAI 兼容 JSON 请求前补写顶层字段。

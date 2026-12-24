@@ -71,7 +71,7 @@ func TestVerifyCookieAndSettingsStagedFailures(t *testing.T) {
 		want string
 	}{
 		{drop: `DROP TABLE cookie_status`, want: "禁用验证账号失败"},
-		{drop: `DROP TABLE system_settings`, want: "系统设置 Set 失败"},
+		{drop: `DROP TABLE system_settings`, want: "读取原系统设置失败"},
 	}
 	// st 是当前遍历的失败阶段。
 	for _, st := range stages {

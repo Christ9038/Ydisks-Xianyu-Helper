@@ -71,12 +71,14 @@ func fastGPTWithBusyRetry(ctx context.Context, endpoint Endpoint, target string,
 		// result、err 保存本次请求结果。
 		result, err := fastGPTOnce(ctx, endpoint, target, request, images)
 		if StatusCode(err) == http.StatusNotFound && strings.Contains(target, "/v1/chat/completions") {
-			// v2Result、v2Err 保存改用 /v2 路径的结果；仍失败时返回原始的 404 以免误导。
-			v2Result, v2Err := fastGPTOnce(ctx, endpoint, strings.Replace(target, "/v1/chat/completions", "/v2/chat/completions", 1), request, images)
-			if v2Err == nil || StatusCode(v2Err) != http.StatusNotFound {
-				return v2Result, v2Err
+			// v2Target 是改用的 /v2 路径；仍为 404 时返回原始结果以免误导，否则后续忙碌重试都沿用该路径。
+			v2Target := strings.Replace(target, "/v1/chat/completions", "/v2/chat/completions", 1)
+			// v2Result、v2Err 保存 /v2 路径的结果。
+			v2Result, v2Err := fastGPTOnce(ctx, endpoint, v2Target, request, images)
+			if StatusCode(v2Err) == http.StatusNotFound {
+				return result, err
 			}
-			return result, err
+			target, result, err = v2Target, v2Result, v2Err
 		}
 		if !isFastGPTBusy(err) || attempt >= fastGPTBusyRetries {
 			return result, err

@@ -225,7 +225,7 @@ func TestFaultInjectionItemsOrdersMessaging(t *testing.T) {
 				// ownership 是订单归属快照。
 				ownership, _ := store.Orders.FindOwnership(ctx, userID, "o2")
 				_ = store.Orders.RecoverSoldOwnership(ctx, userID, cookieID, ownership, OrderUpsertOpts{CookieID: cookieID, ItemID: "i", BuyerID: "b", OrderStatus: "pending_ship"})
-				_, _ = store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, map[string]struct{}{"o1": {}}, time.Now().Add(-24*time.Hour))
+				_, _ = store.Orders.SoftDeleteMissingForCookie(ctx, cookieID, map[string]struct{}{"o1": {}}, time.Now().Add(-24*time.Hour), time.Now().Add(time.Hour))
 				_, _ = store.Orders.SoftDelete(ctx, "o1")
 				_, _ = store.Reconciliations.CreatePending(ctx, "o2", cookieID, "kind", "msg")
 				// pending 是待对账记录。
@@ -284,7 +284,7 @@ func TestFaultInjectionItemsOrdersMessaging(t *testing.T) {
 				_, _ = store.PublishBatches.Recoverable(ctx, time.Now().Unix()+7200, 10)
 				_, _, _ = store.PublishBatches.RequestCancel(ctx, "batch-1")
 				_, _ = store.PublishBatches.FinalizeCanceled(ctx, "batch-1", "tok")
-				_, _, _ = store.PublishBatches.FinalizeInterrupted(ctx, "batch-1", "tok", "中断")
+				_, _, _ = store.PublishBatches.FinalizeInterrupted(ctx, "batch-1", "tok", "中断", "interrupted")
 				_, _ = store.PublishBatches.FinalizeExpiredCancellation(ctx, "batch-1", time.Now().Unix()+7200)
 				_, _ = store.PublishBatches.ExpiredUploads(ctx, "2999-01-01 00:00:00", 10)
 				_ = store.PublishBatches.ClearUploadDir(ctx, "batch-1")

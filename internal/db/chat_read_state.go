@@ -13,8 +13,9 @@ func (s *ChatStore) MarkRead(ctx context.Context, userID int64, cookieID, chatID
 	now := time.Now().UTC()
 	// err 保存批量更新非系统入站消息的错误；失败时不得清空会话红点以避免状态不一致。
 	if _, err := s.DB.ExecContext(ctx, `UPDATE chat_messages SET read_status=2,read_at=?
-		WHERE cookie_id=? AND chat_id=? AND direction='incoming' AND message_type<>'system' AND read_status<>2`,
-		now.UnixMilli(), cookieID, chatID); err != nil {
+		WHERE cookie_id=? AND chat_id=? AND direction='incoming' AND message_type<>'system' AND read_status<>2
+		AND EXISTS(SELECT 1 FROM cookies c WHERE c.id=chat_messages.cookie_id AND c.user_id=?)`,
+		now.UnixMilli(), cookieID, chatID, userID); err != nil {
 		return err
 	}
 	// err 保存归零会话红点的错误，该更新通过用户归属子查询阻止越权修改。

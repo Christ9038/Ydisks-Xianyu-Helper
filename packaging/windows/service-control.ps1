@@ -253,6 +253,18 @@ function Set-FirewallRule {
     }
 }
 
+function Protect-DataDirectory {
+    # ProgramData 默认允许所有本机用户读取；数据库与数据密钥只能由服务账户和管理员访问。
+    # 使用固定 SID，避免本地化系统上的组名差异。普通用户仅能进入本目录打开 logs（其权限由安装器单独授予），不继承到其他内容。
+    $output = & "$env:SystemRoot\System32\icacls.exe" $WorkDir '/inheritance:r' '/grant:r' `
+        '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(RX)' 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        # 数据目录位于不支持 ACL 的文件系统时不阻断安装。
+        Write-Warning "限制数据目录权限失败 ($LASTEXITCODE): $($output -join ' ')"
+        $global:LASTEXITCODE = 0
+    }
+}
+
 function Register-InstalledService {
     Assert-ServiceInstallParameters
     Stop-InstalledComponents
@@ -260,6 +272,7 @@ function Register-InstalledService {
     New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'data') | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'logs') | Out-Null
+    Protect-DataDirectory
 
     $binaryPath = '"{0}" -service -workdir "{1}" -data-key-file "{1}\data-key" -addr 127.0.0.1:59188 -lan-access-setting -playwright-runtime-root "{2}"' -f `
         $ExePath, $WorkDir, $RuntimeRoot

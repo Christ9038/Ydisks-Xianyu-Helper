@@ -142,8 +142,25 @@ func (r *OrderRuntime) ManualFullDelivery(ctx context.Context, order *orderapp.O
 	if r == nil || r.hooks.ManualFullDelivery == nil {
 		return 0, errors.New("自动化中心未初始化")
 	}
-	return r.hooks.ManualFullDelivery(ctx, order)
+	// sent、err 是完整发货数量与错误；平台阻断附加应用层标记供批量循环停止同账号后续订单。
+	sent, err := r.hooks.ManualFullDelivery(ctx, order)
+	if err != nil && IsBatchAbortError(err) {
+		err = platformBlockedError{cause: err}
+	}
+	return sent, err
 }
+
+// platformBlockedError 让平台阻断错误匹配 orderapp.ErrPlatformBlocked，同时保留原始错误文本。
+type platformBlockedError struct {
+	// cause 是原始平台错误。
+	cause error
+}
+
+// Error 返回原始错误文本。
+func (e platformBlockedError) Error() string { return e.cause.Error() }
+
+// Unwrap 同时暴露应用层哨兵与原始错误。
+func (e platformBlockedError) Unwrap() []error { return []error{orderapp.ErrPlatformBlocked, e.cause} }
 
 // ManualReviewGift 执行人工补发评价赠品。
 func (r *OrderRuntime) ManualReviewGift(ctx context.Context, order *orderapp.Order) (orderapp.ReviewGiftOutcome, error) {
@@ -210,7 +227,9 @@ func (r *OrderRuntime) mtopClient() mtop.Client {
 func (r *OrderRuntime) ConfirmShipment(ctx context.Context, cookieID, orderID string, userID int64) orderapp.ConsignResult {
 	// success、messages、runtimeCookie、runtimeCookieChanged、callErr 保存确认发货结果及凭证变化。
 	success, messages, runtimeCookie, runtimeCookieChanged, callErr := r.consignWithCurrentCookie(ctx, cookieID, orderID, userID)
-	return orderapp.ConsignResult{Success: success, Messages: messages, RuntimeCookie: runtimeCookie, RuntimeCookieChanged: runtimeCookieChanged, Err: callErr}
+	// blocked 表示调用错误或平台返回文案属于风控、登录失效或 Token 耗尽。
+	blocked := !success && (IsBatchAbortError(callErr) || len(messages) > 0 && IsBatchAbortError(errors.New(strings.Join(messages, "; "))))
+	return orderapp.ConsignResult{Success: success, Messages: messages, RuntimeCookie: runtimeCookie, RuntimeCookieChanged: runtimeCookieChanged, Err: callErr, Blocked: blocked}
 }
 
 // consignWithCurrentCookie 使用账号平台凭证确认发货并保存响应 Cookie。

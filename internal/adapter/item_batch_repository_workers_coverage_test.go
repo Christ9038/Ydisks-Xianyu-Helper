@@ -136,7 +136,7 @@ func TestItemBatchRepositoryWorkerStatePaths(t *testing.T) {
 		t.Fatalf("interrupted claimed=%v err=%v", interruptedClaimed, interruptedClaimErr)
 	}
 	// interruptedStatus、interruptedFinalized、interruptedErr 保存中断批次收口结果。
-	interruptedStatus, interruptedFinalized, interruptedErr := repository.FinalizeInterrupted(ctx, interruptedBatchID, "interrupted-worker", "进程中断")
+	interruptedStatus, interruptedFinalized, interruptedErr := repository.FinalizeInterrupted(ctx, interruptedBatchID, "interrupted-worker", "进程中断", "interrupted")
 	if interruptedErr != nil || !interruptedFinalized || interruptedStatus != "failed" {
 		t.Fatalf("interrupted status=%q finalized=%v err=%v", interruptedStatus, interruptedFinalized, interruptedErr)
 	}

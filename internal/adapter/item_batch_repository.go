@@ -362,12 +362,12 @@ func (r *ItemBatchRepository) FinalizeCanceled(ctx context.Context, batchID, wor
 }
 
 // FinalizeInterrupted 收口被取消或租约中断的批次。
-func (r *ItemBatchRepository) FinalizeInterrupted(ctx context.Context, batchID, workerToken, message string) (string, bool, error) {
+func (r *ItemBatchRepository) FinalizeInterrupted(ctx context.Context, batchID, workerToken, message, failureKind string) (string, bool, error) {
 	// err 表示适配器依赖校验错误。
 	if err := r.validate(); err != nil {
 		return "", false, err
 	}
-	return r.store.PublishBatches.FinalizeInterrupted(ctx, batchID, workerToken, message)
+	return r.store.PublishBatches.FinalizeInterrupted(ctx, batchID, workerToken, message, failureKind)
 }
 
 // DeleteUpload 删除批次上传目录并清除数据库中的目录记录。

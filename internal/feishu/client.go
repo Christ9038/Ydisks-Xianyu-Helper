@@ -210,6 +210,10 @@ func (c *Client) Poll(ctx context.Context, req PollRequest) (PollResult, error) 
 	platformCode := strings.ToLower(strings.TrimSpace(pollResponse.Error))
 	switch platformCode {
 	case "":
+		// Lark 租户的应用凭据只由 Lark 账号服务下发：飞书侧仅返回租户品牌，须切换站点继续轮询。
+		if domain != DomainLark && strings.TrimSpace(pollResponse.ClientSecret) == "" && strings.EqualFold(strings.TrimSpace(pollResponse.UserInfo.TenantBrand), DomainLark) {
+			return PollResult{Status: PollStatusPending, Domain: DomainLark, Message: "等待飞书扫码确认"}, nil
+		}
 		// 成功响应必须同时包含应用凭据和 open_id，缺少任一字段都视为非法响应。
 		if strings.TrimSpace(pollResponse.ClientID) == "" || strings.TrimSpace(pollResponse.ClientSecret) == "" || strings.TrimSpace(pollResponse.UserInfo.OpenID) == "" {
 			return PollResult{Status: PollStatusError, Domain: domain, Message: "飞书授权响应缺少应用凭据"}, nil

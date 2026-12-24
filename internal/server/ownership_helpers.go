@@ -24,7 +24,11 @@ func (s *Server) requireCookieOwner(w http.ResponseWriter, r *http.Request, cook
 	// d、err 用于本次流程后续判断的d、err
 	d, err := s.loadCookieSummaryDetail(r.Context(), sess.UserID, cookieID)
 	if err != nil {
-		writeErr(w, http.StatusNotFound, "账号不存在")
+		if errors.Is(err, accountapp.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "账号不存在")
+		} else {
+			writeInternalErr(w, r, http.StatusInternalServerError, "读取账号失败", err)
+		}
 		return accountapp.AccountSummary{}, false
 	}
 	if d.UserID != sess.UserID {
@@ -49,12 +53,16 @@ func (s *Server) requireCookieOwnership(w http.ResponseWriter, r *http.Request, 
 		return false
 	}
 	// ownershipErr 保存应用服务返回的账号归属结果。
-	if ownershipErr := service.RequireOwnership(r.Context(), sess.UserID, cookieID); ownershipErr == nil {
+	ownershipErr := service.RequireOwnership(r.Context(), sess.UserID, cookieID)
+	switch {
+	case ownershipErr == nil:
 		return true
-	} else if errors.Is(ownershipErr, accountapp.ErrForbidden) {
+	case errors.Is(ownershipErr, accountapp.ErrForbidden):
 		writeErr(w, http.StatusForbidden, "无权限操作该账号")
-		return false
+	case errors.Is(ownershipErr, accountapp.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "账号不存在")
+	default:
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取账号失败", ownershipErr)
 	}
-	writeErr(w, http.StatusNotFound, "账号不存在")
 	return false
 }

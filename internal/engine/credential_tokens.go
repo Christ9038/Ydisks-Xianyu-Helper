@@ -66,17 +66,8 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 	a.lastTokenStatus = tokenRefreshStarted
 	a.mu.Unlock()
 
-	// deviceID 用于本次流程后续判断的deviceID
-	deviceID := strings.TrimSpace(a.deviceID)
-	if deviceID == "" {
-		if // unb 用于本次流程后续判断的unb
-		unb := protocol.TransCookies(cookieStr)["unb"]; unb != "" {
-			deviceID = protocol.GenerateDeviceID(unb)
-			a.mu.Lock()
-			a.deviceID = deviceID
-			a.mu.Unlock()
-		}
-	}
+	// deviceID 是平台设备标识。
+	deviceID := a.ensureDeviceID(cookieStr)
 	if a.store != nil && a.store.Cookies != nil {
 		// runtimeData 保存 Token 请求开始前的最小凭证快照。
 		runtimeData, detailErr := a.store.Cookies.GetCookieRuntimeData(ctx, a.CookieID)
@@ -205,32 +196,11 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 			a.clearTokenCache(ctx)
 			return "", "", fmt.Errorf("绑定 token 凭证状态: %w", fingerprintErr)
 		}
-		a.saveTokenCache(ctx, deviceID, res.AccessToken, res.AccessTokenExpireAt, credentialFP)
-		a.mu.Lock()
-		a.credentialFP = credentialFP
-		a.tokenCredentialFP = credentialFP
-		a.lastCaptchaFailure = time.Time{}
-		a.tokenFetchFailures = 0
-		a.lastTokenStatus = tokenRefreshSuccess
-		a.mu.Unlock()
-		// 成功获取 Token 说明风控已解除，删除持久化阻断，下一次风控重新从第 1 次计数。
-		a.clearTokenRiskBlock(ctx)
-		a.runtimeMu.Lock()
-		a.lastMsgReceived = time.Time{}
-		a.runtimeMu.Unlock()
+		a.commitFreshToken(ctx, deviceID, res, credentialFP)
 		return res.AccessToken, cookieStr, nil
 	}
 
-	a.clearCurrentToken()
-	a.clearTokenCache(ctx)
-	if lastRiskErr != nil {
-		a.markTokenCaptchaFailure()
-		a.setLastTokenStatus(tokenRefreshFailedCaptcha)
-		return "", "", fmt.Errorf("滑块验证重试次数已达上限: %w", lastRiskErr)
-	}
-	// 没有遇到风控，仅因凭证被并发流程连续更新而放弃本次请求，按普通失败退避后重试。
-	a.setLastTokenStatus(tokenRefreshFailedAPI)
-	return "", "", errors.New("请求 token 期间登录凭证持续变化")
+	return "", "", a.failTokenRefresh(ctx, lastRiskErr)
 }
 
 // requestPlatformToken 使用具备凭证快照能力的客户端请求 Token；旧客户端保持扁平 Cookie 兼容路径。
@@ -637,4 +607,51 @@ func (c *credentialCoordinator) updateCookie(ctx context.Context, cookieStr stri
 	// 会在下一次自然重连前被重新读取并用于获取新的 accessToken。
 	a.clearTokenCache(ctx)
 	return nil
+}
+
+// failTokenRefresh 在重试用尽后清理 Token 并登记失败原因；lastRiskErr 非空表示遇到过平台风控。
+func (a *Account) failTokenRefresh(ctx context.Context, lastRiskErr error) error {
+	a.clearCurrentToken()
+	a.clearTokenCache(ctx)
+	if lastRiskErr != nil {
+		a.markTokenCaptchaFailure()
+		a.setLastTokenStatus(tokenRefreshFailedCaptcha)
+		return fmt.Errorf("滑块验证重试次数已达上限: %w", lastRiskErr)
+	}
+	// 没有遇到风控，仅因凭证被并发流程连续更新而放弃本次请求，按普通失败退避后重试。
+	a.setLastTokenStatus(tokenRefreshFailedAPI)
+	return errors.New("请求 token 期间登录凭证持续变化")
+}
+
+// ensureDeviceID 返回账号设备标识，尚未生成时按 cookieStr 中的用户标识生成并保存；两者都缺失时返回空串。
+func (a *Account) ensureDeviceID(cookieStr string) string {
+	// deviceID 用于本次流程后续判断的deviceID
+	deviceID := strings.TrimSpace(a.deviceID)
+	if deviceID == "" {
+		if // unb 用于本次流程后续判断的unb
+		unb := protocol.TransCookies(cookieStr)["unb"]; unb != "" {
+			deviceID = protocol.GenerateDeviceID(unb)
+			a.mu.Lock()
+			a.deviceID = deviceID
+			a.mu.Unlock()
+		}
+	}
+	return deviceID
+}
+
+// commitFreshToken 保存新 Token res 并复位失败与风控状态；调用方须持有账号凭证锁，credentialFP 是与 Token 绑定的凭证指纹。
+func (a *Account) commitFreshToken(ctx context.Context, deviceID string, res *mtop.RefreshResult, credentialFP string) {
+	a.saveTokenCache(ctx, deviceID, res.AccessToken, res.AccessTokenExpireAt, credentialFP)
+	a.mu.Lock()
+	a.credentialFP = credentialFP
+	a.tokenCredentialFP = credentialFP
+	a.lastCaptchaFailure = time.Time{}
+	a.tokenFetchFailures = 0
+	a.lastTokenStatus = tokenRefreshSuccess
+	a.mu.Unlock()
+	// 成功获取 Token 说明风控已解除，删除持久化阻断，下一次风控重新从第 1 次计数。
+	a.clearTokenRiskBlock(ctx)
+	a.runtimeMu.Lock()
+	a.lastMsgReceived = time.Time{}
+	a.runtimeMu.Unlock()
 }

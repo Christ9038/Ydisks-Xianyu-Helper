@@ -665,7 +665,7 @@ func TestPublishBatchFinalizersFenceStaleWorker(t *testing.T) {
 			t.Fatalf("takeover=%v err=%v", claimed, err)
 		}
 		if // finalized、err 用于本次流程后续判断的finalized、err
-		_, finalized, err := s.PublishBatches.FinalizeInterrupted(ctx, batchID, "old", "old interrupted"); err != nil || finalized {
+		_, finalized, err := s.PublishBatches.FinalizeInterrupted(ctx, batchID, "old", "old interrupted", "interrupted"); err != nil || finalized {
 			t.Fatalf("stale interrupt finalized=%v err=%v", finalized, err)
 		}
 		// rows 用于本次流程后续判断的rows
@@ -674,7 +674,7 @@ func TestPublishBatchFinalizersFenceStaleWorker(t *testing.T) {
 			t.Fatalf("stale interrupt changed current row: %+v", rows[0])
 		}
 		// status、finalized、err 用于本次流程后续判断的status、finalized、err
-		status, finalized, err := s.PublishBatches.FinalizeInterrupted(ctx, batchID, "new", "new interrupted")
+		status, finalized, err := s.PublishBatches.FinalizeInterrupted(ctx, batchID, "new", "new interrupted", "interrupted")
 		if err != nil || !finalized || status != "failed" {
 			t.Fatalf("current interrupt status=%q finalized=%v err=%v", status, finalized, err)
 		}

@@ -178,6 +178,7 @@ func TestPollMapsPlatformStates(t *testing.T) {
 		{name: "未知错误", body: `{"error":"invalid_grant"}`, wantStatus: PollStatusError, wantDomain: DomainFeishu, httpStatus: http.StatusBadRequest},
 		{name: "飞书成功", body: `{"client_id":"cli-1","client_secret":"secret-1","user_info":{"open_id":"ou-1","tenant_brand":"feishu"}}`, wantStatus: PollStatusSuccess, wantDomain: DomainFeishu},
 		{name: "Lark 成功", body: `{"client_id":"cli-2","client_secret":"secret-2","user_info":{"open_id":"ou-2","tenant_brand":"lark"}}`, wantStatus: PollStatusSuccess, wantDomain: DomainLark},
+		{name: "Lark 租户仅返回品牌", body: `{"user_info":{"open_id":"ou-4","tenant_brand":"lark"}}`, wantStatus: PollStatusPending, wantDomain: DomainLark},
 		{name: "成功但缺凭据", body: `{"client_id":"cli-3","user_info":{"open_id":"ou-3"}}`, wantStatus: PollStatusError, wantDomain: DomainFeishu},
 	}
 	// testCase 表示当前 poll 测试样例。

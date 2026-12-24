@@ -533,7 +533,7 @@ func (s *Server) listAIModels(w http.ResponseWriter, r *http.Request) {
 	}
 	// models、err 保存应用服务读取的模型名称及错误。
 	models, err := s.settingsApplication().ListAIModels(r.Context(), sess.UserID, req.BaseURL, req.APIKey, req.Protocol)
-	if errors.Is(err, settingsapp.ErrInvalidAIProtocol) {
+	if errors.Is(err, settingsapp.ErrInvalidAIProtocol) || errors.Is(err, settingsapp.ErrAIKeyReentryRequired) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -561,7 +561,7 @@ func (s *Server) testAIConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	// result、testErr 分别保存非敏感诊断结果和应用服务或上游请求错误。
 	result, testErr := s.settingsApplication().TestAIConnection(r.Context(), sess.UserID, req.BaseURL, req.APIKey, req.Model, req.Protocol)
-	if errors.Is(testErr, settingsapp.ErrInvalidAIProtocol) {
+	if errors.Is(testErr, settingsapp.ErrInvalidAIProtocol) || errors.Is(testErr, settingsapp.ErrAIKeyReentryRequired) {
 		writeErr(w, http.StatusBadRequest, testErr.Error())
 		return
 	}
@@ -608,7 +608,7 @@ func (s *Server) getUserSetting(w http.ResponseWriter, r *http.Request) {
 	// v、err 保存用户设置值及查询错误。
 	v, err := s.settingsApplication().GetUser(r.Context(), sess.UserID, key)
 	if err != nil {
-		writeJSON(w, http.StatusOK, userSettingResponse{Value: ""})
+		writeInternalErr(w, r, http.StatusInternalServerError, "查询失败", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, userSettingResponse{Value: v})

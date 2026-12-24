@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	cardsapp "xianyu-go/internal/application/cards"
-	orderapp "xianyu-go/internal/application/orders"
 	"xianyu-go/internal/auth"
 )
 
@@ -164,11 +163,7 @@ func (s *Server) getOrderDeliveredCards(w http.ResponseWriter, r *http.Request) 
 	// order、err 保存通过归属校验的订单及错误。
 	order, err := s.orders().Get(r.Context(), sess.UserID, chi.URLParam(r, "order_id"))
 	if err != nil {
-		if errors.Is(err, orderapp.ErrForbidden) {
-			writeErr(w, http.StatusForbidden, "无权操作此订单")
-		} else {
-			writeErr(w, http.StatusNotFound, "订单不存在")
-		}
+		writeOrderAccessError(w, r, err)
 		return
 	}
 	// records、recordsErr 保存订单的已发卡密台账及读取错误。

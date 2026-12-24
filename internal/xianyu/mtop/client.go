@@ -773,27 +773,3 @@ func mergeSetCookie(orig string, current map[string]string, resp *http.Response)
 	}
 	return b.String()
 }
-
-// truncate 封装truncate业务协调。
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
-}
-
-// sleepCtx 封装sleepCtx业务协调。
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	// t 用于本次流程后续判断的t
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}

@@ -386,8 +386,7 @@ func (s *Server) listItemReplies(w http.ResponseWriter, r *http.Request) {
 	// rows 保存应用层商品回复结果。
 	rows, err := s.keywordApplication().ListItemReplies(r.Context(), userID)
 	if err != nil {
-		// 兼容历史接口：列表查询失败仍返回空列表和 200。
-		writeJSON(w, http.StatusOK, []itemReplyResponse{})
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取商品回复失败", err)
 		return
 	}
 	// result 保存 HTTP 商品回复响应。

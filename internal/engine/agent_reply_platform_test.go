@@ -48,7 +48,7 @@ func newPlatformServer(t *testing.T) *platformServer {
 		}
 		if strings.HasSuffix(r.URL.Path, "/chat-messages") {
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "data: {\"event\":\"message\",\"answer\":\"工作流\",\"conversation_id\":\"conv-1\"}\n\ndata: {\"event\":\"message\",\"answer\":\"回复\",\"conversation_id\":\"conv-1\"}\n\n")
+			_, _ = io.WriteString(w, "data: {\"event\":\"message\",\"answer\":\"工作流\",\"conversation_id\":\"conv-1\"}\n\ndata: {\"event\":\"message\",\"answer\":\"回复\",\"conversation_id\":\"conv-1\"}\n\ndata: {\"event\":\"message_end\"}\n\n")
 			return
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"知识库回复"}}]}`)

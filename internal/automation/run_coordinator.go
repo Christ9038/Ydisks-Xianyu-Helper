@@ -292,79 +292,7 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	}
 	// resumeID 是延迟任务或恢复任务携带的既有运行 ID。
 	if resumeID := taskAutomationRunID(preparedTask); resumeID > 0 {
-		// existingRun 是由延迟或恢复任务请求继续执行的运行记录。
-		existingRun, getErr := r.store.Automation.GetRun(ctx, resumeID)
-		if getErr != nil {
-			return Task{}, nil, false, getErr
-		}
-		if existingRun.Status != "running" || existingRun.RuleID != rule.ID {
-			logReviewGiftBlocked(ctx, r.logger, preparedTask, "resume_run", "run_no_longer_active")
-			return preparedTask, nil, true, nil
-		}
-		if amountBlocked && existingRun.SentCount == 0 && existingRun.ActionCursor == 0 && !existingRun.ActionStarted {
-			// 零金额订单仍是待发货状态，条件取消不会生效；尚无外部副作用的运行直接以取消终态收口，且不发送人工通知。
-			cancelReason := "订单金额不是正数（" + blockedReason + "），不自动发货"
-			// finishErr 保存零进度运行收口为取消状态的错误；失败时延期重试，不放行外部动作。
-			if finishErr := r.store.Automation.FinishRun(ctx, existingRun.ID, existingRun.AttemptCount, "canceled", 0, cancelReason); finishErr != nil {
-				return Task{}, nil, false, &preparationError{err: fmt.Errorf("取消零金额付款运行: %w", finishErr)}
-			}
-			r.logger.Info("订单金额不是正数，取消尚未执行动作的付款运行", "run_id", existingRun.ID, "account", preparedTask.AccountID, "order_id", preparedTask.OrderID, "reason", blockedReason)
-			r.audit.runFinished(ctx, preparedTask, rule.ID, existingRun.ID, db.AuditStatusCanceled, 0, cancelReason)
-			return preparedTask, nil, true, nil
-		}
-		if blockedReason != "" && existingRun.SentCount == 0 && existingRun.ActionCursor == 0 && !existingRun.ActionStarted {
-			// 尚未产生任何外部副作用的运行可以安全取消；已有进度的运行保留发货凭证，继续交给原恢复与人工核对链路。
-			cancelReason := "订单状态为 " + blockedReason + "，不再需要自动发货"
-			// cancelErr 保存条件取消尚未执行动作的付款运行时的错误。
-			if _, cancelErr := r.store.Automation.CancelObsoletePaidRecoveryRun(ctx, *existingRun, cancelReason); cancelErr != nil {
-				return Task{}, nil, false, fmt.Errorf("取消已失效付款运行: %w", cancelErr)
-			}
-			r.logger.Info("订单已不再待发货，取消尚未执行动作的付款运行", "run_id", existingRun.ID, "account", preparedTask.AccountID, "order_id", preparedTask.OrderID, "reason", blockedReason)
-			r.audit.runFinished(ctx, preparedTask, rule.ID, existingRun.ID, db.AuditStatusCanceled, 0, cancelReason)
-			return preparedTask, nil, true, nil
-		}
-		if blockedReason == "order_shipped" || blockedReason == "order_completed" || blockedReason == "system_shipped" {
-			// 订单已发货、完成或系统已发货时，旧运行不再需要执行任何外部动作，包括再次调用确认发货接口；
-			// 条件取消运行（仅在订单确实不再待发货时生效），不发送人工通知。
-			cancelReason := "订单状态为 " + blockedReason + "，不再需要自动发货"
-			// cancelErr 保存条件取消已有进度的付款运行时的错误。
-			if _, cancelErr := r.store.Automation.CancelObsoletePaidRecoveryRun(ctx, *existingRun, cancelReason); cancelErr != nil {
-				return Task{}, nil, false, fmt.Errorf("取消已失效付款运行: %w", cancelErr)
-			}
-			r.logger.Info("订单已发货或完成，取消已有进度的付款运行", "run_id", existingRun.ID, "account", preparedTask.AccountID, "order_id", preparedTask.OrderID, "reason", blockedReason)
-			r.audit.runFinished(ctx, preparedTask, rule.ID, existingRun.ID, db.AuditStatusCanceled, existingRun.SentCount, cancelReason)
-			return preparedTask, nil, true, nil
-		}
-		if blockedReason != "" {
-			// 已有发货进度的运行遇到订单取消、退款或部分发货时，剩余的发卡、模板与确认发货都不应再执行；
-			// 已发出的内容需要人工核对，因此停止自动重放并发送独立的人工处理通知。
-			reason := "订单状态为 " + blockedReason + "，付款发货已有进度，已停止自动重放，请人工核对"
-			if amountBlocked {
-				reason = "订单金额不是正数（" + blockedReason + "），付款发货已有进度，已停止自动重放，请人工核对"
-			}
-			// quarantineCtx 保证人工核对状态在请求取消后仍能落库。
-			quarantineCtx, quarantineCancel := newAutomationRunCompensationContext(ctx)
-			// quarantineErr 保存人工核对状态写入错误；失败时延期重试，不放行外部动作。
-			quarantineErr := r.store.Automation.QuarantineRunResult(quarantineCtx, existingRun.ID, existingRun.AttemptCount, existingRun.SentCount, reason)
-			quarantineCancel()
-			if quarantineErr != nil {
-				return Task{}, nil, false, &preparationError{err: fmt.Errorf("订单已结束且付款运行已有进度，保存人工核对状态失败: %w", quarantineErr)}
-			}
-			r.logger.Warn("订单已结束但付款运行已有进度，转人工核对", "run_id", existingRun.ID, "account", preparedTask.AccountID, "order_id", preparedTask.OrderID, "reason", blockedReason)
-			r.audit.runFinished(ctx, preparedTask, rule.ID, existingRun.ID, db.AuditStatusNeedsReview, existingRun.SentCount, reason)
-			if r.hasNotifier() {
-				// notifyCtx 保证人工核对通知在请求取消后仍能进入通知链路。
-				notifyCtx, notifyCancel := newAutomationRunCompensationContext(ctx)
-				r.notifyResult(notifyCtx, preparedTask, existingRun.ID, "needs_review", existingRun.SentCount, reason)
-				notifyCancel()
-			}
-			return preparedTask, nil, true, nil
-		}
-		// 恢复快照不能借用其他账号或订单的运行检查点；外部动作前还会按数据库中的运行归属再次防御。
-		if existingRun.CookieID != preparedTask.AccountID || existingRun.OrderID != preparedTask.OrderID {
-			return Task{}, nil, false, db.ErrForbidden
-		}
-		return preparedTask, existingRun, false, nil
+		return r.resumeRuleRun(ctx, preparedTask, rule, resumeID, blockedReason, amountBlocked)
 	}
 	// allowedToday、claimErr 表示买家每日名额是否可用及占位错误；占位必须先于运行创建。
 	allowedToday, claimErr := r.claimBuyerDaily(ctx, preparedTask, rule, triggerKey)
@@ -514,37 +442,9 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 				return sent, false, err
 			}
 			if delaySeconds > 0 && taskDelayCursor(task) != cursor {
-				if task.Raw == nil {
-					task.Raw = map[string]any{}
-				}
-				task.Raw["automation_run_id"] = run.ID
-				task.Raw["automation_rule_id"] = ruleID
-				task.Raw["automation_delay_cursor"] = cursor
-				// dueAt 是延迟动作重新进入可执行状态的 UTC 时间点，同时用于续租当前运行。
-				dueAt := time.Now().UTC().Add(time.Duration(delaySeconds) * time.Second)
-				// leaseErr 保存延期运行续租失败的原因。
-				if leaseErr := r.store.Automation.RenewRunLease(ctx, run.ID, run.AttemptCount, dueAt.Add(5*time.Minute).Unix()); leaseErr != nil {
-					return sent, false, leaseErr
-				}
-				// 运行快照同步记录延迟游标与已确定的好评文案：延迟结束后若因连接未就绪等原因没有发出，
-				// 恢复扫描从该快照重试时不会重新等待整段延迟或重新生成文案。
-				// snapshot 是去除敏感 Cookie 的任务副本。
-				snapshot := task
-				snapshot.CookieStr = ""
-				// snapshotJSON、snapshotErr 是快照序列化结果及错误。
-				snapshotJSON, snapshotErr := json.Marshal(snapshot)
-				if snapshotErr != nil {
-					return sent, false, snapshotErr
-				}
-				// saveErr 保存运行快照写入失败的原因。
-				if saveErr := r.store.Automation.UpdateRunSnapshot(ctx, run.ID, run.AttemptCount, string(snapshotJSON)); saveErr != nil {
-					return sent, false, saveErr
-				}
-				// deferErr 保存延迟任务写入失败的原因。
-				if deferErr := r.deferTask(ctx, task, dueAt.Unix()); deferErr != nil {
+				if deferErr := r.deferDelayedAction(ctx, &task, run, ruleID, cursor, delaySeconds, action); deferErr != nil { // deferErr 保存延迟登记失败的原因。
 					return sent, false, deferErr
 				}
-				r.recordActionDelayed(ctx, task, run.ID, ruleID, cursor, delaySeconds, dueAt, action)
 				return sent, true, nil
 			}
 		}
@@ -584,16 +484,7 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 				// proofInput 保存需要加密写入人工核对记录的凭证。
 				var proofInput *db.AutomationDeliveryProof
 				if persistDeliveryProof && (quarantineProof.refillPending || quarantineProof.tradeText != "" || len(quarantineProof.picList) > 0 || len(quarantineProof.messages) > 0 || len(quarantineProof.skippedTemplateMessages) > 0) {
-					proofInput = &db.AutomationDeliveryProof{
-						TradeText:               quarantineProof.tradeText,
-						PicList:                 append([]string(nil), quarantineProof.picList...),
-						Messages:                append([]db.AutomationDeliveryMessage(nil), quarantineProof.messages...),
-						ExpectedUnits:           quarantineProof.expectedUnits,
-						PreparedUnits:           quarantineProof.preparedUnits,
-						UnknownUnits:            quarantineProof.unknownUnits,
-						RefillPending:           quarantineProof.refillPending,
-						SkippedTemplateMessages: append([]db.AutomationDeliverySkip(nil), quarantineProof.skippedTemplateMessages...),
-					}
+					proofInput = exportDeliveryProof(quarantineProof)
 				}
 				// 剩余动作全部是幂等状态动作时放行：消息可能已经送达，不该让与买家无关的状态动作一并作废。
 				// continuedState 非空表示本次已放行；该状态同时写入任务快照，供带延迟的收尾动作在恢复时继续收口。
@@ -651,16 +542,7 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 		advance := db.AutomationRunActionAdvance{RunID: run.ID, Attempt: run.AttemptCount, Cursor: cursor, SentDelta: n}
 		if proofChanged {
 			// persistedProof 是数据库仓储使用的导出凭证模型。
-			persistedProof := db.AutomationDeliveryProof{
-				TradeText:               nextProof.tradeText,
-				PicList:                 append([]string(nil), nextProof.picList...),
-				Messages:                append([]db.AutomationDeliveryMessage(nil), nextProof.messages...),
-				ExpectedUnits:           nextProof.expectedUnits,
-				PreparedUnits:           nextProof.preparedUnits,
-				UnknownUnits:            nextProof.unknownUnits,
-				RefillPending:           nextProof.refillPending,
-				SkippedTemplateMessages: append([]db.AutomationDeliverySkip(nil), nextProof.skippedTemplateMessages...),
-			}
+			persistedProof := *exportDeliveryProof(nextProof)
 			advance.DeliveryProof = &persistedProof
 		}
 		// advanceCtx 保证外部动作完成后的检查点在调用方取消时仍能落库，否则已发出的内容会被当成未完成。

@@ -192,3 +192,29 @@ func TestTemperatureValidationRejectsOutOfRange(t *testing.T) {
 		})
 	}
 }
+
+// TestAnthropicAlwaysThinkingModels 验证不能关闭思考的模型改用低投入，其余模型仍显式关闭思考。
+func TestAnthropicAlwaysThinkingModels(t *testing.T) {
+	// model、always 是模型名与是否始终思考。
+	for model, always := range map[string]bool{
+		"claude-opus-5-6": true, "anthropic/claude-sonnet-5-5": true, "claude-fable-5": true, "claude-mythos-preview": true,
+		"claude-opus-5": false, "claude-sonnet-5": false, "claude-opus-5-20260101": false, "claude-haiku-5-5": false, "claude-opus-4-8": false,
+	} {
+		// server、records 是本地端点及其收到的请求。
+		server, records := newTestServer(t, func(int) (int, string) { return 200, anthropicOK })
+		// err 是调用错误。
+		if _, err := Complete(context.Background(), Endpoint{Protocol: ProtocolAnthropic, BaseURL: server.URL, Model: model, HTTPClient: server.Client()},
+			Request{UserText: "hi", DisableThinking: true}); err != nil { // err 是调用错误。
+			t.Fatal(err)
+		}
+		// body 是请求体；hasThinking、hasEffort 表示两种控制字段是否存在。
+		body := (*records)[0].Body
+		// hasThinking 表示是否携带思考开关。
+		_, hasThinking := body["thinking"]
+		// hasEffort 表示是否携带投入等级。
+		_, hasEffort := body["output_config"]
+		if hasThinking == always || hasEffort != always {
+			t.Fatalf("model=%s body=%v", model, body)
+		}
+	}
+}

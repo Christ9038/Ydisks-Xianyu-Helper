@@ -50,7 +50,12 @@ type PublishError struct {
 	Code PublishErrorCode
 	Ret  []string
 	Body string
+	// Cause 是可选的底层 MTOP 错误，供调用方识别风控、登录失效与 Token 耗尽并停止批次。
+	Cause error
 }
+
+// Unwrap 返回底层 MTOP 错误；没有时返回 nil。
+func (e *PublishError) Unwrap() error { return e.Cause }
 
 // Error 封装错误业务协调。
 func (e *PublishError) Error() string {
@@ -398,7 +403,7 @@ func (c *ClientImpl) recommendPublishCategory(ctx context.Context, cookiesStr, t
 	decoded, updated, err := c.callMTop(ctx, cookiesStr, RecommendItemAPI, "mtop.taobao.idle.kgraph.property.recommend", "2.0", "a21ybx.publish.0.0", "a21ybx.item.sidebar.1.67321598K9Vgx8", "67321598K9Vgx8", data)
 	if err != nil {
 		if isPublishTokenFailure(err) {
-			return nil, updated, &PublishError{Code: PublishErrorTokenExpired, Body: err.Error()}
+			return nil, updated, &PublishError{Code: PublishErrorTokenExpired, Body: err.Error(), Cause: err}
 		}
 		return nil, updated, err
 	}
@@ -586,7 +591,7 @@ func (c *ClientImpl) publishItemOnce(ctx context.Context, cookiesStr string, req
 	decoded, updated, err := c.callMTop(ctx, cookiesStr, PublishItemAPI, "mtop.idle.pc.idleitem.publish", "1.0", "a21ybx.publish.0.0", "a21ybx.home.sidebar.1.46413da6EPl7v5", "46413da6EPl7v5", data)
 	if err != nil {
 		if isPublishTokenFailure(err) {
-			return nil, &PublishError{Code: PublishErrorTokenExpired, Body: err.Error()}
+			return nil, &PublishError{Code: PublishErrorTokenExpired, Body: err.Error(), Cause: err}
 		}
 		return nil, err
 	}
@@ -709,8 +714,14 @@ func classifyPublishError(ret []string, decoded map[string]any) error {
 	body := string(bodyBytes)
 	// joined 用于本次流程后续判断的joined
 	joined := strings.ToLower(strings.Join(append(ret, body), " "))
-	if isTokenExpiredRet(ret) || strings.Contains(joined, "login") || strings.Contains(joined, "session") {
-		return &PublishError{Code: PublishErrorTokenExpired, Ret: ret, Body: body}
+	// retText 只包含平台返回码；商品标题、埋点字段等正文里出现 login、session 与登录态无关。
+	retText := strings.ToLower(strings.Join(ret, " "))
+	if strings.TrimSpace(retText) == "" {
+		// 平台没有给出返回码时，正文是唯一可用的判断依据。
+		retText = joined
+	}
+	if isTokenExpiredRet(ret) || strings.Contains(retText, "login") || strings.Contains(retText, "session") {
+		return &PublishError{Code: PublishErrorTokenExpired, Ret: ret, Body: body, Cause: sessionExpiredError("", ret)}
 	}
 	// stockTerms 用于本次流程后续判断的stockTerms
 	stockTerms := []string{"库存", "数量", "多库存", "多件", "quantity", "stock", "inventory"}

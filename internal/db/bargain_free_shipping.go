@@ -56,6 +56,7 @@ func (a *AutomationRules) FinishBargainFreeShipping(ctx context.Context, orderID
 	}
 	// current、readErr 是阶段当前状态；平台在免拼请求期间已推送最终“待发货”时，更晚的事实优先，执行结果无需再写入。
 	var current string
+	// readErr 是阶段读取错误。
 	readErr := a.DB.QueryRowContext(ctx, `SELECT status FROM bargain_free_shipping_stages WHERE order_id=? AND cookie_id=?`, orderID, cookieID).Scan(&current)
 	if readErr != nil {
 		return readErr

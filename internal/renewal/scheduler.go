@@ -278,21 +278,26 @@ func (s *Scheduler) executeLoginRenew(ctx context.Context) {
 			s.logger.Debug("login_renew session 冷却中，跳过", "account", account.ID)
 			continue
 		}
-		s.loginRenewOne(ctx, batchID, account)
+		if s.loginRenewOne(ctx, batchID, account) {
+			s.logger.Warn("login_renew 触发平台风控验证，已停止本批次其余账号", "account", account.ID)
+			return
+		}
 		if i < len(accounts)-1 {
 			_ = sleepCtx(ctx, accountRequestInterval)
 		}
 	}
 }
 
-// loginRenewOne 封装登录RenewOne业务协调。
-func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account db.RenewalRuntimeAccount) {
+// loginRenewOne 检查单个账号的登录态并写回响应 Cookie；返回平台是否要求风控验证，为真时调用方必须停止本批次。
+func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account db.RenewalRuntimeAccount) (riskRequired bool) {
 	// credentialUnlock 用于本次流程后续判断的credentialUnlock
 	credentialUnlock := s.store.LockAccountCredentials(account.ID)
 	// credentialLocked 标识当前调用是否持有账号凭证锁。
 	credentialLocked := true
 	// credentialUpdated 用于本次流程后续判断的credentialUpdated
 	credentialUpdated := false
+	// loginHealthy 表示平台确认登录态有效；只有此时凭证更新才能唤醒因登录失效暂停的自动化。
+	loginHealthy := false
 	// sessionExpired 用于本次流程后续判断的会话Expired
 	sessionExpired := false
 	defer func() {
@@ -307,7 +312,7 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 			}
 			return
 		}
-		if credentialUpdated {
+		if credentialUpdated && loginHealthy {
 			s.wakeCredentialBlockedAutomation(ctx, account.ID)
 			// Token Cookie 已持久化，后续 MTOP 请求读取新值；重启会额外触发启动 Session 续期。
 		}
@@ -318,11 +323,11 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	latest, err := s.reloadRenewalAccount(ctx, account)
 	if err != nil {
 		s.addLoginLog(ctx, batchID, account.ID, "failed", "重读账号凭证失败: "+err.Error(), nil, time.Since(started))
-		return
+		return riskRequired
 	}
 	account = latest
 	if !account.Enabled {
-		return
+		return riskRequired
 	}
 	// runCtx、cancel 用于本次流程后续判断的运行Ctx、cancel
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -344,6 +349,7 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	credentialLocked = false
 	// res、callErr 用于本次流程后续判断的res、callErr
 	res, callErr := s.mtop.CheckLoginStatusContext(mtopCtx, account.Value)
+	riskRequired = mtop.IsRiskVerificationErr(callErr) || res != nil && res.Status == mtop.LoginStatusRiskRequired
 	// credentialUnlock 保存外部检查完成后重新进入提交临界区的释放函数。
 	credentialUnlock = s.store.LockAccountCredentials(account.ID)
 	credentialLocked = true
@@ -352,11 +358,11 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	if reloadErr != nil {
 		s.addLoginLog(ctx, batchID, account.ID, "failed", "外部登录态检查后重读账号凭证失败: "+reloadErr.Error(), nil, time.Since(started))
 		s.logger.Warn("login_renew 检查完成后重读账号凭证失败", "account", account.ID, "err", reloadErr)
-		return
+		return riskRequired
 	}
 	if !latestAfterCheck.Enabled {
 		s.addLoginLog(ctx, batchID, account.ID, "skipped", "账号在登录态检查期间已停用", nil, time.Since(started))
-		return
+		return riskRequired
 	}
 	// credentialSnapshotChanged 表示登录态检查期间已有其他流程写入 Cookie 或 metadata。
 	credentialSnapshotChanged := latestAfterCheck.Value != account.Value || latestAfterCheck.MetadataJSON != account.MetadataJSON
@@ -395,9 +401,14 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 			}
 			s.addLoginLog(ctx, batchID, account.ID, "failed", persistErr.Error(), updated, time.Since(started))
 			s.logger.Warn("login_renew 保存响应 Cookie Jar 失败", "account", account.ID, "err", persistErr)
-			return
+			return riskRequired
 		}
 		credentialUpdated = true
+	}
+	if credentialSnapshotChanged && (callErr != nil || res == nil || res.Status != mtop.LoginStatusSuccess && res.Status != mtop.LoginStatusTokenRefreshed) {
+		// 失败结论只针对检查开始时的旧凭证，检查期间已有新凭证写入，不能据此把账号判为失效或触发续期。
+		s.addLoginLog(ctx, batchID, account.ID, "skipped", "登录态检查期间凭证已更新，忽略旧凭证的检查结果", nil, time.Since(started))
+		return riskRequired
 	}
 	if callErr != nil {
 		// 仅刷新 Token 时收到的明确 Session 错误可以升级为账号续期。
@@ -407,11 +418,11 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 		}
 		s.addLoginLog(ctx, batchID, account.ID, "failed", callErr.Error(), updated, time.Since(started))
 		s.logger.Warn("login_renew 失败", "account", account.ID, "err", callErr)
-		return
+		return riskRequired
 	}
 	if res == nil {
 		s.addLoginLog(ctx, batchID, account.ID, "failed", "loginuser.get 未返回结果", nil, time.Since(started))
-		return
+		return riskRequired
 	}
 	if !sessionHandled {
 		updated = cookierefresh.ChangedCookieNames(account.Value, res.UpdatedCookies)
@@ -424,16 +435,18 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 			if // err 用于本次流程后续判断的err
 			err := s.store.Cookies.UpdateRenewalCookie(ctx, account.ID, res.UpdatedCookies, metadata, time.Now().Unix()); err != nil {
 				s.addLoginLog(ctx, batchID, account.ID, "failed", "保存 Cookie 失败: "+err.Error(), updated, time.Since(started))
-				return
+				return riskRequired
 			}
 			credentialUpdated = true
 		}
 	}
+	loginHealthy = res.Status == mtop.LoginStatusSuccess || res.Status == mtop.LoginStatusTokenRefreshed
 	s.addLoginLog(ctx, batchID, account.ID, res.Status, res.Message, updated, time.Since(started))
 	if res.Status == mtop.LoginStatusSessionExpired {
 		s.markSessionExpired(account.ID)
 		sessionExpired = true
 	}
+	return riskRequired
 }
 
 // executeAPICookieRenew 封装executeAPI登录凭证Renew业务协调。

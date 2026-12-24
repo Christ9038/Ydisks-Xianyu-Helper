@@ -94,7 +94,7 @@ func (r *batchRunnerRepository) FinalizeCanceled(_ context.Context, _, _ string)
 }
 
 // FinalizeInterrupted 记录中断收口。
-func (r *batchRunnerRepository) FinalizeInterrupted(_ context.Context, _, _, _ string) (string, bool, error) {
+func (r *batchRunnerRepository) FinalizeInterrupted(_ context.Context, _, _, _, _ string) (string, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.finalized++

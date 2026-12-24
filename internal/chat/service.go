@@ -555,6 +555,21 @@ func boolValue(value any) bool {
 	return false
 }
 
+// isHumanTextField 判断 value 是否为聊天参与者可自由填写的文本字段；key 是字段名。
+// 平台把结构化内容编码为 JSON 字符串，但这些字段来自买家，解析它们会让买家用一段文字伪造图片或系统通知。
+func isHumanTextField(key string, value any) bool {
+	// ok 表示字段值是文本；同名的对象字段仍需继续遍历。
+	if _, ok := value.(string); !ok {
+		return false
+	}
+	switch key {
+	case "text", "reminderContent", "reminderTitle", "summary", "title":
+		return true
+	default:
+		return false
+	}
+}
+
 // extractMessageContent 封装extract消息内容业务协调。
 func extractMessageContent(raw map[string]any, fallback string) (string, string) {
 	// inspect 用于本次流程后续判断的inspect
@@ -595,8 +610,11 @@ func extractMessageContent(raw map[string]any, fallback string) (string, string)
 					return "audio", mediaURL
 				}
 			}
-			// child 表示当前遍历过程中的child
-			for _, child := range typed {
+			// key、child 是当前遍历的字段名与内容。
+			for key, child := range typed {
+				if isHumanTextField(key, child) {
+					continue
+				}
 				if // kind、mediaURL 用于本次流程后续判断的kind、mediaURL
 				kind, mediaURL := inspect(child); mediaURL != "" {
 					return kind, mediaURL
@@ -666,9 +684,11 @@ func findOfficialContentType(value any) string {
 				found = candidate
 				return
 			}
-			// child 表示当前遍历过程中的child
-			for _, child := range typed {
-				walk(child)
+			// key、child 是当前遍历的字段名与内容。
+			for key, child := range typed {
+				if !isHumanTextField(key, child) {
+					walk(child)
+				}
 			}
 		case []any:
 			// child 表示当前遍历过程中的child

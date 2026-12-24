@@ -11,7 +11,21 @@ import (
 )
 
 // sensitiveValuePattern 匹配诊断文本中常见的凭证键值对，避免错误信息把明文秘密带入日志。
-var sensitiveValuePattern = regexp.MustCompile(`(?i)(\b(?:cookie|set-cookie|x5sec|token|access[_-]?token|refresh[_-]?token|password|passwd|secret|api[_-]?key|authorization)\b\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)`)
+// 键名允许带前缀（如 client_secret）和 JSON 引号（"token":"…"）。
+var sensitiveValuePattern = regexp.MustCompile(`(?i)([\w-]*(?:cookie2?|x5sec|_m_h5_tk(?:_enc)?|token|password|passwd|secret|api[_-]?key|authorization)\\?["']?\s*[:=]\s*)(?:\\?"[^"]*"|'[^']*'|[^\s,;}]+)`)
+
+// cookieHeaderPattern 匹配 Cookie 键后完整的“名=值; 名=值”序列，避免只清理第一段。
+var cookieHeaderPattern = regexp.MustCompile(`(?i)(\b(?:set-)?cookies?\\?["']?\s*[:=]\s*\\?["']?)[^\s;=,"']+=[^\s;"']*(?:;\s*[^\s;=,"']+(?:=[^\s;"']*)?)*`)
+
+// authorizationSchemePattern 匹配认证方案后的凭证，方案名与凭证之间有空格。
+var authorizationSchemePattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+
+// redactValues 依次清理认证头、Cookie 序列和其余敏感键值。
+func redactValues(raw string) string {
+	raw = authorizationSchemePattern.ReplaceAllString(raw, `${1}:<redacted>`)
+	raw = cookieHeaderPattern.ReplaceAllString(raw, `${1}<redacted>`)
+	return sensitiveValuePattern.ReplaceAllString(raw, `${1}<redacted>`)
+}
 
 // embeddedURLPattern 匹配错误文本中可能包含查询参数的 URL。
 var embeddedURLPattern = regexp.MustCompile(`(?i)\b(?:https?|wss?|mysql|postgres(?:ql)?):\/\/[^\s"'<>]+`)
@@ -61,7 +75,7 @@ func ExternalError(err error) string {
 	sanitizedTarget := quotedRequestTargetPattern.ReplaceAllStringFunc(err.Error(), externalQuotedTarget)
 	// sanitized 保存已移除其余外部 URL 用户信息、路径、查询参数和片段的错误文本。
 	sanitized := embeddedURLPattern.ReplaceAllStringFunc(sanitizedTarget, externalURLOrigin)
-	return sensitiveValuePattern.ReplaceAllString(sanitized, `${1}<redacted>`)
+	return redactValues(sanitized)
 }
 
 // externalQuotedTarget 清理外部错误中由动作前缀和双引号包裹的请求地址。
@@ -94,5 +108,5 @@ func externalURLOrigin(raw string) string {
 func Text(raw string) string {
 	// sanitized 保存已移除 URL 查询和凭证值的诊断文本。
 	sanitized := embeddedURLPattern.ReplaceAllStringFunc(raw, URL)
-	return sensitiveValuePattern.ReplaceAllString(sanitized, `${1}<redacted>`)
+	return redactValues(sanitized)
 }

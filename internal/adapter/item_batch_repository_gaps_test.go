@@ -36,7 +36,7 @@ func batchRepositoryCalls(ctx context.Context, repository *ItemBatchRepository) 
 	errs["RecountBatch"] = repository.RecountBatch(ctx, "b")
 	_, _, errs["FinalizeBatch"] = repository.FinalizeBatch(ctx, "b", "w")
 	_, errs["FinalizeCanceled"] = repository.FinalizeCanceled(ctx, "b", "w")
-	_, _, errs["FinalizeInterrupted"] = repository.FinalizeInterrupted(ctx, "b", "w", "m")
+	_, _, errs["FinalizeInterrupted"] = repository.FinalizeInterrupted(ctx, "b", "w", "m", "interrupted")
 	errs["DeleteUpload"] = repository.DeleteUpload(ctx, "b", filepath.Join(os.TempDir(), "adapter-gap-nonexistent-upload"))
 	return errs
 }

@@ -11,11 +11,11 @@ import (
 // cardVariablePattern 匹配模板中按名称绑定卡密库存的变量。
 var cardVariablePattern = regexp.MustCompile(`\{\{(?:delivery\.)?cards\.([A-Za-z0-9_-]+)\}\}`)
 
-// builtinVariablePattern 匹配由订单和买家事实直接提供的模板变量。
-var builtinVariablePattern = regexp.MustCompile(`\{\{(?:delivery\.)?(buyer_nickname|order_id|buyer_id|card_name)\}\}`)
-
 // customVariablePattern 匹配发货规则传入的字符串键值变量。
 var customVariablePattern = regexp.MustCompile(`\{\{(?:delivery\.)?custom\.([A-Za-z0-9_-]+)\}\}`)
+
+// anyVariablePattern 匹配任意受支持的变量；三个捕获组依次是固定变量名、卡密键和自定义键，每次匹配只有一个非空。
+var anyVariablePattern = regexp.MustCompile(`\{\{(?:delivery\.)?(?:(buyer_nickname|order_id|buyer_id|card_name)|cards\.([A-Za-z0-9_-]+)|custom\.([A-Za-z0-9_-]+))\}\}`)
 
 // fullVariablePattern 只匹配完整且受支持的模板变量令牌。
 var fullVariablePattern = regexp.MustCompile(`^\{\{(?:delivery\.)?(?:cards\.[A-Za-z0-9_-]+|custom\.[A-Za-z0-9_-]+|buyer_nickname|order_id|buyer_id|card_name)\}\}$`)
@@ -155,6 +155,7 @@ type VariableValues struct {
 }
 
 // Replace 将模板支持的变量替换为当前订单和规则上下文中的值。
+// 只扫描一次原文：昵称和卡密内容由外部提供，其中的变量写法必须原样输出，不能再次展开。
 func Replace(message string, values VariableValues) string {
 	// fixedValues 保存固定变量令牌和当前任务字段的对应关系。
 	fixedValues := map[string]string{
@@ -163,26 +164,19 @@ func Replace(message string, values VariableValues) string {
 		"buyer_id":       values.BuyerID,
 		"card_name":      values.CardName,
 	}
-	// out 保存逐类替换后的消息正文。
-	out := builtinVariablePattern.ReplaceAllStringFunc(message, func(token string) string {
-		// match 保存当前固定变量的结构化匹配结果。
-		match := builtinVariablePattern.FindStringSubmatch(token)
-		return fixedValues[match[1]]
-	})
-	out = cardVariablePattern.ReplaceAllStringFunc(out, func(token string) string {
-		// match 保存当前卡密变量的结构化匹配结果。
-		match := cardVariablePattern.FindStringSubmatch(token)
-		// value、ok 分别保存卡密正文和变量是否存在绑定值。
-		if value, ok := values.CardValues[match[1]]; ok {
-			return value
+	return anyVariablePattern.ReplaceAllStringFunc(message, func(token string) string {
+		// match 依次保存固定变量名、卡密键与自定义键。
+		match := anyVariablePattern.FindStringSubmatch(token)
+		if match[1] != "" {
+			return fixedValues[match[1]]
 		}
-		return token
-	})
-	return customVariablePattern.ReplaceAllStringFunc(out, func(token string) string {
-		// match 保存当前自定义变量的结构化匹配结果。
-		match := customVariablePattern.FindStringSubmatch(token)
-		// value、ok 分别保存自定义字符串和变量是否存在绑定值。
-		if value, ok := values.CustomValues[match[1]]; ok {
+		// bindings、key 是变量所属的键值表与键。
+		bindings, key := values.CardValues, match[2]
+		if key == "" {
+			bindings, key = values.CustomValues, match[3]
+		}
+		// value、ok 分别保存绑定内容和变量是否存在绑定值；未绑定时保留原变量。
+		if value, ok := bindings[key]; ok {
 			return value
 		}
 		return token

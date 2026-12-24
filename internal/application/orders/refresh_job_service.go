@@ -123,12 +123,13 @@ func (service *RefreshJobService) CreateAndStart(requestCtx, lifecycleCtx contex
 	if strings.TrimSpace(token) == "" {
 		return RefreshJobStartResult{}, errors.New("订单刷新任务租约令牌生成失败")
 	}
+	// leaseExpiresAt 保存新 worker 租约截止 Unix 秒；排队记录同样写入该时间，创建后未能启动的任务到期由恢复扫描接管。
+	leaseExpiresAt := service.options.Now().UTC().Add(service.options.LeaseDuration).Unix()
+	job.LeaseExpiresAt = leaseExpiresAt
 	// err 保存任务创建持久化错误。
 	if err := service.repository.Create(requestCtx, job); err != nil {
 		return RefreshJobStartResult{}, err
 	}
-	// leaseExpiresAt 保存新 worker 租约截止 Unix 秒。
-	leaseExpiresAt := service.options.Now().UTC().Add(service.options.LeaseDuration).Unix()
 	// claimed、claimErr 保存数据库原子抢占结果及错误。
 	claimed, claimErr := service.repository.Claim(requestCtx, job.ID, token, leaseExpiresAt)
 	if claimErr != nil {

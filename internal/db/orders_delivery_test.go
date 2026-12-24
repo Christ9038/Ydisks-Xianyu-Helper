@@ -112,7 +112,7 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 		}
 	}
 	// deleted、err 用于本次流程后续判断的deleted、err
-	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}}, time.Now().Add(-24*time.Hour))
+	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{"seller-order": {}}, time.Now().Add(-24*time.Hour), time.Now().Add(time.Hour))
 	if err != nil || deleted != 1 {
 		t.Fatalf("deleted=%d err=%v", deleted, err)
 	}
@@ -133,7 +133,7 @@ func TestOrdersSoftDeleteMissingForCookie(t *testing.T) {
 		t.Fatal(err)
 	}
 	// deleted、err 保存线上空订单列表触发的批量删除结果及错误。
-	deleted, err = s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, time.Now().Add(-24*time.Hour))
+	deleted, err = s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, time.Now().Add(-24*time.Hour), time.Now().Add(time.Hour))
 	if err != nil || deleted != 3 {
 		t.Fatalf("empty active IDs deleted=%d err=%v", deleted, err)
 	}
@@ -158,7 +158,7 @@ func TestOrdersSoftDeleteMissingKeepsOlderOrders(t *testing.T) {
 		}
 	}
 	// deleted、err 是空远端列表触发的清理结果。
-	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, since)
+	deleted, err := s.Orders.SoftDeleteMissingForCookie(ctx, cid, map[string]struct{}{}, since, time.Now().Add(time.Hour))
 	if err != nil || deleted != 1 {
 		t.Fatalf("deleted=%d err=%v", deleted, err)
 	}
