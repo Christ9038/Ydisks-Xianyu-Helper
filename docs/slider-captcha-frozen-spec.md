@@ -250,7 +250,8 @@ Playwright 主引擎
 备用引擎直接启动 Chromium，通过 `DevToolsActivePort` 连接 CDP，不改用 Playwright 的常规 launch 流程。它必须：
 
 - 与主引擎使用同一账号持久化 profile 目录。
-- 保持账号级互斥和全局续期槽位控制。
+- 保持账号级互斥和全局续期槽位控制，并与主引擎使用相同顺序：先取账号锁，再取全局槽位；释放顺序相反。
+- 启动前登记为浏览器管理器的活动调用，Chromium 退出后才注销。管理器关闭时必须等待该调用结束（受关闭 Context 限制），关闭开始后不得再启动备用引擎。
 - 启动前清理现有 singleton 文件和 `DevToolsActivePort`，退出后再次清理 singleton 文件。
 - 保留 `--remote-debugging-port=0`、`--window-size=1920,1080`、`--lang=zh-CN`、`--disable-blink-features=AutomationControlled` 等现有启动参数。
 - headless 时使用 `--headless=new`。
@@ -324,6 +325,8 @@ go vet ./internal/browser ./internal/engine ./internal/account ./internal/server
   `navigator.userAgent`、`navigator.userAgentData` 都不得出现 `HeadlessChrome`/`headless` 标记，UA 中
   的 Chrome 完整版本必须与随包 Chromium 一致。
 
+- 备用引擎等待账号锁时不占用全局槽位，且管理器关闭会等待其结束。
+
 不得删除、跳过、弱化或改写断言来让行为变化通过测试。
 
 ## 10. 唯一变更流程
@@ -374,6 +377,10 @@ go vet ./internal/browser ./internal/engine ./internal/account ./internal/server
 ### 2026-12-24 验证后 Cookie 写回授权变更
 
 用户明确授权修正滑块成功后的 Cookie 持久化。原实现在滑块引擎退出后重新打开浏览器配置，并用读到的 Cookie 整体替换账号凭证；而注入的登录 Cookie 没有有效期，Chromium 关闭时即丢弃（本地 Chromium 实测重新打开后只剩带有效期的 `x5sec`），登录凭证因此可能被清空。第 4.1 节据此新增写回契约。引擎顺序、Cookie 注入、新 `x5sec` 判定、浏览器配置的互斥与释放时机、滑块选择器、距离、轨迹和时序保持不变，第 1 节列出的受保护文件均未改动。
+
+### 2026-12-24 备用引擎加锁顺序与活动登记授权变更
+
+用户明确授权修正备用引擎的两处并发问题。其一，备用引擎原先先占全局槽位再等账号锁，与主引擎相反，槽位占满时可能互相等待；其二，备用引擎未登记活动调用，程序退出时可能在验证途中停止 Playwright。第 7 节据此统一加锁顺序并要求登记。`token_captcha_fallback.go` 只改动了 `tokenCaptchaCDPFallback` 开头的登记与加锁语句；启动参数、Cookie 注入、选择器、距离、轨迹、时序、重试和成功判定保持不变。
 
 只有用户在当前任务中明确点名要求修改滑块认证时，才允许触碰冻结范围。获得授权后也必须在同一个变更中：
 
