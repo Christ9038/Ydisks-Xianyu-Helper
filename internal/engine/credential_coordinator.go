@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"xianyu-go/internal/db"
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
@@ -339,8 +340,8 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 			credentialUnlock()
 		}
 	}()
-	if a.store != nil && a.store.Cookies != nil && !a.store.Cookies.GetStatus(ctx, a.CookieID) {
-		return false, nil
+	if enabled, statusErr := a.renewalAccountEnabled(ctx); statusErr != nil || !enabled { // enabled、statusErr 是账号启用状态及读取失败原因。
+		return false, statusErr
 	}
 	a.mu.Lock()
 	// cookieStr 用于本次流程后续判断的登录凭证Str
@@ -616,3 +617,16 @@ func (c *credentialCoordinator) notifyCredentialUpdated(ctx context.Context) {
 // 成功时记录 token 的服务端过期时间并保持 device_id 持久化，但连接流程
 // 不会复用该 token；下一次 loginV2/reConnect 仍会重新调用本方法。
 // refreshToken 封装refresh令牌业务协调。
+
+// renewalAccountEnabled 返回账号是否允许续期；读取失败按本次续期失败返回，不当作账号已禁用，未装配仓储时视为启用。
+func (a *Account) renewalAccountEnabled(ctx context.Context) (bool, error) {
+	if a.store == nil || a.store.Cookies == nil {
+		return true, nil
+	}
+	// enabled、err 是账号启用状态及读取失败原因。
+	enabled, err := a.store.Cookies.Status(ctx, a.CookieID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return false, err
+	}
+	return enabled, nil
+}

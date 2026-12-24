@@ -65,6 +65,7 @@ const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: Ownership
     priceResult,
     syncingOrderId,
     deletingOrderId,
+    syncing,
     handleSync,
     handleShip,
     executeShip,
@@ -107,9 +108,9 @@ const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: Ownership
             <button onClick={loadOrders} className="p-3 rounded-2xl bg-white border border-gray-100 text-gray-600 hover:bg-gray-50 hover:text-ink transition-colors shadow-sm">
                 <RefreshCw className={`w-5 h-5 ${loading ? 'animate-spin' : ''}`} />
             </button>
-            <button onClick={handleSync} className="ios-btn-primary px-6 py-3 rounded-2xl font-bold shadow-lg shadow-blue-200 text-sm flex items-center gap-2">
+            <button onClick={handleSync} disabled={syncing} className="ios-btn-primary px-6 py-3 rounded-2xl font-bold shadow-lg shadow-blue-200 text-sm flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
                 <Truck className="w-5 h-5" />
-                一键同步订单
+                {syncing ? '正在同步…' : '一键同步订单'}
             </button>
         </div>
       </PageHeader>

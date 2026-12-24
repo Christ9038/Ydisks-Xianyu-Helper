@@ -72,6 +72,9 @@ func (r *AuthenticationRepository) UsernameByEmail(ctx context.Context, email st
 	}
 	// user、lookupErr 保存邮箱查询结果；仅提取登录用户名后立即丢弃数据库模型。
 	user, lookupErr := r.store.Users.GetByEmail(ctx, email)
+	if errors.Is(lookupErr, db.ErrNotFound) {
+		return "", accountapp.ErrNotFound
+	}
 	if lookupErr != nil {
 		return "", lookupErr
 	}

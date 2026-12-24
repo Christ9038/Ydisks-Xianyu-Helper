@@ -7,11 +7,9 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/big"
 	"net/http"
 	"strings"
 	"sync"
@@ -162,7 +160,9 @@ type ChatMessage struct {
 	ItemID       string
 	// ObservedAt 是 WebSocket 分发器首次接纳消息的 Unix 毫秒时间，防抖期间保持不变，用于和本地会话删除排序。
 	ObservedAt int64
-	Raw        map[string]any // 解密后的完整消息
+	// arrival 是接收 goroutine 分配的本账号内递增到达序号，只用于合并回复时恢复买家发送顺序；0 表示未分配。
+	arrival uint64
+	Raw     map[string]any // 解密后的完整消息
 	// Parts 是同一次回复所合并的全部买家原始消息，按到达顺序排列；只在合并批次中设置，单条消息为空。
 	// 设置后 Text 是这些消息合并后的文字，其余身份字段取自最新一条。
 	Parts []ChatMessage
@@ -273,6 +273,8 @@ type debounceEntry struct {
 	deadline time.Time
 	// firstAt 是这一批消息第一条的到达时刻，用于计算 MessageDebounceMaxWait 硬上限。
 	firstAt time.Time
+	// due 是计时器的预计到期时刻；人工消息未送达而恢复计时时按剩余时长继续等待。
+	due time.Time
 }
 
 // WSConn 是 Account 对 ws 连接的最小契约。*ws.Conn 实现该接口；
@@ -603,7 +605,15 @@ func (a *Account) markAuthExpired() bool {
 
 // notifyOffline 封装notifyOffline业务协调。
 func (a *Account) notifyOffline(ctx context.Context, reason string) {
-	if !a.markOfflineNotified(reason) {
+	// 保证离线周期已登记，连接恢复后才会发送恢复通知；是否发送终态通知由独立标记决定。
+	a.markOfflineNotified(reason)
+	a.runtimeMu.Lock()
+	// alreadyNotified 表示本离线周期已经发过“需要重新登录”通知。
+	alreadyNotified := a.loginRequiredNotified
+	a.loginRequiredNotified = true
+	a.lastOfflineReason = reason
+	a.runtimeMu.Unlock()
+	if alreadyNotified {
 		return
 	}
 	a.alertEvent(ctx, EventAccountOffline, AlertLevelWarn, "账号已掉线，需要重新登录",
@@ -674,74 +684,6 @@ func formatTimeOrUnknown(t time.Time) string {
 		return "未知"
 	}
 	return t.Format("2006-01-02 15:04:05")
-}
-
-// retryDelay 按错误类型计算退避，并加入 0-30% 抖动。
-// 多账号同时断线时，纯固定退避会让所有账号在同一秒重连，容易形成重连风暴。
-// retryDelay 封装重试延迟业务协调。
-func (a *Account) retryDelay(errMsg string) time.Duration {
-	a.runtimeMu.Lock()
-	// f 用于本次流程后续判断的f
-	f := a.connFailures
-	a.runtimeMu.Unlock()
-	if f < 1 {
-		f = 1
-	}
-	// base 用于本次流程后续判断的base
-	base := exponentialSeconds(f)
-	// secs 用于本次流程后续判断的secs
-	secs := 0
-	switch {
-	case contains(errMsg, "no close frame received or sent"):
-		secs = min(base, 30)
-	case contains(errMsg, "connection refused") || contains(errMsg, "timeout"):
-		secs = min(2*base, 90)
-	default:
-		secs = min(base, 45)
-	}
-	return withRetryJitter(time.Duration(secs) * time.Second)
-}
-
-// networkRetryDelay 封装network重试延迟业务协调。
-func (a *Account) networkRetryDelay() time.Duration {
-	a.runtimeMu.Lock()
-	// f 用于本次流程后续判断的f
-	f := a.networkFailures
-	a.runtimeMu.Unlock()
-	if f < 1 {
-		f = 1
-	}
-	return withRetryJitter(time.Duration(min(2+exponentialSeconds(f), 60)) * time.Second)
-}
-
-// exponentialSeconds 封装exponential秒数业务协调。
-func exponentialSeconds(failures int) int {
-	if failures < 1 {
-		failures = 1
-	}
-	if failures > 30 {
-		failures = 30
-	}
-	return 1 << failures
-}
-
-// withRetryJitter 封装with重试Jitter业务协调。
-func withRetryJitter(base time.Duration) time.Duration {
-	if base <= 0 {
-		return 0
-	}
-	// maxJitter 用于本次流程后续判断的maxJitter
-	maxJitter := base * 3 / 10
-	if maxJitter <= 0 {
-		return base
-	}
-	// n、err 用于本次流程后续判断的n、err
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(maxJitter)))
-	if err != nil {
-		// 熵源异常时使用时间纳秒兜底；这里只影响退避抖动，不用于安全令牌。
-		return base + time.Duration(time.Now().UnixNano()%int64(maxJitter))
-	}
-	return base + time.Duration(n.Int64())
 }
 
 // isEstablishedNetworkError 封装isEstablishedNetwork错误业务协调。

@@ -106,11 +106,11 @@ func TestMinimumAllowedPriceAndUnsafeOffer(t *testing.T) {
 		t.Fatalf("最低价必须向上取整到分: got=%v want 85", got)
 	}
 	if // unsafe 用于本次流程后续判断的unsafe
-	_, unsafe := unsafeOfferedPrice("最低可以 89 元", 90); !unsafe {
+	_, unsafe := unsafeOfferedPrice("最低可以 89 元", 100, 90); !unsafe {
 		t.Fatal("低于最低价的报价应被拦截")
 	}
 	if // unsafe 用于本次流程后续判断的unsafe
-	_, unsafe := unsafeOfferedPrice("最低可以 90 元", 90); unsafe {
+	_, unsafe := unsafeOfferedPrice("最低可以 90 元", 100, 90); unsafe {
 		t.Fatal("边界报价应允许")
 	}
 }

@@ -50,9 +50,9 @@ func (d onceReplyRecords) ClaimRecord(ctx context.Context, cookieID, chatID stri
 		return record, false, nil
 	}
 	// pending 是旧版本发送任务的短租约。进程崩溃或强制退出后，历史 pending
-	// 记录仍可被新实例接管；新建记录使用 sending，避免未知结果自动重发。
+	// 记录仍可被新实例接管；新建与重领记录都使用 sending，避免未知结果自动重发。
 	res, err = d.db.ExecContext(ctx, `UPDATE `+d.table+`
-		SET status='pending',last_error='',lease_expires_at=?,updated_at=CURRENT_TIMESTAMP
+		SET status='sending',last_error='',lease_expires_at=?,updated_at=CURRENT_TIMESTAMP
 		WHERE cookie_id=? AND chat_id=?
 		  AND (status='failed' OR (status='pending' AND lease_expires_at<? AND COALESCE(last_error,'') NOT LIKE ?))`,
 		leaseExpiresAt, cookieID, chatID, now, uncertainReplyErrorPrefix+"%")

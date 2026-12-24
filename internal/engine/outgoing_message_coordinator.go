@@ -26,16 +26,53 @@ type outgoingMessageCoordinator struct {
 	manualTakeover *manualTakeoverTracker
 }
 
-// noteOutgoing 在写入 WebSocket 之前登记一条出站消息，使其自身回显不被误判为人工发送；
-// 没有自动回复或自动化标记的发送来自网页聊天的人工操作，直接让会话进入人工介入暂停窗口。只读写内存。
-func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, messageType, content string) {
+// rollbackOutgoing 撤销一条平台明确拒绝的出站登记：该消息不会产生自身回显，残留记录会把随后的人工消息误判为系统发送；
+// 网页人工发送未成功时同时撤销由它产生的人工介入标记。只读写内存。
+func (c *outgoingMessageCoordinator) rollbackOutgoing(ctx context.Context, chatID, messageType, content string, mark manualMark) {
 	if c == nil || c.manualTakeover == nil {
 		return
 	}
-	c.manualTakeover.recordSystemSend(chatID, messageType, content)
+	c.manualTakeover.forgetSystemSend(chatID, messageType, content)
 	if !isAutomaticSend(ctx) {
-		c.manualTakeover.markManual(chatID, c.manualTakeover.now())
+		c.manualTakeover.restoreManual(chatID, mark)
+		if c.account != nil {
+			c.account.resumePendingReply(chatID, mark.pendingEntry)
+		}
 	}
+}
+
+// noteOutgoing 在写入 WebSocket 之前登记一条出站消息，使其自身回显不被误判为人工发送；
+// 没有自动回复或自动化标记的发送来自网页聊天的人工操作，直接让会话进入人工介入暂停窗口。只读写内存。
+// 返回人工介入标记的替换记录，供平台明确拒绝时由 rollbackOutgoing 撤销。
+func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, messageType, content string) manualMark {
+	if c == nil || c.manualTakeover == nil {
+		return manualMark{}
+	}
+	c.manualTakeover.recordSystemSend(chatID, messageType, content)
+	if isAutomaticSend(ctx) {
+		return manualMark{}
+	}
+	// at 是本次人工发送时刻；previous 是被它替换的旧标记。
+	at := c.manualTakeover.now()
+	// previous 是人工接管登记前的旧标记，发送失败时用于还原。
+	previous, _ := c.manualTakeover.manualSince(chatID)
+	c.manualTakeover.markManual(chatID, at)
+	// mark 是本次人工发送的撤销与收口依据。
+	mark := manualMark{at: at, previous: previous}
+	if c.account != nil {
+		mark.pendingSeq, mark.pendingEntry = c.account.suspendPendingReply(chatID)
+	}
+	return mark
+}
+
+// settleOutgoing 在平台接受消息或结果不确定时调用：网页人工已经回答，与官方客户端人工回复一致，
+// 丢弃写入前已到达的买家消息，避免助手紧接着再答一次；明确未发送时不得调用，否则买家既等不到人工也等不到自动回复。
+// mark 是 noteOutgoing 返回的标记，发送期间新到的买家消息不受影响。
+func (c *outgoingMessageCoordinator) settleOutgoing(ctx context.Context, chatID string, mark manualMark) {
+	if c == nil || c.manualTakeover == nil || c.account == nil || isAutomaticSend(ctx) {
+		return
+	}
+	c.account.settlePendingReply(chatID, mark.pendingSeq)
 }
 
 // sendText 使用当前已注册 WebSocket 发送文本，并在平台接受后通知可选的聊天旁路。
@@ -62,7 +99,8 @@ func (c *outgoingMessageCoordinator) sendText(ctx context.Context, chatID, toUse
 	requestID := protocol.GenerateMid()
 	// echoWaiter 必须在平台写入前登记，防止闲鱼回显先到而错过确认窗口。
 	echoWaiter := c.registerOutgoingEcho(ctx, chatID, toUserID, "text", text, requestID)
-	c.noteOutgoing(ctx, chatID, "text", text)
+	// manual 是本次发送产生的人工介入标记，平台明确拒绝时撤销。
+	manual := c.noteOutgoing(ctx, chatID, "text", text)
 	if echoWaiter != nil {
 		sendCtx = ws.WithOutgoingRequestID(sendCtx, requestID)
 	}
@@ -72,11 +110,14 @@ func (c *outgoingMessageCoordinator) sendText(ctx context.Context, chatID, toUse
 		classified := classifyPlatformSendError(err)
 		if errors.Is(classified, automation.ErrMessageNotSent) {
 			echoWaiter.cancelWithoutLateProtection()
+			c.rollbackOutgoing(ctx, chatID, "text", text, manual)
 		} else {
 			echoWaiter.cancel()
+			c.settleOutgoing(ctx, chatID, manual)
 		}
 		return classified
 	}
+	c.settleOutgoing(ctx, chatID, manual)
 	// err 是自身回显确认失败原因；失败时必须把发送结果交给上层人工核对。
 	if err := c.confirmOutgoingEcho(ctx, echoWaiter, chatID); err != nil {
 		return err
@@ -122,7 +163,8 @@ func (c *outgoingMessageCoordinator) sendImage(ctx context.Context, chatID, toUs
 	requestID := protocol.GenerateMid()
 	// echoWaiter 必须在图片写入前登记；图片回显使用平台返回的同类媒体正文进行匹配。
 	echoWaiter := c.registerOutgoingEcho(ctx, chatID, toUserID, "image", imageURL, requestID)
-	c.noteOutgoing(ctx, chatID, "image", imageURL)
+	// manual 是本次发送产生的人工介入标记，平台明确拒绝时撤销。
+	manual := c.noteOutgoing(ctx, chatID, "image", imageURL)
 	if echoWaiter != nil {
 		sendCtx = ws.WithOutgoingRequestID(sendCtx, requestID)
 	}
@@ -132,11 +174,14 @@ func (c *outgoingMessageCoordinator) sendImage(ctx context.Context, chatID, toUs
 		classified := classifyPlatformSendError(err)
 		if errors.Is(classified, automation.ErrMessageNotSent) {
 			echoWaiter.cancelWithoutLateProtection()
+			c.rollbackOutgoing(ctx, chatID, "image", imageURL, manual)
 		} else {
 			echoWaiter.cancel()
+			c.settleOutgoing(ctx, chatID, manual)
 		}
 		return classified
 	}
+	c.settleOutgoing(ctx, chatID, manual)
 	return c.confirmOutgoingEcho(ctx, echoWaiter, chatID)
 }
 
@@ -213,11 +258,20 @@ func (c *outgoingMessageCoordinator) sendItemCard(ctx context.Context, chatID, t
 	// sendCtx 和 cancel 将单次卡片发送最长等待限制为八秒。
 	sendCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	c.noteOutgoing(ctx, chatID, "item", "")
+	// manual 是本次发送产生的人工介入标记，平台明确拒绝时撤销。
+	manual := c.noteOutgoing(ctx, chatID, "item", "")
 	// sendErr 表示底层 WebSocket 商品卡片投递是否失败。
 	if sendErr := itemSender.SendItemCard(sendCtx, myID, chatID, toUserID, itemID, title, imageURL, price); sendErr != nil {
-		return classifyPlatformSendError(sendErr)
+		// classified 是按平台结果分类后的发送错误。
+		classified := classifyPlatformSendError(sendErr)
+		if errors.Is(classified, automation.ErrMessageNotSent) {
+			c.rollbackOutgoing(ctx, chatID, "item", "", manual)
+		} else {
+			c.settleOutgoing(ctx, chatID, manual)
+		}
+		return classified
 	}
+	c.settleOutgoing(ctx, chatID, manual)
 	// contentBytes 是与本地 item 消息格式一致的规范出站正文。
 	contentBytes, marshalErr := json.Marshal(struct {
 		ItemID   string `json:"item_id"`

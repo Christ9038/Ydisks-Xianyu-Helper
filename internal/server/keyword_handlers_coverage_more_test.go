@@ -241,7 +241,7 @@ func TestKeywordHandlersCoverCompatibilityAndErrorMappings(t *testing.T) {
 	// itemListErrorRecorder 保存商品回复列表兼容空列表响应。
 	itemListErrorRecorder := httptest.NewRecorder()
 	server.listItemReplies(itemListErrorRecorder, requestWithKeywordParams(http.MethodGet, "/itemReplays", "", params))
-	if itemListErrorRecorder.Code != http.StatusOK {
+	if itemListErrorRecorder.Code != http.StatusInternalServerError {
 		t.Fatalf("item list error status=%d", itemListErrorRecorder.Code)
 	}
 	// port.itemReplyErr 保存普通单条商品回复查询错误。

@@ -139,9 +139,12 @@ export const updateItemStock = async (cookieId: string, itemId: string, update: 
 // isItemStockChangedError 判断库存修改是否因平台库存已变化而被拒绝，此时界面应要求用户重新读取。
 export const isItemStockChangedError = (error: unknown): boolean => error instanceof ApiError && error.code === 'item_stock_changed';
 
+// itemPlatformActionTimeoutMs 是需要排队限流并多次访问平台的商品动作超时；默认 30 秒会在平台仍在执行时误报失败，诱导用户重复发布。
+const itemPlatformActionTimeoutMs = 300_000;
+
 // syncItemsFromAccount 从账号同步商品。
 export const syncItemsFromAccount = async (cookieId: string): Promise<ItemSyncResponse> => {
-    return runContractRequest(/* signal 控制商品同步请求的取消和超时。 */ signal => contractClient.POST('/api/v1/items/get-all-from-account', { body: { cookie_id: cookieId } as never, signal })) as unknown as Promise<ItemSyncResponse>;
+    return runContractRequest(/* signal 控制商品同步请求的取消和超时。 */ signal => contractClient.POST('/api/v1/items/get-all-from-account', { body: { cookie_id: cookieId } as never, signal }), { timeoutMs: itemPlatformActionTimeoutMs }) as unknown as Promise<ItemSyncResponse>;
 }
 
 // deleteItem 删除商品。
@@ -220,7 +223,7 @@ export const publishItem = async (form: {
 file of form.images) {
       body.append('images', file);
     }
-    return runContractRequest(/* signal 控制商品发布上传请求的取消和超时。 */ signal => contractClient.POST('/api/v1/items/publish', { body: contractMultipartBody(body), signal })) as unknown as Promise<ItemPublishResponse>;
+    return runContractRequest(/* signal 控制商品发布上传请求的取消和超时。 */ signal => contractClient.POST('/api/v1/items/publish', { body: contractMultipartBody(body), signal }), { timeoutMs: itemPlatformActionTimeoutMs }) as unknown as Promise<ItemPublishResponse>;
 }
 
 // recommendPublishCategory 推荐商品发布分类。

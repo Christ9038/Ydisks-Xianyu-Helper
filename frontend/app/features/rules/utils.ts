@@ -106,7 +106,7 @@ export const reviewWaitHours = (raw: unknown) => {
 };
 
 // reviewLookbackHours 返回求评价规则实际生效的回溯窗口小时数，口径与后端 effectiveLookbackHours 一致：
-// 未显式配置时为「走完全部求评流程所需时长 + 24 小时」，显式值不得小于首次等待时长。
+// 未显式配置时为「走完全部求评流程所需时长 + 24 小时」，显式值不大于首次等待时长时按首次等待时长加 24 小时计算。
 export const reviewLookbackHours = (raw?: string) => {
   // current 是求评价配置的已有字段。
   const current = parseJSONObject(raw);
@@ -119,7 +119,7 @@ export const reviewLookbackHours = (raw?: string) => {
   // explicit 是用户显式配置的回溯窗口小时数，非正值视为未配置。
   const explicit = Number(current.max_lookback_hours);
   if (!(explicit > 0)) return afterShipped + (attempts - 1) * repeat + 24;
-  return Math.max(explicit, afterShipped);
+  return explicit > afterShipped ? explicit : afterShipped + 24;
 };
 
 // buildReviewConfig 规范化求评价规则的时间参数，并应用编辑器的局部修改。
@@ -261,6 +261,13 @@ export const accountLabel = (account?: AccountDetail) => account?.nickname || ac
 
 // boolFlag 兼容后端可能返回的布尔、数字和字符串标志值。
 export const boolFlag = (value: unknown): boolean => value === true || value === 1 || value === '1';
+
+/** productMatchConfig 只保留规则 JSON 中的商品名称匹配条件，切换触发类型时使用；丢掉条件会让规则扩大到全部商品。 */
+export const productMatchConfig = (raw: string | undefined): string => {
+  // current 是切换前的规则配置。
+  const current = parseJSONObject(raw);
+  return JSON.stringify(current.product_match_mode === 'name' ? { product_match_mode: 'name', product_name: current.product_name, product_spec: current.product_spec } : {});
+};
 
 /** withAllItemsConfirmation 将用户对全部商品发货的确认写入规则 JSON，保留其他配置；raw 为旧配置，confirmed 为明确勾选状态。 */
 export const withAllItemsConfirmation = (raw: string | undefined, confirmed: boolean): string =>

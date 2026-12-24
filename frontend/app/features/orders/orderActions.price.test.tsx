@@ -134,7 +134,9 @@ describe('useOrderActions 订单改价', /* 验证改价弹窗草稿、校验、
     expect(loadOrders).toHaveBeenCalledTimes(1);
   });
 
-  test('换单后到达的旧失败结果不写入新弹窗', /* 验证切换订单的结果隔离。 */ async () => {
+  test('换单后到达的旧失败结果不写入新弹窗，单独提示失败订单', /* 验证切换订单的结果隔离。 */ async () => {
+    // alertSpy 检查弹窗关闭后的失败提示。
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(/* 屏蔽本地提示。 */ () => undefined);
     // pending 控制改价响应到达的时机，用于复现关闭、换单和卸载后的迟到结果。
     const pending = deferred<typeof adjustResult>();
     vi.mocked(adjustOrderPrice).mockReturnValue(pending.promise);
@@ -149,7 +151,8 @@ describe('useOrderActions 订单改价', /* 验证改价弹窗草稿、校验、
     await act(/* 放行订单 A 的失败。 */ async () => { pending.reject(new Error('旧订单失败')); await task; });
     expect(hook.result.current.priceOrder?.order_id).toBe('order-2');
     expect(hook.result.current.priceResult).toBeNull();
-    expect(loadOrders).not.toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledExactlyOnceWith('订单 order-1 改价失败：旧订单失败');
+    expect(loadOrders).toHaveBeenCalledTimes(1);
   });
 
   test('卸载后到达的结果不再写入状态也不刷新列表', /* 验证卸载隔离。 */ async () => {

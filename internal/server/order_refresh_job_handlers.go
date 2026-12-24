@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"strings"
@@ -89,13 +90,24 @@ func (s *Server) startOrderRefreshJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, orderRefreshJobStartResponse{Success: true, JobID: started.Job.ID, Status: "running"})
 }
 
+// hasRequestBody 判断请求是否携带任何正文；读取失败按有正文处理，避免损坏载荷被当成空请求。
+func hasRequestBody(r *http.Request) bool {
+	if r.ContentLength >= 0 || r.Body == nil {
+		return r.ContentLength > 0
+	}
+	// count、err 是首字节探测结果。
+	count, err := io.ReadFull(r.Body, make([]byte, 1))
+	return count > 0 || !errors.Is(err, io.EOF)
+}
+
 // parseOrderRefreshRequest 将 JSON、multipart 和历史 urlencoded 输入转换为同一个具名 DTO；解析失败绝不回退为空筛选。
 func parseOrderRefreshRequest(w http.ResponseWriter, r *http.Request) (orderRefreshRequest, error) {
 	// contentType 保存原始媒体类型头；空头需要先被识别为历史无筛选调用，mime.ParseMediaType 不接受空字符串。
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
 		// 空请求体一直表示“刷新全部账号且不按状态筛选”；仅允许真正无内容的历史调用，避免损坏载荷静默退化。
-		if r.ContentLength > 0 {
+		// 分块传输没有长度声明，必须实际读取一个字节才能确认为空。
+		if hasRequestBody(r) {
 			return orderRefreshRequest{}, fmt.Errorf("请求格式错误，请使用 JSON 或 multipart/form-data")
 		}
 		return orderRefreshRequest{}, nil

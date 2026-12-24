@@ -500,8 +500,15 @@ func (runner *RefreshJobRunner) complete(ctx context.Context, jobID, token, stat
 	if ctx == nil {
 		return errors.New("订单刷新任务终态写入 Context 不能为空")
 	}
+	// writeCtx、cancel 让刷新完成或超时后的终态仍能落库；失败且上下文被取消（应用关闭或用户取消）时沿用原上下文，
+	// 任务保持 running，由租约到期后的恢复扫描继续执行。
+	writeCtx, cancel := ctx, context.CancelFunc(func() {})
+	if status == "succeeded" || !errors.Is(ctx.Err(), context.Canceled) {
+		writeCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	}
+	defer cancel()
 	// applied、err 保存终态写入是否命中当前租约及仓储错误。
-	applied, err := runner.repository.Complete(ctx, jobID, token, status, resultJSON, errorMessage)
+	applied, err := runner.repository.Complete(writeCtx, jobID, token, status, resultJSON, errorMessage)
 	if err != nil {
 		return fmt.Errorf("订单刷新任务终态写入失败: %w", err)
 	}

@@ -115,11 +115,13 @@ func (u *Users) VerifyAndUpgrade(ctx context.Context, username, plainPassword st
 	user, err := u.GetByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
+			burnPasswordCheck(plainPassword)
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
 	if !user.IsActive {
+		burnPasswordCheck(plainPassword)
 		return nil, false, nil
 	}
 	// matched、needsUpgrade、err 用于本次流程后续判断的matched、needsUpgrade、err

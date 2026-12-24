@@ -1,6 +1,7 @@
 package renewal
 
 import (
+	"crypto/sha256"
 	"sync"
 	"time"
 )
@@ -14,6 +15,16 @@ type CooldownManager struct {
 	sessionExpiredByCookie map[string]time.Time
 	passwordLoginByCookie  map[string]time.Time
 	passwordErrorByCookie  map[string]time.Time
+	// riskByCookie 保存被平台要求风控验证的账号；仅在内存中，进程重启后清空。
+	riskByCookie map[string]riskHold
+}
+
+// riskHold 是一次风控暂停的解除依据。
+type riskHold struct {
+	// at 是登记时刻。
+	at time.Time
+	// digest 是登记时的 Cookie 摘要，不含明文。
+	digest [sha256.Size]byte
 }
 
 // GlobalCooldown 是服务进程内的统一续期冷却状态。
@@ -25,7 +36,37 @@ func NewCooldownManager() *CooldownManager {
 		sessionExpiredByCookie: make(map[string]time.Time),
 		passwordLoginByCookie:  make(map[string]time.Time),
 		passwordErrorByCookie:  make(map[string]time.Time),
+		riskByCookie:           make(map[string]riskHold),
 	}
+}
+
+// MarkRisk 登记 cookieID 被平台要求风控验证；cookieValue 是登记时的登录凭证，只保存摘要。
+func (m *CooldownManager) MarkRisk(cookieID, cookieValue string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.riskByCookie[cookieID] = riskHold{at: time.Now(), digest: sha256.Sum256([]byte(cookieValue))}
+}
+
+// IsRiskHeld 判断账号是否仍因风控暂停；只有凭证已变化且满 riskHoldMinimum 才解除，不会到点自动放行。
+func (m *CooldownManager) IsRiskHeld(cookieID, cookieValue string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// hold、found 是当前登记及其是否存在。
+	hold, found := m.riskByCookie[cookieID]
+	if !found {
+		return false
+	}
+	if hold.digest == sha256.Sum256([]byte(cookieValue)) || time.Since(hold.at) < riskHoldMinimum {
+		return true
+	}
+	delete(m.riskByCookie, cookieID)
+	return false
 }
 
 // MarkSessionExpired 封装Mark会话Expired业务协调。
@@ -131,4 +172,5 @@ func (m *CooldownManager) Reset(cookieID string) {
 	delete(m.sessionExpiredByCookie, cookieID)
 	delete(m.passwordLoginByCookie, cookieID)
 	delete(m.passwordErrorByCookie, cookieID)
+	delete(m.riskByCookie, cookieID)
 }

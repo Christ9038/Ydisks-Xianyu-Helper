@@ -155,3 +155,45 @@ func mtopSessionForProfile(ctx context.Context, value string) *CookieSession {
 	_, session := WithFlatCookieSession(ctx, value)
 	return session
 }
+
+// profileReloginFake 在资料请求期间模拟重新扫码登录写入新凭证，并返回旧会话衍生的 Cookie。
+type profileReloginFake struct {
+	profileMTopFake
+	// relogin 在平台响应前写入新凭证。
+	relogin func()
+}
+
+// FetchUserProfile 先触发重新登录，再返回旧请求的结果。
+func (f *profileReloginFake) FetchUserProfile(context.Context, string) (*mtop.UserProfileResult, error) {
+	f.relogin()
+	return f.result, nil
+}
+
+// TestAccountProfileRefreshKeepsNewLogin 验证刷新资料期间重新登录后，旧响应 Cookie 不会覆盖新凭证。
+func TestAccountProfileRefreshKeepsNewLogin(t *testing.T) {
+	// store、cleanup 是隔离数据库及清理函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// fake 在请求期间写入新凭证。
+	fake := &profileReloginFake{profileMTopFake: profileMTopFake{result: &mtop.UserProfileResult{Nickname: "昵称", UpdatedCookies: "sid=stale"}}, relogin: func() {
+		if err := store.Cookies.UpdateValueExisting(ctx, "cid", "sid=new-login"); err != nil { // err 是新凭证写入错误。
+			t.Error(err)
+		}
+	}}
+	// port 在写回运行时 Cookie 时直接判为失败。
+	port := NewAccountProfilePort(NewAccountLoginRepository(store), func() mtop.Client { return fake }, func(context.Context, string, string) {
+		t.Error("旧响应不得更新运行中的账号")
+	}, nil, nil)
+	// result、err 是资料刷新结果。
+	result, err := port.RefreshProfile(ctx, accountapp.ProfileInput{UserID: 1, AccountID: "cid", Summary: accountapp.Summary{ID: "cid"}})
+	if err != nil || result.Nickname != "昵称" {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	// detail、detailErr 是刷新后的凭证。
+	detail, detailErr := NewAccountLoginRepository(store).LoadPlatformDetail(ctx, "cid")
+	if detailErr != nil || detail.Value != "sid=new-login" {
+		t.Fatalf("detail=%+v err=%v", detail, detailErr)
+	}
+}

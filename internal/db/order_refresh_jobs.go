@@ -121,7 +121,7 @@ func (j *OrderRefreshJobs) Complete(ctx context.Context, id, token, status, resu
 	return affected == 1, err
 }
 
-// Recoverable 返回租约已过期的 running 任务，供恢复扫描器重新排队。
+// Recoverable 返回租约已过期的 running 任务，以及创建或重新入队后始终没有启动的 queued 任务，供恢复扫描器接管。
 func (j *OrderRefreshJobs) Recoverable(ctx context.Context, now int64, limit int) ([]OrderRefreshJob, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -131,7 +131,7 @@ func (j *OrderRefreshJobs) Recoverable(ctx context.Context, now int64, limit int
 		`SELECT id,user_id,cookie_id,filter_status,status,COALESCE(result_json,'{}'),
 		        COALESCE(error_message,''),COALESCE(worker_token,''),COALESCE(lease_expires_at,0),created_at,updated_at
 		   FROM order_refresh_jobs
-		  WHERE status='running' AND lease_expires_at>0 AND lease_expires_at<=?
+		  WHERE status IN ('running','queued') AND lease_expires_at>0 AND lease_expires_at<=?
 		  ORDER BY updated_at ASC,id ASC LIMIT ?`, now, limit)
 	if err != nil {
 		return nil, err
@@ -152,13 +152,13 @@ func (j *OrderRefreshJobs) Recoverable(ctx context.Context, now int64, limit int
 	return jobs, rows.Err()
 }
 
-// RequeueExpired 将过期运行任务恢复为 queued，并清理旧 worker 租约。
+// RequeueExpired 将过期任务恢复为 queued 并清理旧 worker 令牌；租约时间保留为 now，随后领取失败时下一轮扫描仍能看到它。
 func (j *OrderRefreshJobs) RequeueExpired(ctx context.Context, id string, now int64) (bool, error) {
 	// result、err 保存任务重新入队结果及错误。
 	result, err := j.DB.ExecContext(ctx,
 		`UPDATE order_refresh_jobs
-		    SET status='queued',worker_token='',lease_expires_at=0,updated_at=CURRENT_TIMESTAMP
-		  WHERE id=? AND status='running' AND lease_expires_at>0 AND lease_expires_at<=?`, id, now)
+		    SET status='queued',worker_token='',lease_expires_at=?,updated_at=CURRENT_TIMESTAMP
+		  WHERE id=? AND status IN ('running','queued') AND lease_expires_at>0 AND lease_expires_at<=?`, now, id, now)
 	if err != nil {
 		return false, err
 	}

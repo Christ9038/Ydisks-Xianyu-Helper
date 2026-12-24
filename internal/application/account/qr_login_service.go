@@ -215,12 +215,10 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 			return QRLoginResult{}, updateErr
 		}
 	}
+	// snapshotErr 保存新账号完整 Cookie 快照写入错误；此时账号已经创建，仍须先完成代理绑定再返回，否则它会在下次启动时直连平台。
+	var snapshotErr error
 	if isNew && len(input.Snapshot) > 0 {
-		// snapshotErr 保存新账号完整 Cookie 快照写入错误。
-		if snapshotErr := s.repository.UpdateCookieSnapshotOwned(ctx, accountID, input.Cookies, input.Snapshot); snapshotErr != nil {
-			unlock()
-			return QRLoginResult{}, snapshotErr
-		}
+		snapshotErr = s.repository.UpdateCookieSnapshotOwned(ctx, accountID, input.Cookies, input.Snapshot)
 	}
 	// clearErr 保存旧连接 Token 清理结果；凭证已写入成功，因此该尽力而为操作不阻断登录后续动作。
 	clearErr := s.repository.ClearTokens(ctx, accountID)
@@ -236,8 +234,11 @@ func (s *QRLoginService) PersistSuccess(ctx context.Context, input QRLoginInput)
 				// 已有账号凭证已更新：让运行时用新凭证重启，其出站因隔离而失败即停，路由恢复后自动上线，绝不直连。
 				s.lifecycle.AfterSuccessfulQRLogin(ctx, input.UserID, accountID)
 			}
-			return QRLoginResult{}, fmt.Errorf("账号凭证已保存，但代理绑定未能生效，账号出站已暂停并会自动重试；请稍后在账号管理中确认代理: %w", bindErr)
+			return QRLoginResult{}, fmt.Errorf("账号凭证已保存，但代理绑定未能生效，账号出站已暂停并会自动重试；请稍后在账号管理中确认代理: %w", errors.Join(bindErr, snapshotErr))
 		}
+	}
+	if snapshotErr != nil {
+		return QRLoginResult{}, snapshotErr
 	}
 	s.lifecycle.AfterSuccessfulQRLogin(ctx, input.UserID, accountID)
 	return QRLoginResult{AccountID: accountID, IsNew: isNew}, nil

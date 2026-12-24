@@ -70,16 +70,24 @@ func (s *Server) getOrder(w http.ResponseWriter, r *http.Request) {
 	// result、err 用于本次流程后续判断的result、err
 	result, err := s.orders().GetView(r.Context(), sess.UserID, orderID)
 	if err != nil {
-		if errors.Is(err, orderapp.ErrForbidden) {
-			writeErr(w, http.StatusForbidden, "无权操作此订单")
-		} else {
-			writeErr(w, http.StatusNotFound, "订单不存在")
-		}
+		writeOrderAccessError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, orderDetailResponse{
 		orderDTO: result.Order, Success: true, Data: result.Order,
 	})
+}
+
+// writeOrderAccessError 把按标识访问订单的错误映射为 403、404 或 500；数据库故障不能伪装成订单不存在。
+func writeOrderAccessError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, orderapp.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "无权操作此订单")
+	case errors.Is(err, orderapp.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "订单不存在")
+	default:
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取订单失败", err)
+	}
 }
 
 // chunkRefreshTargets 封装chunkRefreshTargets业务协调。
@@ -158,11 +166,7 @@ func (s *Server) deleteOrder(w http.ResponseWriter, r *http.Request) {
 	sess := auth.SessionFromContext(r.Context())
 	if // err 用于本次流程后续判断的err
 	err := s.orders().Delete(r.Context(), sess.UserID, orderID); err != nil {
-		if errors.Is(err, orderapp.ErrForbidden) {
-			writeErr(w, http.StatusForbidden, "无权操作此订单")
-		} else {
-			writeErr(w, http.StatusNotFound, "订单不存在")
-		}
+		writeOrderAccessError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, operationResponse{Success: true})
@@ -257,6 +261,10 @@ func (s *Server) manualShipOrders(w http.ResponseWriter, r *http.Request) {
 	result, err := s.orders().ManualShip(r.Context(), manualShipRequest{
 		UserID: sess.UserID, OrderIDs: req.OrderIDs, ShipMode: req.ShipMode, ConfirmPriorDelivery: req.ConfirmPriorDelivery,
 	})
+	if errors.Is(err, orderapp.ErrManualShipTooMany) {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeInternalErr(w, r, http.StatusInternalServerError, "查询账号失败", err)
 		return

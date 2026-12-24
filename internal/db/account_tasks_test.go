@@ -277,6 +277,12 @@ func TestDueAutoRateOrderIDsSkipsOrdersThatCannotBeClaimedAgain(t *testing.T) {
 	finish("review", "needs_review", "人工核对", 1, 0)
 	seed("stuck-running", "2024-02-01 00:00:04")
 	finish("stuck-running", "running", "", 1, 0)
+	// 执行中且刚开始的记录仍归原执行者所有，不得成为候选；开始时间久远的记录是进程中断遗留，可以重新领取。
+	seed("active-running", "2024-02-01 00:00:04")
+	finish("active-running", "running", "", 1, 0)
+	if _, startErr := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET started_at=? WHERE target_id='active-running'`, time.Now().UTC().Unix()); startErr != nil { // startErr 保存开始时间写入错误。
+		t.Fatal(startErr)
+	}
 	seed("no-retry", "2024-02-01 00:00:05")
 	finish("no-retry", "failed", NoRetryErrorPrefix+": 超出期限", 1, 0)
 	seed("exhausted", "2024-02-01 00:00:06")
@@ -292,9 +298,22 @@ func TestDueAutoRateOrderIDsSkipsOrdersThatCannotBeClaimedAgain(t *testing.T) {
 		t.Fatal(candidatesErr)
 	}
 	// want 是期望的候选集合，按完成时间升序。
-	want := []string{"fresh-1", "fresh-2", "retryable"}
+	want := []string{"fresh-1", "fresh-2", "stuck-running", "retryable"}
 	if !reflect.DeepEqual(candidates, want) {
 		t.Fatalf("候选应排除不可再领取的订单: got=%v want=%v", candidates, want)
+	}
+	// claim 尝试领取指定订单的评价运行并返回是否取得执行权。
+	claim := func(orderID string) bool {
+		t.Helper()
+		// claimed、claimErr 保存领取结果与数据库错误。
+		claimed, claimErr := store.AccountTasks.ClaimRun(ctx, AccountTaskRun{RunKey: "rate:rate-window-account:" + orderID, CookieID: "rate-window-account", TaskType: "auto_rate", TargetID: orderID}, time.Now().UTC().Unix())
+		if claimErr != nil {
+			t.Fatal(claimErr)
+		}
+		return claimed
+	}
+	if !claim("stuck-running") || claim("stuck-running") || claim("active-running") {
+		t.Fatal("只有进程中断遗留的执行中记录可以重领，且只能领取一次")
 	}
 }
 

@@ -296,7 +296,7 @@ func (s *AccountTaskStore) queryCompletedOrderTaskCandidates(ctx context.Context
 		dateFilter = " AND o.completed_at>=?"
 		args = append(args, query.completedOnOrAfter)
 	}
-	args = append(args, query.taskType, accountTaskMaxAttempts, NoRetryErrorPrefix+"%", query.now.UTC().Unix())
+	args = append(args, query.taskType, query.now.UTC().Unix()-accountTaskStaleRunningSeconds, accountTaskMaxAttempts, NoRetryErrorPrefix+"%", query.now.UTC().Unix())
 	// rejectedFilter 是可选的“业务拒绝已达次数上限”排除条件。
 	rejectedFilter := ""
 	if query.rejectedPrefix != "" {
@@ -308,7 +308,7 @@ func (s *AccountTaskStore) queryCompletedOrderTaskCandidates(ctx context.Context
 		WHERE o.cookie_id=? AND o.deleted_at IS NULL AND o.order_status IN `+completedStatusSQLList()+` AND o.completed_at<>''`+dateFilter+`
 		AND NOT EXISTS (SELECT 1 FROM account_task_runs r
 			WHERE r.cookie_id=o.cookie_id AND r.task_type=? AND r.target_id=o.order_id
-			AND (r.status<>'failed' OR r.attempt_count>=? OR r.error_message LIKE ? OR r.next_retry_at>?`+rejectedFilter+`))
+			AND (r.status NOT IN ('failed','running') OR (r.status='running' AND r.started_at>=?) OR r.attempt_count>=? OR r.error_message LIKE ? OR r.next_retry_at>?`+rejectedFilter+`))
 		ORDER BY o.completed_at `+direction+`,o.order_id `+direction+` LIMIT ?`, args...)
 }
 
@@ -347,6 +347,9 @@ func (s *AccountTaskStore) ClaimRunImmediately(ctx context.Context, run AccountT
 	return s.claimRun(ctx, run, now, true)
 }
 
+// accountTaskStaleRunningSeconds 是 running 记录被视为进程中断遗留的时长（6 小时），远大于一次评价或整批擦亮的耗时。
+const accountTaskStaleRunningSeconds = 6 * 60 * 60
+
 // claimRun 封装claim运行业务协调。
 func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now int64, immediate bool) (bool, error) {
 	// retryCondition 限制累计执行次数、冷却时间，并排除已明确标记为永久失败的运行记录。
@@ -358,8 +361,12 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 		args = []any{now, run.RunKey, accountTaskMaxAttempts, NoRetryErrorPrefix + "%"}
 	}
 	// res、err 用于本次流程后续判断的res、err
+	// staleBefore 是中断运行的判定时刻：进程在执行期间退出会把记录永久留在 running，超过该时长后允许重新领取。
+	staleBefore := now - accountTaskStaleRunningSeconds
+	args = append(args, accountTaskMaxAttempts, staleBefore)
+	// res、err 是重领更新结果及数据库错误。
 	res, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status='running',attempt_count=attempt_count+1,started_at=?,finished_at=0,error_message=''
-		WHERE run_key=? AND status='failed' AND `+retryCondition, args...)
+		WHERE run_key=? AND ((status='failed' AND `+retryCondition+`) OR (status='running' AND attempt_count<? AND started_at<?))`, args...)
 	if err != nil {
 		return false, err
 	}

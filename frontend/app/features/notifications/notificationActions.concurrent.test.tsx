@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { NotificationChannel } from './api';
 import { useNotifications } from './hooks';
-import { createNotificationChannel, deleteNotificationChannel, getNotificationChannels, testNotificationChannel, updateNotificationChannel } from './api';
+import { createNotificationChannel, getNotificationChannels, testNotificationChannel } from './api';
 
 // API 替身只控制通知请求，不发送任何消息。
 vi.mock('./api', () => ({ getNotificationChannels: vi.fn(), getSystemSettings: vi.fn(), getNotificationChannel: vi.fn(), createNotificationChannel: vi.fn(), deleteNotificationChannel: vi.fn(), testNotificationChannel: vi.fn(), updateNotificationChannel: vi.fn(), updateSystemSettings: vi.fn() }));
@@ -12,12 +12,9 @@ const channel: NotificationChannel = { id: 'one', name: '测试', type: 'bark', 
 
 afterEach(/* 恢复确认框与 API 替身。 */ () => { vi.restoreAllMocks(); vi.resetAllMocks(); });
 
-test.each(['toggle', 'delete', 'save', 'close', 'unmount'])('通知测试被 %s 取消后清除忙碌且忽略取消错误', /* action 指定中断测试的用户动作。 */ async action => {
+test.each(['save', 'close', 'unmount'])('通知测试被 %s 取消后清除忙碌且忽略取消错误', /* action 指定中断测试的用户动作。 */ async action => {
   vi.mocked(getNotificationChannels).mockResolvedValue({ success: true, data: [channel] });
-  vi.mocked(updateNotificationChannel).mockResolvedValue({ success: true });
-  vi.mocked(deleteNotificationChannel).mockResolvedValue({ success: true });
   vi.mocked(createNotificationChannel).mockResolvedValue({ success: true, id: 1 });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
   // signal 保存测试请求的取消状态，用于验证实际发出了取消。
   let signal: AbortSignal | undefined;
   vi.mocked(testNotificationChannel).mockImplementation(/* id 是渠道标识，options 提供生产取消信号。 */ (_id, options) => new Promise(/* resolve 保留成功入口，reject 在取消时拒绝。 */ (_resolve, reject) => {
@@ -36,8 +33,6 @@ test.each(['toggle', 'delete', 'save', 'close', 'unmount'])('通知测试被 %s 
   act(/* 提交测试请求。 */ () => { task = hook.result.current.handleTest(channel); });
   expect(hook.result.current.testingId).toBe(channel.id);
   await act(/* 新用户动作接管当前请求代次。 */ async () => {
-    if (action === 'toggle') await hook.result.current.handleToggleEnabled(channel);
-    if (action === 'delete') await hook.result.current.handleDelete(channel);
     if (action === 'save') await hook.result.current.handleSave();
     if (action === 'close') hook.result.current.closeModal();
     if (action === 'unmount') hook.unmount();

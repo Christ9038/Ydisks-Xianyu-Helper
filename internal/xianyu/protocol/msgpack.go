@@ -13,6 +13,24 @@ import (
 type msgpackDecoder struct {
 	data []byte
 	pos  int
+	// depth 是当前数组与 map 的嵌套层数，超过 maxMsgpackDepth 时停止解析，避免恶意载荷耗尽调用栈。
+	depth int
+}
+
+// maxMsgpackDepth 是允许的最大容器嵌套层数，远大于真实闲鱼消息的结构深度。
+const maxMsgpackDepth = 64
+
+// enterContainer 校验容器元素数与嵌套深度并进入下一层；count 是声明的元素数，minBytes 是单个元素至少占用的字节数。
+// 声明数量超过剩余数据可能容纳的上限时直接报错，避免按伪造长度预分配内存。返回的函数用于离开当前层。
+func (d *msgpackDecoder) enterContainer(count, minBytes int) (func(), error) {
+	if count < 0 || count > (len(d.data)-d.pos)/minBytes {
+		return nil, fmt.Errorf("msgpack: unexpected end of data")
+	}
+	if d.depth >= maxMsgpackDepth {
+		return nil, fmt.Errorf("msgpack: nesting too deep")
+	}
+	d.depth++
+	return func() { d.depth-- }, nil
 }
 
 // readByte 封装readByte业务协调。
@@ -28,7 +46,7 @@ func (d *msgpackDecoder) readByte() (byte, error) {
 
 // readBytes 封装readBytes业务协调。
 func (d *msgpackDecoder) readBytes(n int) ([]byte, error) {
-	if d.pos+n > len(d.data) {
+	if n < 0 || n > len(d.data)-d.pos {
 		return nil, fmt.Errorf("msgpack: unexpected end of data")
 	}
 	// r 用于本次流程后续判断的r
@@ -207,6 +225,12 @@ func (d *msgpackDecoder) readString(n int) (string, error) {
 
 // decodeArray 封装decodeArray业务协调。
 func (d *msgpackDecoder) decodeArray(n int) (any, error) {
+	// leave、enterErr 分别离开当前嵌套层与报告非法长度或深度。
+	leave, enterErr := d.enterContainer(n, 1)
+	if enterErr != nil {
+		return nil, enterErr
+	}
+	defer leave()
 	// arr 用于本次流程后续判断的arr
 	arr := make([]any, n)
 	for // i 用于本次流程后续判断的i
@@ -223,6 +247,12 @@ func (d *msgpackDecoder) decodeArray(n int) (any, error) {
 
 // decodeMap 封装decodeMap业务协调。
 func (d *msgpackDecoder) decodeMap(n int) (any, error) {
+	// leave、enterErr 分别离开当前嵌套层与报告非法长度或深度；每个键值对至少占两个字节。
+	leave, enterErr := d.enterContainer(n, 2)
+	if enterErr != nil {
+		return nil, enterErr
+	}
+	defer leave()
 	// m 用于本次流程后续判断的m
 	m := make(map[any]any, n)
 	for // i 用于本次流程后续判断的i
@@ -236,6 +266,12 @@ func (d *msgpackDecoder) decodeMap(n int) (any, error) {
 		v, err := d.decodeValue()
 		if err != nil {
 			return nil, err
+		}
+		switch typed := k.(type) { // typed 是不能直接作为 Go map 键的二进制键，按文本保存；容器键没有合法含义，按格式错误处理。
+		case []byte:
+			k = string(typed)
+		case []any, map[any]any:
+			return nil, fmt.Errorf("msgpack: unsupported map key type")
 		}
 		m[k] = v
 	}

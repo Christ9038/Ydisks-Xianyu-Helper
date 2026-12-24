@@ -69,11 +69,12 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	return sid, user, nil
 }
 
-// Logout 删除会话并返回清 Cookie 所需操作。
-func (s *Service) Logout(ctx context.Context, sessionID string) {
-	if sessionID != "" {
-		_ = s.Store.Sessions.Delete(ctx, sessionID)
+// Logout 删除会话；返回错误表示服务端会话仍然有效，调用方不得报告登出成功。
+func (s *Service) Logout(ctx context.Context, sessionID string) error {
+	if sessionID == "" {
+		return nil
 	}
+	return s.Store.Sessions.Delete(ctx, sessionID)
 }
 
 // SetSessionCookie 把会话 ID 写入响应 Cookie（HttpOnly + SameSite=Lax）。

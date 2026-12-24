@@ -222,6 +222,11 @@ func verifyCookieAndSettings(ctx context.Context, store *db.Store, accountID str
 	// fingerprint 是读取结果的不可逆摘要，只用于确认更新结果且不得输出完整 Cookie。
 	fingerprint := sha256.Sum256([]byte(savedCookie))
 	fmt.Printf("✅ cookie upsert 成功，length=%d fingerprint=%x\n", len(savedCookie), fingerprint[:8])
+	// original、readErr 是验证前的主题色；验证结束后必须写回，不能改动正在使用的数据库。
+	original, readErr := store.Settings.Get(ctx, "theme_color")
+	if readErr != nil {
+		return fmt.Errorf("读取原系统设置失败: %w", readErr)
+	}
 	// err 保存首次设置写入失败原因，数据库方言必须正确处理 key 保留字。
 	if err := store.Settings.Set(ctx, "theme_color", "blue"); err != nil {
 		return fmt.Errorf("系统设置 Set 失败: %w", err)
@@ -229,6 +234,12 @@ func verifyCookieAndSettings(ctx context.Context, store *db.Store, accountID str
 	// err 保存第二次设置写入失败原因，用于确认相同键会执行更新而非重复插入。
 	if err := store.Settings.Set(ctx, "theme_color", "green"); err != nil {
 		return fmt.Errorf("系统设置二次 Set 失败: %w", err)
+	}
+	if original == "" {
+		original = "blue"
+	}
+	if err := store.Settings.Set(ctx, "theme_color", original); err != nil { // err 保存还原主题色的错误。
+		return fmt.Errorf("还原系统设置失败: %w", err)
 	}
 	fmt.Println("✅ 系统设置 upsert 成功（key 保留字处理 OK）")
 	return nil
@@ -250,17 +261,25 @@ func safeDiagnosticArgs(args []any) []any {
 
 // maskURL 封装maskURL业务协调。
 func maskURL(url string) string {
-	// 只显示 scheme 和 host，把 scheme 后到首个 '@' 之间的凭证替换为 ***。
+	// 只显示 scheme、host 和库名：凭证以最后一个 '@' 为界（密码里可能含 '@'），查询参数也可能携带密码，整段去除。
 	for _, p := range []string{"mysql://", "postgres://", "postgresql://"} {
 		if len(url) > len(p) && url[:len(p)] == p {
 			// rest 用于本次流程后续判断的rest
 			rest := url[len(p):]
-			if // at 用于本次流程后续判断的at
-			at := strings.Index(rest, "@"); at >= 0 {
-				return p + "***@" + rest[at+1:]
+			// credentials 是需要隐藏的凭证占位。
+			credentials := ""
+			if // at 是凭证与主机的分界位置。
+			at := strings.LastIndex(rest, "@"); at >= 0 {
+				credentials, rest = "***@", rest[at+1:]
 			}
-			return url
+			// address 是去掉查询参数后的主机与库名。
+			address, _, _ := strings.Cut(rest, "?")
+			return p + credentials + address
 		}
+	}
+	if strings.Contains(strings.ToLower(url), "password") {
+		// 键值形式的连接串无法可靠拆分，整体隐藏。
+		return "***"
 	}
 	return url
 }

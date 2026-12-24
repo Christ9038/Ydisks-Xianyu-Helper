@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"xianyu-go/internal/textenc"
 )
 
 const (
@@ -44,7 +46,7 @@ func newImportArchive(source io.ReaderAt, size int64) (*importArchive, error) {
 			return nil, invalid(fmt.Sprintf("图片 zip 文件数不能超过 %d", maxImportArchiveFiles))
 		}
 		// name、nameErr 保存规范化后的条目路径及安全校验错误。
-		name, nameErr := normalizeArchivePath(file.Name)
+		name, nameErr := normalizeArchivePath(textenc.ZipEntryName(file))
 		if nameErr != nil {
 			return nil, nameErr
 		}

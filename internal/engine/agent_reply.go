@@ -421,7 +421,8 @@ func (a *AgentReplier) deliverReplies(ctx context.Context, m ChatMessage, replie
 			continue
 		}
 		// sent、err 保存聊天应用的分段确认；任何失败或不确定结果都不重试。
-		sent, err := a.delivery.SendReply(ctx, message)
+		// 单次发送脱离“买家新消息”取消：正在写入平台的消息被中途取消会变成结果不确定；是否继续发下一条由循环开头检查。
+		sent, err := a.delivery.SendReply(m.Turn.SendContext(ctx), message)
 		if sent.ImageSent {
 			state.images++
 		}

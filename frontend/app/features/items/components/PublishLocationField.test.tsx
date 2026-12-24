@@ -80,4 +80,20 @@ describe('PublishLocationField', /* 定位、手动选点、候选改选与失�
     await Promise.resolve();
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  test('定位未完成时手动选点或清除，晚到的定位结果不覆盖用户选择', /* 选择优先级。 */ async () => {
+    stubGeolocation(true);
+    // resolveLater 控制附近地点返回时机。
+    let resolveLater!: (value: PublishLocation[]) => void;
+    vi.mocked(api.getPublishLocations).mockReturnValue(new Promise(/* resolve 保存完成器。 */ resolve => { resolveLater = resolve; }));
+    // onChange 记录回传的发货地。
+    const onChange = vi.fn();
+    render(<PublishLocationField value={null} onChange={onChange} />);
+    await act(/* 发起定位并进入地点查询。 */ async () => { fireEvent.click(screen.getByText('获取当前位置')); });
+    fireEvent.click(screen.getByText('手动选择'));
+    fireEvent.click(screen.getByText('确认手动地点'));
+    await act(/* 放行晚到的定位结果。 */ async () => resolveLater([near]));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(manual);
+    expect(screen.getByText('获取当前位置')).toBeTruthy();
+  });
 });

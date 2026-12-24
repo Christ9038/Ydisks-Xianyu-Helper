@@ -116,7 +116,7 @@ func TestOrderRepositoryDelegatesBusinessQueries(t *testing.T) {
 		t.Fatal(renewalErr)
 	}
 	// deletedMissing、deleteMissingErr 保存远端缺失订单清理结果和数据库错误。
-	deletedMissing, deleteMissingErr := repository.SoftDeleteMissingOrders(ctx, "cid", map[string]struct{}{"order-1": {}}, time.Now().Add(-24*time.Hour))
+	deletedMissing, deleteMissingErr := repository.SoftDeleteMissingOrders(ctx, "cid", map[string]struct{}{"order-1": {}}, time.Now().Add(-24*time.Hour), time.Now().Add(time.Hour))
 	if deleteMissingErr != nil || deletedMissing < 3 {
 		t.Fatalf("deleted missing=%d err=%v", deletedMissing, deleteMissingErr)
 	}

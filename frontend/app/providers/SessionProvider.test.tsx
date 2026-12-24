@@ -87,7 +87,7 @@ describe('SessionProvider', /* 当前回调验证认证 Provider 的状态和生
     hook.unmount();
   });
 
-  test('注销请求失败时仍清理本地认证状态并向调用方抛错', /* 当前回调验证注销失败后的本地收束。 */ async () => {
+  test('注销请求失败时保持登录状态并向调用方抛错', /* 当前回调验证注销失败后的本地收束。 */ async () => {
     loginMock.mockResolvedValueOnce({ success: true, username: 'admin', is_admin: false });
     // hook 是注销失败场景 Hook 的渲染结果。
     const hook = renderHook(/* hookFactory 创建注销失败场景 Hook。 */ () => useSession(), { wrapper: sessionWrapper });
@@ -97,10 +97,10 @@ describe('SessionProvider', /* 当前回调验证认证 Provider 的状态和生
     });
     logoutMock.mockRejectedValueOnce(new Error('网络不可用'));
 
-    await act(/* signOutAction 执行会失败但应清理本地状态的注销操作。 */ async () => {
+    await act(/* signOutAction 执行失败的注销操作，服务端会话仍然有效。 */ async () => {
       await expect(hook.result.current.signOut()).rejects.toThrow('网络不可用');
     });
-    expect(hook.result.current.isLoggedIn).toBe(false);
+    expect(hook.result.current.isLoggedIn).toBe(true);
     expect(hook.result.current.isAdmin).toBe(false);
     hook.unmount();
   });

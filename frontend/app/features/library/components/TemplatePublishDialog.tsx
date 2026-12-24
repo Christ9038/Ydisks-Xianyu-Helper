@@ -37,6 +37,8 @@ export const TemplatePublishDialog = ({ templates, accounts, locationField: Loca
   const [preview, setPreview] = useState<LibraryPublishPreview | null>(null);
   // busy 表示预检或启动请求进行中。
   const [busy, setBusy] = useState(false);
+  // starting 表示正在启动批次；服务端可能已接受启动，期间锁定全部输入。
+  const [starting, setStarting] = useState(false);
   // error 是最近一次失败原因。
   const [error, setError] = useState('');
   // controllerRef 保存进行中请求的取消控制器，关闭弹窗或重复触发时取消。
@@ -59,16 +61,23 @@ export const TemplatePublishDialog = ({ templates, accounts, locationField: Loca
   // visibleRows 是预检表实际展示的行。
   const visibleRows = preview ? preview.rows.filter(/* row 在“只看需修正”开启时只保留无效行。 */ row => !onlyInvalid || !row.valid) : [];
 
+  /** invalidatePreview 在账号、间隔或发货地变化后取消在途预检并丢弃旧结果，避免确认与当前选择不一致的批次。 */
+  const invalidatePreview = (): void => {
+    controllerRef.current?.abort();
+    setBusy(false);
+    setPreview(null);
+  };
+
   /** toggleAllAccounts 全选或取消当前搜索结果中的账号，并使旧预检失效。 */
   const toggleAllAccounts = (): void => {
     setSelectedAccounts(/* previous 是切换前的勾选。 */ previous => toggleAllVisible(previous, visibleAccountIds));
-    setPreview(null);
+    invalidatePreview();
   };
 
   /** toggleAccount 切换账号勾选并使旧预检失效，避免确认与当前选择不一致的批次。 */
   const toggleAccount = (id: string): void => {
     setSelectedAccounts(/* previous 是切换前的勾选。 */ previous => previous.includes(id) ? previous.filter(/* item 移除该账号。 */ item => item !== id) : [...previous, id]);
-    setPreview(null);
+    invalidatePreview();
   };
 
   /** runPreview 生成预检；不访问平台。 */
@@ -98,6 +107,7 @@ export const TemplatePublishDialog = ({ templates, accounts, locationField: Loca
     const controller = new AbortController();
     controllerRef.current = controller;
     setBusy(true);
+    setStarting(true);
     setError('');
     try {
       // batchId 是新启动的批次标识。
@@ -106,7 +116,10 @@ export const TemplatePublishDialog = ({ templates, accounts, locationField: Loca
     } catch (failure /* failure 是启动失败原因。 */) {
       if (!controller.signal.aborted) setError(libraryErrorMessage(failure, '启动发布失败'));
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        setBusy(false);
+        setStarting(false);
+      }
     }
   };
 
@@ -128,23 +141,23 @@ export const TemplatePublishDialog = ({ templates, accounts, locationField: Loca
             {accounts.length > 0 && (
               <div className="flex flex-wrap items-center gap-3">
                 <input type="search" aria-label="搜索账号" placeholder="搜索账号" className="ios-input w-48 rounded-xl px-3 py-2 text-sm" value={accountQuery} onChange={/* 更新账号搜索词。 */ event => setAccountQuery(event.target.value)} />
-                <SelectAllCheckbox label="全选账号" state={selectionState(visibleAccountIds, selectedAccounts)} disabled={visibleAccountIds.length === 0} onToggle={toggleAllAccounts} />
+                <SelectAllCheckbox label="全选账号" state={selectionState(visibleAccountIds, selectedAccounts)} disabled={visibleAccountIds.length === 0 || starting} onToggle={toggleAllAccounts} />
                 <span className="text-xs text-gray-500">已选 {selectedAccounts.length}/{accounts.length} 个账号</span>
               </div>
             )}
             {accounts.length > 0 && visibleAccounts.length === 0 && <p className="text-sm text-gray-500">没有匹配的账号。</p>}
             <div className="grid gap-2 sm:grid-cols-2">
               {visibleAccounts.map(/* account 渲染一个账号勾选项。 */ account => (
-                <label key={account.id} className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm"><input type="checkbox" checked={selectedAccounts.includes(account.id)} onChange={/* 切换账号。 */ () => toggleAccount(account.id)} />{account.label}</label>
+                <label key={account.id} className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm"><input type="checkbox" disabled={starting} checked={selectedAccounts.includes(account.id)} onChange={/* 切换账号。 */ () => toggleAccount(account.id)} />{account.label}</label>
               ))}
             </div>
           </fieldset>
-          <label className="block text-sm font-bold text-gray-800">发布间隔（秒）<input aria-label="发布间隔秒数" type="number" min={0} max={3600} className="ios-input mt-1 w-32 rounded-xl px-3 py-2" value={interval} onChange={/* 修改间隔并使旧预检失效。 */ event => { setInterval(event.target.value); setPreview(null); }} /></label>
+          <label className="block text-sm font-bold text-gray-800">发布间隔（秒）<input aria-label="发布间隔秒数" type="number" disabled={starting} min={0} max={3600} className="ios-input mt-1 w-32 rounded-xl px-3 py-2" value={interval} onChange={/* 修改间隔并使旧预检失效。 */ event => { setInterval(event.target.value); invalidatePreview(); }} /></label>
           {LocationField && (
-            <fieldset className="space-y-2">
+            <fieldset className="space-y-2" disabled={starting}>
               <legend className="text-sm font-extrabold text-gray-900">发货地</legend>
               <Suspense fallback={<p className="text-xs text-gray-500">加载中...</p>}>
-                <LocationField value={location} onChange={/* 更换发货地并使旧预检失效。 */ next => { setLocation(next); setPreview(null); }} />
+                <LocationField value={location} onChange={/* 更换发货地并使旧预检失效。 */ next => { setLocation(next); invalidatePreview(); }} />
               </Suspense>
               <p className="text-xs text-gray-500">发货地对本次全部商品生效，选择后带有经纬度与具体地点，与商品管理发布一致；不选则沿用账号平台默认。</p>
             </fieldset>

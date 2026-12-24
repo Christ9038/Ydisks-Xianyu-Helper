@@ -258,6 +258,8 @@ func (n *Notifications) AccountChannels(ctx context.Context, cookieID string) ([
 		return nil, err
 	}
 	defer rows.Close()
+	// firstDecryptErr 是首个解密失败；单个渠道配置损坏不影响其他渠道投递，全部失败才整体报错。
+	var firstDecryptErr error
 	// out 用于本次流程后续判断的out
 	var out []NotificationChannel
 	for rows.Next() {
@@ -272,9 +274,13 @@ func (n *Notifications) AccountChannels(ctx context.Context, cookieID string) ([
 		c.UserID = userID
 		c.Config, err = n.codec.decrypt("notification-config", strconv.FormatInt(userID, 10), c.Config)
 		if err != nil {
-			return nil, err
+			firstDecryptErr = skipUndecryptable(firstDecryptErr, "通知渠道配置", strconv.FormatInt(c.ID, 10), err)
+			continue
 		}
 		out = append(out, c)
+	}
+	if len(out) == 0 && firstDecryptErr != nil {
+		return nil, firstDecryptErr
 	}
 	return out, rows.Err()
 }

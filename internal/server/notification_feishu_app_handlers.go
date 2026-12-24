@@ -66,6 +66,7 @@ func (s *Server) startFeishuAppBinding(w http.ResponseWriter, r *http.Request) {
 		Name:       request.Name,
 		EventTypes: request.EventTypes,
 		Enabled:    enabled,
+		AccountIDs: request.AccountIDs,
 	})
 	if startErr != nil {
 		if errors.Is(startErr, notificationsapp.ErrChannelInvalidInput) {

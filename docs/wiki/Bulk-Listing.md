@@ -26,7 +26,7 @@ English headers are also supported; avoid mixing Chinese and English headers. He
 - Review-reminder wait hours default to 72 when blank; 0 sends about one minute after shipment (useful as a "please confirm receipt" reminder). The value must be a whole number ≥ 0; decimals, negative values and text fail preflight for that row.
 - Review-reminder delay is optional and should be an integer ≥ 0 (preflight does not validate this column); blank means send immediately.
 - The local-image ZIP is limited to 200 MiB (at most 500 files and 500 MiB after extraction), each image to 10 MiB, and the table to 20 MiB.
-- CSV files must use UTF-8; BOM is recommended.
+- UTF-8 CSV (with or without BOM) is recommended. GBK CSV exported by Excel on Chinese Windows and ZIP packages with GBK file names are also recognised.
 
 ### Automation columns
 
@@ -65,4 +65,4 @@ Bulk listing targets virtual products: the optional "批次发货地" (batch loc
 - **Category not recognized:** the system uses Electronic Materials as the final fallback; timeout, authentication, and risk-control errors are still shown.
 - **Where to get category IDs:** enter a keyword in the upload page and fetch the category; manual lookup of low-level IDs is unnecessary.
 - **Automation has no effect:** check card-group ID, account ownership, enabled fields, and inventory. After publishing, confirm that the automation rule was created.
-- **Task interrupted:** click Bulk Listing / Continue Batch Task or Latest Batch Result and confirm its status before creating another batch; retry failed rows only.
+- **Task interrupted:** click Bulk Listing / Continue Batch Task or Latest Batch Result and confirm its status before creating another batch; retry failed rows only. A batch stopped by security verification or an expired login never resumes on its own; fix the account, then click Retry Failed.

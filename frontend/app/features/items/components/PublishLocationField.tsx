@@ -68,8 +68,15 @@ export const PublishLocationField = ({ value, onChange }: PublishLocationFieldPr
     }
   };
 
+  /** cancelLocate 取消在途定位；用户手动选点或清除后，晚到的定位结果不得覆盖该选择。 */
+  const cancelLocate = (): void => {
+    controllerRef.current?.abort();
+    setLoading(false);
+  };
+
   /** confirmManual 接收手动选中的完整高德 POI。 */
   const confirmManual = (location: PublishLocation): void => {
+    cancelLocate();
     setCandidates([location]);
     onChange(location);
     setManualOpen(false);
@@ -83,7 +90,7 @@ export const PublishLocationField = ({ value, onChange }: PublishLocationFieldPr
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={loading} onClick={/* 获取设备当前位置附近的发货地。 */ () => void locate()} className="ios-btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"><LocateFixed className="h-4 w-4" />{loading ? '定位中...' : '获取当前位置'}</button>
         <button type="button" onClick={/* 打开高德手动选点。 */ () => setManualOpen(true)} className="flex items-center gap-2 rounded-xl border border-sky-200 bg-white px-4 py-2 text-sm font-bold text-sky-700 hover:bg-sky-50"><MapPin className="h-4 w-4" />手动选择</button>
-        {value && <button type="button" onClick={/* 清除后不指定发货地。 */ () => { setCandidates([]); onChange(null); }} className="text-xs font-bold text-gray-500 hover:text-red-600">清除</button>}
+        {value && <button type="button" onClick={/* 清除后不指定发货地。 */ () => { cancelLocate(); setCandidates([]); onChange(null); }} className="text-xs font-bold text-gray-500 hover:text-red-600">清除</button>}
       </div>
       {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
       {candidates.length > 1 && (

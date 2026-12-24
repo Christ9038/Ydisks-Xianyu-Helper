@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"xianyu-go/internal/logsafe"
 	"xianyu-go/internal/xianyu"
@@ -77,6 +78,10 @@ func (m *Manager) CompleteVerification(ctx context.Context, sessionID string) (c
 	var responseURL *url.URL
 	if resp.Request != nil {
 		responseURL = resp.Request.URL
+	}
+	if resp.Request != nil && resp.Request.Response != nil && !strings.EqualFold(responseURL.Hostname(), target.Hostname()) {
+		// 验证未完成时平台会把消息页跳转到登录或验证域名；临时 Cookie 本身可能已带 unb，不能据此判定成功。
+		return "", "", fmt.Errorf("平台仍要求登录或验证，请先完成验证后重试")
 	}
 	// finalCookies 用于本次流程后续判断的finalCookies
 	finalCookies := collectJarCookies(jar, target, responseURL)
@@ -496,6 +501,10 @@ func readQRBody(r io.Reader) ([]byte, error) {
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	// 截断点退回到完整字符边界，避免把中文切成无效 UTF-8 后写入日志、响应或 PostgreSQL 时失败。
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + "..."
 }

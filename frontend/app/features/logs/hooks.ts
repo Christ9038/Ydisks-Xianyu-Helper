@@ -108,8 +108,10 @@ export const useRuntimeLogs = (options: UseRuntimeLogsOptions = {}): UseRuntimeL
         // page 是本次增量查询返回的日志页。
         const page = await fetchRuntimeLogs(query, cursorRef.current, pageSize, { signal: controller.signal });
         if (cancelled || sequenceRef.current !== sequence || controller.signal.aborted) return;
+        // restarted 表示服务端已重启：序号从头开始，旧日志的序号与新日志无关，按重复去重会丢掉重启后的记录。
+        const restarted = page.nextCursor < cursorRef.current;
         cursorRef.current = page.nextCursor;
-        setEntries(/* previous 是变更前已加载的日志流。 */ previous => mergeRuntimeLogEntries(previous, page.entries, page.capacity));
+        setEntries(/* previous 是变更前已加载的日志流；服务端重启后从新日志流重新开始。 */ previous => mergeRuntimeLogEntries(restarted ? [] : previous, page.entries, page.capacity));
         setStats({ dropped: page.dropped, capacity: page.capacity });
         setError('');
       } catch (requestError /* requestError 是本次增量查询失败原因。 */) {

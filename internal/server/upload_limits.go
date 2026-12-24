@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"mime"
 	"net/http"
@@ -61,5 +62,14 @@ func parseMultipartRequest(w http.ResponseWriter, r *http.Request, requestLimit,
 		}
 		return false
 	}
+	cleanupMultipartForm(r)
 	return true
+}
+
+// cleanupMultipartForm 在请求处理结束后删除 r 的表单临时文件。中间件替换过请求对象，
+// 标准库只清理最初的请求，不主动清理会让大图片包一直留在临时目录。
+func cleanupMultipartForm(r *http.Request) {
+	// form 是已解析的表单；请求上下文在处理函数返回后由服务器取消。
+	form := r.MultipartForm
+	context.AfterFunc(r.Context(), func() { _ = form.RemoveAll() })
 }

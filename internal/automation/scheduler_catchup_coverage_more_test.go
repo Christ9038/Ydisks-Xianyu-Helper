@@ -442,8 +442,8 @@ func TestScanPendingShipDeliveriesCoversGatesCooldownAndSuccess(t *testing.T) {
 	}
 }
 
-// TestPendingShipDeliveryScanHonorsBudget 验证单个慢速外部动作不能把待发货扫描拖过本轮预算。
-// 发送器遵守 Context 取消后，扫描必须及时结束并把尚未处理的订单留给下一轮。
+// TestPendingShipDeliveryScanHonorsBudget 验证扫描预算不会在发送途中取消已经开始的任务，
+// 预算耗尽后不再开始新任务，而调度器停止时进行中的任务会立即取消并收口为人工核对。
 func TestPendingShipDeliveryScanHonorsBudget(t *testing.T) {
 	// store、cleanup 保存测试数据库及关闭责任。
 	store, cleanup := newAutomationTestStore(t)
@@ -467,6 +467,7 @@ func TestPendingShipDeliveryScanHonorsBudget(t *testing.T) {
 	catchupAccount(t, store, admin.ID, budgetAccount)
 	catchupRule(t, store, admin.ID, budgetAccount, "budget-item", []db.AutomationActionInput{catchupCardAction(cardID)})
 	catchupOrder(t, store, budgetAccount, "o-budget-1", "budget-item", "chat-budget-1")
+	catchupOrder(t, store, budgetAccount, "o-budget-2", "budget-item", "chat-budget-2")
 	// sender 保存遵守 Context 取消的慢速发送替身。
 	sender := &contextBoundSender{entered: make(chan struct{})}
 	// scheduler 保存短预算配置，便于在测试中毫秒级验证扫描退出。
@@ -478,19 +479,35 @@ func TestPendingShipDeliveryScanHonorsBudget(t *testing.T) {
 		pendingShipScanBudget:   250 * time.Millisecond,
 		pendingShipScanMaxTasks: 20,
 	}
-	// startedAt 记录扫描开始时间，用于检测慢动作是否被预算取消。
-	startedAt := time.Now()
-	scheduler.scanPendingShipDeliveries(ctx)
-	// elapsed 保存扫描从进入到返回的墙钟耗时。
-	elapsed := time.Since(startedAt)
-	if elapsed > 2*time.Second {
-		t.Fatalf("待发货扫描超过预算后仍未及时返回: elapsed=%s", elapsed)
-	}
-	// 发送入口必须实际被触发过，否则测试只验证了空扫描而没有覆盖慢动作路径。
+	// runCtx、stop 模拟调度器生命周期。
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	// finished 在扫描返回后关闭。
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		scheduler.scanPendingShipDeliveries(runCtx)
+	}()
 	select {
 	case <-sender.entered:
-	default:
+	case <-time.After(10 * time.Second):
 		t.Fatal("慢速发送器未进入外部动作")
+	}
+	select {
+	case <-finished:
+		t.Fatal("扫描预算不得在发送途中取消已经开始的任务")
+	case <-time.After(2 * scheduler.pendingShipScanBudget):
+	}
+	stop()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("调度器停止后扫描未及时返回")
+	}
+	// laterCount 保存预算耗尽后第二个订单的运行数，必须留给下一轮扫描。
+	var laterCount int
+	if laterErr := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM automation_runs WHERE order_id='o-budget-2'`).Scan(&laterCount); laterErr != nil || laterCount != 0 { // laterErr 保存读取错误。
+		t.Fatalf("预算耗尽后不得开始新任务: count=%d err=%v", laterCount, laterErr)
 	}
 	// runCount 保存预算耗尽前已经创建的付款运行数；扫描至少应为首个订单留下运行记录。
 	var runCount int

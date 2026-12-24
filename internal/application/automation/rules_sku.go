@@ -57,7 +57,9 @@ func normalizeRuleSKUConfigs(ctx context.Context, ownership RuleOwnership, userI
 		if !isMultiSpec && !profileKnown && strings.TrimSpace(name) != "" && strings.ContainsAny(name, ";；") {
 			isMultiSpec = true
 		}
-		if !isMultiSpec {
+		// 商品规格未知时（例如适用于全部商品的规则）保留用户明确填写的规格，静默清空会让动作对所有规格都发货。
+		explicitSpec := !profileKnown && strings.TrimSpace(name) != "" && strings.TrimSpace(value) != ""
+		if !isMultiSpec && !explicitSpec {
 			config["spec_name"], config["spec_value"] = "", ""
 		} else {
 			// normalized、err 保存规范化规格及校验错误。

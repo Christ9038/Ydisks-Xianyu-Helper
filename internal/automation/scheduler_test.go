@@ -796,12 +796,17 @@ func TestReviewRequestRuleDueLookbackWindow(t *testing.T) {
 	if reviewRequestRuleDue(db.Order{OrderID: "d", ShippedAt: ago(20)}, rule) {
 		t.Error("超出显式窗口的订单不应 due")
 	}
-	// 窗口小于首次等待时长时上调到首次等待时长，规则仍可触发。
+	// 窗口不大于首次等待时长时上调到首次等待时长加 24 小时，到期订单才有机会触发。
 	rule = db.AutomationRule{ConfigJSON: `{"after_shipped_hours":5,"max_lookback_hours":2}`}
 	// raised 是窗口小于首次等待时长的解析配置。
 	raised := parseReviewRuleConfig(rule.ConfigJSON)
-	if raised.effectiveLookbackHours() != 5 {
-		t.Errorf("窗口应上调到首次等待时长: %d", raised.effectiveLookbackHours())
+	if raised.effectiveLookbackHours() != 29 {
+		t.Errorf("窗口应上调到首次等待时长加 24 小时: %d", raised.effectiveLookbackHours())
+	}
+	// equal 是窗口恰好等于首次等待时长的配置，历史上到期即过期，永远不会触发。
+	equal := db.AutomationRule{ConfigJSON: `{"after_shipped_hours":5,"max_lookback_hours":5}`}
+	if !reviewRequestRuleDue(db.Order{OrderID: "e", ShippedAt: ago(6)}, equal) {
+		t.Error("窗口等于首次等待时长时，刚到期的订单应 due")
 	}
 	// 多次求评时默认窗口覆盖全部重复间隔：72+2*24+24=144h。
 	// cfg 是三次求评、默认间隔的解析配置。

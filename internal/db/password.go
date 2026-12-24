@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -34,6 +35,18 @@ func legacySHA256(plain string) string {
 // isLegacyHash 判断摘要是否符合旧数据库使用的 64 位十六进制 SHA-256 格式。
 func isLegacyHash(h string) bool {
 	return len(h) == 64 && !strings.HasPrefix(h, "$2")
+}
+
+// decoyPasswordHash 惰性生成与真实摘要成本相同的占位摘要；生成失败时为空，仅失去耗时对齐。
+var decoyPasswordHash = sync.OnceValue(func() string {
+	// hash 是固定占位文本的摘要，不对应任何账号。
+	hash, _ := HashPassword("decoy-password")
+	return hash
+})
+
+// burnPasswordCheck 为不存在或停用的用户执行一次等成本校验，避免登录耗时暴露用户名是否存在。
+func burnPasswordCheck(plain string) {
+	_, _, _ = VerifyPassword(decoyPasswordHash(), plain)
 }
 
 // VerifyPassword 校验明文与存储哈希。

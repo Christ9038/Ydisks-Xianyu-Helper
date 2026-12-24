@@ -9,7 +9,7 @@ recommendPublishCategory,
 retryFailedItemPublishBatch,
 startItemPublishBatch,
 } from './api';
-import { canRetryBatch,categoryCandidatesOf,toBatchFallbackCategory,canStartBatch,isBatchInProgress,isCurrentBatchRequest,selectActivePublishBatch } from './batchState';
+import { canRetryBatch,categoryCandidatesOf,toBatchFallbackCategory,canStartBatch,isBatchInProgress,selectActivePublishBatch } from './batchState';
 import type {
 BatchFallbackCategory,
 BatchPhase,
@@ -57,6 +57,15 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
   // batchRequestController 保存当前用户触发请求的取消器；新动作或组件卸载时必须中止旧请求。
   const batchRequestController = useRef<AbortController | null>(null);
 
+  // batchCategoryController 保存在途类目推荐请求的取消器。
+  const batchCategoryController = useRef<AbortController | null>(null);
+  // cancelBatchCategoryLookup 取消在途类目推荐并解除其忙碌状态，弹窗重开、关闭或换账号后旧类目不再写入。
+  const cancelBatchCategoryLookup = useCallback(/* 中止类目推荐请求。 */ () => {
+    batchCategoryController.current?.abort();
+    setBatchCategoryLoading(false);
+  }, []);
+  useEffect(/* 默认账号变化或页面卸载时取消旧账号的类目推荐。 */ () => cancelBatchCategoryLookup, [cancelBatchCategoryLookup, options.selectedAccount]);
+
   // beginBatchRequest 取消上一个用户动作并返回当前动作独占的代次与取消器。
   const beginBatchRequest = useCallback(/* beginBatchRequest 的回调负责取消旧动作并创建新请求代次。 */ () => {
     batchRequestController.current?.abort();
@@ -91,6 +100,7 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
     async () => {
     // request 是本次打开弹窗及恢复任务读取的独占请求控制器。
     const request = beginBatchRequest();
+    cancelBatchCategoryLookup();
     setBatchPhase('upload');
     setBatchPreview(null);
     setBatchDetail(null);
@@ -125,7 +135,7 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
       if (isCurrentBatchOperation(request.requestGeneration, request.controller)) setBatchLoading(false);
     }
     },
-    [beginBatchRequest, isCurrentBatchOperation],
+    [beginBatchRequest, cancelBatchCategoryLookup, isCurrentBatchOperation],
   );
 
   // handleRecommendBatchCategory 请求默认发布账号对应的推荐类目。
@@ -142,26 +152,29 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
       alert('请输入类目关键词');
       return;
     }
-    // request 是本次类目推荐请求的独占取消器和代次。
-    const request = beginBatchRequest();
+    // 类目查询使用独立取消器：与上传预检共用会互相取消，并让查询按钮一直停在加载状态。
+    cancelBatchCategoryLookup();
+    // controller 是本次类目推荐请求独占的取消器。
+    const controller = new AbortController();
+    batchCategoryController.current = controller;
     setBatchCategoryLoading(true);
     try {
       // result 是类目推荐接口返回的具名响应。
-      const result = await recommendPublishCategory(options.selectedAccount, keyword, { signal: request.controller.signal });
-      if (!isCurrentBatchOperation(request.requestGeneration, request.controller)) return;
+      const result = await recommendPublishCategory(options.selectedAccount, keyword, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       // category 是后端返回的推荐类目。
       const category = result.category;
       setBatchFallbackCategory(toBatchFallbackCategory(category));
       setBatchCategoryCandidates(categoryCandidatesOf(result));
     } catch (error: any /* 推荐类目错误 */) {
-      if (!isCurrentBatchOperation(request.requestGeneration, request.controller)) return;
+      if (controller.signal.aborted) return;
       console.error('获取推荐类目失败:', error);
       alert(error?.message || '没有匹配到类目，请换一个更具体的关键词');
     } finally {
-      if (isCurrentBatchOperation(request.requestGeneration, request.controller)) setBatchCategoryLoading(false);
+      if (!controller.signal.aborted) setBatchCategoryLoading(false);
     }
     },
-    [batchCategoryKeyword, beginBatchRequest, isCurrentBatchOperation, options.selectedAccount],
+    [batchCategoryKeyword, cancelBatchCategoryLookup, options.selectedAccount],
   );
 
   // openRecentBatchResult 加载最近批量任务详情并打开结果弹窗。
@@ -323,6 +336,7 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
     // batchRequestGeneration 在关闭时递增，确保所有弹窗动作和轮询响应立即失效。
     batchRequestController.current?.abort();
     batchRequestGeneration.current += 1;
+    cancelBatchCategoryLookup();
     setBatchPreview(null);
     setBatchPhase('upload');
     setShowBatchModal(false);
@@ -334,7 +348,7 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
       }
     }
     },
-    [batchPhase, batchPreview?.preview_id],
+    [batchPhase, batchPreview?.preview_id, cancelBatchCategoryLookup],
   );
 
   // handleRetryBatchFailed 重新执行当前批次中可重试的失败行。
@@ -367,8 +381,6 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
     // 批量轮询副作用只在弹窗展示运行任务时启动。
     () => {
       if (!showBatchModal || !batchDetail?.id || !isBatchInProgress(batchDetail.status)) return;
-      // requestGeneration 标记本次轮询生命周期，弹窗关闭时会失效。
-      const requestGeneration = ++batchRequestGeneration.current;
       // controller 是本轮弹窗会话独占的轮询取消器；关闭、切换批次或卸载时必须中止未完成读取。
       const controller = new AbortController();
       // pollInFlight 只保护当前批次会话，旧请求不会阻塞重新打开后的新批次轮询。
@@ -380,7 +392,8 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
         try {
           // detail 是轮询返回的最新任务详情。
           const detail = await getItemPublishBatch(batchDetail.id, { signal: controller.signal });
-          if (!isCurrentBatchRequest(requestGeneration, batchRequestGeneration.current)) return;
+          // 轮询使用自己的取消器判断过期，不能推进用户动作的代次，否则启动、取消或重试的忙碌状态永远无法解除。
+          if (controller.signal.aborted) return;
           setBatchDetail(detail);
           setRecentBatch(detail);
           if (!isBatchInProgress(detail.status)) {
@@ -404,7 +417,6 @@ export const useItemPublishBatch = (options: ItemPublishBatchOptions): ItemPubli
         () => {
         window.clearInterval(timer);
         controller.abort();
-        batchRequestGeneration.current += 1;
         }
       );
     },

@@ -124,7 +124,8 @@ type BatchRepository interface {
 	// FinalizeCanceled 收口已取消的批次。
 	FinalizeCanceled(context.Context, string, string) (bool, error)
 	// FinalizeInterrupted 收口被中断或超时的批次。
-	FinalizeInterrupted(context.Context, string, string, string) (string, bool, error)
+	// 最后两个参数是用户可见原因与失败分类（BatchFailureInterrupted 或 BatchFailurePlatformBlocked）。
+	FinalizeInterrupted(context.Context, string, string, string, string) (string, bool, error)
 	// DeleteUpload 清理已完成批次的上传文件及其数据库记录。
 	DeleteUpload(context.Context, string, string) error
 	// ReservePublishSlot 原子预留一次最终商品发布时刻。
@@ -230,6 +231,13 @@ type BatchPublishPort interface {
 	// PublishRemoteRow 在图片准备完成后调用 beforePublish，再执行远端发布并保存检查点。
 	PublishRemoteRow(context.Context, int64, BatchRow, string, func(context.Context) error) (BatchPublishOutcome, error)
 }
+
+const (
+	// BatchFailureInterrupted 表示进程中断或超时造成的未完成行，恢复扫描可以自动续跑。
+	BatchFailureInterrupted = "interrupted"
+	// BatchFailurePlatformBlocked 表示平台风控或登录失效中止的未完成行，只能由用户手动重试。
+	BatchFailurePlatformBlocked = "platform_blocked"
+)
 
 // FailureClassifier 将发布错误转换为用户可见消息和稳定失败分类。
 type FailureClassifier func(error, string) (string, string)
@@ -337,7 +345,7 @@ func (runner *BatchRunner) Run(ctx context.Context, userID int64, batchID, worke
 				return errors.Join(fmt.Errorf("保存批量发布失败状态失败: %w", firstNonNil(markErr, ErrBatchLeaseLost)), runner.finishInterrupted(ctx, userID, batchID, workerToken))
 			}
 			if runner.options.ShouldAbortBatch(rowErr) {
-				return errors.Join(rowErr, runner.finishInterrupted(ctx, userID, batchID, workerToken))
+				return errors.Join(rowErr, runner.finishAborted(ctx, userID, batchID, workerToken))
 			}
 		}
 		// recountCtx、recountCancel 让失败明细或外部动作完成后的本地统计重算不受请求取消影响。
@@ -387,10 +395,29 @@ func (runner *BatchRunner) reservePublishSlot(ctx context.Context, userID int64,
 			waitFor = time.Millisecond
 		}
 		// waitErr 保存等待下一个可用最终发布时隙期间的取消错误。
-		if waitErr := runner.options.Wait(ctx, waitFor); waitErr != nil {
+		if waitErr := runner.waitPublishSlot(ctx, batchID, workerToken, waitFor); waitErr != nil {
 			return waitErr
 		}
 	}
+}
+
+// waitPublishSlot 等待下一个可用发布时隙；等待可能长于批次租约，因此按租约三分之一分段并在每段结束后续租，
+// 避免另一个 worker 把仍在排队的批次当成中断任务接管。
+func (runner *BatchRunner) waitPublishSlot(ctx context.Context, batchID, workerToken string, waitFor time.Duration) error {
+	// segment 是单段等待的上限。
+	segment := max(runner.options.LeaseDuration/3, time.Second)
+	for waitFor > 0 {
+		// step 是本段等待时长。
+		step := min(waitFor, segment)
+		if waitErr := runner.options.Wait(ctx, step); waitErr != nil { // waitErr 保存等待期间的取消错误。
+			return waitErr
+		}
+		waitFor -= step
+		if leaseErr := runner.renewLease(ctx, batchID, workerToken); leaseErr != nil { // leaseErr 保存续租或租约失效错误。
+			return leaseErr
+		}
+	}
+	return nil
 }
 
 // renewLease 续租批次并将失去租约转换为统一应用错误。
@@ -406,8 +433,19 @@ func (runner *BatchRunner) renewLease(ctx context.Context, batchID, workerToken 
 	return nil
 }
 
-// finishInterrupted 在 worker 取消、超时或租约丢失后收口批次状态。
+// finishInterrupted 在 worker 取消、超时或租约丢失后收口批次状态；未完成的行可由恢复扫描自动续跑。
 func (runner *BatchRunner) finishInterrupted(ctx context.Context, userID int64, batchID, workerToken string) error {
+	return runner.finishUnfinished(ctx, userID, batchID, workerToken, "任务超时或已中断", BatchFailureInterrupted)
+}
+
+// finishAborted 在平台风控、登录失效或 Token 耗尽后收口批次状态；未完成的行只能由用户手动重试，
+// 自动续跑会让已触发风控的账号继续请求平台。
+func (runner *BatchRunner) finishAborted(ctx context.Context, userID int64, batchID, workerToken string) error {
+	return runner.finishUnfinished(ctx, userID, batchID, workerToken, "平台要求验证或登录已失效，本批次已停止；请处理账号后手动重试失败项", BatchFailurePlatformBlocked)
+}
+
+// finishUnfinished 以指定原因和失败分类收口批次中尚未完成的行。
+func (runner *BatchRunner) finishUnfinished(ctx context.Context, userID int64, batchID, workerToken, message, failureKind string) error {
 	// statusCtx、statusCancel 为状态收口提供独立的短超时。
 	statusCtx, statusCancel := statusContext(ctx)
 	defer statusCancel()
@@ -431,7 +469,7 @@ func (runner *BatchRunner) finishInterrupted(ctx context.Context, userID int64, 
 		return nil
 	}
 	// finalStatus、finished 和 finalizeErr 保存中断批次终态收口结果。
-	_, finished, finalizeErr := runner.repository.FinalizeInterrupted(statusCtx, batchID, workerToken, "任务超时或已中断")
+	_, finished, finalizeErr := runner.repository.FinalizeInterrupted(statusCtx, batchID, workerToken, message, failureKind)
 	if finalizeErr != nil {
 		return fmt.Errorf("收口中断批次: %w", finalizeErr)
 	}

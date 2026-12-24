@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	itemapp "xianyu-go/internal/application/items"
+	"xianyu-go/internal/textenc"
 )
 
 // parseImportedOrders 从 HTTP 请求体解析导入的订单。
@@ -41,6 +42,7 @@ func parseImportedOrders(w http.ResponseWriter, r *http.Request) ([]map[string]a
 			}
 			return nil, fmt.Errorf("上传表单损坏，请检查后重试")
 		}
+		cleanupMultipartForm(r)
 		// file、header、err 用于本次流程后续判断的file、header、err
 		file, header, err := r.FormFile("file")
 		if err != nil {
@@ -159,7 +161,7 @@ func parseJSONOrderArray(raw []byte) ([]map[string]any, error) {
 // parseDelimitedOrders 封装parseDelimited订单列表业务协调。
 func parseDelimitedOrders(raw []byte, comma rune) ([]map[string]any, error) {
 	// reader 用于本次流程后续判断的reader
-	reader := csv.NewReader(bytes.NewReader(raw))
+	reader := csv.NewReader(bytes.NewReader(textenc.ToUTF8(raw)))
 	reader.Comma = comma
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
@@ -206,17 +208,10 @@ func parseXLSXOrders(raw []byte) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// sheet 用于本次流程后续判断的sheet
-	var sheet *zip.File
-	// f 表示当前遍历过程中的f
-	for _, f := range zr.File {
-		if strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".xml") {
-			sheet = f
-			break
-		}
-	}
-	if sheet == nil {
-		return nil, fmt.Errorf("xlsx 中未找到工作表")
+	// sheet、err 是用户看到的第一个工作表。
+	sheet, err := itemapp.FirstXLSXWorksheet(zr)
+	if err != nil {
+		return nil, err
 	}
 	// rawSheet、err 用于本次流程后续判断的原始Sheet、err
 	rawSheet, err := readXLSXPart(sheet)
@@ -392,7 +387,7 @@ func expandServerXLSXRows(rows []xlsxRow, shared []string) ([][]string, error) {
 	})
 }
 
-// xmlCharData 从 innerxml 片段中抽取所有字符数据（拼接富文本格式的单元格内容）。
+// xmlCharData 从 innerxml 片段中抽取所有字符数据（拼接富文本格式的单元格内容），忽略 Excel 保存的拼音注音。
 func xmlCharData(inner string) string {
 	// dec 用于本次流程后续判断的dec
 	dec := xml.NewDecoder(strings.NewReader("<x>" + inner + "</x>"))
@@ -403,6 +398,13 @@ func xmlCharData(inner string) string {
 		tok, err := dec.Token()
 		if err != nil {
 			break
+		}
+		if // start、ok 识别拼音注音元素；注音不是用户看到的单元格内容。
+		start, ok := tok.(xml.StartElement); ok && start.Name.Local == "rPh" {
+			if err := dec.Skip(); err != nil { // err 表示注音元素没有正常结束。
+				break
+			}
+			continue
 		}
 		if // data、ok 用于本次流程后续判断的data、ok
 		data, ok := tok.(xml.CharData); ok {

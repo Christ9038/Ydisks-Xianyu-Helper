@@ -13,6 +13,7 @@ import (
 	accountapp "xianyu-go/internal/application/account"
 	itemapp "xianyu-go/internal/application/items"
 	"xianyu-go/internal/auth"
+	"xianyu-go/internal/money"
 )
 
 // mountItemsReal 物品端点（真实实现）。
@@ -342,33 +343,12 @@ func parseMoneyCents(raw string) (int64, error) {
 	} else {
 		raw = strings.TrimPrefix(raw, "+")
 	}
-	// parts 用于本次流程后续判断的parts
-	parts := strings.Split(raw, ".")
-	if len(parts) > 2 {
-		return 0, fmt.Errorf("金额格式错误")
-	}
-	// yuan、err 用于本次流程后续判断的yuan、err
-	yuan, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	// cents、err 是不使用浮点数且拒绝溢出的换算结果；末尾多余的小数点按整数处理。
+	cents, err := money.ParseYuanToCents(strings.TrimSuffix(raw, "."))
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w，最多支持两位小数", err)
 	}
-	// cents 用于本次流程后续判断的cents
-	cents := int64(0)
-	if len(parts) == 2 {
-		// frac 用于本次流程后续判断的frac
-		frac := strings.TrimSpace(parts[1])
-		if len(frac) > 2 {
-			return 0, fmt.Errorf("金额最多支持两位小数")
-		}
-		for len(frac) < 2 {
-			frac += "0"
-		}
-		cents, err = strconv.ParseInt(frac, 10, 64)
-		if err != nil {
-			return 0, err
-		}
-	}
-	return sign * (yuan*100 + cents), nil
+	return sign * cents, nil
 }
 
 // itemPublishLocationRequest 是发布接口接收的发货地 HTTP DTO；平台字段转换由发布应用端口负责。
@@ -557,8 +537,12 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 	itemID := chi.URLParam(r, "item_id")
 	// it、err 用于本次流程后续判断的it、err
 	it, err := s.itemCatalogApplication().Get(r.Context(), cid, itemID)
-	if err != nil {
+	if errors.Is(err, itemapp.ErrCatalogNotFound) {
 		writeErr(w, http.StatusNotFound, "商品不存在")
+		return
+	}
+	if err != nil {
+		writeInternalErr(w, r, http.StatusInternalServerError, "读取商品失败", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, itemDetailResponse{

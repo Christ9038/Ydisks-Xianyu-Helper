@@ -22,7 +22,7 @@ import { useItemPublishBatch } from '../hooks';
 import { useItemActions } from '../itemActions';
 import { useProductClone } from '../useProductClone';
 import { ProductCloneDialog } from '../components/productCloneDialog';
-import { matchesRuleCoverageFilter,paginateItems,TRADE_AUTOMATION_TRIGGERS,type RuleCoverageFilter } from '../ruleCoverage';
+import { linkedRulesForItem,matchesRuleCoverageFilter,paginateItems,TRADE_AUTOMATION_TRIGGERS,type RuleCoverageFilter } from '../ruleCoverage';
 import type { ItemListProps } from '../types';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -303,12 +303,6 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, onOpenLibrary,
   const openAddToGroup = () => setAddToGroupOpen(true);
   const closeAddToGroup = () => setAddToGroupOpen(false);
 
-  // rulesForItem 规则列表For商品，负责当前功能中的对应处理。
-  const rulesForItem = (item: Item) => shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule =>
-    rule.cookie_id === item.cookie_id && rule.item_id === item.item_id
-  ).length > 0
-    ? shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule => rule.cookie_id === item.cookie_id && rule.item_id === item.item_id)
-    : shippingRules.filter(/* 当前回调处理集合中的单个元素。 */ rule => rule.cookie_id === item.cookie_id && !rule.item_id);
 
   // accountMap 账号索引。
   const accountMap = useMemo(
@@ -540,7 +534,7 @@ const ItemList: React.FC<ItemListProps> = ({ onConfigureDelivery, onOpenLibrary,
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {visibleItems.map(/* 当前回调处理集合中的单个元素。 */ item => {
             // linkedRules 关联规则列表。
-            const linkedRules = rulesForItem(item);
+            const linkedRules = linkedRulesForItem(item, shippingRules);
             // hasRule 是否存在规则。
             const hasRule = linkedRules.length > 0;
             // deliveryRuleCount 是该商品生效范围内的付款后自动发货规则条数，用于按钮文案。

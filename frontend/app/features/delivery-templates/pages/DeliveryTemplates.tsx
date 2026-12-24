@@ -1,5 +1,5 @@
 import { Edit3, FileStack, Plus, Save, Trash2, X } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDeliveryTemplates } from '../hooks';
 import type { DeliveryTemplate, DeliveryTemplateDraft, DeliveryTemplatesProps } from '../types';
@@ -24,8 +24,12 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
   // 首屏加载由 Hook 自动触发；页面只负责展示真实错误。
   React.useEffect(/* 当前副作用在页面挂载时加载模板，并在卸载后由 Hook 取消请求。 */ () => { void loadTemplates().catch(/* error 是首屏列表请求失败原因，Hook 已保存用户可见错误。 */ () => undefined); }, [loadTemplates]);
 
+  // editorSession 是编辑器会话编号；保存期间关闭或改编辑另一份模板后，旧保存结果不得关闭新编辑器或丢弃其草稿。
+  const editorSession = useRef(0);
+
   // openNewTemplate 打开空白模板编辑器。
   const openNewTemplate = (): void => {
+    editorSession.current += 1;
     setEditingID(null);
     setDraft(emptyDraft());
     setEditorOpen(true);
@@ -33,6 +37,7 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
 
   // openTemplate 打开现有模板的可编辑副本。
   const openTemplate = (template: DeliveryTemplate): void => {
+    editorSession.current += 1;
     setEditingID(template.id);
     setDraft({ name: template.name, enabled: template.enabled, messages: template.messages.map(/* message 是模板中的消息记录。 */ message => ({ content: message.content })) });
     setEditorOpen(true);
@@ -40,6 +45,7 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
 
   // closeEditor 关闭模板浮窗并丢弃尚未保存的表单修改。
   const closeEditor = (): void => {
+    editorSession.current += 1;
     setEditingID(null);
     setDraft(emptyDraft());
     setEditorOpen(false);
@@ -92,13 +98,13 @@ const DeliveryTemplates: React.FC<DeliveryTemplatesProps> = ({ libraryImageChoos
       alert('请填写模板名称和至少一条消息');
       return;
     }
+    // session 是发起保存时的编辑器会话。
+    const session = editorSession.current;
     try {
       // nextDraft 保存清理后的模板提交草稿。
       const nextDraft = { ...draft, name: draft.name.trim(), messages };
       await persistTemplate(editingID, nextDraft);
-      setEditingID(null);
-      setDraft(emptyDraft());
-      setEditorOpen(false);
+      if (session === editorSession.current) closeEditor();
     } catch (/* error 是模板保存失败原因。 */ error) {
       alert(`保存发货模板失败：${(error as Error).message}`);
     }

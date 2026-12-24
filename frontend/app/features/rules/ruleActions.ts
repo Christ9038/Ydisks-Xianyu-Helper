@@ -18,7 +18,7 @@ import { precheckRegexpExpression } from './regexpPrecheck';
 import { finishRuleSubmission,idleRuleSubmitState,startRuleSubmission,type RuleSubmitState } from './interactionState';
 import type { AutomationTriggerType,Card,DefaultReplyForm,DeliveryTemplate,Item,ReplyRule,RulesProps,RulesTab,ShippingRule,ShippingVariant } from './types';
 import { buildReviewActions,parseReviewPlan,validateReviewPlan } from './reviewPlan';
-import { adjustPriceTarget,boolFlag,buildAdjustPriceConfig,buildReviewConfig,cardActionsForTrigger,defaultRuleName,emptyVariant,hasCompleteTemplateBindings,isValidAdjustPrice,parseJSONObject,shouldReplaceGeneratedName,triggerMeta,withAllItemsConfirmation } from './utils';
+import { adjustPriceTarget,boolFlag,buildAdjustPriceConfig,buildReviewConfig,cardActionsForTrigger,defaultRuleName,emptyVariant,hasCompleteTemplateBindings,isValidAdjustPrice,parseJSONObject,shouldReplaceGeneratedName,triggerMeta,productMatchConfig,withAllItemsConfirmation } from './utils';
 import type { ToastValue } from './components/Toast';
 
 // RULE_TOAST_DURATION_MS 是关键词回复操作轻提示的展示时长（毫秒）。
@@ -319,7 +319,7 @@ export const useRuleActions = ({
     setEditingAutomationRule({
       ...editingAutomationRule, trigger_type: trigger,
       name: shouldReplaceGeneratedName(editingAutomationRule.name) ? defaultRuleName(trigger, itemLabel) : editingAutomationRule.name,
-      card_group_id: currentCardID, config_json: trigger === 'review_missing_timeout' ? buildReviewConfig(editingAutomationRule.config_json) : '{}',
+      card_group_id: currentCardID, config_json: trigger === 'review_missing_timeout' ? buildReviewConfig(editingAutomationRule.config_json) : productMatchConfig(editingAutomationRule.config_json),
       actions: cardActionsForTrigger(trigger, currentCardID),
       variants: trigger === 'review_missing_timeout' || trigger === 'order_created' ? [] : (editingAutomationRule.variants?.length ? editingAutomationRule.variants : [{ ...emptyVariant(), card_id: currentCardID }]),
     });
@@ -431,9 +431,10 @@ export const useRuleActions = ({
     try {
       await updateShippingRule({ ...editingAutomationRule, trigger_type: trigger, name: (editingAutomationRule.name || '').trim() || defaultRuleName(trigger, selectedRuleItem?.item_title || editingAutomationRule.item_id || ''), config_json: trigger === 'review_missing_timeout' ? buildReviewConfig(editingAutomationRule.config_json) : (editingAutomationRule.config_json || '{}'), actions: trigger === 'review_missing_timeout' ? buildReviewActions(parseReviewPlan(editingAutomationRule.actions?.length ? editingAutomationRule.actions : cardActionsForTrigger(trigger)), editingAutomationRule.actions, true) : trigger === 'order_created' ? saveActions : (editingAutomationRule.actions?.length ? editingAutomationRule.actions : cardActionsForTrigger(trigger, saveVariants[0]?.card_id || editingAutomationRule.card_group_id || 0)), variants: saveVariants });
       setShowAutomationModal(false);
-      await Promise.all([loadAutomationRules(), loadReferenceData()]);
-      alert('保存成功');
       succeeded = true;
+      // refreshed 表示保存后的列表刷新是否成功；规则已写入，刷新失败不能提示成保存失败，否则用户会重复创建。
+      const refreshed = await Promise.all([loadAutomationRules(), loadReferenceData()]).then(/* 刷新完成。 */ () => true, /* refreshError 是刷新失败原因。 */ refreshError => { console.error('刷新自动化规则失败:', refreshError); return false; });
+      alert(refreshed ? '保存成功' : '保存成功，但列表刷新失败，请手动刷新页面');
     } catch (/* error 表示自动化规则保存异常。 */ error) {
       console.error('保存自动化规则失败:', error);
       alert('保存失败：' + (error as Error).message);
@@ -520,15 +521,22 @@ export const useRuleActions = ({
     try { await deleteReplyRule(id, selectedAccountId); await loadReplyRules(); showReplyToast('success', '删除成功'); } catch (/* error 表示关键词回复删除异常。 */ error) { showReplyToast('error', '删除失败：' + (error as Error).message); }
   }, [loadReplyRules, selectedAccountId, showReplyToast]);
 
+  // defaultReplyRequest 是默认回复读取代次，只有最近一次选择的账号可以写入表单。
+  const defaultReplyRequest = useRef(0);
   // openDefaultReplyModal 加载指定账号的默认回复配置并打开弹窗。
   const openDefaultReplyModal = useCallback(/* openDefaultAction 加载默认回复草稿。 */ async (cookieID = selectedAccountId) => {
     if (!cookieID) return alert('请先选择账号');
+    // request 是本次读取的代次；读取期间改选其他账号后，旧结果不得写入新账号的表单。
+    const request = ++defaultReplyRequest.current;
     try {
       // data 保存服务端返回的默认回复配置。
       const data = await getDefaultReply(cookieID);
+      if (request !== defaultReplyRequest.current) return;
       setDefaultForm({ cookie_id: cookieID, enabled: data.enabled, reply_content: data.reply_content, reply_once: data.reply_once, reply_image_url: data.reply_image_url || '', reply_library_image_id: data.reply_library_image_id || 0 });
-    } catch {
-      setDefaultForm({ cookie_id: cookieID, enabled: false, reply_content: '', reply_once: false, reply_image_url: '', reply_library_image_id: 0 });
+    } catch (/* error 是默认回复读取失败原因。 */ error) {
+      // 读取失败时不打开空表单：保存它会清空该账号已有的默认回复。
+      if (request === defaultReplyRequest.current) alert('读取默认回复失败：' + (error as Error).message);
+      return;
     }
     setShowDefaultModal(true);
   }, [selectedAccountId]);

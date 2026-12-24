@@ -249,7 +249,29 @@ describe('useAccountSubmodules', /* 当前回调处理账号编辑、AI、通知
     hook.unmount();
   });
 
+  test('保存期间关闭弹窗后，旧结果不关闭新弹窗且不锁住保存', /* 当前回调验证保存动作绑定弹窗会话。 */ async () => {
+    // releaseSave 放行首次 AI 设置保存。
+    let releaseSave!: () => void;
+    updateAIMock.mockReturnValueOnce(new Promise(/* resolve 保存完成器。 */ resolve => { releaseSave = /* 完成首次保存。 */ () => resolve({ success: true }); }));
+    // setActiveModal 记录弹窗切换。
+    const setActiveModal = vi.fn();
+    // hook 是账号子模块。
+    const hook = renderHook(/* 创建子模块 Hook。 */ () => useAccountSubmodules({ editingAccount: accountFixture, setEditingAccount: vi.fn(), setActiveModal, editForm: editFormFixture, setEditForm: vi.fn(), loadAccounts: vi.fn().mockResolvedValue(undefined) }));
+    await act(/* 打开 AI 弹窗。 */ async () => hook.result.current.openAIModal(accountFixture));
+    // task 是未完成的保存。
+    let task!: Promise<void>;
+    act(/* 提交保存。 */ () => { task = hook.result.current.handleSaveAISettings(); });
+    await act(/* 保存期间关闭弹窗。 */ async () => hook.result.current.closeAIModal());
+    expect(hook.result.current.saving).toBe(false);
+    setActiveModal.mockClear();
+    await act(/* 放行旧保存。 */ async () => { releaseSave(); await task; });
+    expect(setActiveModal).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
   test('绑定、长期登录和AI请求失败时保留可恢复状态', /* 当前回调验证账号子模块的失败隔离分支。 */ async () => {
+    // alertSpy 记录失败提示。
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(/* 屏蔽本地提示。 */ () => undefined);
     // setEditingAccount 是失败场景的账号状态替身。
     const setEditingAccount = vi.fn();
     // setActiveModal 是失败场景的弹窗状态替身。
@@ -282,6 +304,14 @@ describe('useAccountSubmodules', /* 当前回调处理账号编辑、AI、通知
       async () => hook.result.current.openAIModal(accountFixture),
     );
     expect(hook.result.current.saving).toBe(false);
+    expect(setActiveModal).toHaveBeenLastCalledWith(null);
+    expect(alertSpy).toHaveBeenLastCalledWith('读取 AI 设置失败：AI读取失败');
+    updateAIMock.mockRejectedValueOnce(new Error('AI保存失败'));
+    await act(/* 保存失败时提示原因。 */ async () => hook.result.current.handleSaveAISettings());
+    expect(alertSpy).toHaveBeenLastCalledWith('保存 AI 设置失败：AI保存失败');
+    updateAccountMock.mockRejectedValueOnce(new Error('账号保存失败'));
+    await act(/* 账号设置保存失败时提示原因。 */ async () => hook.result.current.handleSaveEdit());
+    expect(alertSpy).toHaveBeenLastCalledWith('保存账号设置失败：账号保存失败');
     hook.unmount();
   });
 

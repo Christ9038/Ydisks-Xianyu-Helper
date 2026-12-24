@@ -485,4 +485,42 @@ describe('useItemPublishBatch', /* 当前回调处理批量发布的表单、任
     expect(hook.result.current.batchPhase).toBe('upload');
     hook.unmount();
   });
+
+  test('类目查询与上传预检互不取消，各自解除忙碌状态', /* 当前回调验证两类请求使用独立取消器。 */ async () => {
+    getBatchesMock.mockResolvedValue([]);
+    // resolveCategory 控制类目推荐返回时机。
+    let resolveCategory!: (value: CategoryRecommendationResponse) => void;
+    recommendCategoryMock.mockReturnValueOnce(new Promise(/* resolve 保存类目完成器。 */ resolve => { resolveCategory = resolve; }));
+    // loadItems 是稳定的刷新替身。
+    const loadItems = vi.fn().mockResolvedValue(undefined);
+    // hook 是批量发布 Hook。
+    const hook = renderHook(/* 创建批量发布 Hook。 */ () => useItemPublishBatch({ selectedAccount: 'account-1', loadItems, loadShippingRules: loadItems }));
+    await act(/* 打开弹窗。 */ async () => hook.result.current.openBatchModal());
+    act(/* 填写关键词与表格。 */ () => { hook.result.current.setBatchCategoryKeyword('服饰'); hook.result.current.setBatchFile(new File(['x'], 'a.csv')); });
+    // lookup 是在途类目查询。
+    let lookup!: Promise<void>;
+    act(/* 发起类目查询。 */ () => { lookup = hook.result.current.handleRecommendBatchCategory(); });
+    expect(hook.result.current.batchCategoryLoading).toBe(true);
+    await act(/* 类目查询期间完成预检。 */ async () => hook.result.current.handlePreviewBatch());
+    expect(hook.result.current.batchPhase).toBe('preview');
+    await act(/* 放行类目查询。 */ async () => { resolveCategory({ success: true, category: { cat_id: 'cat-9', cat_name: '服饰' } } as CategoryRecommendationResponse); await lookup; });
+    expect(hook.result.current.batchFallbackCategory.catId).toBe('cat-9');
+    expect(hook.result.current.batchCategoryLoading).toBe(false);
+    hook.unmount();
+  });
+
+  test('启动后进入轮询不会让忙碌状态卡住', /* 当前回调验证轮询不推进用户动作代次。 */ async () => {
+    getBatchesMock.mockResolvedValue([]);
+    // loadItems 是稳定的刷新替身。
+    const loadItems = vi.fn().mockResolvedValue(undefined);
+    // hook 是批量发布 Hook。
+    const hook = renderHook(/* 创建批量发布 Hook。 */ () => useItemPublishBatch({ selectedAccount: 'account-1', loadItems, loadShippingRules: loadItems }));
+    await act(/* 打开弹窗。 */ async () => hook.result.current.openBatchModal());
+    act(/* 选择表格。 */ () => hook.result.current.setBatchFile(new File(['x'], 'a.csv')));
+    await act(/* 预检。 */ async () => hook.result.current.handlePreviewBatch());
+    await act(/* 启动。 */ async () => hook.result.current.handleStartBatch());
+    expect(hook.result.current.batchPhase).toBe('running');
+    expect(hook.result.current.batchLoading).toBe(false);
+    hook.unmount();
+  });
 });

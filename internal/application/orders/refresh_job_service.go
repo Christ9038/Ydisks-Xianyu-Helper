@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -40,7 +41,7 @@ type RefreshJobServiceOptions struct {
 type RefreshJobStartResult struct {
 	// Job 是已经持有 running 租约的任务快照。
 	Job *RefreshJob
-	// Token 是本次 worker 使用的租约令牌，仅供应用内部生命周期关联。
+	// Token 是本次 worker 使用的租约令牌，仅供应用内部生命周期关联；复用进行中的任务时为空。
 	Token string `json:"-"`
 }
 
@@ -63,6 +64,39 @@ type RefreshJobService struct {
 	runner *RefreshJobRunner
 	// options 保存任务 ID、令牌和租约策略。
 	options RefreshJobServiceOptions
+	// createMu 串行化任务创建并保护 active；持锁期间只执行短数据库操作，不访问平台，也不与 runner 的锁嵌套反向获取。
+	createMu sync.Mutex
+	// active 记录每个用户、账号和状态筛选最近创建的任务标识，仅用于合并重复点击；重启后清空，不影响任务恢复。
+	active map[refreshJobKey]string
+}
+
+// refreshJobKey 标识一次刷新的范围；范围相同且任务未结束时复用已有任务。
+type refreshJobKey struct {
+	// userID 是任务归属用户。
+	userID int64
+	// cookieID 是账号筛选，空值表示全部账号。
+	cookieID string
+	// status 是订单状态筛选。
+	status string
+}
+
+// maxActiveRefreshJobKeys 是 active 的条目上限；超过后整体清空，最多使一次重复点击不被合并。
+const maxActiveRefreshJobKeys = 1024
+
+// runningJob 返回相同范围内仍在排队或执行的任务；读取失败或任务已结束时返回 nil 并照常新建。调用方必须持有 createMu。
+func (service *RefreshJobService) runningJob(ctx context.Context, key refreshJobKey) *RefreshJob {
+	// jobID、exists 是该范围最近创建的任务标识。
+	jobID, exists := service.active[key]
+	if !exists {
+		return nil
+	}
+	// job、err 是任务的最新持久化状态。
+	job, err := service.repository.Get(ctx, key.userID, jobID)
+	if err != nil || job == nil || (job.Status != "queued" && job.Status != "running") {
+		delete(service.active, key)
+		return nil
+	}
+	return job
 }
 
 // NewRefreshJobService 创建刷新任务应用 facade 并校验必需端口。
@@ -88,7 +122,7 @@ func NewRefreshJobService(repository RefreshJobRepository, owner RefreshJobOwner
 	if options.NewToken == nil {
 		options.NewToken = randomRefreshJobToken
 	}
-	return &RefreshJobService{repository: repository, owner: owner, runner: runner, options: options}, nil
+	return &RefreshJobService{repository: repository, owner: owner, runner: runner, options: options, active: make(map[refreshJobKey]string)}, nil
 }
 
 // CreateAndStart 校验账号归属、创建任务、声明租约并启动应用层 worker。
@@ -113,6 +147,14 @@ func (service *RefreshJobService) CreateAndStart(requestCtx, lifecycleCtx contex
 			return RefreshJobStartResult{}, ErrForbidden
 		}
 	}
+	service.createMu.Lock()
+	defer service.createMu.Unlock()
+	// key 是本次刷新的范围；重复点击或刷新页面后再次同步时复用进行中的任务，避免成倍增加平台请求。
+	key := refreshJobKey{userID: userID, cookieID: cookieID, status: status}
+	if // existing 是相同范围内仍在进行的任务。
+	existing := service.runningJob(requestCtx, key); existing != nil {
+		return RefreshJobStartResult{Job: existing}, nil
+	}
 	// job 保存新创建的应用层任务快照；仓储负责将初始状态规范化为 queued。
 	job := &RefreshJob{ID: service.options.NewJobID(), UserID: userID, CookieID: cookieID, FilterStatus: status}
 	if strings.TrimSpace(job.ID) == "" {
@@ -123,12 +165,13 @@ func (service *RefreshJobService) CreateAndStart(requestCtx, lifecycleCtx contex
 	if strings.TrimSpace(token) == "" {
 		return RefreshJobStartResult{}, errors.New("订单刷新任务租约令牌生成失败")
 	}
+	// leaseExpiresAt 保存新 worker 租约截止 Unix 秒；排队记录同样写入该时间，创建后未能启动的任务到期由恢复扫描接管。
+	leaseExpiresAt := service.options.Now().UTC().Add(service.options.LeaseDuration).Unix()
+	job.LeaseExpiresAt = leaseExpiresAt
 	// err 保存任务创建持久化错误。
 	if err := service.repository.Create(requestCtx, job); err != nil {
 		return RefreshJobStartResult{}, err
 	}
-	// leaseExpiresAt 保存新 worker 租约截止 Unix 秒。
-	leaseExpiresAt := service.options.Now().UTC().Add(service.options.LeaseDuration).Unix()
 	// claimed、claimErr 保存数据库原子抢占结果及错误。
 	claimed, claimErr := service.repository.Claim(requestCtx, job.ID, token, leaseExpiresAt)
 	if claimErr != nil {
@@ -146,6 +189,10 @@ func (service *RefreshJobService) CreateAndStart(requestCtx, lifecycleCtx contex
 		}
 		return RefreshJobStartResult{}, err
 	}
+	if len(service.active) >= maxActiveRefreshJobKeys {
+		clear(service.active)
+	}
+	service.active[key] = job.ID
 	job.Status = "running"
 	job.WorkerToken = token
 	job.LeaseExpiresAt = leaseExpiresAt

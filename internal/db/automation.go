@@ -481,6 +481,8 @@ func (a *AutomationRules) reclaimRun(ctx context.Context, execer sqlQueryExecer,
 	   AND ((status='running' AND action_started=0 AND (lease_expires_at=0 OR lease_expires_at<?))
 	        OR (status='failed' AND action_started=0 AND attempt_count<3 AND next_retry_at<=?
 	            AND ((sent_count=0 AND error_message NOT LIKE '[no_retry]%') OR error_message LIKE '[safe_retry]%'))
+	        OR (status='failed' AND trigger_key LIKE 'manual_delivery:%' AND action_started=0 AND sent_count=0
+	            AND action_cursor=0 AND delivery_proof='' AND error_message NOT LIKE '[no_retry]%')
 	        OR (`+reclaimableObsoleteRunSQL+`))`,
 		leaseExpiresAt, run.RuleID, run.TriggerKey, run.CookieID, run.OrderID, now, now)
 	if err != nil {
@@ -525,6 +527,17 @@ func (a *AutomationRules) startRunAction(ctx context.Context, execer sqlExecer, 
 		return false, factErr
 	}
 	return true, nil
+}
+
+// UpdateRunSnapshot 更新当前代次尚未开始动作的运行快照；rawEventJSON 不得包含 Cookie。运行已被接管时返回 ErrAutomationRunLeaseLost。
+func (a *AutomationRules) UpdateRunSnapshot(ctx context.Context, runID int64, attempt int, rawEventJSON string) error {
+	// res、err 是条件更新结果及数据库错误。
+	res, err := a.DB.ExecContext(ctx, `UPDATE automation_runs SET raw_event_json=?,updated_at=CURRENT_TIMESTAMP
+		WHERE id=? AND attempt_count=? AND status='running' AND action_started=0`, validJSON(rawEventJSON), runID, attempt)
+	if err != nil {
+		return err
+	}
+	return requireAutomationRunOwner(res)
 }
 
 // AbortRunAction 封装Abort运行动作业务协调。
@@ -680,7 +693,7 @@ SELECT id,rule_id,cookie_id,item_id,order_id,buyer_id,chat_id,trigger_type,trigg
 	       status,sent_count,error_message,raw_event_json,lease_expires_at,attempt_count,next_retry_at,action_cursor,action_started
   FROM automation_runs
  WHERE (status='running' AND (lease_expires_at=0 OR lease_expires_at<?))
-	    OR (status='failed' AND action_started=0 AND attempt_count<3 AND next_retry_at<=?
+	    OR (status='failed' AND trigger_key NOT LIKE 'manual_delivery:%' AND action_started=0 AND attempt_count<3 AND next_retry_at<=?
 	        AND ((sent_count=0 AND error_message NOT LIKE '[no_retry]%') OR error_message LIKE '[safe_retry]%'))
  ORDER BY updated_at,id LIMIT ?`, now, now, limit)
 	if err != nil {

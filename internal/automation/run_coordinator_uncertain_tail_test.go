@@ -88,7 +88,7 @@ func TestExecuteRunActionsContinuesIdempotentTailAfterUncertainMessage(t *testin
 			return actionExecutionResult{}, nil
 		}
 		// 卡密内容可能已经发出但平台响应中断：这是结果不确定，而不是确定未发送。
-		return actionExecutionResult{reviewProof: shipmentDeliveryProof{messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}},
+		return actionExecutionResult{reviewProof: shipmentDeliveryProof{expectedUnits: 1, unknownUnits: 1, messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}},
 			uncertainAction(errors.New("平台发送响应中断"))
 	})
 	// task 是与动作规格匹配的付款发货任务。
@@ -395,7 +395,7 @@ func TestExecuteRunActionsKeepsReviewAcrossDelayedTailAction(t *testing.T) {
 			return actionExecutionResult{}, nil
 		}
 		// 卡密内容可能已经发出但平台响应中断：结果不确定，而不是确定未发送。
-		return actionExecutionResult{reviewProof: shipmentDeliveryProof{messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}},
+		return actionExecutionResult{reviewProof: shipmentDeliveryProof{expectedUnits: 1, unknownUnits: 1, messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}},
 			uncertainAction(errors.New("平台发送响应中断"))
 	}, func(action db.AutomationAction) int {
 		if action.ActionType == ActionConfirmShipment {
@@ -478,7 +478,7 @@ func TestExecuteRunActionsSettlesUncertainMessageWhenTailNotPerformed(t *testing
 	// coordinator 让发卡结果不确定、确认发货明确未执行（例如会话失效且恢复失败）。
 	coordinator := newUncertainTailCoordinator(store, func(_ context.Context, _ Task, action db.AutomationAction) (actionExecutionResult, error) {
 		if action.ActionType == ActionSendCard {
-			return actionExecutionResult{reviewProof: shipmentDeliveryProof{messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}}, uncertainAction(errors.New("平台发送响应中断"))
+			return actionExecutionResult{reviewProof: shipmentDeliveryProof{expectedUnits: 1, unknownUnits: 1, messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: "卡密内容"}}}}, uncertainAction(errors.New("平台发送响应中断"))
 		}
 		return actionExecutionResult{}, errActionNotPerformed
 	})

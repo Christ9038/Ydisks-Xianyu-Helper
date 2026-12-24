@@ -261,6 +261,8 @@ func (c *apiDeliveryClient) Fetch(ctx context.Context, request automation.APICar
 			c.logger.Warn("API 卡启用了幂等重试但本次请求未携带幂等键，已降级为单次请求", "method", config.Method, "card_id", request.CardID, "action_id", request.ActionID)
 		}
 	}
+	// dispatched 累计所有尝试中是否有请求可能已被服务端处理；后一次明确拒绝不能抹掉前一次的不确定结果。
+	dispatched := false
 	// attempt 表示当前已执行的请求次数，最多不超过配置允许的总次数。
 	for attempt := 1; attempt <= attempts; attempt++ {
 		// result、attemptErr 保存本次 HTTP 调用的结果及响应提取错误。
@@ -268,6 +270,8 @@ func (c *apiDeliveryClient) Fetch(ctx context.Context, request automation.APICar
 		if attemptErr == nil {
 			return result, nil
 		}
+		dispatched = dispatched || result.Dispatched
+		result.Dispatched = dispatched
 		if !shouldRetryAPIDelivery(attemptErr, attempt, attempts) {
 			return result, attemptErr
 		}
@@ -292,6 +296,10 @@ func (c *apiDeliveryClient) Fetch(ctx context.Context, request automation.APICar
 
 // doAPIRequest 执行一次不含重试的 HTTP 请求，并把状态码映射为可安全分类的结果。
 func (c *apiDeliveryClient) doAPIRequest(ctx context.Context, config cardsapp.APIConfig, rawURL string, headers map[string]any, body []byte, attempt int) (automation.APICardResult, error) {
+	if ctx.Err() != nil {
+		// 尚未建立请求即被取消，可以确定服务端没有收到。
+		return automation.APICardResult{}, ctx.Err()
+	}
 	// requestBody 保存 POST 的可重复读取请求体；GET 请求传入空体。
 	var requestBody io.Reader
 	if config.Method == http.MethodPost {
@@ -327,7 +335,8 @@ func (c *apiDeliveryClient) doAPIRequest(ctx context.Context, config cardsapp.AP
 	response, err := client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return automation.APICardResult{}, ctx.Err()
+			// 请求已经交给网络层后才被取消，服务端可能已出库卡密，必须按结果不确定处理。
+			return automation.APICardResult{Dispatched: true}, ctx.Err()
 		}
 		if c.logger != nil {
 			c.logger.WarnContext(ctx, "API 卡发货请求网络失败", "host", host, "method", config.Method, "attempt", attempt, "duration", time.Since(started).Round(time.Millisecond), "err", logsafe.ExternalError(err))

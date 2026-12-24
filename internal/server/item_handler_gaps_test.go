@@ -142,7 +142,7 @@ func TestItemCatalogHandlersMapStorageErrors(t *testing.T) {
 		{"GET", "/items?cookie_id=acc1", ``, 500},
 		{"GET", "/items?cookie_id=missing", ``, 403},
 		{"GET", "/items/cookie/acc1", ``, 500},
-		{"GET", "/items/acc1/i1", ``, 404},
+		{"GET", "/items/acc1/i1", ``, 500},
 		{"POST", "/items/acc1", `{"item_id":"i1","multi_quantity_delivery":true}`, 500},
 		{"POST", "/items/acc1", `{"item_id":"i1","is_multi_qty_ship":true}`, 500},
 		{"PUT", "/items/acc1/i1", `{"is_multi_qty_ship":true}`, 500},

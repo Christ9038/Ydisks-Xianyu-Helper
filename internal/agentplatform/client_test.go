@@ -143,7 +143,7 @@ func TestDifyBlockingFlow(t *testing.T) {
 func TestDifyStreamEventKinds(t *testing.T) {
 	// agent 场景：agent_message 分片后结尾又有一条完整 message，不应重复。
 	server, _ := serve(t, func(w http.ResponseWriter, _ int) {
-		sse(w, `{"event":"agent_thought","thought":"想"}`, `{"event":"agent_message","answer":"A","conversation_id":"c"}`, `{"event":"agent_message","answer":"B","conversation_id":"c"}`, `{"event":"message","answer":"AB","conversation_id":"c"}`)
+		sse(w, `{"event":"agent_thought","thought":"想"}`, `{"event":"agent_message","answer":"A","conversation_id":"c"}`, `{"event":"agent_message","answer":"B","conversation_id":"c"}`, `{"event":"message","answer":"AB","conversation_id":"c"}`, `{"event":"message_end"}`)
 	})
 	// err 是该步骤的错误，期望为空或为被测的特定错误；result 是被测调用的返回结果。
 	if result, err := Dify(context.Background(), endpointFor(server, ""), Request{Text: "x"}); err != nil || result.Text != "AB" {
@@ -151,7 +151,7 @@ func TestDifyStreamEventKinds(t *testing.T) {
 	}
 	// 内容审核替换：整体替换已累积的文字。
 	server, _ = serve(t, func(w http.ResponseWriter, _ int) {
-		sse(w, `{"event":"message","answer":"敏感"}`, `{"event":"message_replace","answer":"已替换"}`)
+		sse(w, `{"event":"message","answer":"敏感"}`, `{"event":"message_replace","answer":"已替换"}`, `{"event":"message_end"}`)
 	})
 	// err 是该步骤的错误，期望为空或为被测的特定错误；result 是被测调用的返回结果。
 	if result, err := Dify(context.Background(), endpointFor(server, ""), Request{Text: "x"}); err != nil || result.Text != "已替换" {
@@ -217,7 +217,7 @@ func TestDifyErrorsAndImageFallback(t *testing.T) {
 			_, _ = io.WriteString(w, `{"code":"bad_request"}`)
 		},
 		func(w http.ResponseWriter, _ int) {
-			sse(w, `{"event":"message","answer":"文字回复","conversation_id":"c"}`)
+			sse(w, `{"event":"message","answer":"文字回复","conversation_id":"c"}`, `{"event":"message_end"}`)
 		})
 	// result 是降级重试的结果。
 	result, err := Dify(context.Background(), endpointFor(server, ""), Request{Text: "x", ImageURLs: []string{"https://i/1.png"}})
@@ -240,7 +240,9 @@ func TestDifyErrorsAndImageFallback(t *testing.T) {
 	// canceled 是已取消的上下文。
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	server, _ = serve(t, func(w http.ResponseWriter, _ int) { sse(w, `{"event":"message","answer":"x"}`) })
+	server, _ = serve(t, func(w http.ResponseWriter, _ int) {
+		sse(w, `{"event":"message","answer":"x"}`, `{"event":"message_end"}`)
+	})
 	if _, err = Dify(canceled, endpointFor(server, ""), Request{Text: "x"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("应保留取消语义: %v", err)
 	}

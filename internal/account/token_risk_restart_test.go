@@ -55,7 +55,10 @@ func TestRestartForUserReportsReleaseFailure(t *testing.T) {
 	// mgr、store、cleanup 是测试管理器、数据库与清理函数；关闭数据库模拟写入失败。
 	mgr, store, cleanup := newManagerWithAccount(t, "risk-acc", "unb=1; _m_h5_tk=t;")
 	defer cleanup()
-	_ = store.DB.Close()
+	// dropErr 删除阻断表，使解除操作失败而凭证读取仍然可用。
+	if _, dropErr := store.DB.Exec(`DROP TABLE account_token_risk`); dropErr != nil {
+		t.Fatal(dropErr)
+	}
 	// err 是解除失败时的重启结果。
 	err := mgr.RestartForUser(context.Background(), "risk-acc")
 	if !errors.Is(err, ErrRestartIncomplete) || !strings.Contains(err.Error(), "解除风控阻断失败") {

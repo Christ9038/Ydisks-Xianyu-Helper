@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,8 @@ type chatReplyState struct {
 	replaced string
 	// touched 是该会话最近一次活动时间，用于容量淘汰。
 	touched time.Time
+	// heldSeq 非零表示网页人工消息正在发送：只含不超过该序号消息的轮次暂不允许提交，直到发送有结果。
+	heldSeq uint64
 }
 
 // replyTurnCoordinator 保证同一会话同一时刻只有一个回复轮次，并把买家的分段消息合并后一起回复。
@@ -120,6 +123,15 @@ func (t *ReplyTurn) Context(fallback context.Context) context.Context {
 		return fallback
 	}
 	return t.ctx
+}
+
+// SendContext 返回单次平台发送使用的账号生命周期上下文，不随买家新消息取消；nil 接收者原样返回 fallback。
+// 账号停止仍会取消它；调用方在两次发送之间自行检查 Context 是否已被顶替。
+func (t *ReplyTurn) SendContext(fallback context.Context) context.Context {
+	if t == nil {
+		return fallback
+	}
+	return t.parent
 }
 
 // Superseded 报告本轮次是否已被新消息或人工介入顶替；nil 接收者恒为 false。
@@ -218,7 +230,12 @@ func (c *replyTurnCoordinator) enqueue(m ChatMessage) {
 	// state 是该会话的合并状态。
 	state := c.stateLocked(m.ChatID)
 	c.seq++
-	state.pending = append(state.pending, pendingMessage{seq: c.seq, msg: m, at: now})
+	// position 是按到达顺序插入的位置：并发落库可能让后到的消息先登记，合并文字必须仍按买家发送顺序排列。
+	position := len(state.pending)
+	for m.arrival > 0 && position > 0 && state.pending[position-1].msg.arrival > m.arrival {
+		position--
+	}
+	state.pending = slices.Insert(state.pending, position, pendingMessage{seq: c.seq, msg: m, at: now})
 	// overflow 是超出等待消息条数上限的条数，超出的最旧消息被丢弃。
 	if overflow := len(state.pending) - replyPendingMaxMessages; overflow > 0 {
 		state.pending = append(state.pending[:0], state.pending[overflow:]...)
@@ -260,9 +277,12 @@ func (c *replyTurnCoordinator) begin(parent context.Context, chatID string) (*Re
 	state := c.chats[chatID]
 	// messages 是本轮消费的等待消息快照，按到达顺序排列。
 	messages := make([]ChatMessage, 0, len(state.pending))
+	// maxSeq 是本批消息的最大登记序号；等待消息按到达顺序排列，最后一条不一定序号最大。
+	var maxSeq uint64
 	// item 表示当前遍历的等待消息。
 	for _, item := range state.pending {
 		messages = append(messages, item.msg)
+		maxSeq = max(maxSeq, item.seq)
 	}
 	// turnCtx、cancel 是本轮次随新消息取消的上下文及其取消函数。
 	turnCtx, cancel := context.WithCancel(parent)
@@ -270,7 +290,7 @@ func (c *replyTurnCoordinator) begin(parent context.Context, chatID string) (*Re
 	turn := &ReplyTurn{
 		coordinator: c, chatID: chatID, id: agentclient.NewTurnID(), replacesID: state.replaced,
 		parent: parent, ctx: turnCtx, cancel: cancel, done: make(chan struct{}),
-		maxSeq: state.pending[len(state.pending)-1].seq,
+		maxSeq: maxSeq,
 	}
 	state.replaced = ""
 	state.turn = turn
@@ -301,14 +321,21 @@ func (c *replyTurnCoordinator) commit(t *ReplyTurn, interruptible bool) (context
 	if t.superseded {
 		return nil, false
 	}
+	// state 是该会话的协调状态，已被淘汰时为 nil。
+	state := c.chats[t.chatID]
+	if state != nil && t.maxSeq <= state.heldSeq {
+		// 人工正在回答同一批消息：放弃本轮，等待消息保留，由人工发送结果决定丢弃还是重新回复。
+		t.superseded = true
+		t.cancel()
+		return nil, false
+	}
 	t.committed, t.interruptible = true, interruptible
 	if interruptible {
 		t.sendCtx = t.ctx
 	} else {
 		t.sendCtx = t.parent
 	}
-	// state 是该会话的协调状态，已被淘汰时为 nil。
-	if state := c.chats[t.chatID]; state != nil {
+	if state != nil {
 		c.consumeLocked(state, t.maxSeq)
 	}
 	return t.sendCtx, true
@@ -366,6 +393,59 @@ func (c *replyTurnCoordinator) discard(chatID string) {
 	if state.turn == nil {
 		delete(c.chats, chatID)
 	}
+}
+
+// suspend 顶替会话尚未提交的轮次但保留等待消息，并返回当前最大登记序号；在 discardThrough 或 release 之前，
+// 只含这些消息的新轮次也不能提交。已开始分段发送的轮次不在此取消，避免人工消息被拒绝后买家只收到半段回复。
+func (c *replyTurnCoordinator) suspend(chatID string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.chats[chatID]; state != nil { // state 是该会话的合并状态。
+		state.heldSeq = c.seq
+		if turn := state.turn; turn != nil && !turn.superseded && !turn.committed { // turn 是正在运行的轮次。
+			turn.superseded = true
+			turn.cancel()
+		}
+	}
+	return c.seq
+}
+
+// discardThrough 解除挂起，丢弃登记序号不超过 seq 的等待消息，并顶替只含这些消息且未提交（或可中断）的轮次；
+// 更晚到达的买家消息及其轮次保留。
+func (c *replyTurnCoordinator) discardThrough(chatID string, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// state 是该会话的合并状态；不存在说明没有需要丢弃的内容。
+	state := c.chats[chatID]
+	if state == nil {
+		return
+	}
+	state.heldSeq = 0
+	c.consumeLocked(state, seq)
+	state.replaced = ""
+	if turn := state.turn; turn != nil && turn.maxSeq <= seq && !turn.superseded && (!turn.committed || turn.interruptible) { // turn 是正在回答旧消息的轮次。
+		turn.superseded = true
+		turn.cancel()
+	}
+	if len(state.pending) == 0 && state.turn == nil {
+		delete(c.chats, chatID)
+	}
+}
+
+// release 解除人工发送的挂起，并返回会话最新一条等待回复的买家消息；没有时第二个返回值为 false。
+func (c *replyTurnCoordinator) release(chatID string) (ChatMessage, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// state 是该会话的合并状态。
+	state := c.chats[chatID]
+	if state == nil {
+		return ChatMessage{}, false
+	}
+	state.heldSeq = 0
+	if len(state.pending) == 0 {
+		return ChatMessage{}, false
+	}
+	return state.pending[len(state.pending)-1].msg, true
 }
 
 // mergeChatMessages 把一批等待消息合并为交给回复链的单条消息：Text 是按行合并的文字（图片占位符不计入，

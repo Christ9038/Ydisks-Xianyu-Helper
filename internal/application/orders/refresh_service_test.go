@@ -258,7 +258,7 @@ func (f *refreshRepositoryFake) BatchUpsertOrders(ctx context.Context, rows []Re
 }
 
 // SoftDeleteMissingOrders 返回测试软删除数量。
-func (f *refreshRepositoryFake) SoftDeleteMissingOrders(context.Context, string, map[string]struct{}, time.Time) (int, error) {
+func (f *refreshRepositoryFake) SoftDeleteMissingOrders(context.Context, string, map[string]struct{}, time.Time, time.Time) (int, error) {
 	if f.deleteErr != nil {
 		return 0, f.deleteErr
 	}

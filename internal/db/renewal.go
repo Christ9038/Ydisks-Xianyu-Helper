@@ -329,6 +329,8 @@ func (c *Cookies) ActiveRenewalRuntimeAccounts(ctx context.Context) ([]RenewalRu
 		return nil, err
 	}
 	defer rows.Close()
+	// firstDecryptErr 是首个解密失败；单个账号密文损坏不影响其他账号续期，全部失败才整体报错。
+	var firstDecryptErr error
 	// accounts 保存按账号 ID 排序的启用续期运行视图。
 	accounts := make([]RenewalRuntimeAccount, 0)
 	for rows.Next() {
@@ -346,14 +348,17 @@ func (c *Cookies) ActiveRenewalRuntimeAccounts(ctx context.Context) ([]RenewalRu
 		// decryptErr 表示当前账号 Cookie 或续期 metadata 无法解密的原因。
 		var decryptErr error
 		account.Value, decryptErr = c.codec.decrypt("cookie", account.ID, encryptedValue)
-		if decryptErr != nil {
-			return nil, fmt.Errorf("解密账号 %s Cookie: %w", account.ID, decryptErr)
+		if decryptErr == nil {
+			account.MetadataJSON, decryptErr = c.codec.decrypt(cookieMetadataScope, account.ID, encryptedMetadata)
 		}
-		account.MetadataJSON, decryptErr = c.codec.decrypt(cookieMetadataScope, account.ID, encryptedMetadata)
 		if decryptErr != nil {
-			return nil, fmt.Errorf("解密账号 %s Cookie metadata: %w", account.ID, decryptErr)
+			firstDecryptErr = skipUndecryptable(firstDecryptErr, "账号续期凭证", account.ID, decryptErr)
+			continue
 		}
 		accounts = append(accounts, account)
+	}
+	if len(accounts) == 0 && firstDecryptErr != nil {
+		return nil, firstDecryptErr
 	}
 	return accounts, rows.Err()
 }

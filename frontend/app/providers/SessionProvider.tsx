@@ -115,13 +115,10 @@ export const SessionProvider: React.FC<React.PropsWithChildren> = ({ children })
     return response;
   };
 
-  // signOut 先请求后端注销，再无条件清理本地状态；接口失败会继续抛给界面记录。
+  // signOut 仅在后端确认注销后清理本地状态；失败时服务端会话仍然有效，必须保持已登录并把错误抛给界面，不能让用户误以为已退出。
   const signOut = async (): Promise<void> => {
-    try {
-      await logout();
-    } finally {
-      clearSession();
-    }
+    await logout();
+    clearSession();
   };
 
   return (

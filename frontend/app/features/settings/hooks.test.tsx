@@ -6,6 +6,7 @@ import { fetchAIModels,getSystemSettings,testAIConnection,updateLoginCredentials
 import { useSettings } from './hooks';
 
 vi.mock('./api', /* settingsApiMockFactory 提供设置 Hook 的确定性 API 替身。 */ () => ({
+  SENSITIVE_SYSTEM_SETTING_KEYS: new Set(['ai_api_key']),
   fetchAIModels: vi.fn(),
   getSystemSettings: vi.fn(),
   testAIConnection: vi.fn(),

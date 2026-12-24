@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,9 @@ var ErrAccountNotFound = errors.New("设置账号不存在")
 
 // ErrForbidden 表示目标账号属于其他用户。
 var ErrForbidden = errors.New("无权操作该账号设置")
+
+// ErrAIKeyReentryRequired 表示目标服务与已保存地址不同源，不能沿用已保存的 API 密钥。
+var ErrAIKeyReentryRequired = errors.New("AI 服务地址与已保存的不同，请填写该服务的 API Key 后再试")
 
 // ErrInvalidAIProtocol 表示模型协议不是 openai 或 anthropic。
 var ErrInvalidAIProtocol = errors.New("AI 协议无效，仅支持 openai 或 anthropic")
@@ -421,6 +425,8 @@ func (s *Service) ListAIModels(ctx context.Context, userID int64, baseURL, apiKe
 	}
 	baseURL = defaultAIBaseURL(baseURL, protocol)
 	apiKey = strings.TrimSpace(apiKey)
+	// storedKeyUsed 表示调用方没有提供密钥，将使用已保存的密钥。
+	storedKeyUsed := apiKey == ""
 	if apiKey == "" {
 		// err 表示敏感 API 密钥读取或审计失败。
 		var err error
@@ -431,6 +437,9 @@ func (s *Service) ListAIModels(ctx context.Context, userID int64, baseURL, apiKe
 	} else if // err 表示外部传入 API 密钥的使用审计失败。
 	err := s.audit(ctx, AuditRecord{UserID: userID, Action: "settings.use", Resource: "ai_models", Keys: []string{"ai_api_key"}}); err != nil {
 		return nil, err
+	}
+	if keyErr := s.requireAIKeyReentry(ctx, storedKeyUsed, apiKey, baseURL); keyErr != nil { // keyErr 表示已保存密钥不能发往新的服务来源。
+		return nil, keyErr
 	}
 	// models、fetchErr 分别保存远端模型目录及模型客户端错误。
 	models, fetchErr := s.modelClient.Fetch(ctx, baseURL, apiKey, protocol)
@@ -467,6 +476,8 @@ func (s *Service) TestAIConnection(ctx context.Context, userID int64, baseURL, a
 	}
 	baseURL = defaultAIBaseURL(baseURL, protocol)
 	apiKey = strings.TrimSpace(apiKey)
+	// storedKeyUsed 表示调用方没有提供密钥，将使用已保存的密钥。
+	storedKeyUsed := apiKey == ""
 	if apiKey == "" {
 		// secretErr 表示受控读取已保存 API Key 或写入相应审计时产生的错误。
 		var secretErr error
@@ -477,6 +488,9 @@ func (s *Service) TestAIConnection(ctx context.Context, userID int64, baseURL, a
 	} else if // auditErr 表示临时 API Key 使用审计未持久化，必须阻止出站请求。
 	auditErr := s.audit(ctx, AuditRecord{UserID: userID, Action: "settings.use", Resource: "ai_connection_test", Keys: []string{"ai_api_key"}}); auditErr != nil {
 		return AIConnectionTestResult{}, auditErr
+	}
+	if keyErr := s.requireAIKeyReentry(ctx, storedKeyUsed, apiKey, baseURL); keyErr != nil { // keyErr 表示已保存密钥不能发往新的服务来源。
+		return AIConnectionTestResult{}, keyErr
 	}
 	model = strings.TrimSpace(model)
 	if model == "" {
@@ -513,6 +527,46 @@ func (s *Service) resolveAIProtocol(ctx context.Context, protocol string) (strin
 		return "anthropic", nil
 	}
 	return "", ErrInvalidAIProtocol
+}
+
+// requireAIKeyReentry 阻止把已保存的 API 密钥发往与已保存地址不同来源的服务：测试新服务商时必须显式填写它自己的密钥。
+// storedKeyUsed 表示 apiKey 来自已保存设置；baseURL 是本次请求的目标地址。同源或没有密钥时返回 nil。
+func (s *Service) requireAIKeyReentry(ctx context.Context, storedKeyUsed bool, apiKey, baseURL string) error {
+	if !storedKeyUsed || strings.TrimSpace(apiKey) == "" {
+		return nil
+	}
+	// storedURL、urlErr 是已保存的服务地址及读取错误。
+	storedURL, urlErr := s.repository.GetSystem(ctx, "ai_api_url")
+	if urlErr != nil {
+		return urlErr
+	}
+	// storedProtocol、protocolErr 是已保存的协议，用于补全缺省地址。
+	storedProtocol, protocolErr := s.resolveAIProtocol(ctx, "")
+	if protocolErr != nil {
+		return protocolErr
+	}
+	if urlOrigin(defaultAIBaseURL(storedURL, storedProtocol)) != urlOrigin(baseURL) {
+		return ErrAIKeyReentryRequired
+	}
+	return nil
+}
+
+// urlOrigin 返回地址的来源（协议、小写主机、端口）；无法解析时返回带原文的唯一值，不与合法来源相等。
+func urlOrigin(rawURL string) string {
+	// parsed、err 是地址解析结果及格式错误。
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Hostname() == "" {
+		return "invalid:" + rawURL
+	}
+	// port 是显式端口或协议默认端口。
+	port := parsed.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(parsed.Scheme, "https") {
+			port = "443"
+		}
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Hostname()) + ":" + port
 }
 
 // defaultAIBaseURL 在地址为空时返回协议对应的默认服务地址。

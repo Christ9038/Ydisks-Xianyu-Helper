@@ -265,4 +265,20 @@ describe('useRuntimeLogs', /* 当前测试组验证运行日志轮询、暂停�
     expect(entrySeqs(hook.result.current.entries)).toEqual([3, 4]);
     hook.unmount();
   });
+
+  test('服务端重启后序号变小时展示新日志而不是当成重复丢弃', /* 当前回调验证重启识别。 */ async () => {
+    logsMock
+      .mockResolvedValueOnce(buildPage([buildEntry(8), buildEntry(9)], 9))
+      .mockResolvedValueOnce(buildPage([buildEntry(1), buildEntry(8)], 8))
+      .mockResolvedValueOnce(buildPage([buildEntry(9)], 9));
+    // hook 保存运行日志状态。
+    const hook = renderHook(/* 创建运行日志 Hook。 */ () => useRuntimeLogs({ pollIntervalMs: POLL_INTERVAL_MS }));
+    await flushAsync();
+    expect(entrySeqs(hook.result.current.entries)).toEqual([8, 9]);
+    await advancePoll();
+    expect(entrySeqs(hook.result.current.entries)).toEqual([1, 8]);
+    await advancePoll();
+    expect(entrySeqs(hook.result.current.entries)).toEqual([1, 8, 9]);
+    hook.unmount();
+  });
 });

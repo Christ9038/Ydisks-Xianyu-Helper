@@ -44,3 +44,16 @@ func TestNormalizeRuleSKUConfigsHonorsItemProfile(t *testing.T) {
 		t.Fatalf("单维多 SKU 规格被错误清除: %s", multiActions[0].ConfigJSON)
 	}
 }
+
+// TestNormalizeRuleSKUConfigsKeepsExplicitSpecForUnknownItem 验证适用于全部商品的规则保留用户填写的规格，不会退化为对所有规格发货。
+func TestNormalizeRuleSKUConfigsKeepsExplicitSpecForUnknownItem(t *testing.T) {
+	// actions 是带明确规格的发卡动作。
+	actions := []ActionInput{{ActionType: ActionSendCard, Enabled: true, ConfigJSON: `{"spec_name":"套餐","spec_value":"标准"}`}}
+	// err 是规范化结果；商品标识为空表示适用于全部商品。
+	if err := normalizeRuleSKUConfigs(context.Background(), &ruleOwnershipFake{}, 1, "account", "", actions); err != nil {
+		t.Fatal(err)
+	}
+	if actions[0].ConfigJSON != `{"spec_name":"套餐","spec_value":"标准"}` {
+		t.Fatalf("规格被清空: %s", actions[0].ConfigJSON)
+	}
+}

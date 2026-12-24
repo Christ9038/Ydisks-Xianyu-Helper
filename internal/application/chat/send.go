@@ -471,7 +471,7 @@ func normalizeOutgoingInput(session Session, text string) (Session, string, erro
 	return session, text, nil
 }
 
-// normalizeReplyInput 校验并规范化完整回复输入，至少要求文字或图片存在其一。
+// normalizeReplyInput 校验并规范化完整回复输入，至少要求文字、图片地址或图片库图片存在其一。
 func normalizeReplyInput(input ReplyInput) (Session, string, string, error) {
 	// session、text 和 imageURL 保存去除空白后的回复定位和内容。
 	session := input.Session
@@ -482,7 +482,7 @@ func normalizeReplyInput(input ReplyInput) (Session, string, string, error) {
 	text := strings.TrimSpace(input.Text)
 	// imageURL 保存去除首尾空白后的图片回复地址。
 	imageURL := strings.TrimSpace(input.ImageURL)
-	if session.AccountID == "" || session.ChatID == "" || session.PeerUserID == "" || (text == "" && imageURL == "") || len([]rune(text)) > 2000 {
+	if session.AccountID == "" || session.ChatID == "" || session.PeerUserID == "" || (text == "" && imageURL == "" && input.LibraryImageID <= 0) || len([]rune(text)) > 2000 {
 		return Session{}, "", "", ErrSendInvalidInput
 	}
 	return session, text, imageURL, nil

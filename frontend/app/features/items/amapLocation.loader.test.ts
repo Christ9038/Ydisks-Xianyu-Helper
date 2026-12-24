@@ -69,7 +69,7 @@ describe('AMap 脚本加载边界', /* describeCallback 组织高德脚本加载
     await expect(Promise.all([firstPending, secondPending])).resolves.toHaveLength(2);
   });
 
-  test('已有脚本节点触发错误时返回加载失败', /* errorCallback 验证脚本错误加载。 */ async () => {
+  test('加载失败后重试会移除失败节点并重新加载', /* errorCallback 验证脚本错误加载。 */ async () => {
     // existingScript 是预先插入页面的高德脚本节点。
     const existingScript = document.createElement('script');
     existingScript.id = SCRIPT_ID;
@@ -78,8 +78,18 @@ describe('AMap 脚本加载边界', /* describeCallback 组织高德脚本加载
     const amapModule = await import('./amapLocation');
     // pending 是等待脚本错误回调的地点查询。
     const pending = amapModule.getPublishLocations(120, 30);
-    existingScript.onerror?.(new Event('error'));
+    // failedScript 是本次加载新建的脚本节点；遗留节点不会再次触发事件，必须已被替换。
+    const failedScript = document.getElementById(SCRIPT_ID) as HTMLScriptElement;
+    expect(failedScript).not.toBe(existingScript);
+    failedScript.onerror?.(new Event('error'));
     await expect(pending).rejects.toThrow('高德地图 API 加载失败');
+    // retry 是失败后的重试查询。
+    const retry = amapModule.getPublishLocations(120, 30);
+    expect(document.getElementById(SCRIPT_ID)).not.toBe(failedScript);
+    expect(document.querySelectorAll(`#${SCRIPT_ID}`)).toHaveLength(1);
+    window.AMap = createAmapStub() as NonNullable<Window['AMap']>;
+    window.__ydisksAmapLoaded?.();
+    await expect(retry).resolves.toHaveLength(1);
   });
 
   test('脚本超时后返回网络配置错误', /* timeoutCallback 验证脚本超时加载。 */ async () => {

@@ -260,7 +260,7 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
     hook.unmount();
   });
 
-  test('默认回复：未选账号、读取失败回退、校验与保存失败', /* 当前回调覆盖默认回复剩余分支。 */ async () => {
+  test('默认回复：未选账号、读取失败不打开、校验与保存失败', /* 当前回调覆盖默认回复剩余分支。 */ async () => {
     // hook 是未选账号时的规则动作。
     const empty = setup({ account: '' });
     await act(/* 当前回调在未选账号时打开默认回复。 */ async () => empty.result.current.openDefaultReplyModal());
@@ -269,8 +269,9 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
     vi.mocked(api.getDefaultReply).mockRejectedValueOnce(new Error('x'));
     // hook 是已选账号的规则动作。
     const hook = setup();
-    await act(/* 当前回调读取失败后回退空配置。 */ async () => hook.result.current.openDefaultReplyModal());
-    expect(hook.result.current.defaultForm).toMatchObject({ enabled: false, reply_content: '' });
+    await act(/* 当前回调读取失败时不打开空表单。 */ async () => hook.result.current.openDefaultReplyModal());
+    expect(hook.result.current.showDefaultModal).toBe(false);
+    expect(alertMock).toHaveBeenLastCalledWith('读取默认回复失败：x');
     await act(/* 当前回调保存启用但无内容的配置。 */ async () => { hook.result.current.setDefaultForm({ cookie_id: 'account-1', enabled: true, reply_content: ' ', reply_once: false, reply_image_url: '', reply_library_image_id: 0 }); });
     await act(/* 当前回调保存无内容配置。 */ async () => hook.result.current.handleSaveDefaultReply());
     expect(alertMock).toHaveBeenLastCalledWith('启用默认回复时，请填写回复内容或选择/填写图片');
@@ -325,5 +326,29 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
     hook.unmount();
     await act(/* 当前回调释放请求。 */ async () => { release([]); await Promise.resolve(); });
     expect(extras.onHandled).not.toHaveBeenCalled();
+  });
+
+  test('切换触发类型保留商品名称匹配条件', /* 当前回调验证规则范围不会被悄悄扩大到全部商品。 */ () => {
+    // hook 是规则动作。
+    const hook = setup();
+    act(/* 打开新规则。 */ () => hook.result.current.openNewAutomationRule('order_paid'));
+    act(/* 写入名称匹配条件。 */ () => hook.result.current.setEditingAutomationRule({ ...hook.result.current.editingAutomationRule, config_json: '{"product_match_mode":"name","product_name":"会员","product_spec":"multi","allow_all_items":true}' }));
+    act(/* 切换触发类型。 */ () => hook.result.current.handleTriggerChange('buyer_reviewed'));
+    expect(JSON.parse(hook.result.current.editingAutomationRule?.config_json || '')).toEqual({ product_match_mode: 'name', product_name: '会员', product_spec: 'multi' });
+    hook.unmount();
+  });
+
+  test('默认回复连续改选账号时只采用最后一次读取', /* 当前回调验证旧账号配置不会写入新账号表单。 */ async () => {
+    // releases 依次保存两次读取的完成器。
+    const releases: Array<(content: string) => void> = [];
+    vi.mocked(api.getDefaultReply).mockImplementation(/* 每次读取保持未完成。 */ () => new Promise(/* resolve 完成一次读取。 */ resolve => { releases.push(/* content 是返回的回复内容。 */ content => resolve({ enabled: true, reply_content: content, reply_once: false } as never)); }));
+    // hook 是规则动作。
+    const hook = setup();
+    // tasks 是先后两个账号的读取。
+    let tasks: Promise<unknown>[] = [];
+    act(/* 连续选择两个账号。 */ () => { tasks = ['a', 'b'].map(/* id 是被选择的账号。 */ id => hook.result.current.openDefaultReplyModal(id)); });
+    await act(/* 新账号先返回，旧账号后返回。 */ async () => { releases[1]('新'); releases[0]('旧'); await Promise.all(tasks); });
+    expect(hook.result.current.defaultForm).toMatchObject({ cookie_id: 'b', reply_content: '新' });
+    hook.unmount();
   });
 });

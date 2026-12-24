@@ -119,7 +119,9 @@ func readDifyStream(body io.Reader, previousSession string) (Result, error) {
 	var text strings.Builder
 	// sawAgent 表示是否已出现 agent_message 事件；session 是当前累计的平台会话标识。
 	session, sawAgent := previousSession, false
-	for {
+	// ended 表示收到了正常结束事件；连接中断或超过长度上限时不会出现，半截回复不能发给买家。
+	ended := false
+	for !ended {
 		// line、readErr 是一行原始内容及读取错误；最后一行可能没有换行。
 		line, readErr := reader.ReadString('\n')
 		// data 是读取到的数据；ok 表示相应的存在性或类型判断是否成立。
@@ -138,6 +140,8 @@ func readDifyStream(body io.Reader, previousSession string) (Result, error) {
 				case "agent_message":
 					sawAgent = true
 					text.WriteString(event.Answer)
+				case "message_end":
+					ended = true
 				case "message_replace":
 					text.Reset()
 					text.WriteString(event.Answer)
@@ -157,6 +161,9 @@ func readDifyStream(body io.Reader, previousSession string) (Result, error) {
 			}
 			break
 		}
+	}
+	if !ended {
+		return Result{}, errors.New("平台回复不完整")
 	}
 	// reply 是去除首尾空白后的完整回复。
 	reply := strings.TrimSpace(text.String())

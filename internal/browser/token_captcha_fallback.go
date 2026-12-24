@@ -33,14 +33,21 @@ func (m *Manager) tokenCaptchaCDPFallback(ctx context.Context, cookieID, cookieS
 	if strings.TrimSpace(cookieStr) == "" || strings.TrimSpace(verificationURL) == "" {
 		return "", fmt.Errorf("备用滑块引擎参数不完整")
 	}
+	// 登记为活动调用，使 Manager 关闭时先等待本次 Chromium 退出，再停止 Playwright；关闭开始后不再启动新验证。
+	if err := m.beginOperation(ctx); err != nil {
+		return "", err
+	}
+	defer m.endOperation()
+	// 加锁顺序必须与 newPersistentRenewContext 一致：先账号锁、后全局槽位。
+	// 反过来会让等待账号锁的调用占住槽位，与持有账号锁、等待槽位的调用互相等待。
+	lock := m.accountRenewLock(cookieID)
+	lock.Lock()
+	defer lock.Unlock()
 	releaseSlot, err := m.acquireRenewSlot(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer releaseSlot()
-	lock := m.accountRenewLock(cookieID)
-	lock.Lock()
-	defer lock.Unlock()
 	if err := m.init(); err != nil {
 		return "", err
 	}

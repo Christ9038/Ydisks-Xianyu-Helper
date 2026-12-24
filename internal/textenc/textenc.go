@@ -1,0 +1,28 @@
+// Package textenc 识别用户上传内容里的非 UTF-8 中文编码。Windows 版 Excel 默认导出 GBK 编码的 CSV，
+// 资源管理器压缩出的 zip 文件名同样是 GBK；按 UTF-8 读取会得到乱码表头和对不上的图片名。
+package textenc
+
+import (
+	"archive/zip"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+)
+
+// ToUTF8 返回 raw 的 UTF-8 内容：已经是合法 UTF-8 时原样返回，否则按 GB18030（兼容 GBK、GB2312）解码；解码失败返回原文。
+func ToUTF8(raw []byte) []byte {
+	if utf8.Valid(raw) {
+		return raw
+	}
+	// decoded、err 是按 GB18030 解码的结果。
+	decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw)
+	if err != nil {
+		return raw
+	}
+	return decoded
+}
+
+// ZipEntryName 返回压缩包条目 file 的 UTF-8 文件名。
+func ZipEntryName(file *zip.File) string {
+	return string(ToUTF8([]byte(file.Name)))
+}

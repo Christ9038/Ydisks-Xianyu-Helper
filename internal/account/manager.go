@@ -24,6 +24,9 @@ var ErrRestartIncomplete = errors.New("账号重启未完成")
 // legacyManagerShutdownTimeout 是兼容无 Context 停止入口时允许等待账号 worker 收束的最长预算。
 const legacyManagerShutdownTimeout = 10 * time.Second
 
+// credentialRecoveryTimeout 是一次由请求触发的共享协议续期的最长时间。
+const credentialRecoveryTimeout = time.Minute
+
 // Manager 管理所有账号运行时。
 type Manager struct {
 	store   *db.Store
@@ -290,7 +293,10 @@ func (m *Manager) RecoverExpiredCredential(ctx context.Context, cookieID string)
 	if m == nil || m.handler == nil {
 		return false
 	}
-	return m.handler.OnPasswordLoginRefresh(ctx, cookieID)
+	// renewCtx 脱离单个 HTTP 请求的取消：续期结果由所有等待者共享，某个页面关闭不能让运行中的账号被判定为续期失败。
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialRecoveryTimeout)
+	defer cancel()
+	return m.handler.OnPasswordLoginRefresh(renewCtx, cookieID)
 }
 
 // RuntimeStatuses 返回所有已启动账号的实时状态快照。
@@ -343,6 +349,16 @@ func (m *Manager) restart(ctx context.Context, cookieID string, releaseRiskBlock
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("%w: %w", ErrRestartIncomplete, contextErr)
 	}
+	// fallbackCookie 是停止旧实例前读到的 Cookie 明文；先读后停，凭证读不出来时保留仍在运行的旧实例。
+	fallbackCookie := ""
+	if m.store != nil && m.store.Cookies != nil {
+		// currentCookie、preflightErr 是停止前的凭证读取结果及失败原因。
+		currentCookie, preflightErr := m.store.Cookies.GetValue(ctx, cookieID)
+		if preflightErr != nil && !errors.Is(preflightErr, db.ErrNotFound) {
+			return fmt.Errorf("%w: 读取账号详情失败: %w", ErrRestartIncomplete, preflightErr)
+		}
+		fallbackCookie = currentCookie
+	}
 	// stopErr 是旧运行实例在调用方关闭预算内未能完整收束的原因。
 	if stopErr := m.StopContext(ctx, cookieID); stopErr != nil {
 		return fmt.Errorf("%w: 停止旧账号实例失败: %w", ErrRestartIncomplete, stopErr)
@@ -359,8 +375,12 @@ func (m *Manager) restart(ctx context.Context, cookieID string, releaseRiskBlock
 	}
 	// cookieValue 是重启运行实例所需的单值 Cookie 明文，不包含登录密码或账号资料。
 	cookieValue, err := m.store.Cookies.GetValue(ctx, cookieID)
-	if err != nil {
+	if errors.Is(err, db.ErrNotFound) {
 		return fmt.Errorf("%w: 读取账号详情失败: %w", ErrRestartIncomplete, err)
+	}
+	if err != nil {
+		// 旧实例已经停止，瞬时读取失败不能让账号静默离线；新实例连接前会再次从数据库重载最新凭证。
+		cookieValue = fallbackCookie
 	}
 	// contextErr 是启动新实例前检测到的取消或超时原因，避免把已取消调用转换为后台实例。
 	if contextErr := ctx.Err(); contextErr != nil {

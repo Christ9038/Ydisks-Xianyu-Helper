@@ -122,8 +122,9 @@ const loadAMap = (): Promise<AMapAPI> => {
   if (amapLoadPromise) return amapLoadPromise;
 
   amapLoadPromise = new Promise<AMapAPI>((resolve, reject) => {
-    const existing = document.getElementById(AMAP_SCRIPT_ID) as HTMLScriptElement | null; /* existing 表示existing。 */
-    const script = existing || document.createElement('script'); /* script 表示script。 */
+    // 上一次加载失败的脚本节点不会重新执行，必须移除后新建，否则重试永远失败。
+    document.getElementById(AMAP_SCRIPT_ID)?.remove();
+    const script = document.createElement('script'); /* script 是本次加载使用的新脚本节点。 */
     const cleanup = () => {
       window.__ydisksAmapLoaded = undefined;
       window.clearTimeout(timeout);
@@ -150,7 +151,7 @@ const loadAMap = (): Promise<AMapAPI> => {
       cleanup();
       reject(new Error('高德地图 API 加载失败，请检查网络或 VITE_AMAP_JS_KEY 配置'));
     } /* 脚本节点触发 error 时释放监听并拒绝加载 Promise。 */;
-    if (!existing) document.head.appendChild(script);
+    document.head.appendChild(script);
   } /* 单例加载过程只创建一次脚本节点并复用完成 Promise。 */).catch(error => {
     amapLoadPromise = null;
     throw error;

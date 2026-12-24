@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"xianyu-go/internal/textenc"
 )
 
 // ErrBatchPreviewNoRows 表示表格没有可供预检的商品行。
@@ -24,7 +26,7 @@ var openXLSXPart = func(file *zip.File) (io.ReadCloser, error) {
 
 // newBatchPreviewCSVReader 创建批量预检的 CSV 读取器；测试可替换底层输入验证读取错误传播。
 var newBatchPreviewCSVReader = func(raw []byte) *csv.Reader {
-	return csv.NewReader(bytes.NewReader(raw))
+	return csv.NewReader(bytes.NewReader(textenc.ToUTF8(raw)))
 }
 
 // BatchPreviewCategory 是批量预检使用的纯应用类目模型。
@@ -597,6 +599,12 @@ func xmlCharData(inner string) string {
 		token, err := decoder.Token()
 		if err != nil {
 			break
+		}
+		if start, ok := token.(xml.StartElement); ok && start.Name.Local == "rPh" { // start、ok 识别拼音注音元素，注音不是用户看到的单元格内容。
+			if err := decoder.Skip(); err != nil { // err 表示注音元素没有正常结束。
+				break
+			}
+			continue
 		}
 		// character 和 ok 表示字符数据及类型判断结果。
 		if character, ok := token.(xml.CharData); ok {

@@ -157,6 +157,15 @@ purecaptcha
 
 非 Token 场景调用通用 `solveSlider` 时，继续保留现有的可见成功标记或 `.nc-container` 消失判定；不得把该宽松判定用于 Token 风控路径。
 
+### 4.1 验证后的 Cookie 写回
+
+引擎成功并释放浏览器配置后，适配层会重新打开同一配置读取已落盘的 Cookie，再写回账号凭证。写回规则固定如下：
+
+1. 以验证前的完整凭证（扁平 Cookie 与已保存的作用域快照）为底，只更新或新增 Cookie，不得用浏览器配置的内容整体替换。注入的登录 Cookie 没有有效期，重新打开后不存在属于正常现象，不代表已失效。
+2. 只有浏览器配置中的 `x5sec` 与引擎本次返回值相同时，才采用其中的 Cookie；否则视为更早的残留，只合并引擎返回值。
+3. 同名 Cookie 按 Domain、Path 和分区键区分；其他域名的 Cookie 原样保留。浏览器给出新的 `x5*` Cookie 时，移除闲鱼域名下的同名旧值。
+4. 验证期间账号凭证已被重新登录等流程替换时，放弃写回。
+
 ## 5. 失败识别与恢复
 
 明确失败控件固定为以下前三项：
@@ -241,7 +250,8 @@ Playwright 主引擎
 备用引擎直接启动 Chromium，通过 `DevToolsActivePort` 连接 CDP，不改用 Playwright 的常规 launch 流程。它必须：
 
 - 与主引擎使用同一账号持久化 profile 目录。
-- 保持账号级互斥和全局续期槽位控制。
+- 保持账号级互斥和全局续期槽位控制，并与主引擎使用相同顺序：先取账号锁，再取全局槽位；释放顺序相反。
+- 启动前登记为浏览器管理器的活动调用，Chromium 退出后才注销。管理器关闭时必须等待该调用结束（受关闭 Context 限制），关闭开始后不得再启动备用引擎。
 - 启动前清理现有 singleton 文件和 `DevToolsActivePort`，退出后再次清理 singleton 文件。
 - 保留 `--remote-debugging-port=0`、`--window-size=1920,1080`、`--lang=zh-CN`、`--disable-blink-features=AutomationControlled` 等现有启动参数。
 - headless 时使用 `--headless=new`。
@@ -310,9 +320,12 @@ go vet ./internal/browser ./internal/engine ./internal/account ./internal/server
 - 没有可见滑块、只显示直接错误提示的真实 Chromium 页面必须被识别，并且不得进入滑动或备用引擎。
 - 标准 `300px` 轨道与 `42px` 按钮得到精确 `258px`。
 - 旧 `x5sec` 不得判成功，新 `x5sec` 才能判成功。
+- 重新打开浏览器配置后注入的登录 Cookie 已丢失、只剩带有效期的 Cookie；适配层测试须证明此时登录凭证仍完整保留。
 - 主 Playwright 无头上下文和直接 Chromium/CDP 无头上下文的 HTTP `User-Agent`、`Sec-CH-UA`、
   `navigator.userAgent`、`navigator.userAgentData` 都不得出现 `HeadlessChrome`/`headless` 标记，UA 中
   的 Chrome 完整版本必须与随包 Chromium 一致。
+
+- 备用引擎等待账号锁时不占用全局槽位，且管理器关闭会等待其结束。
 
 不得删除、跳过、弱化或改写断言来让行为变化通过测试。
 
@@ -360,6 +373,14 @@ go vet ./internal/browser ./internal/engine ./internal/account ./internal/server
 ### 2026-08-18 滑动失败直接重试授权变更
 
 用户明确要求滑动后出现平台失败提示时，不得刷新验证页；必须点击失败按钮，让平台在当前页重新生成滑块后直接进行下一次拖动。第 5 节据此限制已完成拖动后的恢复路径为按钮点击与归位确认：找不到失败按钮或点击后滑块未归位时结束本次流程并保留现场。首次页面准备尚未实际拖动时的既有重载恢复保留。
+
+### 2026-12-24 验证后 Cookie 写回授权变更
+
+用户明确授权修正滑块成功后的 Cookie 持久化。原实现在滑块引擎退出后重新打开浏览器配置，并用读到的 Cookie 整体替换账号凭证；而注入的登录 Cookie 没有有效期，Chromium 关闭时即丢弃（本地 Chromium 实测重新打开后只剩带有效期的 `x5sec`），登录凭证因此可能被清空。第 4.1 节据此新增写回契约。引擎顺序、Cookie 注入、新 `x5sec` 判定、浏览器配置的互斥与释放时机、滑块选择器、距离、轨迹和时序保持不变，第 1 节列出的受保护文件均未改动。
+
+### 2026-12-24 备用引擎加锁顺序与活动登记授权变更
+
+用户明确授权修正备用引擎的两处并发问题。其一，备用引擎原先先占全局槽位再等账号锁，与主引擎相反，槽位占满时可能互相等待；其二，备用引擎未登记活动调用，程序退出时可能在验证途中停止 Playwright。第 7 节据此统一加锁顺序并要求登记。`token_captcha_fallback.go` 只改动了 `tokenCaptchaCDPFallback` 开头的登记与加锁语句；启动参数、Cookie 注入、选择器、距离、轨迹、时序、重试和成功判定保持不变。
 
 只有用户在当前任务中明确点名要求修改滑块认证时，才允许触碰冻结范围。获得授权后也必须在同一个变更中：
 

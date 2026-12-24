@@ -59,6 +59,16 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
   // allVisibleSelected 表示当前筛选出的商品已全部勾选，用于全选框状态。
   const allVisibleSelected = visibleItems.length > 0 && visibleItems.every(/* item 是当前筛选出的一件商品。 */ item => selectedKeys.has(itemSelectionKey(item)));
 
+  // refreshAfterWrite 在分组写操作已成功后刷新分组；done 是已完成动作的说明，刷新失败单独提示，避免用户重复提交。
+  const refreshAfterWrite = async (done: string): Promise<void> => {
+    try {
+      await refreshItemGroups();
+    } catch (failure /* failure 是刷新分组失败原因。 */) {
+      console.error('刷新商品分组失败:', failure);
+      alert(`${done}，但分组列表刷新失败，请手动刷新页面，不要重复提交`);
+    }
+  };
+
   // openCreateGroup 打开新建分组表单，只填组名，不选账号。
   const openCreateGroup = () => {
     setGroupFormName('');
@@ -74,8 +84,8 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
     try {
       // created 是服务端确认的新建分组摘要，用于刷新后切到该标签。
       const created = await createItemGroup(name);
-      await refreshItemGroups();
       setGroupFormMode('');
+      await refreshAfterWrite('分组已创建');
       if (created.id) {
         onTabChange({ kind: 'group', groupId: created.id });
       }
@@ -103,8 +113,8 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
     setGroupActionBusy(true);
     try {
       await renameItemGroup(tab.groupId, name);
-      await refreshItemGroups();
       setGroupFormMode('');
+      await refreshAfterWrite('分组已重命名');
     } catch (failure /* failure 是重命名或刷新分组失败原因。 */) {
       alert(itemErrorMessage(failure, '重命名分组失败，请重试'));
     } finally {
@@ -119,10 +129,10 @@ const ItemGroupToolbar: React.FC<ItemGroupToolbarProps> = ({ items, scopedItems,
     setGroupMenuKey('');
     try {
       await deleteItemGroup(groupId);
-      await refreshItemGroups();
       onTabChange({ kind: 'all' });
       setGroupFormMode('');
       setBatchTargetGroupId('');
+      await refreshAfterWrite('分组已删除');
     } catch (failure /* failure 是删除分组或刷新分组失败原因。 */) {
       alert(itemErrorMessage(failure, '删除分组失败，请重试'));
     } finally {

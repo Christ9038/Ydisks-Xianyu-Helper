@@ -25,7 +25,7 @@ func (repository *batchFinishCoverageRepository) FinalizeCanceled(context.Contex
 }
 
 // FinalizeInterrupted 记录中断状态收口调用并返回预置结果。
-func (repository *batchFinishCoverageRepository) FinalizeInterrupted(context.Context, string, string, string) (string, bool, error) {
+func (repository *batchFinishCoverageRepository) FinalizeInterrupted(context.Context, string, string, string, string) (string, bool, error) {
 	repository.interruptedCalls++
 	return repository.interruptedStatus, repository.interruptedApplied, repository.interruptedErr
 }

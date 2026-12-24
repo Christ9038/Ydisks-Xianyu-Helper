@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/llmclient"
@@ -243,7 +241,7 @@ func (a *AIReplierImpl) Reply(ctx context.Context, m ChatMessage) (*ReplyResult,
 		// markerUnsafe 表示结构化报价突破最低价或高于商品标价，必须和正文越界同样拦截。
 		markerUnsafe := markerOK && (markerPrice+0.0001 < minimumPrice || markerPrice > itemPrice+0.0001)
 		if // offered、unsafe 用于本次流程后续判断的offered、unsafe
-		offered, unsafe := unsafeOfferedPrice(reply, minimumPrice); unsafe || markerUnsafe {
+		offered, unsafe := unsafeOfferedPrice(reply, itemPrice, minimumPrice); unsafe || markerUnsafe {
 			if markerUnsafe {
 				offered = markerPrice
 			}
@@ -543,10 +541,107 @@ var strongBargainMessageRe = regexp.MustCompile(`(?i)(便宜|优惠|少点|最�
 var serviceAmountMessageRe = regexp.MustCompile(`(?i)(运费|邮费|快递费|配送费|偏远地区|补运费|运费补差)`)
 
 // numericBargainMessageRe 匹配没有服务费用上下文时的显式金额议价句式。
-var numericBargainMessageRe = regexp.MustCompile(`(?i)(能不能.*(?:元|块)|\d+(?:\.\d+)?\s*(?:元|块).*(?:卖|行|可以))`)
+// 买家常省略货币单位（“80卖吗”“50行不行”），此时要求数字紧跟成交疑问词，避免把数量、尺码等数字当成报价。
+var numericBargainMessageRe = regexp.MustCompile(`(?i)(能不能.*(?:元|块)|\d+(?:\.\d+)?\s*(?:元|块).*(?:卖|行|可以)|\d+(?:\.\d+)?\s*(?:卖不卖|能卖|可卖|卖吗|卖么|卖不|出吗|出不出|行不行|行吗|行么|成交|包邮吗|可以不|可以吗|可以么))`)
 
-// offeredPriceRe 用于本次流程后续判断的offeredPriceRe
-var offeredPriceRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(?:元|块)`)
+// offeredPriceRe 匹配正文中的金额写法：货币符号在前（“¥50”）、单位在后（“50元”），或数字紧跟成交用语（“50给你”）。
+// 三个分组依次对应三种写法的数字部分，每次匹配只有一个非空。
+var offeredPriceRe = regexp.MustCompile(`[¥￥]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:元|块)|(\d+(?:\.\d+)?)\s*(?:给你|给您|卖你|卖您|卖给你|成交|拿走|出给你)`)
+
+// discountAmountPrefixRe 匹配紧邻金额之前的减价用语：此时数字是优惠幅度而不是成交价（“优惠5元”）。
+// “优惠到50元”“降至50元”以“到/至”结尾，不会命中，仍按成交价处理。
+var discountAmountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|减|降价|降|省|少收|少|让利|让)(?:了|你|您|个)?\s*$`)
+
+// serviceAmountPrefixRe 匹配紧邻金额之前的运费、补差、满减门槛用语：这类数字与商品成交价无关。
+var serviceAmountPrefixRe = regexp.MustCompile(`(?:运费|邮费|快递费|配送费|补差价|差价|补|满)(?:是|为|要|需要|需|大概|约)?\s*$`)
+
+// rejectedAmountSuffixRe 匹配紧跟金额之后的拒绝用语：正文在否定买家出价，不是向买家报价（“50元卖不了”）。
+var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能(?:卖|出|给|接受|成交|答应|同意)|不能\s*(?:$|[，。,.!！~～；;])|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
+
+// lowerBoundPrefixRe 匹配“低于60元不卖”：后面的拒绝用语针对更低的价格，60 元本身是卖家开出的底价。
+var lowerBoundPrefixRe = regexp.MustCompile(`(?:低于|少于|小于|不到|不足|不够|没到|没有)\s*[¥￥]?\s*$`)
+
+// flooredDiscountPrefixRe 匹配“优惠至少5元”“便宜最少5元”：减价词在前，数字仍是优惠幅度。
+var flooredDiscountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|减|降价|降|省|让利|让)(?:了|你|您)?(?:最少|至少|不少)(?:了|于)?\s*$`)
+
+// negatedDiscountPrefixRe 匹配“不能再便宜了最少90元”：减价词被否定，数字是成交价下限。
+var negatedDiscountPrefixRe = regexp.MustCompile(`(?:不能|不可以|没法|无法|没办法|不好|不)再?(?:给你|给您)?(?:优惠|便宜|立减|减免|减|降价|降|省|让利|让)(?:了|你|您)?(?:最少|至少|不少)(?:了|于)?\s*$`)
+
+// floorAmountPrefixRe 匹配“最少950元”“至少950元”：数字是成交价下限，不是优惠幅度。
+var floorAmountPrefixRe = regexp.MustCompile(`(?:最少|至少|不少|不能少)(?:了|于)?\s*$`)
+
+// inclusiveServicePrefixRe 匹配“连运费50元”“包邮费50元”：数字是包含运费的总价，仍按成交价核对。
+var inclusiveServicePrefixRe = regexp.MustCompile(`(?:连|包)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// excludedServicePrefixRe 匹配“不包邮费10元”“不含运费10元”：数字是另付的运费，不是总价。
+var excludedServicePrefixRe = regexp.MustCompile(`不(?:连|包|含|包含)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// includedServicePrefixRe 匹配“含运费”“免运费”“不包邮费”：单独出现时数字是运费本身，只有后面紧跟成交用语才是成交价。
+var includedServicePrefixRe = regexp.MustCompile(`(?:连|包|含|免)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// dealSuffixRe 匹配紧跟数字之后的成交用语。
+var dealSuffixRe = regexp.MustCompile(`^\s*(?:元|块)?钱?\s*(?:给你|给您|卖|成交|拿走|出给你)`)
+
+// nonPriceNumberPrefixRe 匹配没有货币单位的数字前的时间、日期或序数写法（“8:30给你”“第2给你”），这类数字不是报价。
+var nonPriceNumberPrefixRe = regexp.MustCompile(`(?:\d\s*[:：点月]|第)\s*$`)
+
+// purchaseCountPrefixRe 与 dealClosingSuffixRe 配合区分“买2给你包邮”中的件数和“买5给你”中的报价。
+var purchaseCountPrefixRe = regexp.MustCompile(`(?:买|拍)\s*$`)
+
+// dealClosingSuffixRe 匹配“给你”之后直接结束或以成交语气收尾，此时数字是报价。
+var dealClosingSuffixRe = regexp.MustCompile(`^\s*(?:给你|给您|卖你|卖您|卖给你|成交|拿走|出给你)(?:$|[\s，。、,.!！~～；;?？]|[了吧哈啦哦喔噢呀呢喽咯嘛哒啊]|好了|算了|得了|卖|成交)`)
+
+// maxPurchaseCount 是按件数理解的数字上限，更大的数字一律按报价核对。
+const maxPurchaseCount = 9
+
+// offeredAmount 是正文中一处与成交价有关的金额。
+type offeredAmount struct {
+	// value 是元为单位的金额。
+	value float64
+	// discount 为 true 表示 value 是优惠幅度，实际成交价为商品标价减去该值。
+	discount bool
+}
+
+// offeredAmounts 提取正文中的成交报价与优惠幅度，跳过运费、满减门槛以及对买家出价的明确拒绝。
+func offeredAmounts(reply string) []offeredAmount {
+	// amounts 保存按出现顺序提取的有效金额。
+	var amounts []offeredAmount
+	// match 是当前金额的整体与分组字节区间。
+	for _, match := range offeredPriceRe.FindAllStringSubmatchIndex(reply, -1) {
+		// digits、digitsEnd 是三种写法中实际命中的数字文本及其结束位置。
+		digits, digitsEnd := "", 0
+		for // group 遍历三种金额写法对应的分组。
+		group := 1; group <= 3; group++ {
+			if match[2*group] >= 0 {
+				digits, digitsEnd = reply[match[2*group]:match[2*group+1]], match[2*group+1]
+			}
+		}
+		// value、err 是数字解析结果；超长数字等无法解析的写法跳过。
+		value, err := strconv.ParseFloat(digits, 64)
+		if err != nil {
+			continue
+		}
+		// prefix、suffix 是金额两侧正文，用于判断该金额的语义。
+		prefix, suffix := reply[:match[0]], reply[match[1]:]
+		// totalPrice 表示数字虽紧跟运费用语，但实际是包含运费的成交总价。
+		totalPrice := includedServicePrefixRe.MatchString(prefix) && dealSuffixRe.MatchString(reply[digitsEnd:]) ||
+			inclusiveServicePrefixRe.MatchString(prefix) && !excludedServicePrefixRe.MatchString(prefix)
+		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) && !lowerBoundPrefixRe.MatchString(prefix) {
+			continue
+		}
+		// purchaseCount 表示数字是购买件数而不是报价；带小数点的一定是金额。
+		purchaseCount := value <= maxPurchaseCount && !strings.Contains(digits, ".") && purchaseCountPrefixRe.MatchString(prefix) && !dealClosingSuffixRe.MatchString(reply[digitsEnd:])
+		if match[6] >= 0 && (purchaseCount || nonPriceNumberPrefixRe.MatchString(prefix)) {
+			// 只有“数字+给你”这种没有货币单位的写法才可能是时间或件数。
+			continue
+		}
+		// discount 表示数字是优惠幅度。
+		discount := flooredDiscountPrefixRe.MatchString(prefix) && !negatedDiscountPrefixRe.MatchString(prefix) ||
+			discountAmountPrefixRe.MatchString(prefix) && !floorAmountPrefixRe.MatchString(prefix)
+		amounts = append(amounts, offeredAmount{value: value, discount: discount})
+	}
+	return amounts
+}
 
 // executableOfferRe 只接受模型按约定输出的单个两位小数自动改价标记。
 var executableOfferRe = regexp.MustCompile(`\[\[AUTO_PRICE:(\d+(?:\.\d{1,2})?)\]\]`)
@@ -635,11 +730,9 @@ func priceToCents(price float64) int64 {
 
 // replyContainsOfferedPrice 判断内部执行价格是否与买家可见正文中的元/块报价一致。
 func replyContainsOfferedPrice(reply string, target float64) bool {
-	// match 是正文中当前待比较的显式价格匹配结果。
-	for _, match := range offeredPriceRe.FindAllStringSubmatch(reply, -1) {
-		// price 是买家可见的报价金额；err 表示该匹配无法解析为数值。
-		price, err := strconv.ParseFloat(match[1], 64)
-		if err == nil && math.Abs(price-target) < 0.0001 {
+	// amount 是正文中当前待比较的金额；优惠幅度不是成交价，不参与一致性判断。
+	for _, amount := range offeredAmounts(reply) {
+		if !amount.discount && math.Abs(amount.value-target) < 0.0001 {
 			return true
 		}
 	}
@@ -664,17 +757,18 @@ func minimumAllowedPrice(price float64, maxDiscountPercent, maxDiscountAmount in
 	return math.Ceil(minimum*100-0.0000001) / 100
 }
 
-// unsafeOfferedPrice 封装unsafeOfferedPrice业务协调。
-func unsafeOfferedPrice(reply string, minimum float64) (float64, bool) {
-	if minimum <= 0 {
-		return 0, false
-	}
-	// match 表示当前遍历过程中的match
-	for _, match := range offeredPriceRe.FindAllStringSubmatch(reply, -1) {
-		// value、err 用于本次流程后续判断的value、err
-		value, err := strconv.ParseFloat(match[1], 64)
-		if err == nil && value+0.0001 < minimum {
-			return value, true
+// unsafeOfferedPrice 返回正文中第一处低于最低价的成交报价；优惠幅度按 itemPrice 折算为成交价后比较。
+// itemPrice 小于等于 0 表示商品标价未知，此时没有依据计算底价，任何报价或优惠都视为越界。
+func unsafeOfferedPrice(reply string, itemPrice, minimum float64) (float64, bool) {
+	// amount 是当前待核对的金额。
+	for _, amount := range offeredAmounts(reply) {
+		// offered 是折算后的成交价。
+		offered := amount.value
+		if amount.discount {
+			offered = itemPrice - amount.value
+		}
+		if itemPrice <= 0 || offered+0.0001 < minimum {
+			return offered, true
 		}
 	}
 	return 0, false
@@ -702,64 +796,4 @@ func parsePrice(s string) float64 {
 	// f 用于本次流程后续判断的f
 	f, _ := strconv.ParseFloat(cleaned, 64)
 	return f
-}
-
-// completeWithFailover 装配主备模型端点并执行调用：记录主模型成败驱动 3 次切换/30 分钟回切状态机，
-// 主模型发生可计失败且未被买家新消息顶替时，当次立即降级到备用模型兜底返回。
-func (a *AIReplierImpl) completeWithFailover(ctx context.Context, m ChatMessage, aiCtx context.Context, aiCfg *globalAIConfig, httpClient *http.Client, req llmclient.Request) (llmclient.Result, error) {
-	// primary 是主模型端点；backup 是可选备用端点。
-	primary := llmclient.Endpoint{
-		Protocol: aiCfg.Protocol, BaseURL: aiCfg.BaseURL, APIKey: aiCfg.APIKey, Model: aiCfg.Model, HTTPClient: httpClient,
-	}
-	// backup 保存从系统设置读取的备用模型端点三元组。
-	backup := a.backupEndpoint(ctx)
-	if aiEndpointAvailable(backup) {
-		// backupClient、backupClientErr 为备用端点独立构造受限 HTTP 客户端，避免内网主地址与公网备地址共用校验。
-		backupClient, backupClientErr := newAIHTTPClient(backup.BaseURL)
-		if backupClientErr != nil {
-			a.logger.WarnContext(ctx, "备用 AI API 地址无效，已禁用备用切换", "err", backupClientErr)
-			backup = llmclient.Endpoint{}
-		} else {
-			backup.HTTPClient = backupClient
-			if backup.Protocol == "" {
-				// 未单独配置备用协议时沿用主模型协议，兼容只填写地址、模型与密钥的配置。
-				backup.Protocol = primary.Protocol
-			}
-		}
-	}
-	// endpoint、probePrimary 是故障切换状态机选出的本次端点及备用模式下的主模型回切探测。
-	endpoint, probePrimary := a.failover.selectEndpoint(primary, backup, time.Now())
-	// completion、err 保存模型结果与调用错误；端点拒绝图片时 llmclient 已自动降级为纯文字重试一次。
-	completion, err := llmclient.Complete(aiCtx, endpoint, requestForEndpointProtocol(req, endpoint.Protocol))
-	// againstPrimary 表示本次调用直接请求了主模型（常态或回切探测）。
-	againstPrimary := probePrimary || endpoint == primary
-	a.recordPrimaryOutcome(ctx, err, againstPrimary, probePrimary, primary, backup)
-	if err != nil && againstPrimary && failoverCountableError(err) && aiEndpointAvailable(backup) && !m.Turn.Superseded() {
-		a.logger.WarnContext(ctx, "AI 主模型调用失败，本次立即降级到备用模型",
-			"primary_model", primary.Model, "backup_model", backup.Model, "probe", probePrimary, "err", err)
-		// backupCtx 为当次实时降级提供独立超时预算，避免主模型超时后连带耗尽备用调用时间。
-		backupCtx, backupCancel := context.WithTimeout(m.Turn.Context(ctx), llmclient.RequestTimeout)
-		completion, err = llmclient.Complete(backupCtx, backup, requestForEndpointProtocol(req, backup.Protocol))
-		backupCancel()
-	}
-	return completion, err
-}
-
-// recordPrimaryOutcome 在主模型调用结束后记账：可计失败达到阈值切换备用并在装配告警回调时发 warn 告警一次，
-// 回切探测成功恢复主端点并发 info 告警一次。仅 againstPrimary 为真时参与计数，不因未装配告警回调而阻断切换。
-func (a *AIReplierImpl) recordPrimaryOutcome(ctx context.Context, err error, againstPrimary, probePrimary bool, primary, backup llmclient.Endpoint) {
-	if !againstPrimary {
-		return
-	}
-	if err != nil {
-		if failoverCountableError(err) && a.failover.recordPrimaryFailure(backup, time.Now()) && a.alert != nil {
-			a.alert(ctx, AlertLevelWarn, "AI 已切换到备用模型",
-				fmt.Sprintf("主模型 %s 连续 %d 次请求失败（超时、网络错误或 5xx），已自动切换到备用模型 %s；之后每 %d 分钟探测一次主模型，恢复后自动切回。",
-					primary.Model, aiFailoverThreshold, backup.Model, int(aiFailoverRetryPrimaryInterval/time.Minute)))
-		}
-		return
-	}
-	if a.failover.recordPrimarySuccess(probePrimary) && a.alert != nil {
-		a.alert(ctx, AlertLevelInfo, "AI 已切回主模型", fmt.Sprintf("主模型 %s 探测成功，已恢复使用主模型。", primary.Model))
-	}
 }

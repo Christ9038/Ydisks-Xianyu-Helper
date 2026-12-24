@@ -13,7 +13,10 @@ import (
 func TestMaskURL(t *testing.T) {
 	// cases 用于本次流程后续判断的cases
 	cases := map[string]string{
-		"mysql://user:secret@tcp(host:3306)/db?x=1": "mysql://***@tcp(host:3306)/db?x=1",
+		"mysql://user:secret@tcp(host:3306)/db?x=1": "mysql://***@tcp(host:3306)/db",
+		"mysql://user:p@ss@tcp(host:3306)/db":       "mysql://***@tcp(host:3306)/db",
+		"postgres://host/db?user=u&password=pw":     "postgres://host/db",
+		"host=h user=u password=pw":                 "***",
 		"postgres://user:pass@host:5432/db":         "postgres://***@host:5432/db",
 		"postgresql://u:p@h:5432/d":                 "postgresql://***@h:5432/d",
 		"sqlite://data/x.db":                        "sqlite://data/x.db", // 无密码，原样

@@ -112,7 +112,7 @@ The "review request" rule is scanned once a minute. Each account sends at most 2
 
 Each message can be enabled separately and at least one must be on. Enabling only the lead-in behaves exactly like earlier versions, so existing rules need no change. Consecutive messages wait a random "min–max seconds" (default 5–10, at most 600); the first message is sent as soon as the order is due.
 
-**Timing basis** is either "after shipment" (default) or "after the buyer confirms receipt", which uses the recorded confirmation time; orders not yet confirmed are not requested. The first-wait hours, repeat interval, maximum attempts and lookback window apply to both bases.
+**Timing basis** is either "after shipment" (default) or "after the buyer confirms receipt", which uses the recorded confirmation time; orders not yet confirmed are not requested. The first-wait hours, repeat interval, maximum attempts and lookback window apply to both bases. A lookback window that is not longer than the first wait is treated as the first wait plus 24 hours.
 
 The first-wait hours can be **0**, which sends on the next scan (about one minute) after the timing start. With "after shipment" and a lead-in such as "Your order has been delivered, please confirm receipt when convenient", this works as an automatic "please confirm receipt" reminder right after automatic delivery. It is an ordinary chat message, not the platform's own receipt-reminder button, and it still stops once the buyer reviews or the maximum number of reminders is reached.
 

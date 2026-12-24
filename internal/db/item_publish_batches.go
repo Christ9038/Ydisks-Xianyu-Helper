@@ -61,7 +61,7 @@ type ItemPublishBatchRow struct {
 	ItemID         string // 发布成功后回填的闲鱼商品 ID
 	ItemURL        string // 发布成功后回填的商品 URL
 	ErrorMessage   string // 失败原因
-	FailureKind    string // validation/publish/interrupted
+	FailureKind    string // validation/publish/interrupted/platform_blocked
 	WorkerToken    string
 	RawJSON        string // 发布接口原始返回 JSON
 	CreatedAt      string
@@ -340,7 +340,7 @@ func (b *ItemPublishBatches) RequestCancel(ctx context.Context, batchID string) 
 			return "", false, ErrPublishBatchChanged
 		}
 		if // err 用于本次流程后续判断的err
-		err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消"); err != nil {
+		err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消", "interrupted"); err != nil {
 			return "", false, err
 		}
 		if // err 用于本次流程后续判断的err
@@ -387,7 +387,7 @@ func (b *ItemPublishBatches) FinalizeCanceled(ctx context.Context, batchID, work
 		return false, err
 	}
 	if // err 用于本次流程后续判断的err
-	err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消"); err != nil {
+	err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消", "interrupted"); err != nil {
 		return false, err
 	}
 	if // err 用于本次流程后续判断的err
@@ -409,8 +409,8 @@ func (b *ItemPublishBatches) FinalizeCanceled(ctx context.Context, batchID, work
 
 // FinalizeInterrupted 只允许当前 worker 在一个事务内把未完成行标记为中断并结束批次。
 // 先切换到事务内的 finalizing_interrupted 状态，避免 token 检查与明细更新之间发生租约接管。
-// FinalizeInterrupted 封装FinalizeInterrupted业务协调。
-func (b *ItemPublishBatches) FinalizeInterrupted(ctx context.Context, batchID, workerToken, message string) (string, bool, error) {
+// failureKind 决定未完成行能否自动续跑：interrupted 可由恢复扫描接管，platform_blocked 只能手动重试。
+func (b *ItemPublishBatches) FinalizeInterrupted(ctx context.Context, batchID, workerToken, message, failureKind string) (string, bool, error) {
 	// tx、err 用于本次流程后续判断的tx、err
 	tx, err := b.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -430,7 +430,7 @@ func (b *ItemPublishBatches) FinalizeInterrupted(ctx context.Context, batchID, w
 		return "", false, err
 	}
 	if // err 用于本次流程后续判断的err
-	err := markUnfinishedFailedTx(ctx, tx, batchID, message); err != nil {
+	err := markUnfinishedFailedTx(ctx, tx, batchID, message, failureKind); err != nil {
 		return "", false, err
 	}
 	// total、success、failed、unfinished 用于本次流程后续判断的total、success、failed、unfinished
@@ -499,7 +499,7 @@ func (b *ItemPublishBatches) FinalizeExpiredCancellation(ctx context.Context, ba
 		return false, err
 	}
 	if // err 用于本次流程后续判断的err
-	err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消"); err != nil {
+	err := markUnfinishedFailedTx(ctx, tx, batchID, "任务已取消", "interrupted"); err != nil {
 		return false, err
 	}
 	if // err 用于本次流程后续判断的err
@@ -509,8 +509,8 @@ func (b *ItemPublishBatches) FinalizeExpiredCancellation(ctx context.Context, ba
 	return true, tx.Commit()
 }
 
-// markUnfinishedFailedTx 封装markUnfinished失败Tx业务协调。
-func markUnfinishedFailedTx(ctx context.Context, tx *sql.Tx, batchID, message string) error {
+// markUnfinishedFailedTx 在 tx 中把批次未完成的行标为失败；message 是用户可见原因，failureKind 是失败分类。
+func markUnfinishedFailedTx(ctx context.Context, tx *sql.Tx, batchID, message, failureKind string) error {
 	if // err 用于本次流程后续判断的err
 	_, err := tx.ExecContext(ctx, `UPDATE item_publish_batch_rows
 		SET status='failed',error_message='任务取消时远端发布结果未知，请人工核对闲鱼商品列表',
@@ -520,8 +520,8 @@ func markUnfinishedFailedTx(ctx context.Context, tx *sql.Tx, batchID, message st
 	}
 	// err 用于本次流程后续判断的err
 	_, err := tx.ExecContext(ctx, `UPDATE item_publish_batch_rows
-		SET status='failed',error_message=?,failure_kind='interrupted',worker_token='',updated_at=CURRENT_TIMESTAMP
-		WHERE batch_id=? AND status IN ('pending','running')`, message, batchID)
+		SET status='failed',error_message=?,failure_kind=?,worker_token='',updated_at=CURRENT_TIMESTAMP
+		WHERE batch_id=? AND status IN ('pending','running')`, message, failureKind, batchID)
 	return err
 }
 

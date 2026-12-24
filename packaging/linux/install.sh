@@ -58,6 +58,21 @@ if ! id "$APP_NAME" >/dev/null 2>&1; then
   useradd --system --gid "$APP_NAME" --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$APP_NAME"
 fi
 
+# 只有数据目录、没有配置文件，说明是从备份恢复：新生成的密钥无法解密原有凭证，必须先放回原密钥。
+if [[ ! -f "$CONFIG_DIR/config.env" && -z "${XIANYU_DATA_KEY:-}" && ! -s "$DATA_DIR/data-key" ]] && \
+   [[ -s "$DATA_DIR/data/xianyu_data.db" ]]; then
+  echo "检测到已有数据 $DATA_DIR，但缺少 $CONFIG_DIR/config.env（内含数据密钥）。" >&2
+  echo "请先恢复原来的 config.env，或通过环境变量 XIANYU_DATA_KEY 提供原密钥后重新安装。" >&2
+  exit 1
+fi
+
+# 系统依赖在停止旧服务前安装：软件源不可用时直接退出，正在运行的服务不受影响。
+if [[ "${XIANYU_SKIP_BROWSER_DEPS:-0}" != "1" ]]; then
+  "$BROWSER_SOURCE" \
+    -driver-dir "$RUNTIME_SOURCE/$RUNTIME_ARCH/playwright-driver" \
+    -deps-only
+fi
+
 systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
 install -d -m 0755 "$INSTALL_DIR"
 install -d -o "$APP_NAME" -g "$APP_NAME" -m 0750 "$DATA_DIR"
@@ -76,7 +91,11 @@ install -m 0644 "$SCRIPT_DIR/ydisks-xianyu-helper.service" "/etc/systemd/system/
 
 if [[ ! -f "$CONFIG_DIR/config.env" ]]; then
   umask 077
-  if command -v openssl >/dev/null 2>&1; then
+  if [[ -n "${XIANYU_DATA_KEY:-}" ]]; then
+    data_key="$XIANYU_DATA_KEY"
+  elif [[ -s "$DATA_DIR/data-key" ]]; then
+    data_key="$(tr -d '\r\n' < "$DATA_DIR/data-key")"
+  elif command -v openssl >/dev/null 2>&1; then
     data_key="$(openssl rand -base64 48 2>/dev/null | tr -d '\n')"
   else
     data_key="$(head -c 48 /dev/urandom | base64 | tr -d '\n')"
@@ -89,12 +108,6 @@ fi
 
 chown -R "$APP_NAME:$APP_NAME" "$DATA_DIR"
 chmod 0600 "$CONFIG_DIR/config.env"
-
-if [[ "${XIANYU_SKIP_BROWSER_DEPS:-0}" != "1" ]]; then
-  "$INSTALL_DIR/browser-install" \
-    -driver-dir "$INSTALL_DIR/playwright-runtime/$RUNTIME_ARCH/playwright-driver" \
-    -deps-only
-fi
 
 systemctl daemon-reload
 systemctl enable --now "$SERVICE_NAME"

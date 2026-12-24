@@ -51,10 +51,20 @@ func (a *AutomationRules) FinishBargainFreeShipping(ctx context.Context, orderID
 	if rowsErr != nil {
 		return rowsErr
 	}
-	if changed == 0 {
-		return sql.ErrNoRows
+	if changed > 0 {
+		return nil
 	}
-	return nil
+	// current、readErr 是阶段当前状态；平台在免拼请求期间已推送最终“待发货”时，更晚的事实优先，执行结果无需再写入。
+	var current string
+	// readErr 是阶段读取错误。
+	readErr := a.DB.QueryRowContext(ctx, `SELECT status FROM bargain_free_shipping_stages WHERE order_id=? AND cookie_id=?`, orderID, cookieID).Scan(&current)
+	if readErr != nil {
+		return readErr
+	}
+	if current == "ready" {
+		return nil
+	}
+	return sql.ErrNoRows
 }
 
 // MarkBargainReady 记录最终“成功小刀，待发货”阶段；它不执行任何外部动作，只为丢失发货卡片时提供兜底事实。
@@ -65,7 +75,8 @@ func (a *AutomationRules) MarkBargainReady(ctx context.Context, orderID, cookieI
 	if _, insertErr := a.DB.ExecContext(ctx, dialectInsertIgnorePrefix(a.Dialect)+` INTO bargain_free_shipping_stages(order_id,cookie_id,status,updated_at) VALUES(?,?,?,?)`+dialectInsertIgnore(a.Dialect, []string{"order_id", "cookie_id"}), orderID, cookieID, "ready", now); insertErr != nil {
 		return insertErr
 	}
-	// updateErr 只把明确失败的阶段推进为 ready；running 可能仍在执行免拼，不能被最终卡片覆盖。
-	_, updateErr := a.DB.ExecContext(ctx, `UPDATE bargain_free_shipping_stages SET status=?,updated_at=? WHERE order_id=? AND cookie_id=? AND status='failed'`, "ready", now, orderID, cookieID)
+	// updateErr 把尚未成功的阶段推进为 ready：最终卡片是平台对“已可发货”的权威确认，比免拼请求自身的执行中、失败或结果不确定更可信；
+	// 丢弃该事实会让待发货兜底永远看不到这笔订单。ready 与 succeeded 同样不会再次领取免拼。
+	_, updateErr := a.DB.ExecContext(ctx, `UPDATE bargain_free_shipping_stages SET status=?,updated_at=? WHERE order_id=? AND cookie_id=? AND status IN ('failed','running','needs_review')`, "ready", now, orderID, cookieID)
 	return updateErr
 }

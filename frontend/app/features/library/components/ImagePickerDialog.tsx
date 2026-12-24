@@ -42,6 +42,9 @@ const ImagePickerBody = ({ title, maxSelect, initialSelected, onClose, onConfirm
   /** fillVisible 按当前可见顺序把图片补选到上限，已选图片顺序保持不变。 */
   const fillVisible = (): void => setSelected(/* previous 是补选前的选择。 */ previous => fillToLimit(previous, visible.map(/* image 取主键。 */ image => image.id), maxSelect));
 
+  // loaded 表示图片列表已经读到；未读到时无法解析初始选中的图片，确认会把原有选择当成已删除而清空。
+  const loaded = library.images.length > 0 || (!library.loading && !library.error);
+
   /** confirm 把选中的主键解析为图片对象；已被删除的图片被忽略。 */
   const confirm = (): void => onConfirm(selected.flatMap(/* id 查找对应图片。 */ id => library.images.find(/* image 按主键匹配。 */ image => image.id === id) ?? []));
 
@@ -74,7 +77,7 @@ const ImagePickerBody = ({ title, maxSelect, initialSelected, onClose, onConfirm
         </div>
         <div className="modal-footer"><div className="flex gap-3 w-full">
           <button type="button" onClick={onClose} className="flex-1 px-6 py-3 rounded-xl font-bold bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors">取消</button>
-          <button type="button" disabled={selected.length === 0} onClick={confirm} className="flex-1 ios-btn-primary px-6 py-3 rounded-xl font-bold disabled:opacity-50">确认选择</button>
+          <button type="button" disabled={selected.length === 0 || !loaded} onClick={confirm} className="flex-1 ios-btn-primary px-6 py-3 rounded-xl font-bold disabled:opacity-50">确认选择</button>
         </div></div>
       </div>
     </div>,

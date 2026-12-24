@@ -129,8 +129,8 @@ func TestRefreshTokenFailureBranches(t *testing.T) {
 		var acc *Account
 		acc, store = gapCredentialAccount(t, client)
 		// err 保存 refreshToken 调用返回的错误，随后断言它是否符合该场景的预期
-		if _, _, err := acc.refreshToken(ctx); err == nil || !strings.Contains(err.Error(), "重试次数已达上限") {
-			t.Fatalf("应报重试耗尽: %v", err)
+		if _, _, err := acc.refreshToken(ctx); err == nil || !strings.Contains(err.Error(), "登录凭证持续变化") || mtop.IsRiskVerificationErr(err) {
+			t.Fatalf("仅凭证变化应报持续变化且不归类为风控: %v", err)
 		}
 	})
 	t.Run("响应Cookie写回失败", func(t *testing.T) {
@@ -177,12 +177,16 @@ func TestAdoptTokenResponseCookiesBranches(t *testing.T) {
 		// complete 是声明快照完整但 Jar 为空的响应。
 		complete := &mtop.RefreshResult{UpdatedCookies: "unb=123", CookieSnapshotComplete: true}
 		// cookie 保存被测函数返回的 Cookie 字符串 ；err 保存 adoptTokenResponseCookies 调用返回的错误，随后断言它是否符合该场景的预期
-		if cookie, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err != nil || cookie != "unb=123" {
+		if cookie, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err != nil || cookie == "unb=123" {
+			t.Fatalf("凭证已被并发流程替换时应保留数据库最新值: %q %v", cookie, err)
+		}
+		// 以数据库当前值作为请求快照时才允许写回。
+		if cookie, err := acc.adoptTokenResponseCookies(ctx, acc.currentCookieStr(), complete); err != nil || cookie != "unb=123" { // cookie、err 是写回结果。
 			t.Fatalf("完整快照应写回: %q %v", cookie, err)
 		}
 		blockCookieUpdates(t, store)
 		// err 保存 adoptTokenResponseCookies 调用返回的错误，随后断言它是否符合该场景的预期
-		if _, err := acc.adoptTokenResponseCookies(ctx, "a=1", complete); err == nil {
+		if _, err := acc.adoptTokenResponseCookies(ctx, "unb=123", complete); err == nil {
 			t.Fatal("写回失败应报错")
 		}
 	})
@@ -221,7 +225,7 @@ func TestTokenCaptchaRecoveryBranches(t *testing.T) {
 	}
 	blockCookieUpdates(t, store)
 	// ok 表示 tryTokenCaptchaRecovery 是否按预期完成动作
-	if _, ok := acc.tryTokenCaptchaRecovery(ctx, "a=1", "dev", riskErr); ok {
+	if _, ok := acc.tryTokenCaptchaRecovery(ctx, acc.currentCookieStr(), "dev", riskErr); ok {
 		t.Fatal("写回失败应放弃恢复")
 	}
 }
@@ -327,5 +331,65 @@ func TestRenewEdgeBranches(t *testing.T) {
 	// err 保存 persistPendingRenewCookies 调用返回的错误，随后断言它是否符合该场景的预期
 	if err := acc.persistPendingRenewCookies(ctx, &renew.Result{SetCookies: []string{"_m_h5_tk=tk_1; Path=/"}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRefreshTokenRiskRecoveryIsNotBlocked 验证刚完成或已被新凭证取代的风控验证不算失败，只有验证后仍反复要求验证才登记风控。
+func TestRefreshTokenRiskRecoveryIsNotBlocked(t *testing.T) {
+	// risk 是平台要求验证的错误。
+	risk := &mtop.RiskVerificationError{Ret: []string{"FAIL_SYS_USER_VALIDATE"}, VerificationURL: "https://verify.example"}
+	// rounds 描述三轮请求：r 为风控，c 为请求期间凭证被并发替换；want 表示是否应按风控失败。
+	for rounds, want := range map[string]bool{"ccr": false, "rcc": false, "crr": true, "rrr": true} {
+		t.Run(rounds, func(t *testing.T) {
+			// store 是该账号的隔离数据库。
+			var store *db.Store
+			// calls 是已完成的请求轮数。
+			calls := 0
+			// client 按 rounds 逐轮返回风控或替换凭证。
+			client := &tokenFnMtop{fn: func(context.Context, string, string) (*mtop.RefreshResult, error) {
+				calls++
+				if rounds[calls-1] == 'r' {
+					return nil, risk
+				}
+				return okToken(), store.Cookies.UpdateValueExisting(context.Background(), "cid", "unb=123; _m_h5_tk=v"+strings.Repeat("x", calls)+";")
+			}}
+			// acc 是被测账号，风控验证总能恢复。
+			var acc *Account
+			acc, store = gapCredentialAccount(t, client)
+			acc.handler = &tokenRecoveredHandler{}
+			// err 是三轮用尽后的错误。
+			if _, _, err := acc.refreshToken(context.Background()); err == nil || calls != 3 || mtop.IsRiskVerificationErr(err) != want {
+				t.Fatalf("calls=%d err=%v want risk=%v", calls, err, want)
+			}
+		})
+	}
+}
+
+// supersededCaptchaHandler 模拟第二次滑块期间账号重新登录：前后两次报告验证通过，中间一次返回新登录凭证。
+type supersededCaptchaHandler struct {
+	recordingHandler
+	// calls 是验证次数。
+	calls int
+}
+
+// OnTokenCaptchaVerification 只在第二次验证时报告凭证已被重新登录取代。
+func (h *supersededCaptchaHandler) OnTokenCaptchaVerification(context.Context, string, string, string, string) (*mtop.RefreshResult, bool) {
+	h.calls++
+	return &mtop.RefreshResult{UpdatedCookies: "unb=123; _m_h5_tk=recovered;", CredentialSuperseded: h.calls == 2}, true
+}
+
+// TestRefreshTokenReloginDuringCaptchaResetsRisk 验证滑块期间重新登录后，旧会话的风控次数不计入新登录。
+func TestRefreshTokenReloginDuringCaptchaResetsRisk(t *testing.T) {
+	// client 每轮都返回风控。
+	client := &tokenFnMtop{fn: func(context.Context, string, string) (*mtop.RefreshResult, error) {
+		return nil, &mtop.RiskVerificationError{Ret: []string{"FAIL_SYS_USER_VALIDATE"}, VerificationURL: "https://verify.example"}
+	}}
+	// acc 是被测账号。
+	acc, _ := gapCredentialAccount(t, client)
+	// handler 记录验证次数。
+	handler := &supersededCaptchaHandler{}
+	acc.handler = handler
+	if _, _, err := acc.refreshToken(context.Background()); err == nil || mtop.IsRiskVerificationErr(err) || handler.calls != 3 { // err 是三轮用尽后的错误。
+		t.Fatalf("calls=%d err=%v", handler.calls, err)
 	}
 }

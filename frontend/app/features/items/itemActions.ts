@@ -274,6 +274,16 @@ export const useItemActions = ({ selectedAccount, setSelectedAccount, setItems, 
     }
   }, [loadItems, selectedAccount]);
 
+  // refreshAfterWrite 在写操作已成功后刷新列表；刷新失败单独提示，不能让用户误以为写操作失败而重复提交。
+  const refreshAfterWrite = useCallback(/* refresh 是刷新动作；done 是已完成的写操作说明。 */ async (refresh: () => Promise<void>, done: string): Promise<void> => {
+    try {
+      await refresh();
+    } catch (/* error 是列表刷新失败原因。 */ error: unknown) {
+      console.error('刷新商品列表失败:', error);
+      alert(`${done}，但列表刷新失败，请手动刷新页面，不要重复提交`);
+    }
+  }, []);
+
   // handleEdit 打开指定商品编辑弹窗并复制草稿。
   const handleEdit = useCallback(/* editAction 打开商品编辑弹窗。 */ (item: Item) => {
     setSelectedItem(item);
@@ -289,15 +299,14 @@ export const useItemActions = ({ selectedAccount, setSelectedAccount, setItems, 
         item_title: editForm.item_title || '', item_description: editForm.item_description || '', item_category: editForm.item_category || '',
         item_price: editForm.item_price || '', item_detail: editForm.item_detail || selectedItem.item_detail || '',
       });
-      await loadItems();
-      await loadShippingRules();
       setShowEditModal(false);
       setSelectedItem(null);
+      await refreshAfterWrite(/* 编辑后同时刷新商品与关联规则。 */ async () => { await loadItems(); await loadShippingRules(); }, '商品已更新');
     } catch (/* error 表示商品编辑请求异常。 */ error: unknown) {
       console.error('更新商品失败:', error);
       alert('更新失败，请重试');
     }
-  }, [editForm, loadItems, loadShippingRules, selectedItem]);
+  }, [editForm, loadItems, loadShippingRules, refreshAfterWrite, selectedItem]);
 
   // handleDelete 删除指定商品并从当前列表移除。
   const handleDelete = useCallback(/* deleteAction 删除商品并更新列表。 */ async (item: Item) => {
@@ -319,14 +328,14 @@ export const useItemActions = ({ selectedAccount, setSelectedAccount, setItems, 
         return;
       }
       await createItem(addForm.cookie_id, { item_id: addForm.item_id, item_title: addForm.item_title, item_price: addForm.item_price, item_detail: addForm.item_image ? JSON.stringify({ item_image: addForm.item_image }) : '' });
-      await loadItems();
       setShowAddModal(false);
       setAddForm(emptyAddItemForm());
+      await refreshAfterWrite(loadItems, '商品已添加');
     } catch (/* error 表示商品创建请求异常。 */ error: unknown) {
       console.error('添加商品失败:', error);
       alert('添加失败，请重试');
     }
-  }, [addForm, loadItems]);
+  }, [addForm, loadItems, refreshAfterWrite]);
 
   // handlePublishItem 校验并发布普通商品。
   const handlePublishItem = useCallback(/* publishAction 执行普通商品发布。 */ async () => {
@@ -345,13 +354,14 @@ export const useItemActions = ({ selectedAccount, setSelectedAccount, setItems, 
       const totalQuantity = publishForm.specs.length > 0 ? publishForm.skuRows.reduce(/* total、row 汇总各 SKU 的库存。 */ (total, row) => total + (Number(row.quantity) || 0), 0) : Number(publishForm.quantity);
       // result 保存平台发布接口返回的商品信息。
       const result = await publishItem({ ...publishForm, quantity: totalQuantity, location: publishLocation || undefined, category: publishCategory || undefined });
-      await loadItems();
+      // 平台已经创建商品：先关闭并清空表单，再刷新列表，避免刷新失败被当成发布失败而重复发布。
       setShowPublishModal(false);
       setPublishForm(emptyPublishItemForm(selectedAccount || ''));
       setPublishCategoryKeyword('');
       setPublishCategory(null);
       setPublishLocations([]);
       setPublishLocation(null);
+      await refreshAfterWrite(loadItems, '商品已发布');
       if (result?.item_id) {
         // publishedItem 保存发布成功后用于打开规则配置的商品摘要。
         const publishedItem: Item = { id: result.item_id, cookie_id: publishForm.cookie_id, item_id: result.item_id, item_title: result.item_title || publishForm.title, item_price: result.item_price || publishForm.price, item_image: result.item_image };
@@ -366,7 +376,7 @@ export const useItemActions = ({ selectedAccount, setSelectedAccount, setItems, 
     } finally {
       setPublishing(false);
     }
-  }, [loadItems, onConfigureDelivery, publishCategory, publishForm, publishLocation, selectedAccount]);
+  }, [loadItems, onConfigureDelivery, publishCategory, publishForm, publishLocation, refreshAfterWrite, selectedAccount]);
 
   // handleRecommendPublishCategory 请求普通发布使用的推荐类目。
   const handleRecommendPublishCategory = useCallback(/* recommendCategoryAction 根据关键词请求并写回普通发布类目。 */ async () => {

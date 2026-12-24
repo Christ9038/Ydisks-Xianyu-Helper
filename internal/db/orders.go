@@ -137,7 +137,8 @@ func patchOrder(ctx context.Context, execer sqlExecer, orderID string, patch Ord
 	if len(set) == 0 {
 		return nil
 	}
-	set = append(set, "updated_at=CURRENT_TIMESTAMP")
+	// 版本必须一并递增，否则并发的 Upsert 会用旧快照通过版本检查并覆盖本次修改。
+	set = append(set, "version=version+1", "updated_at=CURRENT_TIMESTAMP")
 	args = append(args, orderID)
 	// err 用于本次流程后续判断的err
 	_, err := execer.ExecContext(ctx, `UPDATE orders SET `+joinSet(set)+` WHERE order_id=?`, args...)
@@ -300,15 +301,22 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 		return nil, err
 	}
 
+	// inTx 表示写入发生在调用方事务内。
+	_, inTx := execer.(*sql.Tx)
 	for // attempt 是本次有界 CAS 尝试序号，最后一次失败不再退避。
 	attempt := 0; attempt < maxOrderUpsertRetries; attempt++ {
 		// existingCookie、existingStatus、deletedAt、existingCompletedAt 保存当前归属、阶段、软删除标记与已有确认收货时间。
 		var existingCookie, existingStatus, deletedAt, existingCompletedAt sql.NullString
 		// version 是读取快照的版本，必须与实际 UPDATE 时的版本匹配。
 		var version int
+		// snapshotQuery 读取当前归属与版本；MySQL 可重复读事务的普通读取始终返回旧快照，
+		// 冲突重试必须改用加锁读取才能看到并发提交后的最新版本。
+		snapshotQuery := `SELECT cookie_id,order_status,version,deleted_at,COALESCE(completed_at,'') FROM orders WHERE order_id=?`
+		if attempt > 0 && inTx && dialect == DialectMySQL {
+			snapshotQuery += ` FOR UPDATE`
+		}
 		if // err 保存占位插入后的快照读取失败，失败时不执行猜测性更新。
-		err := execer.QueryRowContext(ctx,
-			`SELECT cookie_id,order_status,version,deleted_at,COALESCE(completed_at,'') FROM orders WHERE order_id=?`, orderID).
+		err := execer.QueryRowContext(ctx, snapshotQuery, orderID).
 			Scan(&existingCookie, &existingStatus, &version, &deletedAt, &existingCompletedAt); err != nil {
 			return nil, err
 		}

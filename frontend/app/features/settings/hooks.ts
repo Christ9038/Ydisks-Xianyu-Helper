@@ -215,6 +215,9 @@ export const useSettings = (): UseSettingsResult => {
     setConnectionTestLoading(false);
     setConnectionTestMessage(null);
     cancelModelRequest();
+    setModelsLoading(false);
+    // 读取会取消在途保存，被取消的保存不再更新状态，因此在这里复位保存状态。
+    setSaving(false);
     setLoading(true);
     setRequestStatus('loading');
     setLoadError('');
@@ -273,8 +276,9 @@ export const useSettings = (): UseSettingsResult => {
     setModelsLoading(false);
     setModelDropdownOpen(false);
     setModelError('');
-    // request 是本次保存动作的代次与控制器。
+    // request 是本次保存动作的代次与控制器；它会取消仍在进行的设置读取，因此同时收起读取状态。
     const { controller, sequence } = beginRequest();
+    setLoading(false);
     setSaving(true);
     setSaveError('');
     try {

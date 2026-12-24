@@ -330,8 +330,13 @@ func completeAnthropic(ctx context.Context, endpoint Endpoint, request Request) 
 		Model: anthropic.Model(model), MaxTokens: int64(maxTokens), Messages: anthropicMessages(request),
 	}
 	if request.DisableThinking {
-		params.Thinking = anthropic.ThinkingConfigParamUnion{
-			OfDisabled: &anthropic.ThinkingConfigDisabledParam{},
+		if anthropicThinkingAlwaysOn(model) {
+			// 这些模型不能关闭思考，用最低投入代替，避免思考占满输出上限。
+			params.OutputConfig = anthropic.OutputConfigParam{Effort: anthropic.OutputConfigEffortLow}
+		} else {
+			params.Thinking = anthropic.ThinkingConfigParamUnion{
+				OfDisabled: &anthropic.ThinkingConfigDisabledParam{},
+			}
 		}
 	}
 	if strings.TrimSpace(request.System) != "" {

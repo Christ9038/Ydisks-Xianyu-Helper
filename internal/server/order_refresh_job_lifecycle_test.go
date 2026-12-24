@@ -43,7 +43,7 @@ func TestRunOrderRefreshJobWithSuccess(t *testing.T) {
 	marshal := func(value any) ([]byte, error) { return json.Marshal(value) }
 	// complete 是记录终态写入参数的成功回调。
 	complete := func(gotCtx context.Context, jobID, token, gotStatus, gotResultJSON, errorMessage string) (bool, error) {
-		if gotCtx != ctx || jobID != job.ID || token != "token-1" || errorMessage != "" {
+		if gotCtx.Value(orderRefreshLifecycleContextKey{}) != "lifecycle" || jobID != job.ID || token != "token-1" || errorMessage != "" {
 			t.Fatalf("终态写入参数不正确: ctx=%p job=%s token=%s status=%s error=%s", gotCtx, jobID, token, gotStatus, errorMessage)
 		}
 		completed, status, resultJSON = true, gotStatus, gotResultJSON

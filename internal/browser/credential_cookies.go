@@ -10,10 +10,10 @@ import (
 	"xianyu-go/internal/xianyu/cookierefresh"
 )
 
-// TokenCaptchaCookieSnapshot 在滑块引擎退出并释放持久化 Profile 后，重新打开
-// 同一 Profile 读取最终 Cookie Jar。它不访问任何业务页面，只用于把滑块验证
-// 已经产生的精确 Domain/Path/HttpOnly/Expires 属性交回 Go 凭证层。
-// TokenCaptchaCookieSnapshot 封装令牌Captcha登录凭证Snapshot业务协调。
+// TokenCaptchaCookieSnapshot 在滑块引擎退出并释放持久化 Profile 后，重新打开同一 Profile 读取已落盘的 Cookie，
+// 用于补充滑块验证产生的精确 Domain/Path/HttpOnly/Expires 属性；它不访问任何业务页面。
+// 没有有效期的会话 Cookie（包括注入的登录 Cookie）在浏览器关闭时已被丢弃，不会出现在结果中，
+// 因此返回值不是完整登录凭证，调用方只能合并，不得用它整体替换账号 Cookie。
 func (m *Manager) TokenCaptchaCookieSnapshot(ctx context.Context, cookieID string, headless bool) (string, []cookierefresh.BrowserCookie, error) {
 	// bctx、release、err 用于本次流程后续判断的bctx、release、err
 	bctx, release, err := m.newPersistentRenewContext(ctx, cookieID, "", nil, quickRenewHeadless(headless), true)

@@ -185,22 +185,26 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 		c.saveMessageStatus(ctx, claim, db.RefundMessageSent)
 		return
 	}
-	replied[result.message] = true
-	c.replyBuyer(ctx, task, order, claim, result.message)
+	// 只有文案已经发出或结果不确定时才跳过后续相同文案；确定未发送时由其他卡密组的回调继续尝试。
+	replied[result.message] = c.replyBuyer(ctx, task, order, claim, result.message)
 }
 
 // replyBuyer 把退款 API 返回的文案通过聊天发给买家，并记录一次发送结果；失败不重发，留给卖家人工处理。
-// claim 携带领取凭证，发送结果只写到本次领取上。
-func (c *apiRefundChecker) replyBuyer(ctx context.Context, task automation.Task, order db.Order, claim db.APIRefundCheck, message string) {
+// claim 携带领取凭证，发送结果只写到本次领取上。返回买家是否已经或可能已经收到该文案。
+func (c *apiRefundChecker) replyBuyer(ctx context.Context, task automation.Task, order db.Order, claim db.APIRefundCheck, message string) bool {
 	// chatID、buyerID 优先使用订单事实，缺失时回退退款卡片携带的会话与买家。
 	chatID := firstNonEmptyString(order.ChatID, task.ChatID)
 	// buyerID 是回复接收方。
 	buyerID := firstNonEmptyString(order.BuyerID, task.BuyerID)
 	// status 是最终写入的发送状态。
 	status := db.RefundMessageFailed
+	// delivered 表示文案已发送或无法排除已发送。
+	delivered := false
 	if c.replies != nil && chatID != "" && buyerID != "" {
 		// sendErr 是聊天应用发送错误；结果不确定同样记为失败，避免自动重发造成重复消息。
-		_, sendErr := c.replies.SendReply(ctx, engine.ReplyMessage{AccountID: order.CookieID, ChatID: chatID, ToUserID: buyerID, Text: message})
+		// sent 是聊天应用的分段发送确认。
+		sent, sendErr := c.replies.SendReply(ctx, engine.ReplyMessage{AccountID: order.CookieID, ChatID: chatID, ToUserID: buyerID, Text: message})
+		delivered = sendErr == nil || sent.TextSent || sent.Uncertain
 		if sendErr == nil {
 			status = db.RefundMessageSent
 		} else {
@@ -208,6 +212,7 @@ func (c *apiRefundChecker) replyBuyer(ctx context.Context, task automation.Task,
 		}
 	}
 	c.saveMessageStatus(ctx, claim, status)
+	return delivered
 }
 
 // saveMessageStatus 用独立的短超时写入发送结果；发送本身可能等待平台确认数秒，不能复用写结论时的 Context。

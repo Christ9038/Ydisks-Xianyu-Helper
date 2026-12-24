@@ -60,6 +60,8 @@ type ConsignResult struct {
 	RuntimeCookieChanged bool
 	// Err 是远端调用或会话处理错误。
 	Err error
+	// Blocked 表示平台要求风控验证、登录已失效或 Token 无法刷新，同账号的批量请求必须停止。
+	Blocked bool
 }
 
 // ManualShipRepository 定义手动发货用例所需的最小订单持久化能力。
@@ -116,16 +118,33 @@ func NewManualShipService(repository ManualShipRepository, runtime ManualShipRun
 	return &ManualShipService{repository: repository, runtime: runtime}
 }
 
-// ManualShip 按订单逐条执行状态确认或完整自动化发货。
+// ManualShipMaxOrders 是单次手动发货请求允许的订单数上限；每个订单都会产生平台请求，更多订单需分次提交。
+const ManualShipMaxOrders = 20
+
+// ErrManualShipTooMany 表示单次手动发货请求的订单数超过上限。
+var ErrManualShipTooMany = fmt.Errorf("单次最多手动发货 %d 个订单，请分批操作", ManualShipMaxOrders)
+
+// ErrPlatformBlocked 表示平台要求风控验证、登录已失效或 Token 无法刷新；同一账号的后续批量请求必须立即停止。
+var ErrPlatformBlocked = errors.New("账号被平台阻断")
+
+// manualShipBlockedMessage 是同一账号被平台阻断后，本批剩余订单未执行的说明。
+const manualShipBlockedMessage = "该账号触发平台验证或登录已失效，本批剩余订单未执行；请处理账号后重试"
+
+// ManualShip 按订单逐条执行状态确认或完整自动化发货；某账号被平台阻断后跳过其剩余订单。
 func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRequest) (ManualShipResult, error) {
 	if s == nil || s.repository == nil || s.runtime == nil {
 		return ManualShipResult{}, errors.New("手动发货依赖未初始化")
+	}
+	if len(request.OrderIDs) > ManualShipMaxOrders {
+		return ManualShipResult{}, ErrManualShipTooMany
 	}
 	// ownedCookieIDs 保存当前用户可操作的账号标识。
 	ownedCookieIDs, err := s.repository.ListOwnedIDs(ctx, request.UserID)
 	if err != nil {
 		return ManualShipResult{}, err
 	}
+	// blocked 保存本批中已被平台阻断的账号。
+	blocked := map[string]bool{}
 	// result 保存批量手动发货统计和逐条结果。
 	result := ManualShipResult{Results: make([]ManualShipItemResult, 0, len(request.OrderIDs))}
 	// rawOrderID 表示当前遍历中的原始订单标识。
@@ -149,6 +168,10 @@ func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRe
 			s.appendFailure(&result, orderID, "仅待发货订单可以执行手动发货")
 			continue
 		}
+		if blocked[order.CookieID] {
+			s.appendFailure(&result, orderID, manualShipBlockedMessage)
+			continue
+		}
 		if request.ShipMode == "full_delivery" {
 			if !request.ConfirmPriorDelivery {
 				// prior、priorErr 表示订单是否曾由系统发货或已有卡密台账；读取失败时保守要求确认。
@@ -164,10 +187,10 @@ func (s *ManualShipService) ManualShip(ctx context.Context, request ManualShipRe
 					continue
 				}
 			}
-			s.manualFullDelivery(ctx, order, orderID, &result)
+			blocked[order.CookieID] = errors.Is(s.manualFullDelivery(ctx, order, orderID, &result), ErrPlatformBlocked)
 			continue
 		}
-		s.manualStatusShip(ctx, request.UserID, order, orderID, &result)
+		blocked[order.CookieID] = errors.Is(s.manualStatusShip(ctx, request.UserID, order, orderID, &result), ErrPlatformBlocked)
 	}
 	return result, nil
 }
@@ -197,33 +220,34 @@ func (s *ManualShipService) appendFailure(result *ManualShipResult, orderID, mes
 	result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: "failed", Message: message})
 }
 
-// manualFullDelivery 执行完整自动化发货分支。
-func (s *ManualShipService) manualFullDelivery(ctx context.Context, order *Order, orderID string, result *ManualShipResult) {
+// manualFullDelivery 执行完整自动化发货分支；返回发货错误供批量循环判断是否停止该账号的后续订单。
+func (s *ManualShipService) manualFullDelivery(ctx context.Context, order *Order, orderID string, result *ManualShipResult) error {
 	if !s.runtime.AutomationReady() {
 		s.appendFailure(result, orderID, "自动化中心未初始化")
-		return
+		return nil
 	}
 	if !s.runtime.AccountRunning(order.CookieID) {
 		s.appendFailure(result, orderID, "该账号未在线运行，无法执行完整发货")
-		return
+		return nil
 	}
 	// sent、err 保存完整自动化发货结果和错误。
 	sent, err := s.runtime.ManualFullDelivery(ctx, order)
 	if err != nil {
 		s.appendFailure(result, orderID, err.Error())
 		s.runtime.NotifyDelivery(order.CookieID, order.BuyerID, order.ItemID, order.ChatID, "手动完整发货失败: "+err.Error())
-		return
+		return err
 	}
 	result.SuccessCount++
 	result.Results = append(result.Results, ManualShipItemResult{OrderID: orderID, Status: "succeeded", Success: true, Message: fmt.Sprintf("完整发货成功，已发送%d条卡券信息给买家", sent)})
 	s.runtime.NotifyDelivery(order.CookieID, order.BuyerID, order.ItemID, order.ChatID, fmt.Sprintf("手动完整发货成功（订单 %s，已发送 %d 条）", orderID, sent))
+	return nil
 }
 
-// manualStatusShip 调用平台确认发货并把成功状态写入本地订单。
-func (s *ManualShipService) manualStatusShip(ctx context.Context, userID int64, order *Order, orderID string, result *ManualShipResult) {
+// manualStatusShip 调用平台确认发货并把成功状态写入本地订单；返回平台错误供批量循环判断是否停止该账号的后续订单。
+func (s *ManualShipService) manualStatusShip(ctx context.Context, userID int64, order *Order, orderID string, result *ManualShipResult) error {
 	if !s.runtime.MTopAvailable() {
 		s.appendFailure(result, orderID, "mtop 客户端未初始化")
-		return
+		return nil
 	}
 	// consign 保存远端确认发货结果。
 	consign := s.runtime.ConfirmShipment(ctx, order.CookieID, orderID, userID)
@@ -233,7 +257,7 @@ func (s *ManualShipService) manualStatusShip(ctx context.Context, userID int64, 
 	if consign.Err != nil && !consign.Success {
 		s.appendFailure(result, orderID, "确认发货异常: "+consign.Err.Error())
 		s.runtime.NotifyDelivery(order.CookieID, order.BuyerID, order.ItemID, order.ChatID, "手动确认发货异常: "+consign.Err.Error())
-		return
+		return blockedError(consign)
 	}
 	if !consign.Success {
 		// message 保存远端确认发货失败说明。
@@ -243,7 +267,7 @@ func (s *ManualShipService) manualStatusShip(ctx context.Context, userID int64, 
 		}
 		s.appendFailure(result, orderID, message)
 		s.runtime.NotifyDelivery(order.CookieID, order.BuyerID, order.ItemID, order.ChatID, "手动确认发货失败: "+message)
-		return
+		return blockedError(consign)
 	}
 	// systemShipped 标识本地订单已由系统确认发货。
 	systemShipped := true
@@ -285,4 +309,13 @@ func (s *ManualShipService) manualStatusShip(ctx context.Context, userID int64, 
 		ReconciliationID: reconciliationID, ReconciliationWarning: reconciliationWarning, ReconciliationFieldsPresent: true,
 	})
 	s.runtime.NotifyDelivery(order.CookieID, order.BuyerID, order.ItemID, order.ChatID, fmt.Sprintf("手动确认发货成功（订单 %s）", orderID))
+	return nil
+}
+
+// blockedError 把平台结果中的阻断标记转换为 ErrPlatformBlocked；普通失败返回 nil。
+func blockedError(consign ConsignResult) error {
+	if consign.Blocked {
+		return ErrPlatformBlocked
+	}
+	return nil
 }

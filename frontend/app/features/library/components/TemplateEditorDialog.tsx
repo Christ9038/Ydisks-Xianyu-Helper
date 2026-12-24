@@ -27,6 +27,8 @@ export interface TemplateEditorDialogProps {
   libraryImageChooser?: LibraryImageChooserComponent;
   /** onReloadCards 在新建卡密成功后刷新卡密组选项，让下拉出现新卡密。 */
   onReloadCards?: () => Promise<void>;
+  /** saveError 是父级最近一次保存失败原因；弹窗遮住页面提示，必须在弹窗内展示。 */
+  saveError?: string;
   /** onSave 提交请求体，成功后由父级关闭弹窗。 */
   onSave: (body: TemplateRequestTransport) => Promise<void>;
   /** onClose 关闭弹窗并丢弃草稿。 */
@@ -46,7 +48,7 @@ const valueToCategory = (value: LibraryCategoryValue): TemplateDraft['category']
 const fieldClass = 'ios-input w-full rounded-xl px-4 py-3';
 
 /** TemplateEditorDialog 编辑商品模板；草稿只存在于弹窗内，关闭即丢弃。 */
-export const TemplateEditorDialog = ({ template, busy, options, categoryField: CategoryField, cardCreateDialog: CardCreateDialog, libraryImageChooser, onReloadCards, onSave, onClose }: TemplateEditorDialogProps) => {
+export const TemplateEditorDialog = ({ template, busy, options, categoryField: CategoryField, cardCreateDialog: CardCreateDialog, libraryImageChooser, onReloadCards, saveError = '', onSave, onClose }: TemplateEditorDialogProps) => {
   // draft 是表单草稿，初始值来自模板或空白。
   const [draft, setDraft] = useState<TemplateDraft>(() => template ? draftFromTemplate(template) : emptyDraft());
   // recommendAccount 是用户为类目推荐显式选择的账号；未选择时由第一个可用账号推导，不另存默认值。
@@ -93,7 +95,7 @@ export const TemplateEditorDialog = ({ template, busy, options, categoryField: C
           <button type="button" onClick={onClose} aria-label="关闭编辑器" className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gray-100 hover:bg-gray-200"><X className="h-5 w-5 text-gray-600" /></button>
         </div>
         <div className="modal-body space-y-6">
-          {error && <div role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+          {(error || saveError) && <div role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error || saveError}</div>}
           <section className="grid gap-4 md:grid-cols-2">
             <label className="text-sm font-bold text-gray-800">模板名称<input className={`${fieldClass} mt-1`} value={draft.name} onChange={/* 修改模板名称。 */ event => patch({ name: event.target.value })} placeholder="仅用于识别模板" /></label>
             <label className="text-sm font-bold text-gray-800">商品标题<input className={`${fieldClass} mt-1`} value={draft.title} onChange={/* 修改商品标题。 */ event => patch({ title: event.target.value })} /></label>

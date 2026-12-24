@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -198,6 +199,22 @@ func policyHTTPClient(policy *OutboundPolicy, timeout, responseHeaderTimeout, tl
 	return newPolicyHTTPClient(policy, timeout, responseHeaderTimeout, tlsHandshakeTimeout, false)
 }
 
+// errReservedTarget 表示目标是任何模式下都不允许访问的保留地址。
+var errReservedTarget = errors.New("目标地址不被允许（链路本地等保留地址始终拒绝）")
+
+// rejectReservedTarget 在套接字连接前拒绝链路本地、云元数据等保留地址；address 是已解析的“IP:端口”。
+func rejectReservedTarget(_, address string, _ syscall.RawConn) error {
+	// target、err 是解析后的目标地址。
+	target, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if isReservedAddress(target.Addr().WithZone("")) {
+		return errReservedTarget
+	}
+	return nil
+}
+
 // newPolicyHTTPClient 创建遵循公网策略的 HTTP 客户端；keepAlive 为 false 时禁用连接复用，
 // 为 true 时只保留 1 条空闲连接并在 sessionIdleConnTimeout 后过期，仅供 policySessionHTTPClient 使用。
 func newPolicyHTTPClient(policy *OutboundPolicy, timeout, responseHeaderTimeout, tlsHandshakeTimeout time.Duration, keepAlive bool) *http.Client {
@@ -207,7 +224,14 @@ func newPolicyHTTPClient(policy *OutboundPolicy, timeout, responseHeaderTimeout,
 			if policy.PublicOnly() {
 				return nil, nil
 			}
-			return http.ProxyFromEnvironment(request)
+			// proxyURL、err 是环境变量指定的代理；经代理访问时本机不再连接目标，须先检查以地址形式填写的目标。
+			proxyURL, err := http.ProxyFromEnvironment(request)
+			if proxyURL != nil {
+				if ip, parseErr := netip.ParseAddr(request.URL.Hostname()); parseErr == nil && isReservedAddress(ip.WithZone("")) { // ip、parseErr 是以地址形式填写的目标。
+					return nil, errReservedTarget
+				}
+			}
+			return proxyURL, err
 		},
 		// 默认禁用连接复用，确保公网开关切换后每个新请求都重新解析并校验目标地址；
 		// 会话客户端开启复用时由 policyChangeTransport 在开关变化后丢弃空闲连接。
@@ -220,8 +244,8 @@ func newPolicyHTTPClient(policy *OutboundPolicy, timeout, responseHeaderTimeout,
 			if policy.PublicOnly() {
 				return DialPublicContext(ctx, network, address, 10*time.Second)
 			}
-			// dialer 保存允许内网模式下的普通 TCP 拨号器。
-			dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+			// dialer 保存允许内网模式下的 TCP 拨号器；在真正连接前校验解析后的地址，既防 DNS rebinding 又保留双栈竞速。
+			dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: rejectReservedTarget}
 			return dialer.DialContext(ctx, network, address)
 		},
 	}
@@ -448,14 +472,19 @@ func ProxyHostAllowed(ip net.IP) bool {
 	if !ok {
 		return false
 	}
+	return !isReservedAddress(addr) && (!DefaultPublicOnly() || IsPublicIP(ip))
+}
+
+// isReservedAddress 判断 addr（含内嵌 IPv4 的 IPv6 形式）是否属于始终拒绝的保留网段，与公网限制开关无关。
+func isReservedAddress(addr netip.Addr) bool {
 	addr = embeddedIPv4(addr.Unmap())
 	// prefix 是遍历始终拒绝网段时的当前元素。
 	for _, prefix := range proxyAlwaysDeniedPrefixes {
 		if prefix.Contains(addr) {
-			return false
+			return true
 		}
 	}
-	return !DefaultPublicOnly() || IsPublicIP(ip)
+	return false
 }
 
 // DialConfiguredContext 连接用户配置的非 HTTP 服务（如 SMTP）：只解析一次 DNS 并直接连接已校验的 IP；

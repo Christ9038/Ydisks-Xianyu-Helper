@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"xianyu-go/internal/netguard"
+	"xianyu-go/internal/textenc"
 )
 
 // isPublicIP 保留给同包校验调用；实际策略统一由 netguard 维护。
@@ -45,7 +46,7 @@ func extractPublishImagesZip(raw []byte, dest string) error {
 			return fmt.Errorf("图片 zip 文件数不能超过 %d", maxItemPublishZipFiles)
 		}
 		// rel、err 用于本次流程后续判断的rel、err
-		rel, err := safeZipPath(f.Name)
+		rel, err := safeZipPath(textenc.ZipEntryName(f))
 		if err != nil {
 			return err
 		}

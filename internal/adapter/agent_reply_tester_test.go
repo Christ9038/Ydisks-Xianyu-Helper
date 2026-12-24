@@ -28,7 +28,7 @@ func TestAgentReplyTesterPlatformProtocols(t *testing.T) {
 		return tester.Ping(context.Background(), agentreplyapp.Endpoint{URL: server.URL, Token: "k", Timeout: 5 * time.Second, Protocol: protocol})
 	}
 	// difyOK、fastOK 是两种协议的成功响应体。
-	const difyOK = "data: {\"event\":\"message\",\"answer\":\"pong\",\"conversation_id\":\"c\"}\n\n"
+	const difyOK = "data: {\"event\":\"message\",\"answer\":\"pong\",\"conversation_id\":\"c\"}\n\ndata: {\"event\":\"message_end\"}\n\n"
 	// fastOK 是 FastGPT 的成功响应体。
 	const fastOK = `{"choices":[{"message":{"content":"pong"}}]}`
 	// tc 是当前表驱动用例。

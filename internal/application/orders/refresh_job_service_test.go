@@ -282,3 +282,58 @@ func TestRefreshJobServiceLifecycleAndOwnershipBranches(t *testing.T) {
 		t.Fatal("空订单刷新服务应返回初始化错误")
 	}
 }
+
+// TestRefreshJobServiceReusesRunningJob 验证相同范围的重复同步复用进行中的任务，任务结束或读取失败后照常新建。
+func TestRefreshJobServiceReusesRunningJob(t *testing.T) {
+	// repository 保存创建次数与任务状态。
+	repository := completeAppliedRepository()
+	// runner、runnerErr 是立即完成刷新的运行器。
+	runner, runnerErr := NewRefreshJobRunner(repository, &refreshRunnerTestRefresher{result: RefreshResult{Message: "完成"}}, RefreshJobRunnerOptions{})
+	if runnerErr != nil {
+		t.Fatal(runnerErr)
+	}
+	// service、serviceErr 是被测 facade。
+	service, serviceErr := NewRefreshJobService(repository, &refreshJobOwnerTestDouble{owned: true}, runner, RefreshJobServiceOptions{})
+	if serviceErr != nil {
+		t.Fatal(serviceErr)
+	}
+	// start 以指定账号发起同步并返回任务。
+	start := func(cookieID string) RefreshJobStartResult {
+		t.Helper()
+		// result、err 是创建结果。
+		result, err := service.CreateAndStart(context.Background(), context.Background(), 7, cookieID, "all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	// first 是首次创建的任务。
+	first := start("cookie-1")
+	repository.getJob = &RefreshJob{ID: first.Job.ID, UserID: 7, Status: "running"}
+	if // reused 是重复点击得到的任务。
+	reused := start("cookie-1"); reused.Job.ID != first.Job.ID || reused.Token != "" {
+		t.Fatalf("重复同步未复用任务: %+v", reused)
+	}
+	if // other 是另一账号的任务，不能复用。
+	other := start("cookie-2"); other.Job.ID == first.Job.ID {
+		t.Fatal("不同账号错误复用了任务")
+	}
+	repository.getJob = &RefreshJob{ID: first.Job.ID, UserID: 7, Status: "completed"}
+	// second 是上一任务结束后的新任务。
+	second := start("cookie-1")
+	if second.Job.ID == first.Job.ID {
+		t.Fatal("已结束的任务不应复用")
+	}
+	repository.getErr = errors.New("读取失败")
+	if // third 是无法确认旧任务状态时新建的任务。
+	third := start("cookie-1"); third.Job.ID == second.Job.ID {
+		t.Fatal("状态未知时应新建任务")
+	}
+	// closeCtx、cancel 限制收口等待。
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if // err 是运行器关闭错误。
+	err := runner.Close(closeCtx); err != nil {
+		t.Fatal(err)
+	}
+}

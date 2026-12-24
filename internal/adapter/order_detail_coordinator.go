@@ -29,6 +29,8 @@ type orderDetailRequest struct {
 	result *mtop.OrderDetailResult
 	// err 保存已完成平台调用的错误，仅在 done 关闭前写入。
 	err error
+	// abandoned 表示请求方因自身取消而放弃，等待者应重新申请访问而不是继承该取消；仅在 done 关闭前写入。
+	abandoned bool
 }
 
 // orderDetailSuccess 是一条可短暂复用的成功订单详情；只缓存平台已成功解析的订单事实，不缓存错误或请求 Cookie。
@@ -134,13 +136,25 @@ func (c *OrderDetailCoordinator) Fetch(ctx context.Context, accountID, orderID, 
 	}
 	// key 唯一标识一个账号对一笔订单的在途请求，分隔符不能出现在已规范化的业务标识中。
 	key := normalizedAccount + "\x00" + normalizedOrder
+	for {
+		// result、err、retry 是一次共享访问的结果；retry 表示原请求方中途取消，本调用方需自行重新申请平台访问。
+		result, err, retry := c.fetchShared(ctx, key, normalizedAccount, normalizedOrder, cookies, fetcher)
+		if !retry {
+			return result, err
+		}
+	}
+}
+
+// fetchShared 复用缓存或在途请求，否则由本调用方执行唯一一次平台访问；key 是账号与订单组成的共享键。
+// 返回的 retry 为 true 时没有结论：原请求方因自身取消而放弃，且 ctx 仍然有效。
+func (c *OrderDetailCoordinator) fetchShared(ctx context.Context, key, normalizedAccount, normalizedOrder, cookies string, fetcher orderDetailMTop) (*mtop.OrderDetailResult, error, bool) {
 	c.mu.Lock()
 	// cached、cachedOK 保存尚未过期的成功结果；错误不进入缓存，确保凭证恢复可立即重新发起受限请求。
 	if cached, cachedOK := c.successes[key]; cachedOK {
 		if time.Now().Before(cached.expiresAt) {
 			c.mu.Unlock()
 			c.logger.Debug("复用短时有效的订单详情结果", "account", normalizedAccount, "order_id", normalizedOrder)
-			return cloneOrderDetailResult(cached.result), nil
+			return cloneOrderDetailResult(cached.result), nil, false
 		}
 		delete(c.successes, key)
 	}
@@ -150,9 +164,12 @@ func (c *OrderDetailCoordinator) Fetch(ctx context.Context, accountID, orderID, 
 		c.logger.Debug("订单详情请求已在执行，等待复用结果", "account", normalizedAccount, "order_id", normalizedOrder)
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, ctx.Err(), false
 		case <-existing.done:
-			return cloneOrderDetailResult(existing.result), existing.err
+			if existing.abandoned && ctx.Err() == nil {
+				return nil, nil, true
+			}
+			return cloneOrderDetailResult(existing.result), existing.err, false
 		}
 	}
 	// request 是当前调用拥有的唯一平台访问权，完成时负责删除并关闭 done。
@@ -167,11 +184,12 @@ func (c *OrderDetailCoordinator) Fetch(ctx context.Context, accountID, orderID, 
 	// elapsed 表示本次等待限流和平台访问的总耗时。
 	elapsed := time.Since(startedAt).Round(time.Millisecond)
 	c.mu.Lock()
-	request.result, request.err = cloneOrderDetailResult(result), callErr
+	request.result, request.err = shareableOrderDetailResult(result), callErr
+	request.abandoned = callErr != nil && ctx.Err() != nil
 	if callErr == nil && result != nil && c.successTTL > 0 {
 		// expiresAt 表示成功详情仍可复用的截止时刻，短 TTL 不会把订单状态长期当作缓存来源。
 		expiresAt := time.Now().Add(c.successTTL)
-		c.successes[key] = orderDetailSuccess{result: cloneOrderDetailResult(result), expiresAt: expiresAt}
+		c.successes[key] = orderDetailSuccess{result: shareableOrderDetailResult(result), expiresAt: expiresAt}
 	}
 	delete(c.requests, key)
 	close(request.done)
@@ -181,7 +199,18 @@ func (c *OrderDetailCoordinator) Fetch(ctx context.Context, accountID, orderID, 
 	} else {
 		c.logger.Debug("订单详情请求完成", "account", normalizedAccount, "order_id", normalizedOrder, "elapsed", elapsed)
 	}
-	return result, callErr
+	return result, callErr, false
+}
+
+// shareableOrderDetailResult 返回供其他调用方复用的详情副本并清空响应 Cookie：
+// 换发的 Cookie 只属于发起请求的那次凭证快照，延后写回会覆盖期间的新登录。
+func shareableOrderDetailResult(result *mtop.OrderDetailResult) *mtop.OrderDetailResult {
+	// shared 是与原结果隔离的副本。
+	shared := cloneOrderDetailResult(result)
+	if shared != nil {
+		shared.UpdatedCookies = ""
+	}
+	return shared
 }
 
 // fetchAfterAccountGap 等待账号的下一个可用时隙后执行一次平台请求；请求起点而非完成时间决定下一次允许时间。
