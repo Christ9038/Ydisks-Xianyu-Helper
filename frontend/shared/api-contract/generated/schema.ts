@@ -4726,6 +4726,7 @@ export interface components {
             message: string;
         };
         ManualShipRequest: {
+            /** @description 单次最多 20 个订单；某账号触发平台验证或登录失效后，本批该账号的剩余订单不再执行 */
             order_ids: string[];
             /** @enum {string} */
             ship_mode: "status_only" | "full_delivery";

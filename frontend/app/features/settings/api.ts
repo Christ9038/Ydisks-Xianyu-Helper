@@ -4,7 +4,7 @@ import { normalizeSystemSettingsUpdate,SENSITIVE_SYSTEM_SETTING_KEYS } from '../
 import { type RequestControlOptions } from '../../../shared/http/client';
 import type { SystemSettingsUpdate } from '../../../shared/api-contract/settings';
 export type * from './models';
-export { normalizeSystemSettingsUpdate } from '../../../shared/api-contract/settings';
+export { normalizeSystemSettingsUpdate,SENSITIVE_SYSTEM_SETTING_KEYS } from '../../../shared/api-contract/settings';
 export type { SensitiveSettingChange,SystemSettingsUpdate } from '../../../shared/api-contract/settings';
 
 /** 设置页面使用的会话状态传输契约，避免跨 feature 依赖。 */

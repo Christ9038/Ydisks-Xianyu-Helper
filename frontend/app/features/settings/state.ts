@@ -1,5 +1,4 @@
-import { SENSITIVE_SYSTEM_SETTING_KEYS } from '../../../shared/api-contract/settings';
-import type { SystemSettings } from './api';
+import { SENSITIVE_SYSTEM_SETTING_KEYS,type SystemSettings } from './api';
 import { SETTINGS_SAVE_OMIT_KEYS } from './constants';
 import type { CredentialsForm,CredentialsMessage } from './types';
 

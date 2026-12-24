@@ -121,7 +121,7 @@ You can also specify:
 DATABASE_URL="sqlite://data/xianyu_data.db" ./xianyu-server
 ```
 
-Stop the service before backing up, or use an SQLite online-backup tool. Do not copy only the main database file while its WAL is being written. Restore the database together with the original `XIANYU_DATA_KEY`.
+Stop the service before backing up, or use an SQLite online-backup tool. Do not copy only the main database file while its WAL is being written. Restore the database together with the original `XIANYU_DATA_KEY`. The Linux install script stops when it finds an existing database but no `config.env`; put the original `config.env` back, or pass the original key in the `XIANYU_DATA_KEY` environment variable, then install again.
 
 ## MySQL
 

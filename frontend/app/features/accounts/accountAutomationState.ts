@@ -22,6 +22,12 @@ export const isCurrentAccountTaskRequest = (currentSequence: number, requestSequ
 /** 统一提取账号任务请求错误文本。 */
 export const accountTaskErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
 
+/** alertAccountFailure 记录并提示账号操作失败；label 是失败动作，error 是请求错误。 */
+export const alertAccountFailure = (label: string, error: unknown): void => {
+  console.error(label, error);
+  alert(`${label}：${accountTaskErrorMessage(error, '请重试')}`);
+};
+
 /** 判断错误是否来自请求主动取消。 */
 export const isAccountTaskAbortError = (error: unknown): boolean => error instanceof Error && error.message === '请求已取消';
 

@@ -102,7 +102,7 @@ var tokenRules = []tokenRule{
 	{
 		name:    "发货模板内置变量必须出现在发货模板页",
 		sources: []string{"internal/deliverytemplate/template.go"},
-		pattern: regexp.MustCompile(`builtinVariablePattern = regexp\.MustCompile\(.+\(((?:\w+\|)+\w+)\)`),
+		pattern: regexp.MustCompile(`anyVariablePattern = regexp\.MustCompile\(.+?\(((?:\w+\|)+\w+)\)`),
 		split:   "|",
 		docs:    []string{"发货模板.zh-CN.md", "Delivery-Templates.md"},
 		format:  "{{%s}}",

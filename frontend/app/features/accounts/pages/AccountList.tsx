@@ -12,6 +12,7 @@ import AccountAutomationModal from '../components/AccountAutomationModal';
 import { AccountCard } from '../components/AccountCard';
 import { AccountDeleteDialog } from '../components/AccountDeleteDialog';
 import { AccountQRCodeModal } from '../components/AccountQRCodeModal';
+import { alertAccountFailure } from '../accountAutomationState';
 import { useAccountsData } from '../hooks';
 import { useAccountQRCodeLogin } from '../qrLogin';
 import { useAccountSubmodules,type AccountModalType } from '../submoduleHooks';
@@ -241,8 +242,7 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
     try {
       await updateAccountStatus(id, !currentStatus);
     } catch (/* error 是启停请求失败原因，仅转换为界面提示。 */ error) {
-      console.error('切换账号状态失败:', error);
-      alert(error instanceof Error && error.message ? error.message : '切换账号状态失败，请重试');
+      alertAccountFailure('切换账号状态失败', error);
     }
     await loadAccounts();
   };

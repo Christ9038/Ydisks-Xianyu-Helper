@@ -31,7 +31,7 @@ The former model fields remain under **Legacy model configuration** for existing
 
 1. Choose the interface protocol: OpenAI-compatible (default, `chat/completions`) or Anthropic (Messages API, default URL `https://api.anthropic.com` and model `claude-opus-5-5` when left empty; the key is sent as `x-api-key`). Read Models and Test connection follow the selected protocol.
 2. Enter the API base URL. For the OpenAI-compatible protocol, for example `https://api.openai.com/v1`; do not enter the complete `/chat/completions` path. If left empty with the OpenAI-compatible protocol, the Qwen-compatible endpoint `https://dashscope.aliyuncs.com/compatible-mode/v1` is used.
-3. Enter the API key and click Read Models. If the provider does not expose a model list, enter the model name manually.
+3. Enter the API key and click Read Models. Leave it empty to keep the saved key; after changing the API URL to a different service you must enter that service's key, because the saved key is never sent to a new address. If the provider does not expose a model list, enter the model name manually.
 4. Click Save All Configuration.
 5. Open the target account's AI Settings in Account Management, enable automatic AI replies, and set bargaining limits.
 

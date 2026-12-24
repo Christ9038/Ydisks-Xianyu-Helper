@@ -1,5 +1,6 @@
 import { useCallback,useEffect,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import type { AccountDetail,AIReplySettings,NotificationChannel } from './api';
+import { alertAccountFailure } from './accountAutomationState';
 import { shouldSaveNotificationBindings } from './accountBindings';
 import { buildConsignProofUpdate,consignProofFormError,normalizeConsignProofMode } from './consignProof';
 import { buildManualTakeoverUpdate,manualTakeoverFormError,normalizeManualTakeoverMinutes,normalizeManualTakeoverScope } from './manualTakeover';
@@ -175,9 +176,8 @@ export const useAccountSubmodules = ({ editingAccount, setEditingAccount, setAct
     } catch (/* error 保存 AI 设置读取请求的失败原因，过期请求不会更新当前界面。 */ error) {
       // 读取失败时关闭弹窗：表单里仍是上一个账号的设置，继续编辑会把它保存到当前账号。
       if (isCurrentAccountRequest(sequence, aiSequence.current, account.id, account.id)) {
-        console.error('加载 AI 设置失败:', error);
         setActiveModal(null);
-        alert(error instanceof Error && error.message ? `读取 AI 设置失败：${error.message}` : '读取 AI 设置失败，请重试');
+        alertAccountFailure('读取 AI 设置失败', error);
       }
     } finally {
       if (isCurrentAccountRequest(sequence, aiSequence.current, account.id, account.id)) setSaving(false);
@@ -197,8 +197,7 @@ export const useAccountSubmodules = ({ editingAccount, setEditingAccount, setAct
       await loadAccounts();
     } catch (/* error 保存 AI 设置提交请求的失败原因，转换为通用错误提示。 */ error) {
       // error 保存 AI 设置保存失败原因。
-      console.error('更新 AI 设置失败:', error);
-      alert(error instanceof Error && error.message ? `保存 AI 设置失败：${error.message}` : '保存 AI 设置失败，请重试');
+      alertAccountFailure('保存 AI 设置失败', error);
     } finally { if (sequence === aiSequence.current) setSaving(false); }
   }, [aiSettings, editingAccount, loadAccounts, saving, setActiveModal]);
 
@@ -244,8 +243,7 @@ export const useAccountSubmodules = ({ editingAccount, setEditingAccount, setAct
       await loadAccounts();
     } catch (/* error 保存账号设置提交请求的失败原因，转换为通用错误提示。 */ error) {
       // error 保存账号编辑保存失败原因。
-      console.error('更新账号失败:', error);
-      alert(error instanceof Error && error.message ? `保存账号设置失败：${error.message}` : '保存账号设置失败，请重试');
+      alertAccountFailure('保存账号设置失败', error);
     } finally { if (sequence === longLoginSequence.current) setSaving(false); }
   }, [bindingsDirty, bindingsLoaded, editForm, editingAccount, loadAccounts, selectedChannelIds, saving, setActiveModal]);
 
@@ -260,8 +258,7 @@ export const useAccountSubmodules = ({ editingAccount, setEditingAccount, setAct
       setEditingAccount(/* 当前回调处理用户交互或异步状态变化。 */ current => current ? { ...current, pause_duration: editForm.pause_duration, paused: result?.paused === true, paused_until: Number(result?.paused_until || 0) } : current);
       await loadAccounts();
     } catch (/* error 保存重新暂停请求的失败原因，仅输出不含凭证的诊断信息。 */ error) {
-      console.error('重新暂停失败:', error);
-      alert(error instanceof Error && error.message ? `重新暂停失败：${error.message}` : '重新暂停失败，请重试');
+      alertAccountFailure('重新暂停失败', error);
     }
     finally { setSaving(false); }
   }, [editForm.pause_duration, editingAccount, loadAccounts, saving, setEditingAccount]);
