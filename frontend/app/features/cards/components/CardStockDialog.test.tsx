@@ -26,8 +26,8 @@ const apiCard: Card = { id: 6, name: '接口组', type: 'api', enabled: true, so
 // pageWith 构造包含已售与待核对两条记录的一页结果。
 const pageWith = (totalPages = 1): CardSalePage => ({
   records: [
-    { id: 2, content: 'SOLD-1', status: 'sold', cardName: '批量组', cookieId: 'acc1', orderId: 'order-1', itemId: 'i1', buyerId: 'b1', soldAtMs: 1_700_000_000_000 },
-    { id: 1, content: 'PENDING-1', status: 'reserved', cardName: '批量组', cookieId: 'acc1', orderId: 'order-2', itemId: 'i2', buyerId: 'b2', soldAtMs: 0 },
+    { id: 2, content: 'SOLD-1', status: 'sold', cardName: '批量组', cookieId: 'acc1', orderId: 'order-1', itemId: 'i1', buyerId: 'b1', soldAtMs: 1_700_000_000_000, cost: '0.00', source: 'auto' },
+    { id: 1, content: 'PENDING-1', status: 'reserved', cardName: '批量组', cookieId: 'acc1', orderId: 'order-2', itemId: 'i2', buyerId: 'b2', soldAtMs: 0, cost: '0.00', source: 'auto' },
   ],
   total: 2,
   totalPages,
@@ -43,7 +43,7 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
   // 用例：data 卡默认展示未售库存并可导出 TXT。
   test('data 卡默认展示未售库存并可导出 TXT', async () => {
     exportMock.mockResolvedValue({ blob: new Blob(['K1\nK2\nK3\n']), filename: '批量组-未售.txt' });
-    render(<CardStockDialog card={dataCard} onClose={vi.fn()} />);
+    render(<CardStockDialog card={dataCard} onChanged={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole('tab', { name: '未售 3' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('K2')).toBeTruthy();
     fireEvent.click(screen.getByText('导出未售 TXT'));
@@ -55,13 +55,13 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
   // 用例：未售为空时禁用导出，超长库存只预览前 200 条。
   test('未售为空时禁用导出，超长库存只预览前 200 条', () => {
     // unmount 用于卸载渲染结果，避免影响后续用例。
-    const { unmount } = render(<CardStockDialog card={{ ...dataCard, data_content: '' }} onClose={vi.fn()} />);
+    const { unmount } = render(<CardStockDialog card={{ ...dataCard, data_content: '' }} onChanged={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByText('暂无未售卡密')).toBeTruthy();
     expect((screen.getByText('导出未售 TXT').closest('button') as HTMLButtonElement).disabled).toBe(true);
     unmount();
     // many 是 205 行的超长库存正文，用于验证预览上限。
     const many = Array.from({ length: 205 }, /* index 是生成卡密的序号。 */ (_, index) => `C${index}`).join('\n');
-    render(<CardStockDialog card={{ ...dataCard, data_content: many }} onClose={vi.fn()} />);
+    render(<CardStockDialog card={{ ...dataCard, data_content: many }} onChanged={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByText(/仅预览前 200 条/)).toBeTruthy();
     expect(screen.queryByText('C204')).toBeNull();
   });
@@ -69,7 +69,7 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
   // 用例：已售页签展示记录与状态标签，并支持筛选、搜索和翻页。
   test('已售页签展示记录、状态标签并支持筛选、搜索和翻页', async () => {
     listMock.mockResolvedValue(pageWith(2));
-    render(<CardStockDialog card={dataCard} onClose={vi.fn()} />);
+    render(<CardStockDialog card={dataCard} onChanged={vi.fn()} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: '已售 2' }));
     await waitFor(/* 等待记录渲染。 */ () => expect(screen.getByText('SOLD-1')).toBeTruthy());
     expect(screen.getByText('PENDING-1')).toBeTruthy();
@@ -93,7 +93,7 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
   test('已售导出 CSV、空列表提示与加载失败重试', async () => {
     exportMock.mockResolvedValue({ blob: new Blob(['csv']), filename: '批量组-已售.csv' });
     listMock.mockRejectedValueOnce(new Error('服务暂不可用'));
-    render(<CardStockDialog card={apiCard} onClose={vi.fn()} />);
+    render(<CardStockDialog card={apiCard} onChanged={vi.fn()} onClose={vi.fn()} />);
     expect(screen.queryByRole('tab', { name: /未售/ })).toBeNull();
     await waitFor(/* 等待错误提示。 */ () => expect(screen.getByRole('alert').textContent).toContain('服务暂不可用'));
 
@@ -111,7 +111,7 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
     exportMock.mockRejectedValue(new Error('无权导出'));
     // onClose 是关闭回调的替身，用于断言父组件被通知。
     const onClose = vi.fn();
-    render(<CardStockDialog card={apiCard} onClose={onClose} />);
+    render(<CardStockDialog card={apiCard} onChanged={vi.fn()} onClose={onClose} />);
     await waitFor(/* 等待首次加载完成。 */ () => expect(screen.getByText('SOLD-1')).toBeTruthy());
     fireEvent.click(screen.getByText('导出已售 CSV'));
     await waitFor(/* 等待导出错误。 */ () => expect(screen.getByRole('alert').textContent).toContain('无权导出'));

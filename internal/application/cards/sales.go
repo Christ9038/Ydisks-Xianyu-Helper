@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"xianyu-go/internal/textenc"
 )
 
 const (
@@ -48,6 +51,10 @@ type SaleRecord struct {
 	// CreatedAt 是扣减库存时刻，SoldAt 是确认售出时刻，均为 Unix 秒，未确认时 SoldAt 为零。
 	CreatedAt int64
 	SoldAt    int64
+	// CostCents 是该条记录的成本快照（分）。
+	CostCents int64
+	// Source 取 SaleSourceAuto 或 SaleSourceManual。
+	Source string
 }
 
 // SaleListQuery 是传给仓储的已规范化分页查询。
@@ -148,9 +155,9 @@ func (s *Service) ExportUnsold(ctx context.Context, userID, cardID int64) (Expor
 	}
 	// body 保存去掉空行并统一换行后的库存。
 	var body bytes.Buffer
-	for /* line 是库存中的一行 */ _, line := range strings.Split(strings.ReplaceAll(card.DataContent, "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(line) != "" {
-			body.WriteString(strings.TrimSpace(line))
+	for /* line 是库存中的一行 */ _, line := range strings.FieldsFunc(card.DataContent /* r 是待判断的换行符，单独的回车也算换行，与取卡口径一致。 */, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		if /* trimmed 是去除首尾空白与 BOM 后的卡密。 */ trimmed := textenc.TrimLine(line); trimmed != "" {
+			body.WriteString(trimmed)
 			body.WriteString("\n")
 		}
 	}
@@ -194,7 +201,7 @@ func (s *Service) SaleRecordsByOrder(ctx context.Context, userID int64, orderID 
 }
 
 // saleCSVHeader 是已售导出的列头；时间按北京时间展示。
-var saleCSVHeader = []string{"卡密", "状态", "卡密组", "账号", "订单号", "商品ID", "买家ID", "售出时间(北京时间)"}
+var saleCSVHeader = []string{"卡密", "状态", "卡密组", "账号", "订单号", "商品ID", "买家ID", "售出时间(北京时间)", "成本(元)", "来源"}
 
 // beijingZone 是导出时间使用的固定 UTC+8 时区，避免容器默认 UTC 造成时间偏差。
 var beijingZone = time.FixedZone("UTC+8", 8*3600)
@@ -214,6 +221,7 @@ func buildSoldCSV(records []SaleRecord) ([]byte, error) {
 		if err := writer.Write([]string{
 			csvSafe(record.Content), saleStatusLabel(record.Status), csvSafe(record.CardName), csvSafe(record.CookieID),
 			csvSafe(record.OrderID), csvSafe(record.ItemID), csvSafe(record.BuyerID), formatSaleTime(record),
+			fmt.Sprintf("%d.%02d", record.CostCents/100, record.CostCents%100), saleSourceLabel(record.Source),
 		}); err != nil {
 			return nil, err
 		}
@@ -228,6 +236,14 @@ func saleStatusLabel(status string) string {
 		return "已售"
 	}
 	return "待核对"
+}
+
+// saleSourceLabel 把记录来源转换为导出中的中文标签。
+func saleSourceLabel(source string) string {
+	if source == SaleSourceManual {
+		return "手动补录"
+	}
+	return "自动发货"
 }
 
 // formatSaleTime 返回已售时间；待核对记录没有确认时间，退回扣库存时间并保持同一格式。

@@ -25,7 +25,7 @@ updateAccountSettings,
 updateAccountStatus,
 updateAccountTaskSettings,
 } from './accounts/api';
-import { appendCardData,batchCreateCards,createCard,deleteCard,exportCard,getCardDetails,getCardSaleRecords,getCards,getCardAPIEditor,testCardAPI,updateCard } from './cards/api';
+import { appendCardData,batchCreateCards,createCard,deleteCard,exportCard,getCardDetails,getCardSaleRecords,recordManualSale,updateSaleCost,previewSaleCosts,applySaleCosts,getCards,getCardAPIEditor,testCardAPI,updateCard } from './cards/api';
 import { getChatMessagePage,getChatMessages,getChatSessionPage,getChatSessions,markChatRead,sendChatImage,sendChatMessage } from './chat/api';
 import { getDashboardStats,getOrderAnalytics,getValidOrders } from './dashboard/api';
 import { cancelItemPublishBatch,createItem,deleteItem,deleteItemPublishBatch,exportItems,getItemDetail,getItemPublishBatch,getItemPublishBatches,getItems,previewItemPublishBatch,publishItem,recommendPublishCategory,retryFailedItemPublishBatch,startItemPublishBatch,syncItemsFromAccount,updateItem } from './items/api';
@@ -1980,8 +1980,8 @@ test('卡密售出记录与导出 adapter 使用版本化路径、归一化时�
     .mockResolvedValueOnce(jsonResponse({
       success: true, total: 2, page: 2, page_size: 5, total_pages: 0,
       data: [
-        { id: 2, card_id: 7, card_name: '组A', card_type: 'data', content: 'K1', status: 'sold', cookie_id: 'acc1', order_id: 'o1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 200 },
-        { id: 1, card_id: 7, card_name: '组A', card_type: 'data', content: 'K2', status: 'reserved', cookie_id: 'acc1', order_id: 'o2', item_id: 'i2', buyer_id: 'b2', created_at: 100, sold_at: 0 },
+        { id: 2, card_id: 7, card_name: '组A', card_type: 'data', content: 'K1', status: 'sold', cookie_id: 'acc1', order_id: 'o1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 200, cost: '1.50', source: 'manual' },
+        { id: 1, card_id: 7, card_name: '组A', card_type: 'data', content: 'K2', status: 'reserved', cookie_id: 'acc1', order_id: 'o2', item_id: 'i2', buyer_id: 'b2', created_at: 100, sold_at: 0, cost: '1.50', source: 'manual' },
       ],
     }))
     .mockResolvedValueOnce(new Response('K3\n', { status: 200, headers: { 'Content-Type': 'text/plain', 'Content-Disposition': "attachment; filename*=utf-8''%E7%BB%84A-%E6%9C%AA%E5%94%AE.txt" } }))
@@ -1993,7 +1993,7 @@ test('卡密售出记录与导出 adapter 使用版本化路径、归一化时�
   expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/cards/7/sale-records?status=sold&search=o1&page=2&page_size=5');
   expect(page.total).toBe(2);
   expect(page.totalPages).toBe(1);
-  expect(page.records[0]).toMatchObject({ id: 2, content: 'K1', status: 'sold', orderId: 'o1', soldAtMs: 200_000 });
+  expect(page.records[0]).toMatchObject({ id: 2, content: 'K1', status: 'sold', orderId: 'o1', soldAtMs: 200_000, cost: '1.50', source: 'manual' });
   expect(page.records[1]).toMatchObject({ status: 'reserved', soldAtMs: 100_000 });
 
   // unsold 是带中文文件名响应头的未售导出；sold 没有响应头，使用兜底文件名。
@@ -2012,6 +2012,34 @@ test('卡密售出记录与导出 adapter 使用版本化路径、归一化时�
   expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/cards/7/sale-records?page=1&page_size=20');
 });
 
+// 用例：台账修正 adapter 使用版本化路径，省略不限的边界，并原样回传预览汇总。
+test('卡密台账修正 adapter 转换请求与响应', async () => {
+  // fetchMock 依次返回补录、改成本、预览和提交结果。
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(jsonResponse({ success: true, id: 9, removed_from_stock: true }))
+    .mockResolvedValueOnce(jsonResponse({ success: true }))
+    .mockResolvedValueOnce(jsonResponse({ success: true, records: 2, orders: 1, unit_cost: '3.00', old_cost: '0.50', new_cost: '6.00', preview_token: 'T' }))
+    .mockResolvedValueOnce(jsonResponse({ success: true, updated: 2 }));
+  stubContractFetch(fetchMock);
+  // bodyAt 读取第 index 次请求的 JSON 正文。
+  const bodyAt = (index: number) => JSON.parse(fetchMock.mock.calls[index][1].body);
+
+  expect(await recordManualSale(7, { content: 'K1', orderId: '', soldAt: 0, unitCost: '1', allowMissingStock: false })).toBe(true);
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/cards/7/sale-records');
+  expect(bodyAt(0)).toEqual({ content: 'K1', unit_cost: '1', allow_missing_stock: false });
+  await updateSaleCost(7, 9, '2.5');
+  expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/cards/7/sale-records/9/cost');
+  expect(bodyAt(1)).toEqual({ unit_cost: '2.5' });
+  // input 是只限定起点的批量条件。
+  const input = { soldFrom: 100, soldBefore: 0, includeCosted: true, unitCost: '3' };
+  // preview 是归一后的预览。
+  const preview = await previewSaleCosts(7, input);
+  expect(preview).toEqual({ records: 2, orders: 1, unitCost: '3.00', oldCost: '0.50', newCost: '6.00', token: 'T' });
+  expect(bodyAt(2)).toEqual({ sold_from: 100, include_costed: true, unit_cost: '3' });
+  expect(await applySaleCosts(7, input, preview)).toBe(2);
+  expect(bodyAt(3)).toEqual({ sold_from: 100, include_costed: true, unit_cost: '3.00', preview_token: 'T' });
+});
+
 // 用例：导出失败必须抛出统一 ApiError，不能返回空文件。
 test('卡密导出失败时抛出统一 ApiError 而不是返回空文件', async () => {
   // errorBody 是统一错误 envelope；jsonResponse 固定返回 200，因此这里直接构造 400 响应。
@@ -2026,8 +2054,8 @@ test('getOrderDeliveredCards 使用版本化路径并把秒级时间归一为毫
   const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
     success: true,
     data: [
-      { id: 2, card_id: 7, card_name: '组A', card_type: 'data', content: 'K1', status: 'sold', cookie_id: 'acc1', order_id: 'o 1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 200 },
-      { id: 1, card_id: 7, card_name: '接口', card_type: 'api', content: 'K2', status: 'reserved', cookie_id: 'acc1', order_id: 'o 1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 0 },
+      { id: 2, card_id: 7, card_name: '组A', card_type: 'data', content: 'K1', status: 'sold', cookie_id: 'acc1', order_id: 'o 1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 200, cost: '1.50', source: 'manual' },
+      { id: 1, card_id: 7, card_name: '接口', card_type: 'api', content: 'K2', status: 'reserved', cookie_id: 'acc1', order_id: 'o 1', item_id: 'i1', buyer_id: 'b1', created_at: 100, sold_at: 0, cost: '1.50', source: 'manual' },
     ],
   }));
   stubContractFetch(fetchMock);

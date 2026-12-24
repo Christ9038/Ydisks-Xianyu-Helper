@@ -117,11 +117,22 @@ func TestServiceExportUnsold(t *testing.T) {
 	}
 }
 
+// TestServiceExportUnsoldLineBreaks 验证导出把单独的回车当作换行并去掉行首 BOM，与页面未售列表一致。
+func TestServiceExportUnsoldLineBreaks(t *testing.T) {
+	// repository 提供含 BOM 与单独回车的库存。
+	repository := &cardRepositoryStub{card: Card{ID: 8, UserID: 7, Type: "data", DataContent: "\uFEFFB1\rB2\r\n\uFEFF\nB3"}}
+	// export、err 是导出结果。
+	export, err := NewService(repository).ExportUnsold(context.Background(), 7, 8)
+	if err != nil || string(export.Body) != "B1\nB2\nB3\n" {
+		t.Fatalf("导出内容 %q err=%v", export.Body, err)
+	}
+}
+
 // TestServiceExportSold 验证已售 CSV 的 BOM、列头、状态标签、北京时间和公式注入防护。
 func TestServiceExportSold(t *testing.T) {
 	// repository 是被测服务依赖的内存仓储替身。
 	repository := &cardRepositoryStub{card: Card{ID: 8, UserID: 7, Type: "data", Name: ""}, saleRecords: []SaleRecord{
-		{Content: "=cmd|x", Status: SaleStatusSold, CardName: "组A", CookieID: "c1", OrderID: "o1", ItemID: "i1", BuyerID: "b,1", SoldAt: 1700000000},
+		{Content: "=cmd|x", Status: SaleStatusSold, CardName: "组A", CookieID: "c1", OrderID: "o1", ItemID: "i1", BuyerID: "b,1", SoldAt: 1700000000, CostCents: 1205, Source: SaleSourceManual},
 		{Content: "plain", Status: SaleStatusReserved, CreatedAt: 1700000000},
 		{Content: "empty-time", Status: SaleStatusReserved},
 	}}
@@ -141,7 +152,7 @@ func TestServiceExportSold(t *testing.T) {
 		t.Fatalf("应带 BOM 与列头: %q", body)
 	}
 	for /* want 是 CSV 中必须出现的片段 */ _, want := range []string{
-		"'=cmd|x,已售,组A,c1,o1,i1,\"b,1\",2023-11-15 06:13:20", "plain,待核对,,,,,,2023-11-15 06:13:20", "empty-time,待核对,,,,,,\n",
+		"'=cmd|x,已售,组A,c1,o1,i1,\"b,1\",2023-11-15 06:13:20,12.05,手动补录\n", "plain,待核对,,,,,,2023-11-15 06:13:20,0.00,自动发货\n", "empty-time,待核对,,,,,,,0.00,自动发货\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("CSV 缺少 %q:\n%s", want, body)

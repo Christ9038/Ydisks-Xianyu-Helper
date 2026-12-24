@@ -236,6 +236,52 @@ export interface CardSaleRecord {
   buyerId: string;
   /** 确认售出的 Unix 毫秒时间；待核对记录回退为扣库存时间。 */
   soldAtMs: number;
+  /** 该条记录的成本（元，两位小数文本）。 */
+  cost: string;
+  /** 记录来源：auto 为自动发货写入，manual 为手动补录。 */
+  source: 'auto' | 'manual';
+}
+
+/** 手动补录已售的提交内容；content 为卡密明文，只在提交期间持有。 */
+export interface ManualSaleInput {
+  /** 已发出的一条卡密。 */
+  content: string;
+  /** 关联订单号，空文本表示不关联。 */
+  orderId: string;
+  /** 售出时刻的 Unix 秒；0 表示由服务端取当前时间。 */
+  soldAt: number;
+  /** 成本（元）。 */
+  unitCost: string;
+  /** 用户是否已确认卡密不在库存时只补录记录。 */
+  allowMissingStock: boolean;
+}
+
+/** 批量修正成本的范围与目标成本。 */
+export interface SaleCostBackfillInput {
+  /** 售出时间起点的 Unix 秒（包含）；0 表示不限。 */
+  soldFrom: number;
+  /** 售出时间终点的 Unix 秒（不包含）；0 表示不限。 */
+  soldBefore: number;
+  /** 是否连同已有成本的记录一起修正。 */
+  includeCosted: boolean;
+  /** 目标成本（元）。 */
+  unitCost: string;
+}
+
+/** 批量修正成本的预览结果，金额为两位小数的元文本。 */
+export interface SaleCostPreview {
+  /** 会影响的售出记录数。 */
+  records: number;
+  /** 会影响的订单数。 */
+  orders: number;
+  /** 将写入每条记录的成本。 */
+  unitCost: string;
+  /** 当前成本合计。 */
+  oldCost: string;
+  /** 修正后成本合计。 */
+  newCost: string;
+  /** 服务端返回的范围指纹，提交时原样带回。 */
+  token: string;
 }
 
 /** 售出记录分页查询条件。 */

@@ -213,10 +213,77 @@ func saleApplicationModels(records []db.CardSaleRecord) []cardsapp.SaleRecord {
 		result = append(result, cardsapp.SaleRecord{
 			ID: record.ID, CardID: record.CardID, CardName: record.CardName, CardType: record.CardType, Content: record.Content,
 			Status: record.Status, CookieID: record.CookieID, OrderID: record.OrderID, ItemID: record.ItemID,
-			BuyerID: record.BuyerID, CreatedAt: record.CreatedAt, SoldAt: record.SoldAt,
+			BuyerID: record.BuyerID, CreatedAt: record.CreatedAt, SoldAt: record.SoldAt, CostCents: record.CostCents, Source: record.Source,
 		})
 	}
 	return result
+}
+
+// RecordManualSale 把手动补录转换为数据库事务，并把数据库错误映射为应用层错误。
+func (r *CardsRepository) RecordManualSale(ctx context.Context, sale cardsapp.ManualSale) (int64, bool, error) {
+	// err 保存仓储依赖校验错误。
+	if err := r.validate(); err != nil {
+		return 0, false, err
+	}
+	// recordID、removed、err 保存台账标识、是否从库存移除及错误。
+	recordID, removed, err := r.store.Cards.RecordManualSale(ctx, db.ManualSale{
+		UserID: sale.UserID, CardID: sale.CardID, Content: sale.Content, OrderID: sale.OrderID, OrderStatuses: sale.OrderStatuses,
+		SoldAt: sale.SoldAt, CostCents: sale.CostCents, AllowMissingStock: sale.AllowMissingStock,
+	})
+	return recordID, removed, saleCorrectionError(err, cardsapp.ErrNotFound)
+}
+
+// UpdateSaleCost 修改单条售出记录成本；卡密组归属已由应用服务确认，因此缺失一律视为记录不存在。
+func (r *CardsRepository) UpdateSaleCost(ctx context.Context, userID, cardID, recordID, costCents int64) error {
+	// err 保存仓储依赖校验错误。
+	if err := r.validate(); err != nil {
+		return err
+	}
+	return saleCorrectionError(r.store.Cards.UpdateSaleCost(ctx, userID, cardID, recordID, costCents), cardsapp.ErrSaleRecordNotFound)
+}
+
+// PreviewSaleCosts 汇总批量修正范围。
+func (r *CardsRepository) PreviewSaleCosts(ctx context.Context, scope cardsapp.SaleCostScope) (cardsapp.SaleCostSummary, error) {
+	// err 保存仓储依赖校验错误。
+	if err := r.validate(); err != nil {
+		return cardsapp.SaleCostSummary{}, err
+	}
+	// summary、err 保存数据库汇总及错误。
+	summary, err := r.store.Cards.PreviewSaleCosts(ctx, db.SaleCostFilter(scope))
+	return cardsapp.SaleCostSummary(summary), err
+}
+
+// ApplySaleCosts 提交批量修正，范围变化映射为应用层冲突错误。
+func (r *CardsRepository) ApplySaleCosts(ctx context.Context, scope cardsapp.SaleCostScope, costCents int64, fingerprint string) (int, error) {
+	// err 保存仓储依赖校验错误。
+	if err := r.validate(); err != nil {
+		return 0, err
+	}
+	// updated、err 保存范围内的记录数及错误。
+	updated, err := r.store.Cards.ApplySaleCosts(ctx, db.SaleCostFilter(scope), costCents, fingerprint)
+	return updated, saleCorrectionError(err, cardsapp.ErrNotFound)
+}
+
+// saleCorrectionError 把台账修正的数据库错误映射为应用层错误；missing 是资源缺失时使用的错误，其他错误原样返回。
+func saleCorrectionError(err, missing error) error {
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		return missing
+	case errors.Is(err, db.ErrSaleCardNotData):
+		return cardsapp.ErrManualSaleNotData
+	case errors.Is(err, db.ErrSaleAlreadyRecorded):
+		return cardsapp.ErrSaleAlreadyRecorded
+	case errors.Is(err, db.ErrSaleNotInStock):
+		return cardsapp.ErrSaleNotInStock
+	case errors.Is(err, db.ErrSaleOrderNotFound):
+		return cardsapp.ErrSaleOrderNotFound
+	case errors.Is(err, db.ErrSaleOrderStatus):
+		return cardsapp.ErrSaleOrderStatus
+	case errors.Is(err, db.ErrSaleCostChanged):
+		return cardsapp.ErrSaleCostChanged
+	default:
+		return err
+	}
 }
 
 // validate 检查卡券适配器是否具备 Store 与 Cards 子仓储。

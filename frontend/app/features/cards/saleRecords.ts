@@ -6,9 +6,9 @@ import type { CardExportScope,CardSalePage,CardSaleQuery,CardSaleStatus } from '
 // defaultSaleQuery 是打开库存记录弹窗时的初始查询：不筛选状态和搜索词，第一页，每页 20 条。
 const defaultSaleQuery: CardSaleQuery = { status: '', search: '', page: 1, pageSize: 20 };
 
-// unsoldLines 把 data 卡密组的库存正文拆成未售卡密行：统一换行、去除首尾空白并丢弃空行，与服务端导出口径一致。
+// unsoldLines 把 data 卡密组的库存正文拆成未售卡密行：统一换行（含单独的回车）、去除首尾空白并丢弃空行，与服务端导出口径一致。
 export const unsoldLines = (dataContent: string | undefined): string[] =>
-  (dataContent ?? '').split(/\r?\n/).map(/* line 是库存正文中的一行。 */ line => line.trim()).filter(Boolean);
+  (dataContent ?? '').split(/\r\n|\r|\n/).map(/* line 是库存正文中的一行。 */ line => line.trim()).filter(Boolean);
 
 // errorText 把请求失败原因转换为可展示的中文提示，取消错误由调用方在此之前过滤。
 const errorText = (error: unknown, fallback: string): string => (error instanceof Error && error.message ? error.message : fallback);

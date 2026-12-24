@@ -3066,6 +3066,242 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    post:
+      operationId: postApiV1CardsBycard_idSaleRecords
+      summary: postApiV1CardsBycard_idSaleRecords
+      description: 手动补录一条已在系统外发出的卡密：卡密仍在库存时同一事务内移除并写入已售记录；不发送消息，也不改变订单。不在库存返回 409 card_not_in_stock，不在库存且已有记录返回 409 card_already_recorded，关联订单不是已发货或已完成返回 409 order_not_shipped。仅限登录会话。
+      parameters:
+        - name: card_id
+          in: path
+          required: true
+          schema:
+            type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualCardSaleRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualCardSaleResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/cards/{card_id}/sale-records/{record_id}/cost":
+    put:
+      operationId: putApiV1CardsBycard_idSaleRecordsByrecord_idCost
+      summary: putApiV1CardsBycard_idSaleRecordsByrecord_idCost
+      description: 修改单条售出记录的成本并保留修改痕迹，不影响卡密组成本单价和后续发卡。仅限登录会话。
+      parameters:
+        - name: card_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: record_id
+          in: path
+          required: true
+          schema:
+            type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardSaleCostRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/cards/{card_id}/sale-records/cost-backfill/preview":
+    post:
+      operationId: postApiV1CardsBycard_idSaleRecordsCostBackfillPreview
+      summary: postApiV1CardsBycard_idSaleRecordsCostBackfillPreview
+      description: 预览批量成本修正，只包含关联订单为已发货或已完成的售出记录；不做修改。仅限登录会话。
+      parameters:
+        - name: card_id
+          in: path
+          required: true
+          schema:
+            type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardSaleCostBackfillRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSaleCostPreviewResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/cards/{card_id}/sale-records/cost-backfill":
+    post:
+      operationId: postApiV1CardsBycard_idSaleRecordsCostBackfill
+      summary: postApiV1CardsBycard_idSaleRecordsCostBackfill
+      description: 按预览结果批量修正售出成本并逐条留痕；记录在预览后变化时返回 409 sale_cost_changed 且不做修改。仅限登录会话。
+      parameters:
+        - name: card_id
+          in: path
+          required: true
+          schema:
+            type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardSaleCostBackfillApplyRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSaleCostApplyResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/cards/{card_id}/export":
     get:
       operationId: getApiV1CardsBycard_idExport
@@ -11279,7 +11515,7 @@ components:
           items: {$ref: '#/components/schemas/CardBatchResultResponse'}
     CardSaleRecordResponse:
       type: object
-      required: [id, card_id, card_name, card_type, content, status, cookie_id, order_id, item_id, buyer_id, created_at, sold_at]
+      required: [id, card_id, card_name, card_type, content, status, cookie_id, order_id, item_id, buyer_id, created_at, sold_at, cost, source]
       properties:
         id: {type: integer}
         card_id: {type: integer}
@@ -11293,6 +11529,62 @@ components:
         buyer_id: {type: string}
         created_at: {type: integer, description: 扣减库存时刻（Unix 秒）。}
         sold_at: {type: integer, description: 确认售出时刻（Unix 秒），未确认为 0。}
+        cost: {type: string, description: 该条记录的成本（元，两位小数文本）。}
+        source: {type: string, enum: [auto, manual], description: auto 为自动发货写入，manual 为手动补录。}
+    ManualCardSaleRequest:
+      type: object
+      required: [content]
+      properties:
+        content: {type: string, description: 已发出的一条卡密，不能包含换行。}
+        order_id: {type: string, description: 关联的已发货或已完成订单号；为空时不计入销售统计。}
+        sold_at: {type: integer, minimum: 0, description: 售出时刻（Unix 秒），省略或 0 表示当前时间，不得晚于当前时间。}
+        unit_cost: {type: string, description: 成本（元，0 到 10000000、最多两位小数）；省略取卡密组当前成本单价，空字符串表示 0。}
+        allow_missing_stock: {type: boolean, description: 卡密不在库存时是否仍补录记录，默认 false。}
+    ManualCardSaleResponse:
+      type: object
+      required: [success, id, removed_from_stock]
+      properties:
+        success: {type: boolean}
+        id: {type: integer, description: 新售出记录标识。}
+        removed_from_stock: {type: boolean, description: 是否从未售库存移除了该卡密。}
+    CardSaleCostRequest:
+      type: object
+      required: [unit_cost]
+      properties:
+        unit_cost: {type: string, description: 新成本（元，0 到 10000000、最多两位小数）；空字符串表示 0。}
+    CardSaleCostBackfillRequest:
+      type: object
+      properties:
+        sold_from: {type: integer, minimum: 0, description: 售出时间起点（Unix 秒，包含），省略或 0 表示不限。}
+        sold_before: {type: integer, minimum: 0, description: 售出时间终点（Unix 秒，不包含），省略或 0 表示不限。}
+        include_costed: {type: boolean, description: 是否连同已有成本的记录一起修正；省略时只处理成本为 0 的记录。}
+        unit_cost: {type: string, description: 目标成本（元）；省略取卡密组当前成本单价。}
+    CardSaleCostBackfillApplyRequest:
+      type: object
+      required: [unit_cost, preview_token]
+      properties:
+        sold_from: {type: integer, minimum: 0, description: 售出时间起点（Unix 秒，包含），省略或 0 表示不限。}
+        sold_before: {type: integer, minimum: 0, description: 售出时间终点（Unix 秒，不包含），省略或 0 表示不限。}
+        include_costed: {type: boolean, description: 是否连同已有成本的记录一起修正；省略时只处理成本为 0 的记录。}
+        unit_cost: {type: string, description: 预览返回的目标成本（元）。}
+        preview_token: {type: string, minLength: 1, description: 预览返回的范围指纹；记录在预览后变化时返回 409。}
+    CardSaleCostPreviewResponse:
+      type: object
+      required: [success, records, orders, unit_cost, old_cost, new_cost, preview_token]
+      properties:
+        success: {type: boolean}
+        records: {type: integer, description: 会影响的售出记录数。}
+        orders: {type: integer, description: 会影响的订单数。}
+        unit_cost: {type: string, description: 将写入每条记录的成本（元）。}
+        old_cost: {type: string, description: 当前成本合计（元）。}
+        new_cost: {type: string, description: 修正后成本合计（元）。}
+        preview_token: {type: string, description: 命中记录及其成本的指纹，提交时原样带回。}
+    CardSaleCostApplyResponse:
+      type: object
+      required: [success, updated]
+      properties:
+        success: {type: boolean}
+        updated: {type: integer, description: 已设为目标成本的记录数。}
     CardSaleRecordListResponse:
       type: object
       required: [success, data, total, page, page_size, total_pages]
