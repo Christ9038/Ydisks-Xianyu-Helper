@@ -62,8 +62,8 @@ vi.mock('../components/BatchCardImportModal', /* batchModalMockFactory 提供批
 
 vi.mock('../components/CardStockDialog', /* stockDialogMockFactory 用可观察的替身代替库存记录弹窗。 */ () => ({
   // 卡密库存弹窗替身：card 是传入的卡密组（id、name），onClose 是关闭回调。
-  CardStockDialog: /* CardStockDialogMock 展示收到的卡密组，并暴露关闭按钮。 */ ({ card, onClose }: { /* card 是传入的卡密组。 */ card: { /* id 是卡密组标识。 */ id: number; /* name 是卡密组名称。 */ name: string }; /* onClose 是关闭回调。 */ onClose: () => void }) => (
-    <div role="dialog" aria-label="库存记录替身">{card.id}:{card.name}<button onClick={onClose}>关闭替身</button></div>
+  CardStockDialog: /* CardStockDialogMock 展示收到的卡密组，并暴露关闭按钮。 */ ({ card, onClose, onChanged }: { /* onChanged 是写入成功回调。 */ onChanged: () => void; /* card 是传入的卡密组。 */ card: { /* id 是卡密组标识。 */ id: number; /* name 是卡密组名称。 */ name: string }; /* onClose 是关闭回调。 */ onClose: () => void }) => (
+    <div role="dialog" aria-label="库存记录替身">{card.id}:{card.name}<button onClick={onClose}>关闭替身</button><button onClick={onChanged}>写入替身</button></div>
   ),
 }));
 
@@ -130,6 +130,8 @@ describe('CardList 页面组合行为', /* 当前回调验证卡密筛选、批�
 
     fireEvent.click(screen.getByLabelText('查看卡密 库存一 库存记录'));
     expect(screen.getByRole('dialog', { name: '库存记录替身' }).textContent).toContain('1:库存一');
+    fireEvent.click(screen.getByText('写入替身'));
+    expect(cardListMocks.loadCards).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText('关闭替身'));
     expect(screen.queryByRole('dialog', { name: '库存记录替身' })).toBeNull();
 

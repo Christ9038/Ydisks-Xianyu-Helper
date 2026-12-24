@@ -49,8 +49,10 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
   } = cardActions;
   // batchState 批量发布状态。
   const batchState = useCardBatchActions({ dataCards, loadCards });
-  // stockCard 是正在查看库存记录的卡密组；为空表示弹窗关闭，属于页面瞬时 UI 状态。
-  const [stockCard, setStockCard] = React.useState<Card | null>(null);
+  // stockCardId 是正在查看库存记录的卡密组标识；为空表示弹窗关闭。只存标识，补录后库存刷新能直接反映到弹窗。
+  const [stockCardId, setStockCardId] = React.useState<number | null>(null);
+  // stockCard 是从最新列表派生的卡密组；卡密组已被删除时弹窗随之关闭。
+  const stockCard = cards.find(/* card 是列表中的一个卡密组。 */ card => card.id === stockCardId);
 
   return (
     <div className="min-w-0 space-y-8 animate-fade-in">
@@ -204,7 +206,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                       <div className="flex items-center justify-end gap-0.5">
                         {(card.type === 'data' || card.type === 'api') && (
                           <button
-                            onClick={/* 打开该卡密组的库存记录弹窗。 */ () => setStockCard(card)}
+                            onClick={/* 打开该卡密组的库存记录弹窗。 */ () => setStockCardId(card.id)}
                             aria-label={`查看卡密 ${card.name} 库存记录`}
                             className="rounded-lg p-2.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-ink lg:p-1.5"
                             title="库存记录"
@@ -244,7 +246,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
       </div>
 
       {/* 库存记录弹窗：按卡密组 key 挂载，切换卡密组会重置筛选并取消旧请求 */}
-      {stockCard && <CardStockDialog key={stockCard.id} card={stockCard} onClose={/* 关闭弹窗并丢弃卡密明文。 */ () => setStockCard(null)} />}
+      {stockCard && <CardStockDialog key={stockCard.id} card={stockCard} onChanged={/* 补录或修正成功后刷新库存与已售数量。 */ () => void loadCards()} onClose={/* 关闭弹窗并丢弃卡密明文。 */ () => setStockCardId(null)} />}
 
       {/* 编辑卡密弹窗 - 使用 Portal */}
       {showEditModal && selectedCard && createPortal(

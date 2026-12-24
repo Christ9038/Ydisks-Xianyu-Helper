@@ -68,14 +68,37 @@ On phones, each card group shows its name, group ID, type, and stock in a separa
 
 ## Unit cost
 
-Batch-data and API card groups have an optional **成本单价** (unit cost, in yuan, 0–10,000,000 with up to two decimals) in the create and edit dialogs; leave it empty for zero. Every card sent records the group's unit cost at that moment, so changing the cost later only affects cards sent afterwards. Sales Statistics uses these records for total cost and gross profit (see [Sales Statistics](Sales-Statistics)). Text and image cards have no cost field. The API field is `unit_cost` (a yuan string) on card create/update and in the card list.
+Batch-data and API card groups have an optional **成本单价** (unit cost, in yuan, 0–10,000,000 with up to two decimals) in the create and edit dialogs; leave it empty for zero. Every card sent records the group's unit cost at that moment, so changing the cost later only affects cards sent afterwards; recorded sales can be corrected explicitly (see "Correct sold costs" below). Sales Statistics uses these records for total cost and gross profit (see [Sales Statistics](Sales-Statistics)). Text and image cards have no cost field. The API field is `unit_cost` (a yuan string) on card create/update and in the card list.
 
 ## Sales ledger (sold / unsold)
 
 Click the "Inventory records" icon in the list's action column to open the **Inventory records** dialog (available for batch-data and API cards):
 
 - **Unsold** tab (batch-data cards only; API cards fetch codes remotely at delivery and only have the Sold tab): remaining cards (preview shows the first part only) and **Export unsold TXT**, one card per line, ready to import again.
-- **Sold** tab: every card sent, with status, order ID and time; filter by status (all / sold / pending check) and search by order ID (exact match) or card text; **export sold CSV** (columns: card, status, card group, account, order ID, item ID, buyer ID, sold time in Beijing time; the headers are in Chinese).
+- **Sold** tab: every card sent, with status, order ID and time; filter by status (all / sold / pending check) and search by order ID (exact match) or card text; **export sold CSV** (columns: card, status, card group, account, order ID, item ID, buyer ID, sold time in Beijing time, cost in yuan, source; the headers are in Chinese).
 - Status **sold** means the send was confirmed. **Pending check** (`reserved`) means the send result was uncertain and needs manual verification; do not resend blindly.
-- Stock deduction and the ledger entry are written in one transaction. Cards sent before the ledger existed are not listed.
+- Stock deduction and the ledger entry are written in one transaction. Cards sent before the ledger existed are not listed; add them with "Mark as sold manually" below.
 - Records are visible only to the owning user. The cards sent for one order can also be viewed in Orders (see [Orders](Orders)).
+
+### Mark as sold manually
+
+Cards you sent outside the helper can be added to the ledger. Only batch-data groups support this: click **标记已售** (mark as sold) next to a card on the **Unsold** tab, or **补录已售** (add a sale) on the **Sold** tab to type one in.
+
+- If the card is still in stock, it is removed from stock and recorded as sold. If the stock contains duplicate lines, only one is removed.
+- If the card is no longer in stock, you are asked to confirm before only the record is added.
+- Duplicate lines still in stock can be marked one by one; a card that is no longer in stock and already has a sold or pending-check record cannot be added again.
+- The order ID is optional and must be one of your shipped or completed orders; the account, item and buyer are read from the order. Orders awaiting shipment cannot be linked, because they may still be delivered automatically.
+- Without an order ID, only the card record is added and its cost is not counted in Sales Statistics.
+- An empty sold time means now. The cost defaults to the group's current unit cost.
+- No message is sent to the buyer and the order status does not change. Running full delivery on a linked order later asks for a second confirmation.
+
+These records are labelled **手动补录** (added manually). They cannot be undone in the page, so check them before submitting.
+
+### Correct sold costs
+
+Available for batch-data and API groups. It only affects sales records and Sales Statistics, not the group's unit cost or later deliveries:
+
+- **Single record**: click the cost of a record on the **Sold** tab and edit it.
+- **Bulk**: click **批量修正成本** (bulk cost correction), choose a sold-date range (empty means unlimited, browser time zone) and a unit cost, preview the affected records, orders and amounts, then confirm. By default only records with zero cost are changed; tick the box to overwrite existing costs too. Only records linked to shipped or completed orders are included. If the records change after the preview, the submission is rejected and you need to preview again.
+
+Every change keeps the old cost, new cost and time in the database. Text and image cards have no sales records, so their cost cannot be corrected. These actions require a web login session; access tokens cannot use them.

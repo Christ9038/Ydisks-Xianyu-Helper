@@ -857,7 +857,71 @@ export interface paths {
          */
         get: operations["getApiV1CardsBycard_idSaleRecords"];
         put?: never;
+        /**
+         * postApiV1CardsBycard_idSaleRecords
+         * @description 手动补录一条已在系统外发出的卡密：卡密仍在库存时同一事务内移除并写入已售记录；不发送消息，也不改变订单。不在库存返回 409 card_not_in_stock，不在库存且已有记录返回 409 card_already_recorded，关联订单不是已发货或已完成返回 409 order_not_shipped。仅限登录会话。
+         */
+        post: operations["postApiV1CardsBycard_idSaleRecords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/{card_id}/sale-records/{record_id}/cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * putApiV1CardsBycard_idSaleRecordsByrecord_idCost
+         * @description 修改单条售出记录的成本并保留修改痕迹，不影响卡密组成本单价和后续发卡。仅限登录会话。
+         */
+        put: operations["putApiV1CardsBycard_idSaleRecordsByrecord_idCost"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/{card_id}/sale-records/cost-backfill/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * postApiV1CardsBycard_idSaleRecordsCostBackfillPreview
+         * @description 预览批量成本修正，只包含关联订单为已发货或已完成的售出记录；不做修改。仅限登录会话。
+         */
+        post: operations["postApiV1CardsBycard_idSaleRecordsCostBackfillPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cards/{card_id}/sale-records/cost-backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * postApiV1CardsBycard_idSaleRecordsCostBackfill
+         * @description 按预览结果批量修正售出成本并逐条留痕；记录在预览后变化时返回 409 sale_cost_changed 且不做修改。仅限登录会话。
+         */
+        post: operations["postApiV1CardsBycard_idSaleRecordsCostBackfill"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3785,6 +3849,78 @@ export interface components {
             created_at: number;
             /** @description 确认售出时刻（Unix 秒），未确认为 0。 */
             sold_at: number;
+            /** @description 该条记录的成本（元，两位小数文本）。 */
+            cost: string;
+            /**
+             * @description auto 为自动发货写入，manual 为手动补录。
+             * @enum {string}
+             */
+            source: "auto" | "manual";
+        };
+        ManualCardSaleRequest: {
+            /** @description 已发出的一条卡密，不能包含换行。 */
+            content: string;
+            /** @description 关联的已发货或已完成订单号；为空时不计入销售统计。 */
+            order_id?: string;
+            /** @description 售出时刻（Unix 秒），省略或 0 表示当前时间，不得晚于当前时间。 */
+            sold_at?: number;
+            /** @description 成本（元，0 到 10000000、最多两位小数）；省略取卡密组当前成本单价，空字符串表示 0。 */
+            unit_cost?: string;
+            /** @description 卡密不在库存时是否仍补录记录，默认 false。 */
+            allow_missing_stock?: boolean;
+        };
+        ManualCardSaleResponse: {
+            success: boolean;
+            /** @description 新售出记录标识。 */
+            id: number;
+            /** @description 是否从未售库存移除了该卡密。 */
+            removed_from_stock: boolean;
+        };
+        CardSaleCostRequest: {
+            /** @description 新成本（元，0 到 10000000、最多两位小数）；空字符串表示 0。 */
+            unit_cost: string;
+        };
+        CardSaleCostBackfillRequest: {
+            /** @description 售出时间起点（Unix 秒，包含），省略或 0 表示不限。 */
+            sold_from?: number;
+            /** @description 售出时间终点（Unix 秒，不包含），省略或 0 表示不限。 */
+            sold_before?: number;
+            /** @description 是否连同已有成本的记录一起修正；省略时只处理成本为 0 的记录。 */
+            include_costed?: boolean;
+            /** @description 目标成本（元）；省略取卡密组当前成本单价。 */
+            unit_cost?: string;
+        };
+        CardSaleCostBackfillApplyRequest: {
+            /** @description 售出时间起点（Unix 秒，包含），省略或 0 表示不限。 */
+            sold_from?: number;
+            /** @description 售出时间终点（Unix 秒，不包含），省略或 0 表示不限。 */
+            sold_before?: number;
+            /** @description 是否连同已有成本的记录一起修正；省略时只处理成本为 0 的记录。 */
+            include_costed?: boolean;
+            /** @description 预览返回的目标成本（元）。 */
+            unit_cost: string;
+            /** @description 预览返回的范围指纹；记录在预览后变化时返回 409。 */
+            preview_token: string;
+        };
+        CardSaleCostPreviewResponse: {
+            success: boolean;
+            /** @description 会影响的售出记录数。 */
+            records: number;
+            /** @description 会影响的订单数。 */
+            orders: number;
+            /** @description 将写入每条记录的成本（元）。 */
+            unit_cost: string;
+            /** @description 当前成本合计（元）。 */
+            old_cost: string;
+            /** @description 修正后成本合计（元）。 */
+            new_cost: string;
+            /** @description 命中记录及其成本的指纹，提交时原样带回。 */
+            preview_token: string;
+        };
+        CardSaleCostApplyResponse: {
+            success: boolean;
+            /** @description 已设为目标成本的记录数。 */
+            updated: number;
         };
         CardSaleRecordListResponse: {
             success: boolean;
@@ -9734,6 +9870,309 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1CardsBycard_idSaleRecords: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualCardSaleRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualCardSaleResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    putApiV1CardsBycard_idSaleRecordsByrecord_idCost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardSaleCostRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1CardsBycard_idSaleRecordsCostBackfillPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardSaleCostBackfillRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardSaleCostPreviewResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1CardsBycard_idSaleRecordsCostBackfill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardSaleCostBackfillApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardSaleCostApplyResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

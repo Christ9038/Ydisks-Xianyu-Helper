@@ -11,9 +11,12 @@ CardBatchResponse,
   CardSalePage,
   CardSaleQuery,
   CardSaleRecord,
+  ManualSaleInput,
+  SaleCostBackfillInput,
+  SaleCostPreview,
 MutationIDResponse,OperationResponse
 } from './models';
-import { type RequestControlOptions } from '../../../shared/http/client';
+import { ApiError, type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, contractMultipartBody, runContractRequest } from '../../../shared/api-contract/client';
 import { collectionFrom } from '../../../shared/http/contract';
 import { filenameFromContentDisposition } from '../../../shared/browser/download';
@@ -159,6 +162,8 @@ const normalizeSaleRecord = (item: CardSaleRecordTransport): CardSaleRecord => (
   itemId: item.item_id,
   buyerId: item.buyer_id,
   soldAtMs: (item.sold_at || item.created_at) * 1000,
+  cost: item.cost,
+  source: item.source,
 });
 
 // getCardSaleRecords 分页读取卡密组的售出记录；调用方通过 signal 在切换卡密组或关闭弹窗时取消旧请求。
@@ -172,6 +177,52 @@ export const getCardSaleRecords = async (cardId: number, query: CardSaleQuery, o
     signal,
   }), options);
   return { records: response.data.map(normalizeSaleRecord), total: response.total, totalPages: Math.max(1, response.total_pages) };
+};
+
+// recordManualSale 手动补录一条已售卡密；返回该卡密是否从未售库存移除。
+export const recordManualSale = async (cardId: number, input: ManualSaleInput, options?: RequestControlOptions): Promise<boolean> => {
+  // response 是补录结果，不含卡密明文。
+  const response = await runContractRequest(/* signal 控制补录请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/{card_id}/sale-records', {
+    params: { path: { card_id: String(cardId) } },
+    body: { content: input.content, order_id: input.orderId || undefined, sold_at: input.soldAt || undefined, unit_cost: input.unitCost, allow_missing_stock: input.allowMissingStock },
+    signal,
+  }), options);
+  return response.removed_from_stock;
+};
+
+// isCardNotInStockError 判断补录失败是否因为卡密不在库存；此时需要用户确认只补录记录。
+export const isCardNotInStockError = (error: unknown): boolean => error instanceof ApiError && error.code === 'card_not_in_stock';
+
+// updateSaleCost 修改单条售出记录的成本（元）。
+export const updateSaleCost = async (cardId: number, recordId: number, unitCost: string, options?: RequestControlOptions): Promise<void> => {
+  await runContractRequest(/* signal 控制成本修改请求的取消和超时。 */ signal => contractClient.PUT('/api/v1/cards/{card_id}/sale-records/{record_id}/cost', {
+    params: { path: { card_id: String(cardId), record_id: String(recordId) } }, body: { unit_cost: unitCost }, signal,
+  }), options);
+};
+
+// saleCostScopeBody 把批量修正范围转换为请求字段，不限的边界省略。
+const saleCostScopeBody = (input: SaleCostBackfillInput) => ({
+  sold_from: input.soldFrom || undefined, sold_before: input.soldBefore || undefined, include_costed: input.includeCosted,
+});
+
+// previewSaleCosts 预览批量修正会影响的记录与金额，不做修改。
+export const previewSaleCosts = async (cardId: number, input: SaleCostBackfillInput, options?: RequestControlOptions): Promise<SaleCostPreview> => {
+  // response 是服务端按当前台账计算的预览。
+  const response = await runContractRequest(/* signal 控制预览请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/{card_id}/sale-records/cost-backfill/preview', {
+    params: { path: { card_id: String(cardId) } }, body: { ...saleCostScopeBody(input), unit_cost: input.unitCost }, signal,
+  }), options);
+  return { records: response.records, orders: response.orders, unitCost: response.unit_cost, oldCost: response.old_cost, newCost: response.new_cost, token: response.preview_token };
+};
+
+// applySaleCosts 按用户确认的预览提交批量修正，返回修正的记录数；预览过期时服务端返回 409。
+export const applySaleCosts = async (cardId: number, input: SaleCostBackfillInput, preview: SaleCostPreview, options?: RequestControlOptions): Promise<number> => {
+  // response 是批量修正结果。
+  const response = await runContractRequest(/* signal 控制批量修正请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/{card_id}/sale-records/cost-backfill', {
+    params: { path: { card_id: String(cardId) } },
+    body: { ...saleCostScopeBody(input), unit_cost: preview.unitCost, preview_token: preview.token },
+    signal,
+  }), options);
+  return response.updated;
 };
 
 // exportCard 下载卡密导出文件：unsold 为 data 卡密组当前库存 TXT，sold 为售出记录 CSV；文件名取自 Content-Disposition。

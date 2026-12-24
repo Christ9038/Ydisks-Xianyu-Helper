@@ -338,14 +338,8 @@ type CardsPort interface {
 	// DeleteRestricted 供访问令牌删除卡券组，拒绝 API 卡。
 	DeleteRestricted(context.Context, int64, int64) error
 	AppendData(context.Context, int64, int64, string) (int, error)
-	// ListSaleRecords 分页读取所属卡密组的售出记录。
-	ListSaleRecords(context.Context, int64, int64, cardsapp.SaleListInput) (cardsapp.SalePage, error)
-	// ExportUnsold 导出 data 卡密组当前未售库存。
-	ExportUnsold(context.Context, int64, int64) (cardsapp.Export, error)
-	// ExportSold 导出卡密组的售出记录 CSV。
-	ExportSold(context.Context, int64, int64) (cardsapp.Export, error)
-	// SaleRecordsByOrder 读取用户名下某订单已发出的卡密（不限发出账号）；调用方必须先确认订单归属。
-	SaleRecordsByOrder(context.Context, int64, string) ([]cardsapp.SaleRecord, error)
+	// CardSalesPort 提供售出台账的读取、导出、手动补录与成本修正能力。
+	CardSalesPort
 }
 
 // APIRequestTesterPort 定义卡券 API 测试请求所需的最小应用能力。

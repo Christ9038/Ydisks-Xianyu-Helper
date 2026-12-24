@@ -246,6 +246,14 @@ type Repository interface {
 	AllSaleRecords(ctx context.Context, userID, cardID int64) ([]SaleRecord, error)
 	// SaleRecordsByOrder 返回用户名下某订单已发出的全部卡密（不限发出账号），按发出顺序排列。
 	SaleRecordsByOrder(ctx context.Context, userID int64, orderID string) ([]SaleRecord, error)
+	// RecordManualSale 在一个事务内扣除库存并写入已售台账，返回记录标识以及是否从库存移除。
+	RecordManualSale(ctx context.Context, sale ManualSale) (int64, bool, error)
+	// UpdateSaleCost 修改用户某条售出记录的成本（分）并留痕；记录不存在时返回 ErrSaleRecordNotFound。
+	UpdateSaleCost(ctx context.Context, userID, cardID, recordID, costCents int64) error
+	// PreviewSaleCosts 汇总批量修正会命中的记录，不做修改。
+	PreviewSaleCosts(ctx context.Context, scope SaleCostScope) (SaleCostSummary, error)
+	// ApplySaleCosts 修正范围内的成本并留痕；指纹与预览不一致时返回 ErrSaleCostChanged；返回范围内的记录数。
+	ApplySaleCosts(ctx context.Context, scope SaleCostScope, costCents int64, fingerprint string) (int, error)
 }
 
 // Service 编排卡券输入校验、用户归属和 CRUD 持久化。
@@ -589,17 +597,26 @@ func resolveUnitCost(draft *Draft, fallbackCents int64) error {
 		draft.unitCostCents = fallbackCents
 		return nil
 	}
+	// cents、err 是换算后的分值及校验错误。
+	cents, err := parseUnitCost(draft.UnitCost)
+	if err != nil {
+		return err
+	}
+	draft.unitCostCents = cents
+	return nil
+}
+
+// parseUnitCost 把用户填写的成本（元）换算为分；空白表示 0，格式或范围不合法时返回 ValidationError。
+func parseUnitCost(value string) (int64, error) {
 	// raw 是去除空白后的成本文本。
-	raw := strings.TrimSpace(draft.UnitCost)
+	raw := strings.TrimSpace(value)
 	if raw == "" {
-		draft.unitCostCents = 0
-		return nil
+		return 0, nil
 	}
 	// cents、err 是换算后的分值及格式错误。
 	cents, err := money.ParseYuanToCents(raw)
 	if err != nil || cents > money.MaxOrderAmountCents {
-		return &ValidationError{Message: "成本单价必须是 0 到 10000000 之间、最多两位小数的金额"}
+		return 0, &ValidationError{Message: "成本单价必须是 0 到 10000000 之间、最多两位小数的金额"}
 	}
-	draft.unitCostCents = cents
-	return nil
+	return cents, nil
 }

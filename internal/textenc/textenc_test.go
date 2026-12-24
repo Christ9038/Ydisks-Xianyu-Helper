@@ -19,3 +19,14 @@ func TestToUTF8(t *testing.T) {
 		t.Fatalf("got=%q", got)
 	}
 }
+
+// TestTrimLine 验证首尾 BOM 与空白任意交错时都会去除，中间内容保持不变。
+func TestTrimLine(t *testing.T) {
+	for /* input、want 是原始行与期望结果 */ input, want := range map[string]string{
+		"\uFEFFK1": "K1", " \uFEFF\tK1 \uFEFF": "K1", "a\uFEFF b": "a\uFEFF b", "\uFEFF": "", "": "",
+	} {
+		if /* got 是实际结果 */ got := TrimLine(input); got != want {
+			t.Fatalf("TrimLine(%q)=%q want=%q", input, got, want)
+		}
+	}
+}

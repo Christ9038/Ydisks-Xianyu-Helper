@@ -46,6 +46,37 @@ type cardRepositoryStub struct {
 	saleUserID int64
 	// saleOrderID 记录按订单查询收到的订单号。
 	saleOrderID string
+	// manualSale、costScope、costCents、costToken 记录修正用例收到的参数；costSummary 是预设汇总。
+	manualSale   ManualSale
+	costScope    SaleCostScope
+	costCents    int64
+	costRecordID int64
+	costToken    string
+	costSummary  SaleCostSummary
+}
+
+// RecordManualSale 记录补录参数并返回固定标识。
+func (r *cardRepositoryStub) RecordManualSale(_ context.Context, sale ManualSale) (int64, bool, error) {
+	r.manualSale = sale
+	return 31, true, r.saleErr
+}
+
+// UpdateSaleCost 记录单条成本修改参数。
+func (r *cardRepositoryStub) UpdateSaleCost(_ context.Context, _, _, recordID, costCents int64) error {
+	r.costRecordID, r.costCents = recordID, costCents
+	return r.saleErr
+}
+
+// PreviewSaleCosts 记录范围并返回预设汇总。
+func (r *cardRepositoryStub) PreviewSaleCosts(_ context.Context, scope SaleCostScope) (SaleCostSummary, error) {
+	r.costScope = scope
+	return r.costSummary, r.saleErr
+}
+
+// ApplySaleCosts 记录批量修正参数。
+func (r *cardRepositoryStub) ApplySaleCosts(_ context.Context, scope SaleCostScope, costCents int64, fingerprint string) (int, error) {
+	r.costScope, r.costCents, r.costToken = scope, costCents, fingerprint
+	return r.costSummary.Records, r.saleErr
 }
 
 // SaleCounts 返回预设已售数量。
