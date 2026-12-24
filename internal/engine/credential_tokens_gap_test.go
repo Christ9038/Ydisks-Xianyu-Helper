@@ -364,3 +364,32 @@ func TestRefreshTokenRiskRecoveryIsNotBlocked(t *testing.T) {
 		})
 	}
 }
+
+// supersededCaptchaHandler 模拟第二次滑块期间账号重新登录：前后两次报告验证通过，中间一次返回新登录凭证。
+type supersededCaptchaHandler struct {
+	recordingHandler
+	// calls 是验证次数。
+	calls int
+}
+
+// OnTokenCaptchaVerification 只在第二次验证时报告凭证已被重新登录取代。
+func (h *supersededCaptchaHandler) OnTokenCaptchaVerification(context.Context, string, string, string, string) (*mtop.RefreshResult, bool) {
+	h.calls++
+	return &mtop.RefreshResult{UpdatedCookies: "unb=123; _m_h5_tk=recovered;", CredentialSuperseded: h.calls == 2}, true
+}
+
+// TestRefreshTokenReloginDuringCaptchaResetsRisk 验证滑块期间重新登录后，旧会话的风控次数不计入新登录。
+func TestRefreshTokenReloginDuringCaptchaResetsRisk(t *testing.T) {
+	// client 每轮都返回风控。
+	client := &tokenFnMtop{fn: func(context.Context, string, string) (*mtop.RefreshResult, error) {
+		return nil, &mtop.RiskVerificationError{Ret: []string{"FAIL_SYS_USER_VALIDATE"}, VerificationURL: "https://verify.example"}
+	}}
+	// acc 是被测账号。
+	acc, _ := gapCredentialAccount(t, client)
+	// handler 记录验证次数。
+	handler := &supersededCaptchaHandler{}
+	acc.handler = handler
+	if _, _, err := acc.refreshToken(context.Background()); err == nil || mtop.IsRiskVerificationErr(err) || handler.calls != 3 { // err 是三轮用尽后的错误。
+		t.Fatalf("calls=%d err=%v", handler.calls, err)
+	}
+}

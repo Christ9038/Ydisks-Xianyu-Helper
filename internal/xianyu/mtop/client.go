@@ -169,6 +169,7 @@ type RefreshResult struct {
 	CookieSnapshot         []cookierefresh.BrowserCookie // token 请求后的完整 Cookie Jar
 	CookieSnapshotComplete bool                          // true 表示快照权威完整；空切片代表 Cookie Jar 已被清空
 	CookieStateChanged     bool                          // true 表示本次响应明确更新或删除了 Cookie（包括更新后为空）
+	CredentialSuperseded   bool                          // true 表示风控验证期间账号已重新登录，UpdatedCookies 是新登录凭证而非验证结果
 }
 
 // FreshCaptchaResult 是重取 token 风控验证链接的结果。

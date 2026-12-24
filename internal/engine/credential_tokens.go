@@ -156,7 +156,10 @@ func (c *credentialCoordinator) refreshTokenWithMinGap(ctx context.Context, _ bo
 					c.failTokenAPI()
 					return "", "", reloadErr
 				}
-				riskRecovered = true
+				riskRecovered = !recovered.CredentialSuperseded
+				if recovered.CredentialSuperseded {
+					lastRiskErr = nil
+				}
 				// 重取地址时即使拿到了 accessToken，参考实现也不会直接采用；
 				// 它会清缓存后重新走一次标准 token 请求。
 				continue

@@ -35,6 +35,9 @@ func (c *outgoingMessageCoordinator) rollbackOutgoing(ctx context.Context, chatI
 	c.manualTakeover.forgetSystemSend(chatID, messageType, content)
 	if !isAutomaticSend(ctx) {
 		c.manualTakeover.restoreManual(chatID, mark)
+		if c.account != nil {
+			c.account.resumePendingReply(chatID)
+		}
 	}
 }
 
@@ -54,16 +57,22 @@ func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, m
 	// previous 是人工接管登记前的旧标记，发送失败时用于还原。
 	previous, _ := c.manualTakeover.manualSince(chatID)
 	c.manualTakeover.markManual(chatID, at)
-	return manualMark{at: at, previous: previous}
+	// mark 是本次人工发送的撤销与收口依据。
+	mark := manualMark{at: at, previous: previous}
+	if c.account != nil {
+		mark.pendingSeq = c.account.suspendPendingReply(chatID)
+	}
+	return mark
 }
 
 // settleOutgoing 在平台接受消息或结果不确定时调用：网页人工已经回答，与官方客户端人工回复一致，
-// 取消等待中的合并回复和未提交的生成，避免助手紧接着再答一次；明确未发送时不得调用，否则买家既等不到人工也等不到自动回复。
-func (c *outgoingMessageCoordinator) settleOutgoing(ctx context.Context, chatID string) {
+// 丢弃写入前已到达的买家消息，避免助手紧接着再答一次；明确未发送时不得调用，否则买家既等不到人工也等不到自动回复。
+// mark 是 noteOutgoing 返回的标记，发送期间新到的买家消息不受影响。
+func (c *outgoingMessageCoordinator) settleOutgoing(ctx context.Context, chatID string, mark manualMark) {
 	if c == nil || c.manualTakeover == nil || c.account == nil || isAutomaticSend(ctx) {
 		return
 	}
-	c.account.cancelPendingReply(chatID)
+	c.account.settlePendingReply(chatID, mark.pendingSeq)
 }
 
 // sendText 使用当前已注册 WebSocket 发送文本，并在平台接受后通知可选的聊天旁路。
@@ -104,11 +113,11 @@ func (c *outgoingMessageCoordinator) sendText(ctx context.Context, chatID, toUse
 			c.rollbackOutgoing(ctx, chatID, "text", text, manual)
 		} else {
 			echoWaiter.cancel()
-			c.settleOutgoing(ctx, chatID)
+			c.settleOutgoing(ctx, chatID, manual)
 		}
 		return classified
 	}
-	c.settleOutgoing(ctx, chatID)
+	c.settleOutgoing(ctx, chatID, manual)
 	// err 是自身回显确认失败原因；失败时必须把发送结果交给上层人工核对。
 	if err := c.confirmOutgoingEcho(ctx, echoWaiter, chatID); err != nil {
 		return err
@@ -168,11 +177,11 @@ func (c *outgoingMessageCoordinator) sendImage(ctx context.Context, chatID, toUs
 			c.rollbackOutgoing(ctx, chatID, "image", imageURL, manual)
 		} else {
 			echoWaiter.cancel()
-			c.settleOutgoing(ctx, chatID)
+			c.settleOutgoing(ctx, chatID, manual)
 		}
 		return classified
 	}
-	c.settleOutgoing(ctx, chatID)
+	c.settleOutgoing(ctx, chatID, manual)
 	return c.confirmOutgoingEcho(ctx, echoWaiter, chatID)
 }
 
@@ -258,11 +267,11 @@ func (c *outgoingMessageCoordinator) sendItemCard(ctx context.Context, chatID, t
 		if errors.Is(classified, automation.ErrMessageNotSent) {
 			c.rollbackOutgoing(ctx, chatID, "item", "", manual)
 		} else {
-			c.settleOutgoing(ctx, chatID)
+			c.settleOutgoing(ctx, chatID, manual)
 		}
 		return classified
 	}
-	c.settleOutgoing(ctx, chatID)
+	c.settleOutgoing(ctx, chatID, manual)
 	// contentBytes 是与本地 item 消息格式一致的规范出站正文。
 	contentBytes, marshalErr := json.Marshal(struct {
 		ItemID   string `json:"item_id"`

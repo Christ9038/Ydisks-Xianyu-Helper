@@ -45,6 +45,9 @@ func TestLoginRenewReportsRiskAndIgnoresStaleVerdict(t *testing.T) {
 		if risk == changed {
 			t.Fatalf("changed=%v risk=%v", changed, risk)
 		}
+		if held := scheduler.cooldown.IsRiskHeld("acc", accounts[0].Value); held != risk { // held 表示是否登记了风控暂停。
+			t.Fatalf("risk=%v held=%v", risk, held)
+		}
 		if changed {
 			// status 是登录日志状态；旧结论被忽略时应为 skipped。
 			var status string
@@ -117,5 +120,34 @@ func TestRiskHoldRequiresNewCredentialAndMinimumTime(t *testing.T) {
 	empty.MarkRisk("cid", "old")
 	if empty.IsRiskHeld("cid", "old") {
 		t.Fatal("空管理器不应暂停账号")
+	}
+}
+
+// TestLoginRenewRiskBaselineIgnoresConcurrentLogin 验证检查期间重新登录时，风控暂停以旧凭证登记，满最短时长后新登录可恢复检查。
+func TestLoginRenewRiskBaselineIgnoresConcurrentLogin(t *testing.T) {
+	// store、cleanup 是隔离数据库及清理函数。
+	store, cleanup := newSchedulerTestStore(t)
+	defer cleanup()
+	// account 是检查开始时的账号。
+	account := createSchedulerAccount(t, store, "acc", "unb=1; _m_h5_tk=old_1")
+	// server 在返回风控前写入新登录凭证。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := store.Cookies.UpdateValueExisting(context.Background(), "acc", "unb=1; _m_h5_tk=new_2"); err != nil { // err 是新凭证写入错误。
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ret":["RGV587_ERROR::SM::哎哟喂,被挤爆啦"],"data":{"url":"https://h5api.m.goofish.com/punish"}}`))
+	}))
+	defer server.Close()
+	// scheduler 指向本地桩服务。
+	scheduler := loginScheduler(store, server)
+	if !scheduler.loginRenewOne(context.Background(), "batch", account) {
+		t.Fatal("应报告风控")
+	}
+	// hold 是登记时刻提前后的暂停状态。
+	hold := scheduler.cooldown.riskByCookie["acc"]
+	hold.at = hold.at.Add(-riskHoldMinimum)
+	scheduler.cooldown.riskByCookie["acc"] = hold
+	if scheduler.cooldown.IsRiskHeld("acc", "unb=1; _m_h5_tk=new_2") {
+		t.Fatal("新登录不应被当成风控凭证持续暂停")
 	}
 }

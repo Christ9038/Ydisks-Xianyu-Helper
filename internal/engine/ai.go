@@ -558,11 +558,17 @@ var serviceAmountPrefixRe = regexp.MustCompile(`(?:运费|邮费|快递费|配�
 // rejectedAmountSuffixRe 匹配紧跟金额之后的拒绝用语：正文在否定买家出价，不是向买家报价（“50元卖不了”）。
 var rejectedAmountSuffixRe = regexp.MustCompile(`^\s*(?:的话|这个价|确实|真的|是)?\s*(?:不行|不卖|不能(?:卖|出|给|接受|成交|答应|同意)|不能\s*(?:$|[，。,.!！~～；;])|不可以|卖不了|出不了|做不到|太低|低了|不够|没法|无法)`)
 
+// flooredDiscountPrefixRe 匹配“优惠至少5元”“便宜最少5元”：减价词在前，数字仍是优惠幅度。
+var flooredDiscountPrefixRe = regexp.MustCompile(`(?:优惠|便宜|立减|减免|减|降价|降|省|让利|让)(?:了|你|您)?(?:最少|至少|不少)(?:了|于)?\s*$`)
+
 // floorAmountPrefixRe 匹配“最少950元”“至少950元”：数字是成交价下限，不是优惠幅度。
 var floorAmountPrefixRe = regexp.MustCompile(`(?:最少|至少|不少|不能少)(?:了|于)?\s*$`)
 
 // inclusiveServicePrefixRe 匹配“连运费50元”“包邮费50元”：数字是包含运费的总价，仍按成交价核对。
-var inclusiveServicePrefixRe = regexp.MustCompile(`(?:连|包|免)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+var inclusiveServicePrefixRe = regexp.MustCompile(`(?:连|包)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
+
+// excludedServicePrefixRe 匹配“不包邮费10元”“不含运费10元”：数字是另付的运费，不是总价。
+var excludedServicePrefixRe = regexp.MustCompile(`不(?:连|包|含|包含)(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
 
 // includedServicePrefixRe 匹配“含运费”：单独出现时数字是运费本身，只有后面紧跟成交用语才是总价。
 var includedServicePrefixRe = regexp.MustCompile(`含(?:运费|邮费|快递费|配送费)(?:一共|总共|共)?\s*$`)
@@ -570,8 +576,18 @@ var includedServicePrefixRe = regexp.MustCompile(`含(?:运费|邮费|快递费|
 // dealSuffixRe 匹配紧跟数字之后的成交用语。
 var dealSuffixRe = regexp.MustCompile(`^\s*(?:元|块)?钱?\s*(?:给你|给您|卖|成交|拿走|出给你)`)
 
-// nonPriceNumberPrefixRe 匹配没有货币单位的数字前的时间、日期或件数写法（“8:30给你”“买2给你”），这类数字不是报价。
-var nonPriceNumberPrefixRe = regexp.MustCompile(`(?:\d\s*[:：点月]|买|拍|第)\s*$`)
+// nonPriceNumberPrefixRe 匹配没有货币单位的数字前的时间、日期或序数写法（“8:30给你”“第2给你”），这类数字不是报价。
+var nonPriceNumberPrefixRe = regexp.MustCompile(`(?:\d\s*[:：点月]|第)\s*$`)
+
+// purchaseCountPrefixRe 与 purchaseCountSuffixRe 配合识别“买2给你优惠”“拍3给您送”中的件数；
+// “买50给你”没有赠送或优惠用语，仍按报价核对。
+var purchaseCountPrefixRe = regexp.MustCompile(`(?:买|拍)\s*$`)
+
+// purchaseCountSuffixRe 匹配紧跟件数之后的赠送或优惠用语。
+var purchaseCountSuffixRe = regexp.MustCompile(`^\s*(?:给你|给您)(?:送|赠|打折|打\d|优惠|便宜|减|免)`)
+
+// maxPurchaseCount 是按件数理解的数字上限，更大的数字一律按报价核对。
+const maxPurchaseCount = 9
 
 // offeredAmount 是正文中一处与成交价有关的金额。
 type offeredAmount struct {
@@ -603,15 +619,20 @@ func offeredAmounts(reply string) []offeredAmount {
 		// prefix、suffix 是金额两侧正文，用于判断该金额的语义。
 		prefix, suffix := reply[:match[0]], reply[match[1]:]
 		// totalPrice 表示数字虽紧跟运费用语，但实际是包含运费的成交总价。
-		totalPrice := inclusiveServicePrefixRe.MatchString(prefix) || includedServicePrefixRe.MatchString(prefix) && dealSuffixRe.MatchString(reply[digitsEnd:])
+		totalPrice := !excludedServicePrefixRe.MatchString(prefix) &&
+			(inclusiveServicePrefixRe.MatchString(prefix) || includedServicePrefixRe.MatchString(prefix) && dealSuffixRe.MatchString(reply[digitsEnd:]))
 		if serviceAmountPrefixRe.MatchString(prefix) && !totalPrice || rejectedAmountSuffixRe.MatchString(suffix) {
 			continue
 		}
-		if match[6] >= 0 && nonPriceNumberPrefixRe.MatchString(prefix) {
+		// purchaseCount 表示数字是购买件数而不是报价。
+		purchaseCount := value <= maxPurchaseCount && purchaseCountPrefixRe.MatchString(prefix) && purchaseCountSuffixRe.MatchString(reply[digitsEnd:])
+		if match[6] >= 0 && (purchaseCount || nonPriceNumberPrefixRe.MatchString(prefix)) {
 			// 只有“数字+给你”这种没有货币单位的写法才可能是时间或件数。
 			continue
 		}
-		amounts = append(amounts, offeredAmount{value: value, discount: discountAmountPrefixRe.MatchString(prefix) && !floorAmountPrefixRe.MatchString(prefix)})
+		// discount 表示数字是优惠幅度。
+		discount := flooredDiscountPrefixRe.MatchString(prefix) || discountAmountPrefixRe.MatchString(prefix) && !floorAmountPrefixRe.MatchString(prefix)
+		amounts = append(amounts, offeredAmount{value: value, discount: discount})
 	}
 	return amounts
 }

@@ -275,15 +275,12 @@ func (s *Scheduler) executeLoginRenew(ctx context.Context) {
 	}
 	// i、account 表示当前遍历过程中的i、account
 	for i, account := range accounts {
-		if s.isSessionCooled(account.ID) {
-			s.logger.Debug("login_renew session 冷却中，跳过", "account", account.ID)
-			continue
-		}
-		if s.cooldown.IsRiskHeld(account.ID, account.Value) {
+		if s.isSessionCooled(account.ID) || s.cooldown.IsRiskHeld(account.ID, account.Value) {
+			s.logger.Debug("login_renew session 冷却或风控暂停中，跳过", "account", account.ID)
 			continue
 		}
 		if s.loginRenewOne(ctx, batchID, account) {
-			s.holdRiskAccount(ctx, account)
+
 			s.logger.Warn("login_renew 触发平台风控验证，已停止本批次其余账号", "account", account.ID)
 			return
 		}
@@ -349,6 +346,13 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	} else {
 		mtopCtx, cookieSession = mtop.WithFlatCookieSession(runCtx, account.Value)
 	}
+	// riskBaseline 是风控结论对应的凭证；检查期间重新登录时仍以旧凭证登记，不把新登录当成被阻断的凭证。
+	riskBaseline := account.Value
+	defer func() {
+		if riskRequired {
+			s.cooldown.MarkRisk(account.ID, riskBaseline)
+		}
+	}()
 	// 登录态检查只使用当前快照；慢速 loginuser.get 不得持有共享凭证锁。
 	credentialUnlock()
 	credentialLocked = false
@@ -408,7 +412,7 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 			s.logger.Warn("login_renew 保存响应 Cookie Jar 失败", "account", account.ID, "err", persistErr)
 			return riskRequired
 		}
-		credentialUpdated = true
+		credentialUpdated, riskBaseline = true, value
 	}
 	if credentialSnapshotChanged && (callErr != nil || res == nil || res.Status != mtop.LoginStatusSuccess && res.Status != mtop.LoginStatusTokenRefreshed) {
 		// 失败结论只针对检查开始时的旧凭证，检查期间已有新凭证写入，不能据此把账号判为失效或触发续期。

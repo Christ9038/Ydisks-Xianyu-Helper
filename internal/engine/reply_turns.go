@@ -386,6 +386,48 @@ func (c *replyTurnCoordinator) discard(chatID string) {
 	}
 }
 
+// suspend 顶替会话尚未提交（或可中断）的轮次但保留等待消息，并返回当前最大登记序号；
+// 人工消息写入平台之前调用，之后按结果用 discardThrough 丢弃或由防抖重新开始。
+func (c *replyTurnCoordinator) suspend(chatID string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.chats[chatID]; state != nil { // state 是该会话的合并状态。
+		if turn := state.turn; turn != nil && !turn.superseded && (!turn.committed || turn.interruptible) { // turn 是正在运行的轮次。
+			turn.superseded = true
+			turn.cancel()
+		}
+	}
+	return c.seq
+}
+
+// discardThrough 只丢弃登记序号不超过 seq 的等待消息；更晚到达的买家消息及其轮次保留。
+func (c *replyTurnCoordinator) discardThrough(chatID string, seq uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// state 是该会话的合并状态；不存在说明没有需要丢弃的内容。
+	state := c.chats[chatID]
+	if state == nil {
+		return
+	}
+	c.consumeLocked(state, seq)
+	state.replaced = ""
+	if len(state.pending) == 0 && state.turn == nil {
+		delete(c.chats, chatID)
+	}
+}
+
+// latestPending 返回会话最新一条等待回复的买家消息；没有时第二个返回值为 false。
+func (c *replyTurnCoordinator) latestPending(chatID string) (ChatMessage, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// state 是该会话的合并状态。
+	state := c.chats[chatID]
+	if state == nil || len(state.pending) == 0 {
+		return ChatMessage{}, false
+	}
+	return state.pending[len(state.pending)-1].msg, true
+}
+
 // mergeChatMessages 把一批等待消息合并为交给回复链的单条消息：Text 是按行合并的文字（图片占位符不计入，
 // 全是图片时保留占位符），Images 是最近的买家图片地址，Parts 保存原始消息，其余字段取自最新一条。
 // 合并文字超过 replyMergedMaxRunes 时从最早的行开始丢弃；最新一行即使单独超长也保留。

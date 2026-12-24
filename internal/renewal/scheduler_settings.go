@@ -142,15 +142,6 @@ func (s *Scheduler) isSessionCooled(cookieID string) bool {
 	return ok
 }
 
-// holdRiskAccount 登记被平台要求风控验证的账号，使后续轮次跳过它并继续检查其他账号。
-// 检查响应可能已写回新 Cookie，因此以重读后的凭证为基准；重读失败时使用检查前的凭证。
-func (s *Scheduler) holdRiskAccount(ctx context.Context, account db.RenewalRuntimeAccount) {
-	if latest, err := s.reloadRenewalAccount(ctx, account); err == nil { // latest、err 是最新账号凭证及读取错误。
-		account = latest
-	}
-	s.cooldown.MarkRisk(account.ID, account.Value)
-}
-
 // settingEnabled 封装设置启用状态业务协调。
 func (s *Scheduler) settingEnabled(ctx context.Context, key string, defaultEnabled bool) bool {
 	if s.store == nil || s.store.Settings == nil {

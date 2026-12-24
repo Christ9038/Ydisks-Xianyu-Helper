@@ -163,7 +163,7 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 			ProcessingStatus: "success", ProcessingResult: "验证期间登录凭证已更新，沿用最新凭证",
 			CaptchaEngine: captchaEngine, DurationMS: time.Since(start).Milliseconds(),
 		})
-		return &mtop.RefreshResult{UpdatedCookies: currentCookies}, true
+		return &mtop.RefreshResult{UpdatedCookies: currentCookies, CredentialSuperseded: true}, true
 	}
 	if err != nil {
 		a.logger.Warn("保存 token 风控恢复 Cookie 失败", "account", cookieID, "err", err)

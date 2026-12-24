@@ -110,6 +110,8 @@ type manualMark struct {
 	at time.Time
 	// previous 是写入前仍有效的标记时间。
 	previous time.Time
+	// pendingSeq 是写入前已到达的买家消息最大登记序号，送达后只丢弃不超过它的等待消息。
+	pendingSeq uint64
 }
 
 // forgetSystemSend 删除最近一条与类型和正文相同的系统发送记录，用于平台明确拒绝的发送。
