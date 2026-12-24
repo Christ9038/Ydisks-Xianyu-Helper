@@ -122,34 +122,19 @@ func (a *Adapter) OnTokenCaptchaVerification(ctx context.Context, cookieID, cook
 	if strings.TrimSpace(newCookies) == "" {
 		return nil, false
 	}
-	// cookieSnapshot 用于本次流程后续判断的登录凭证Snapshot
-	var cookieSnapshot []cookierefresh.BrowserCookie
-	// snapshotComplete 用于本次流程后续判断的snapshotComplete
-	snapshotComplete := false
-	if !remoteHandled {
-		if // reader、ok 用于本次流程后续判断的reader、ok
-		reader, ok := a.browser.(browserTokenCaptchaSnapshotReader); ok {
-			// profileCookies、profileSnapshot、readErr 用于本次流程后续判断的profileCookies、profileSnapshot、readErr
-			profileCookies, profileSnapshot, readErr := reader.TokenCaptchaCookieSnapshot(ctx, cookieID, captchaHeadless)
-			if readErr != nil {
-				a.logger.Warn("读取滑块验证后完整 Cookie Jar 失败，回退 Go 快照合并", "account", cookieID, "err", readErr)
-			} else {
-				cookieSnapshot = cookierefresh.NormalizeSnapshot(profileSnapshot)
-				if cookieSnapshot == nil {
-					cookieSnapshot = []cookierefresh.BrowserCookie{}
-				}
-				snapshotComplete = true
-				newCookies = profileCookies
-			}
+	// profileSnapshot 是验证后浏览器配置中保存的 Cookie；远程验证、不支持读取或读取失败时为 nil。
+	var profileSnapshot []cookierefresh.BrowserCookie
+	// reader、canRead 是可重新读取浏览器配置的能力及其是否可用；远程验证没有本地浏览器配置可读。
+	if reader, canRead := a.browser.(browserTokenCaptchaSnapshotReader); canRead && !remoteHandled {
+		// readErr 是重新打开浏览器配置失败的原因；失败时只使用引擎返回的 Cookie。
+		var readErr error
+		if _, profileSnapshot, readErr = reader.TokenCaptchaCookieSnapshot(ctx, cookieID, captchaHeadless); readErr != nil {
+			a.logger.Warn("读取滑块验证后的浏览器 Cookie 失败，仅合并引擎返回的 Cookie", "account", cookieID, "err", readErr)
+			profileSnapshot = nil
 		}
 	}
-	if !snapshotComplete {
-		if // existing、complete 用于本次流程后续判断的existing、complete
-		existing, complete := cookierefresh.SnapshotFromMetadataOK(metadataJSON); complete {
-			cookieSnapshot = cookierefresh.ReconcileSnapshotWithCookieString(existing, newCookies)
-			snapshotComplete = true
-		}
-	}
+	// newCookies、cookieSnapshot、snapshotComplete 是以验证前凭证为底合并出的扁平 Cookie、作用域快照及快照是否完整。
+	newCookies, cookieSnapshot, snapshotComplete := mergeCaptchaCookies(metadataJSON, newCookies, profileSnapshot)
 	// updatedMetadata 用于本次流程后续判断的updatedMetadata
 	updatedMetadata := cookierefresh.MetadataWithoutSnapshot(metadataJSON)
 	if snapshotComplete {
