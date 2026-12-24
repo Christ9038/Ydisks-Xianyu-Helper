@@ -442,7 +442,7 @@ func (d *messageDispatcher) receiveChat(ctx context.Context, chat ChatMessage) b
 		delay = max(remaining, 0)
 	}
 	// entry 是本次计时的防抖条目；deadline 兼作代际标识，防止被停止的旧计时器误触发。
-	entry := &debounceEntry{lastMsg: chat, deadline: now, firstAt: firstAt}
+	entry := &debounceEntry{lastMsg: chat, deadline: now, firstAt: firstAt, due: now.Add(delay)}
 	d.debounceTimers[chat.ChatID] = entry
 	entry.timer = time.AfterFunc(delay, func() { d.fireDebounced(chat.ChatID, entry.deadline) })
 	return true
@@ -499,10 +499,12 @@ func (d *messageDispatcher) cancelPendingReply(chatID string) {
 }
 
 // suspendPendingReply 在网页人工消息写入平台之前停止会话的合并计时并顶替未提交的生成，避免助手与人工同时回答；
-// 等待消息仍保留。返回当时的最大登记序号，供送达后只丢弃在此之前到达的消息。
-func (d *messageDispatcher) suspendPendingReply(chatID string) uint64 {
+// 等待消息仍保留。返回当时的最大登记序号（供送达后只丢弃在此之前到达的消息）与被停止的计时条目。
+func (d *messageDispatcher) suspendPendingReply(chatID string) (uint64, *debounceEntry) {
 	d.debounceMu.Lock()
-	if entry, ok := d.debounceTimers[chatID]; ok { // entry、ok 是该会话的防抖条目及其是否存在。
+	// entry 是该会话的防抖条目，没有计时则为 nil。
+	entry := d.debounceTimers[chatID]
+	if entry != nil {
 		if entry.timer != nil {
 			entry.timer.Stop()
 		}
@@ -510,9 +512,9 @@ func (d *messageDispatcher) suspendPendingReply(chatID string) uint64 {
 	}
 	d.debounceMu.Unlock()
 	if d.reply == nil {
-		return 0
+		return 0, entry
 	}
-	return d.reply.turns.suspend(chatID)
+	return d.reply.turns.suspend(chatID), entry
 }
 
 // settlePendingReply 在人工消息送达后丢弃挂起时已到达的买家消息；发送期间新到的消息保留自己的计时。
@@ -522,13 +524,14 @@ func (d *messageDispatcher) settlePendingReply(chatID string, seq uint64) {
 	}
 }
 
-// resumePendingReply 在人工消息确定未送达后立即为仍在等待的买家消息重新开始回复；已有新计时或没有等待消息时不处理。
-func (d *messageDispatcher) resumePendingReply(chatID string) {
+// resumePendingReply 在人工消息确定未送达后恢复仍在等待的买家消息；held 是挂起时停止的计时，按剩余时长继续等待，
+// 为空或已过期则立即开始回复。已有新计时或没有等待消息时不处理。
+func (d *messageDispatcher) resumePendingReply(chatID string, held *debounceEntry) {
 	if d.reply == nil {
 		return
 	}
 	// latest、ok 是最新一条等待消息及其是否存在。
-	latest, ok := d.reply.turns.latestPending(chatID)
+	latest, ok := d.reply.turns.release(chatID)
 	if !ok {
 		return
 	}
@@ -539,10 +542,16 @@ func (d *messageDispatcher) resumePendingReply(chatID string) {
 	}
 	// now 是重新计时的时刻，兼作代际标识。
 	now := time.Now()
-	// entry 是立即到期的防抖条目。
-	entry := &debounceEntry{lastMsg: latest, deadline: now, firstAt: now}
+	// entry 是恢复后的防抖条目，默认立即到期。
+	entry := &debounceEntry{lastMsg: latest, deadline: now, firstAt: now, due: now}
+	if held != nil {
+		entry.firstAt = held.firstAt
+		if held.due.After(now) {
+			entry.due = held.due
+		}
+	}
 	d.debounceTimers[chatID] = entry
-	entry.timer = time.AfterFunc(0, func() { d.fireDebounced(chatID, entry.deadline) })
+	entry.timer = time.AfterFunc(entry.due.Sub(now), func() { d.fireDebounced(chatID, entry.deadline) })
 }
 
 // stop 取消所有防抖定时器，不持锁等待回调任务；回调任务由 Account lifecycle 等待。

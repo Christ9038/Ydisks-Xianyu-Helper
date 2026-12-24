@@ -273,6 +273,8 @@ type debounceEntry struct {
 	deadline time.Time
 	// firstAt 是这一批消息第一条的到达时刻，用于计算 MessageDebounceMaxWait 硬上限。
 	firstAt time.Time
+	// due 是计时器的预计到期时刻；人工消息未送达而恢复计时时按剩余时长继续等待。
+	due time.Time
 }
 
 // WSConn 是 Account 对 ws 连接的最小契约。*ws.Conn 实现该接口；

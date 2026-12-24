@@ -112,6 +112,8 @@ type manualMark struct {
 	previous time.Time
 	// pendingSeq 是写入前已到达的买家消息最大登记序号，送达后只丢弃不超过它的等待消息。
 	pendingSeq uint64
+	// pendingEntry 是写入前被停止的合并计时，发送失败时按剩余时长恢复；没有计时则为 nil。
+	pendingEntry *debounceEntry
 }
 
 // forgetSystemSend 删除最近一条与类型和正文相同的系统发送记录，用于平台明确拒绝的发送。

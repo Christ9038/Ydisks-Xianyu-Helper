@@ -17,7 +17,10 @@ func TestUnsafeOfferedPriceUnderstandsAmountMeaning(t *testing.T) {
 		"最少90元": false, "至少50元": true, "50元真的不能再低了": true, "50元不能卖": false, "50元不能，抱歉": false,
 		"连运费50元给你": true, "含运费50元给你": true, "含运费10元": false,
 		"90元可以，今晚8:30给你发货": false, "明天8点30给您": false, "价格：50给你": true,
-		"90元可以，给您免运费10元": false, "90元，不包邮费10元": false, "90元，不含运费10元给你包": false,
+		"90元可以，给您免运费10元": false, "90元，不包邮费10元": false, "90元，不含运费10元": false,
+		"免运费50元给你": true, "免运费90元给你": false, "不包邮费50元给你": true,
+		"不能再便宜了最少90元": false, "不能再优惠了至少90元": false, "不能再降了最少50元": true,
+		"买2给你包邮": false, "拍2给您一起发": false,
 		"你诚心买50给你": true, "今天拍50给你": true, "买2给你优惠": false, "买5给你": true,
 		"可以给您优惠至少5元": false, "便宜最少30元": true, "优惠不少于5元": false,
 	}
@@ -78,7 +81,9 @@ func TestOutgoingSettleKeepsPendingReplyUntilSent(t *testing.T) {
 	if beginErr != nil {
 		t.Fatal(beginErr)
 	}
-	account.debounceTimers = map[string]*debounceEntry{"chat": {}}
+	// due 是原计时的到期时刻。
+	due := time.Now().Add(time.Hour)
+	account.debounceTimers = map[string]*debounceEntry{"chat": {due: due}}
 	// tracker 是人工介入跟踪器。
 	tracker, _ := newTestManualTakeover()
 	// coordinator 绑定账号与跟踪器。
@@ -91,16 +96,47 @@ func TestOutgoingSettleKeepsPendingReplyUntilSent(t *testing.T) {
 		t.Fatal("人工消息写入前必须先挂起自动回复")
 	}
 	turn.finish()
+	// late 是人工发送期间才开始的轮次，只含旧问题，不得提交。
+	late, _, lateErr := turns.begin(ctx, "chat")
+	if lateErr != nil {
+		t.Fatal(lateErr)
+	}
+	if _, committed := late.Commit(ctx, false); committed { // committed 表示发送期间的轮次是否抢答。
+		t.Fatal("人工发送期间不得提交旧问题的回复")
+	}
+	late.finish()
 	coordinator.settleOutgoing(WithAutomaticReply(ctx), "chat", mark)
 	coordinator.rollbackOutgoing(ctx, "chat", "text", "你好", mark)
-	if _, pending := turns.latestPending("chat"); !pending || account.debounceTimers["chat"] == nil { // pending 表示旧问题是否仍等待回复。
-		t.Fatal("未送达的人工消息不得丢弃待回复")
+	if entry := account.debounceTimers["chat"]; entry == nil || !entry.due.Equal(due) || entry.lastMsg.Text != "旧问题" { // entry 是恢复后的计时。
+		t.Fatal("未送达的人工消息应按剩余时长恢复待回复")
 	}
+	// segmented 是已开始分段发送的 Agent 轮次。
+	segmented, _, segmentedErr := turns.begin(ctx, "chat")
+	if segmentedErr != nil {
+		t.Fatal(segmentedErr)
+	}
+	if _, committed := segmented.Commit(ctx, true); !committed { // committed 表示恢复后可以正常回复。
+		t.Fatal("恢复后应允许提交")
+	}
+	mark = coordinator.noteOutgoing(ctx, "chat", "text", "你好")
+	if segmented.Superseded() {
+		t.Fatal("发送结果未知前不得截断分段回复")
+	}
+	coordinator.rollbackOutgoing(ctx, "chat", "text", "你好", mark)
+	mark = coordinator.noteOutgoing(ctx, "chat", "text", "你好")
+	turns.enqueue(ChatMessage{ChatID: "other", Text: "其他会话"})
+	coordinator.settleOutgoing(ctx, "chat", mark)
+	if !segmented.Superseded() {
+		t.Fatal("人工消息送达后应停止分段回复")
+	}
+	segmented.finish()
+	turns.discardThrough("other", turns.seq)
+	turns.enqueue(ChatMessage{ChatID: "chat", Text: "旧问题"})
 	mark = coordinator.noteOutgoing(ctx, "chat", "text", "你好")
 	turns.enqueue(ChatMessage{ChatID: "chat", Text: "新问题"})
 	coordinator.settleOutgoing(ctx, "chat", mark)
 	// latest、pending 是送达后仍等待回复的最新消息及其是否存在。
-	latest, pending := turns.latestPending("chat")
+	latest, pending := turns.release("chat")
 	if state := turns.chats["chat"]; !pending || latest.Text != "新问题" || len(state.pending) != 1 { // state 是会话合并状态。
 		t.Fatalf("只应取消人工消息之前的问题: latest=%q pending=%v", latest.Text, pending)
 	}
@@ -109,7 +145,7 @@ func TestOutgoingSettleKeepsPendingReplyUntilSent(t *testing.T) {
 	if len(turns.chats) != 0 {
 		t.Fatal("没有等待消息的会话应释放")
 	}
-	account.resumePendingReply("chat")
+	account.resumePendingReply("chat", nil)
 	if account.debounceTimers["chat"] != nil {
 		t.Fatal("没有等待消息时不应重新计时")
 	}

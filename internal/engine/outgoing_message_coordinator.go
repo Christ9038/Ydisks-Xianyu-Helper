@@ -36,7 +36,7 @@ func (c *outgoingMessageCoordinator) rollbackOutgoing(ctx context.Context, chatI
 	if !isAutomaticSend(ctx) {
 		c.manualTakeover.restoreManual(chatID, mark)
 		if c.account != nil {
-			c.account.resumePendingReply(chatID)
+			c.account.resumePendingReply(chatID, mark.pendingEntry)
 		}
 	}
 }
@@ -60,7 +60,7 @@ func (c *outgoingMessageCoordinator) noteOutgoing(ctx context.Context, chatID, m
 	// mark 是本次人工发送的撤销与收口依据。
 	mark := manualMark{at: at, previous: previous}
 	if c.account != nil {
-		mark.pendingSeq = c.account.suspendPendingReply(chatID)
+		mark.pendingSeq, mark.pendingEntry = c.account.suspendPendingReply(chatID)
 	}
 	return mark
 }
