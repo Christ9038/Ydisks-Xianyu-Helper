@@ -33,6 +33,7 @@ import (
 	logsapp "xianyu-go/internal/application/logs"
 	notificationsapp "xianyu-go/internal/application/notifications"
 	orderapp "xianyu-go/internal/application/orders"
+	securityapp "xianyu-go/internal/application/security"
 	settingsapp "xianyu-go/internal/application/settings"
 	"xianyu-go/internal/automation"
 	"xianyu-go/internal/chat"
@@ -161,6 +162,10 @@ type Services struct {
 	admin *adminapp.Service
 	// runtimeLogs 是管理员运行日志查询用例。
 	runtimeLogs *logsapp.Service
+	// security 是安全中心（闲气值 + 违规记录）只读查询用例。
+	security *securityapp.Service
+	// securityMonitor 是安全中心违规轮询 worker。
+	securityMonitor *adapter.SecurityMonitor
 }
 
 // LifecycleContext 返回已启动协调器拥有的进程生命周期 Context，供组合层 transport adapter 注册后台 worker。
@@ -302,6 +307,17 @@ func (services *Services) LifecycleComponents() []lifecycleapp.NamedComponent {
 			},
 		})
 	}
+	if services.securityMonitor != nil {
+		// monitor 保存安全中心违规轮询 worker。
+		monitor := services.securityMonitor
+		components = append(components, lifecycleapp.NamedComponent{
+			Name: "security-violation-watch",
+			Component: lifecycleapp.FuncComponent{
+				StartFunc: monitor.Start,
+				CloseFunc: monitor.Close,
+			},
+		})
+	}
 	return components
 }
 
@@ -404,6 +420,8 @@ type TransportPorts struct {
 	Admin    *adminapp.Service
 	// RuntimeLogs 是管理员运行日志查询用例。
 	RuntimeLogs *logsapp.Service
+	// Security 是安全中心只读查询用例。
+	Security *securityapp.Service
 }
 
 // TransportPorts 返回已完成构造的只读服务引用；调用方不得在运行期替换任何字段。
@@ -424,7 +442,7 @@ func (services *Services) TransportPorts() TransportPorts {
 		UncertainNotifications: services.uncertainNotifications, NotificationChannels: services.notificationChannels,
 		Analytics: services.analytics, AutomationIssues: services.automationIssues, AutomationAudit: services.automationAudit, AutomationRules: services.automationRules, DeliveryTemplates: services.deliveryTemplates,
 		Cards: services.cards, APICardTester: services.apiCardTester, PublishAutomationRules: services.publishAutomationRules, DefaultReplies: services.defaultReplies, ItemGreetings: services.itemGreetings, AgentReplies: services.agentReplies, ItemGroups: services.itemGroups, Library: services.library,
-		Keywords: services.keywords, Settings: services.settings, Admin: services.admin, RuntimeLogs: services.runtimeLogs,
+		Keywords: services.keywords, Settings: services.settings, Admin: services.admin, RuntimeLogs: services.runtimeLogs, Security: services.security,
 	}
 }
 
@@ -613,6 +631,11 @@ func New(dependencies Dependencies) (*Services, error) {
 		settings:               dependencies.TransportApplications.Settings,
 		admin:                  dependencies.TransportApplications.Admin,
 		runtimeLogs:            dependencies.TransportApplications.RuntimeLogs,
+		security: securityapp.NewService(dependencies.ItemDependencies.NewSecurityRepository(dependencies.MTopClient, dependencies.Logger, dependencies.UpdateRunningCookie, func(ctx context.Context, cookieID string, err error) {
+			if sessionRecovery != nil {
+				sessionRecovery(ctx, cookieID, err)
+			}
+		})),
 	}
 	// authentication、authenticationErr 分别是认证应用服务及其构造错误。
 	authentication, authenticationErr := accountapp.NewAuthenticationService(dependencies.AccountDependencies.NewAuthenticationRepository())
@@ -620,6 +643,8 @@ func New(dependencies Dependencies) (*Services, error) {
 		return nil, authenticationErr
 	}
 	services.authentication = authentication
+	// securityMonitor 轮询每个启用账号的安全中心，检测新增违规并通过现有通知渠道推送。
+	services.securityMonitor = dependencies.ItemDependencies.NewSecurityMonitor(dependencies.MTopClient, dependencies.Notifier, dependencies.Logger, 0)
 	return services, nil
 }
 

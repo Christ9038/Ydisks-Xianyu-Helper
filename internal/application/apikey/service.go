@@ -76,6 +76,8 @@ const (
 	ScopeAnalyticsRead = "analytics:read"
 	// ScopeNotificationsRead 允许读取账号与通知渠道的绑定摘要，不含渠道地址或密钥。
 	ScopeNotificationsRead = "notifications:read"
+	// ScopeViolationsRead 允许读取当前用户账号的闲气值与违规记录（安全中心），只读，不开放申诉等写操作。
+	ScopeViolationsRead = "violations:read"
 )
 
 var (
@@ -109,6 +111,7 @@ var supportedScopes = []string{
 	ScopeChatManage,
 	ScopeAnalyticsRead,
 	ScopeNotificationsRead,
+	ScopeViolationsRead,
 }
 
 // Record 是访问令牌的非明文持久化记录；TokenHash 是摘要而不是可用令牌。

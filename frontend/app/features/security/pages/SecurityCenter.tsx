@@ -1,0 +1,229 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { fetchSecurityViolations, getAccountDetails, VIOLATION_STATUS_TABS, type AccountDetail, type SecurityViolationList } from '../api';
+import { toViolationRow, type ViolationRow } from '../types';
+
+// SecurityCenter 展示当前选中账号的闲气值与违规记录。
+const SecurityCenter: React.FC = () => {
+  // accounts 保存可选账号列表。
+  const [accounts, setAccounts] = useState<AccountDetail[]>([]);
+  // cookieId 是当前选中的账号标识。
+  const [cookieId, setCookieId] = useState<string>('');
+  // status 是当前处罚状态筛选（''=全部，'0'=处罚中，'10'=待处罚）。
+  const [status, setStatus] = useState<string>('');
+  // page 是当前页码。
+  const [page, setPage] = useState<number>(1);
+  // result 保存最近一次查询结果。
+  const [result, setResult] = useState<SecurityViolationList | null>(null);
+  // loading 与 error 保存查询进行中与失败状态。
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string>('');
+
+  /** effect 在挂载时加载账号列表，并默认选中第一个账号。 */
+  useEffect(() => {
+    // controller 取消页面卸载后仍在途的账号读取。
+    const controller = new AbortController();
+    getAccountDetails({ signal: controller.signal })
+      .then((list) => {
+        setAccounts(list);
+        if (list.length > 0 && !cookieId) setCookieId(list[0].id);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError('账号列表加载失败');
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** effect 在账号或筛选变化时重新查询违规列表。 */
+  useEffect(() => {
+    if (!cookieId) return;
+    // controller 取消上一轮尚未完成的查询。
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, controller.signal)
+      .then((data) => setResult(data))
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : '违规记录查询失败');
+      })
+      .finally(() => setLoading(false));
+    return () => controller.abort();
+  }, [cookieId, page, status]);
+
+  /** rows 保存当前结果转换后的表格行。 */
+  const rows: ViolationRow[] = useMemo(() => (result ? result.data.map(toViolationRow) : []), [result]);
+
+  /** handleAccountChange 切换账号并重置页码。 */
+  const handleAccountChange = (value: string): void => {
+    setCookieId(value);
+    setPage(1);
+  };
+
+  /** handleStatusChange 切换状态筛选并重置页码。 */
+  const handleStatusChange = (value: string): void => {
+    setStatus(value);
+    setPage(1);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* 标题与账号选择 */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-black tracking-tight text-slate-950">安全中心</h1>
+          <p className="mt-1 text-sm text-slate-500">查看账号闲气值与违规记录</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label htmlFor="security-account" className="text-sm font-bold text-slate-600">账号</label>
+          <select
+            id="security-account"
+            value={cookieId}
+            onChange={(event) => handleAccountChange(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:border-brand focus:outline-none"
+          >
+            {accounts.map((account) => (
+              <option key={account.id} value={account.id}>{account.nickname || account.id}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* 闲气值卡片 */}
+      {result && (
+        <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-sky-100 text-sky-700">
+            <span className="text-lg font-black">{result.score}</span>
+          </div>
+          <div>
+            <div className="text-sm font-bold text-slate-500">当前闲气值</div>
+            <div className="text-xs text-slate-400">闲气值越高账号越健康，违规会扣分</div>
+          </div>
+        </div>
+      )}
+
+      {/* 状态筛选 */}
+      <div className="flex gap-2" role="tablist" aria-label="处罚状态筛选">
+        {VIOLATION_STATUS_TABS.map((tab) => (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={status === tab.value}
+            onClick={() => handleStatusChange(tab.value)}
+            className={`rounded-full px-4 py-1.5 text-sm font-bold transition-colors ${status === tab.value ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 状态提示 */}
+      {error && <div className="rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div>}
+      {loading && !result && <div className="py-12 text-center text-sm text-slate-400">加载中…</div>}
+
+      {/* 违规列表：桌面表格 + 手机卡片两套独立布局，长文本允许换行避免溢出。 */}
+      {result && (
+        <div className="space-y-4">
+          {/* 桌面表格（lg 及以上） */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:block">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">违规名称</th>
+                  <th className="px-4 py-3">违规编号</th>
+                  <th className="px-4 py-3">违规原因</th>
+                  <th className="px-4 py-3">违规影响</th>
+                  <th className="px-4 py-3">闲气值扣分</th>
+                  <th className="px-4 py-3">违规时间</th>
+                  <th className="px-4 py-3">处罚状态</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-12 text-center text-slate-400">暂无违规记录</td>
+                  </tr>
+                ) : rows.map((row) => (
+                  <tr key={row.punish_id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-semibold text-slate-800">{row.title}</td>
+                    <td className="px-4 py-3 font-mono text-slate-600">{row.punish_id}</td>
+                    <td className="max-w-xs px-4 py-3 text-slate-600">
+                      <div className="line-clamp-3 break-words" title={row.reason}>{row.reason}</div>
+                    </td>
+                    <td className="max-w-xs px-4 py-3 text-slate-600">
+                      <div className="line-clamp-2 break-words" title={row.impact}>{row.impact}</div>
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-red-600">扣 {row.point} 分</td>
+                    <td className="px-4 py-3 text-slate-600">{row.timeText}</td>
+                    <td className="px-4 py-3">
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${row.status === 1 ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-700'}`}>
+                        {row.status_text}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* 手机卡片（lg 以下） */}
+          <div className="space-y-3 lg:hidden">
+            {rows.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white py-12 text-center text-slate-400">暂无违规记录</div>
+            ) : rows.map((row) => (
+              <div key={row.punish_id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 font-semibold text-slate-800">{row.title}</div>
+                  <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${row.status === 1 ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-700'}`}>
+                    {row.status_text}
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-xs text-slate-500">编号 {row.punish_id}</div>
+                <div className="mt-3">
+                  <div className="text-xs font-bold text-slate-400">违规原因</div>
+                  <div className="mt-0.5 break-words text-sm leading-relaxed text-slate-600">{row.reason}</div>
+                </div>
+                <div className="mt-3">
+                  <div className="text-xs font-bold text-slate-400">违规影响</div>
+                  <div className="mt-0.5 break-words text-sm leading-relaxed text-slate-600">{row.impact}</div>
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
+                  <span className="font-semibold text-red-600">扣 {row.point} 分</span>
+                  <span className="text-slate-500">{row.timeText}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* 分页 */}
+          <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm">
+            <span className="text-slate-500">共 {result.total} 项数据</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                上一页
+              </button>
+              <span className="font-semibold text-slate-700">{page}</span>
+              <button
+                type="button"
+                disabled={!result.has_next}
+                onClick={() => setPage((prev) => prev + 1)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                下一页
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default SecurityCenter;

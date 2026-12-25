@@ -3,7 +3,7 @@ import ThemeToggle from './ThemeToggle';
 import type { ThemePreference } from '../browser/themePreference';
 import {
   Bell, Box, ChevronLeft, ChevronRight, CreditCard, FileStack, Library, LayoutDashboard, KeyRound,
-  GitCommitHorizontal, LogOut, MessageCircleMore, ScrollText, Settings, ShoppingBag, TrendingUp, Users, Zap,
+  GitCommitHorizontal, LogOut, MessageCircleMore, ScrollText, Settings, ShieldCheck, ShoppingBag, TrendingUp, Users, Zap,
 } from 'lucide-react';
 import NewVersionBadge from './NewVersionBadge';
 import { YdisksBrandIcon } from './YdisksLogo';
@@ -49,6 +49,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     { id: 'delivery-templates', icon: FileStack, label: '发货模板' },
     { id: 'rules', icon: Zap, label: '自动化规则' },
     { id: 'notifications', icon: Bell, label: '通知设置' },
+    { id: 'security', icon: ShieldCheck, label: '安全中心' },
     { id: 'api-access', icon: KeyRound, label: 'API 管理' },
     ...(isAdmin ? [{ id: 'settings', icon: Settings, label: '系统与AI' }, { id: 'logs', icon: ScrollText, label: '运行日志' }] : []),
   ];

@@ -47,6 +47,8 @@ const (
 	EventChatManualRequested = "chat_manual_requested"
 	// EventChatMessageReceived 表示买家发来新消息；它只用于消息提醒，不参与自动回复或交易门控。
 	EventChatMessageReceived = "chat_message_received"
+	// EventViolationDetected 表示安全中心轮询发现账号新增违规记录。
+	EventViolationDetected = "violation_detected"
 	// legacyNotifierOperationTimeout 是兼容无 Context 通知与等待入口的最长数据库或网络预算。
 	legacyNotifierOperationTimeout = 10 * time.Second
 )
@@ -378,6 +380,31 @@ func (n *Notifier) NotifyAccountEvent(accountID, eventType, level, title, body s
 		Title:     title,
 		Body:      body,
 	})
+}
+
+// NotifyViolation 发送账号新增违规通知；以 punishID 作为稳定幂等键，同一违规只投递一次。
+// accountName 为空时回退 accountID；level 取 "warn"（提醒/完结）或 "critical"（处罚中）。
+func (n *Notifier) NotifyViolation(ctx context.Context, accountID, accountName, punishID, title, reason, impact, statusText, level string, point int) {
+	if n == nil || strings.TrimSpace(accountID) == "" || strings.TrimSpace(punishID) == "" {
+		return
+	}
+	// fields 汇总违规展示所需的非敏感字段。
+	fields := map[string]string{
+		"账号名称":  fallback(strings.TrimSpace(accountName), accountID),
+		"违规编号":  strings.TrimSpace(punishID),
+		"违规影响":  strings.TrimSpace(impact),
+		"闲气值扣分": fmt.Sprintf("%d 分", point),
+		"处罚状态":  fallback(strings.TrimSpace(statusText), "未知"),
+	}
+	n.notifyEvent(ctx, NotificationEvent{
+		AccountID: accountID,
+		Type:      EventViolationDetected,
+		Level:     fallback(strings.TrimSpace(level), "warn"),
+		Title:     fallback(strings.TrimSpace(title), "账号违规"),
+		Body:      fallback(strings.TrimSpace(reason), "账号新增违规记录，请登录管理后台查看。"),
+		Fields:    fields,
+		Ref:       map[string]string{"punish_id": strings.TrimSpace(punishID)},
+	}, "violation:"+accountID+":"+strings.TrimSpace(punishID))
 }
 
 // NotifyEvent 根据事件类型筛选渠道并发送通知。
