@@ -37,6 +37,8 @@ type automationActionExecutor struct {
 	wakeCredentialBlocked func(context.Context, string)
 	// apiFetcher 为 API 卡发货提供外部请求能力；业务执行器不直接依赖 net/http。
 	apiFetcher func() APICardFetcher
+	// buyerNickname 在本地没有昵称时查询一次；为空表示不查询。
+	buyerNickname BuyerNicknameSource
 	// cardLocks 串行化同一卡密组的数据库存取和消费。
 	cardLocks sync.Map
 }

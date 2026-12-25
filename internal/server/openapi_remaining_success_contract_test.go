@@ -880,15 +880,11 @@ func (contractChatPort) ReportPlatformRead(context.Context, string, string, []ma
 	return nil
 }
 
-// ResolveSessionIdentity 保持测试会话为空。
-func (contractChatPort) ResolveSessionIdentity(context.Context, chatapp.Session) (chatapp.Session, error) {
-	return chatapp.Session{}, nil
-}
+// RequestSessionIdentity 忽略补全请求。
+func (contractChatPort) RequestSessionIdentity(chatapp.Session) {}
 
-// RefreshSessionIdentities 返回空会话集合。
-func (contractChatPort) RefreshSessionIdentities(context.Context, string, []chatapp.Session) ([]chatapp.Session, error) {
-	return nil, nil
-}
+// RequestSessionIdentities 忽略批量补全请求。
+func (contractChatPort) RequestSessionIdentities(string, []chatapp.Session) {}
 
 // ListQuickReplies 返回确定性的空快捷回复集合，供只验证消息发送契约的测试端口满足完整接口。
 func (contractChatPort) ListQuickReplies(context.Context, int64, string) ([]chatapp.QuickReply, error) {

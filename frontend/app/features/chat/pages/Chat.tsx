@@ -11,7 +11,7 @@ import BrowserNotificationToggle from '../components/BrowserNotificationToggle';
 import { ChatItemPickerDialog } from '../components/ChatItemPickerDialog';
 import ChatMetadataFeature from '../components/ChatMetadataFeature';
 import { ConversationListItem } from '../components/ConversationListItem';
-import ConversationOrderPanel from '../components/ConversationOrderPanel';
+import ConversationHeader from '../components/ConversationHeader';
 import RefundRequestNotice from '../components/RefundRequestNotice';
 import { DeleteConversationDialog } from '../components/DeleteConversationDialog';
 import { ItemMessageCard } from '../components/ItemMessageCard';
@@ -20,7 +20,7 @@ import { useChatMobilePane } from '../mobilePane';
 import type { ChatSession } from '../models';
 import type { ChatProps } from '../types';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
-import { isRefundRequestMessage,refundNoticeOrders } from '../orderSummary';
+import { isRefundRequestMessage,peerRoleLabel,refundNoticeOrders } from '../orderSummary';
 import { useConversationOrders } from '../useConversationOrders';
 
 // composerIconButtonClass 统一输入栏图标按钮的移动端紧凑尺寸；桌面端仍保持 44px 可点区域。
@@ -189,22 +189,24 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
           <main className={`relative ${mobilePane === 'list' ? 'hidden lg:flex' : 'flex'} min-h-0 min-w-0 flex-col overflow-hidden bg-surface-subtle`}>
             {selectedSession ? (
               <>
-                <div className="flex min-h-12 shrink-0 items-center gap-1.5 border-b border-slate-200 bg-white px-2 py-1.5 sm:min-h-14 sm:gap-2 sm:px-3 sm:py-2 lg:h-20 lg:items-start lg:gap-0 lg:px-5 lg:pt-4">
+                <ConversationHeader session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder}
+                  peer={<div className="flex min-w-0 items-center gap-1.5">
                   <button type="button" aria-label="返回会话列表" onClick={/* 当前回调在移动端从消息详情返回会话列表。 */ showList} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 sm:h-11 sm:w-11 lg:hidden">
                     <ChevronLeft className="h-5 w-5" />
                   </button>
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-black text-slate-950">{selectedSession.peer_name || selectedSession.peer_user_id}</div>
-                    <div className="mt-0.5 hidden flex-col text-xs text-slate-500 sm:flex"><span>用户 ID：</span><span className="truncate">{selectedSession.peer_user_id}</span></div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="max-w-[12rem] truncate text-sm font-black text-slate-950">{selectedSession.peer_name || selectedSession.peer_user_id}</span>
+                      {peerRoleLabel(selectedSession.account_role) && <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">{peerRoleLabel(selectedSession.account_role)}</span>}
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${activeAccount?.runtime_state === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {activeAccount?.runtime_state === 'online' ? '账号在线' : '账号离线'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 hidden truncate text-xs text-slate-500 sm:block">用户 ID：{selectedSession.peer_user_id}</div>
                   </div>
-                  <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold sm:px-2.5 sm:py-1 ${activeAccount?.runtime_state === 'online' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                    {activeAccount?.runtime_state === 'online' ? '账号在线' : '账号离线'}
-                  </span>
-                </div>
-                <ConversationOrderPanel key={selectedSession ? `${selectedSession.account_id}:${selectedSession.chat_id}` : "none"} session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder} />
+                  </div>}
+                  note={<ChatMetadataFeature activeAccountID={activeAccountID} selectedSession={selectedSession} quickReplyPanelOpen={quickReplyPanelOpen} closeQuickReplyPanel={/* 当前回调收起右侧快捷回复抽屉。 */ () => setQuickReplyPanelOpen(false)} sendQuickReply={handleQuickReply} sendQuickReplyImage={handleQuickReplyImage} libraryImageChooser={LibraryChooser} sending={sending} accountOnline={activeAccount?.runtime_state === 'online'} />} />
                 <ConversationHandoff session={selectedSession} account={activeAccount} commands={handoffCommands} />
-                {/* 备注与快捷回复控件跟随会话标题渲染：移动端备注进入正常文档流，桌面端仍绝对定位在标题行右侧。 */}
-                <ChatMetadataFeature activeAccountID={activeAccountID} selectedSession={selectedSession} quickReplyPanelOpen={quickReplyPanelOpen} closeQuickReplyPanel={/* 当前回调收起右侧快捷回复抽屉。 */ () => setQuickReplyPanelOpen(false)} sendQuickReply={handleQuickReply} sendQuickReplyImage={handleQuickReplyImage} libraryImageChooser={LibraryChooser} sending={sending} accountOnline={activeAccount?.runtime_state === 'online'} />
                 <div className="relative flex min-h-0 flex-1 flex-col">
                 <div ref={scrollRef} onScroll={handleMessageScroll} className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 sm:space-y-5 sm:px-6 sm:py-5">
                   {messagesLoading ? <div className="flex justify-center py-12"><Loader2 className="h-6 w-6 animate-spin text-sky-500" /></div> : <>
@@ -219,8 +221,9 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
                     const outgoing = message.direction === 'outgoing';
                     // system 系统。
                     const system = message.message_type === 'system';
-                    if (system && isRefundRequestMessage(message.content)) {
-                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.message_key, message.sent_at, message.message_key === latestRefundMessageKey)} />;
+                    if (system && selectedSession.account_role !== 'buyer' && isRefundRequestMessage(message.content)) {
+                      return <RefundRequestNotice key={message.message_key} content={renderXianyuText(message.content)} time={messageTime(message.sent_at)} orders={refundNoticeOrders(conversationOrders.data?.orders || [], conversationOrders.selectedOrderID, message.message_key, message.sent_at, message.message_key === latestRefundMessageKey)}
+                        emptyText={conversationOrders.data ? '未找到对应订单，无法判断能否退款' : conversationOrders.error ? '订单读取失败，无法判断能否退款' : ''} />;
                     }
                     if (system) {
                       return (

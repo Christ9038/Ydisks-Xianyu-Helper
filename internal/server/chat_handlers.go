@@ -104,18 +104,10 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "读取聊天会话失败", pageErr)
 		return
 	}
-	// rows 保存当前本地页，身份补全后会替换为刷新后的展示信息。
+	// rows 保存当前本地页；缺少的昵称和头像在后台补全后经 WebSocket 推送，不阻塞列表返回。
 	rows := page.Sessions
 	if refresh {
-		// resolveCtx 和 resolveCancel 限制联系人身份补全的总时长。
-		resolveCtx, resolveCancel := context.WithTimeout(r.Context(), 25*time.Second)
-		// refreshedRows 和 sessionErr 保存应用层身份补全结果及首个平台错误。
-		refreshedRows, sessionErr := s.chatApplication().RefreshSessionIdentities(resolveCtx, accountID, rows)
-		resolveCancel()
-		rows = refreshedRows
-		if sessionErr != nil {
-			s.recoverExpiredSession(r.Context(), accountID, sessionErr)
-		}
+		s.chatApplication().RequestSessionIdentities(accountID, rows)
 	}
 	// nextStoredCursor 保存编码后的下一本地页游标，编码失败表示服务端内部实现异常。
 	nextStoredCursor, encodeErr := encodeChatSessionCursor(page.NextCursor)
@@ -321,12 +313,8 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request) {
 	refreshed, fetchErr := s.chatApplication().RefreshHistory(fetchCtx, accountID, chatID, cursor, limit, current)
 	cancel()
 	if fetchErr == nil {
-		// resolved 和 identityErr 保存身份补全后的会话及平台查询错误。
-		resolved, identityErr := s.chatApplication().ResolveSessionIdentity(r.Context(), refreshed.Session)
-		if identityErr != nil {
-			s.recoverExpiredSession(r.Context(), accountID, identityErr)
-		}
-		writeJSON(w, http.StatusOK, chatMessagePageResponse{Messages: newChatMessageDTOsFromApplication(refreshed.Messages), HasMore: refreshed.HasMore, NextCursor: refreshed.NextCursor, Session: newChatSessionDTOFromApplication(resolved)})
+		s.chatApplication().RequestSessionIdentity(refreshed.Session)
+		writeJSON(w, http.StatusOK, chatMessagePageResponse{Messages: newChatMessageDTOsFromApplication(refreshed.Messages), HasMore: refreshed.HasMore, NextCursor: refreshed.NextCursor, Session: newChatSessionDTOFromApplication(refreshed.Session)})
 		return
 	}
 	if errors.Is(fetchErr, chatapp.ErrRefreshPersist) {
@@ -342,16 +330,9 @@ func (s *Server) listChatMessages(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "读取聊天消息失败", err)
 		return
 	}
-	// session 是应用层返回的非敏感会话摘要，供平台身份适配器补齐展示名称。
+	// session 是应用层返回的非敏感会话摘要；缺少的昵称和头像在后台补全。
 	session := page.Session
-	if session.ChatID != "" {
-		// resolved 和 identityErr 保存身份补全后的会话及平台查询错误。
-		resolved, identityErr := s.chatApplication().ResolveSessionIdentity(r.Context(), session)
-		if identityErr != nil {
-			s.recoverExpiredSession(r.Context(), accountID, identityErr)
-		}
-		session = resolved
-	}
+	s.chatApplication().RequestSessionIdentity(session)
 	writeJSON(w, http.StatusOK, chatMessagePageResponse{Messages: newChatMessageDTOsFromApplication(page.Messages), HasMore: page.HasMore, Session: newChatSessionDTOFromApplication(session)})
 }
 

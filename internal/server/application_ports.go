@@ -242,8 +242,8 @@ type ChatPort interface {
 	MarkRead(context.Context, int64, string, string) error
 	DeleteConversation(context.Context, int64, string, string) error
 	ReportPlatformRead(context.Context, string, string, []map[string]any) error
-	ResolveSessionIdentity(context.Context, chatapp.Session) (chatapp.Session, error)
-	RefreshSessionIdentities(context.Context, string, []chatapp.Session) ([]chatapp.Session, error)
+	RequestSessionIdentity(chatapp.Session)
+	RequestSessionIdentities(string, []chatapp.Session)
 	ListQuickReplies(context.Context, int64, string) ([]chatapp.QuickReply, error)
 	CreateQuickReply(context.Context, int64, string, string) (chatapp.QuickReply, error)
 	CreateQuickReplyWithImage(context.Context, int64, string, string, int64) (chatapp.QuickReply, error)

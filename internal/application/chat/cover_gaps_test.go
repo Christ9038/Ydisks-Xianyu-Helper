@@ -292,26 +292,6 @@ func TestSendUncertainAndReplyValidation(t *testing.T) {
 	}
 }
 
-// TestRefreshSessionIdentitiesStopsQueueOnCancelledContext 验证父上下文已取消时停止继续排队剩余会话。
-func TestRefreshSessionIdentitiesStopsQueueOnCancelledContext(t *testing.T) {
-	// service 使用立即返回身份的解析器。
-	service := NewWithIdentity(&fakeRepository{}, fakeIdentityResolver{})
-	// ctx 在调用前已取消。
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	// sessions 是远多于并发度的待补全会话，保证取消分支必然被选中。
-	sessions := make([]Session, 200)
-	// index 是当前会话序号。
-	for index := range sessions {
-		sessions[index] = Session{AccountID: "a", ChatID: "c", PeerUserID: "p"}
-	}
-	// result 和 err 是提前停止后的结果。
-	result, err := service.RefreshSessionIdentities(ctx, "a", sessions)
-	if err != nil || len(result) != len(sessions) {
-		t.Fatalf("len=%d err=%v", len(result), err)
-	}
-}
-
 // TestSessionOperationGateNilReleaseIsNoop 验证空操作门返回可调用的空释放函数。
 func TestSessionOperationGateNilReleaseIsNoop(t *testing.T) {
 	// gate 是未初始化的操作门。

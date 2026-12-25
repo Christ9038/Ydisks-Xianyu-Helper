@@ -366,65 +366,6 @@ func (s *ChatStore) SyncSessionSummary(ctx context.Context, cookieID, chatID, su
 	return err
 }
 
-// UpdateSessionIdentity 更新会话Identity。
-func (s *ChatStore) UpdateSessionIdentity(ctx context.Context, cookieID, chatID, buyerID, buyerName, avatarURL string) error {
-	// err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, `UPDATE chat_sessions SET
-		buyer_id=CASE WHEN ?<>'' THEN ? ELSE buyer_id END,
-		buyer_name=CASE WHEN ?<>'' THEN ? ELSE buyer_name END,
-		buyer_avatar_url=CASE WHEN ?<>'' THEN ? ELSE buyer_avatar_url END,
-		updated_at=? WHERE cookie_id=? AND chat_id=?`, buyerID, buyerID, buyerName, buyerName,
-		avatarURL, avatarURL, time.Now().UTC().Unix(), cookieID, chatID)
-	return err
-}
-
-// LatestUnmaskedPeerName recovers the most recent real nickname observed in
-// message history. Conversation summaries and profile APIs may return masked
-// names such as x***3, while older message extensions still contain the nick.
-// LatestUnmaskedPeerName 封装LatestUnmaskedPeer名称业务协调。
-func (s *ChatStore) LatestUnmaskedPeerName(ctx context.Context, cookieID, chatID string) (string, error) {
-	// name 用于本次流程后续判断的名称
-	var name string
-	// err 用于本次流程后续判断的err
-	err := s.DB.QueryRowContext(ctx, `SELECT sender_name FROM chat_messages
-		WHERE cookie_id=? AND chat_id=? AND direction='incoming' AND sender_name<>'' AND sender_name NOT LIKE '%***%'
-			AND message_type<>'system'
-			AND sender_name<>content AND sender_name NOT IN ('交易消息','系统消息','卡片消息','我完成了评价','对方完成了评价',
-			'快给ta一个评价吧～','卖家已发货','买家已付款','买家已确认收货','等待您发货','超时未付款，系统关闭了订单','邀您填写售后问卷')
-		ORDER BY sent_at DESC,id DESC LIMIT 1`, cookieID, chatID).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return strings.TrimSpace(name), err
-}
-
-// BuyerNicknameForAutomation 返回自动化模板可使用的买家昵称，并优先回退到未遮罩的历史消息昵称。
-func (s *ChatStore) BuyerNicknameForAutomation(ctx context.Context, cookieID, chatID string) (string, error) {
-	// name 保存会话摘要中的买家昵称。
-	var name string
-	// err 保存会话摘要查询错误。
-	err := s.DB.QueryRowContext(ctx, `SELECT buyer_name FROM chat_sessions WHERE cookie_id=? AND chat_id=?`, cookieID, chatID).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return s.LatestUnmaskedPeerName(ctx, cookieID, chatID)
-	}
-	if err != nil {
-		return "", err
-	}
-	name = strings.TrimSpace(name)
-	if name != "" && !strings.Contains(name, "***") {
-		return name, nil
-	}
-	// fallback 保存消息历史中可直接展示的昵称。
-	fallback, fallbackErr := s.LatestUnmaskedPeerName(ctx, cookieID, chatID)
-	if fallbackErr != nil {
-		return "", fallbackErr
-	}
-	if fallback != "" {
-		return fallback, nil
-	}
-	return name, nil
-}
-
 // SaveMessage inserts a message idempotently and updates its conversation only
 // when the message was new. This keeps retries from inflating unread counters.
 // SaveMessage 保存消息。
@@ -658,6 +599,8 @@ func (s *ChatStore) FindSession(ctx context.Context, userID int64, cookieID, cha
 	if err != nil {
 		return nil, err
 	}
+	// 旧版本可能把卡片标题存成昵称，读取时按没有昵称处理。
+	session.BuyerName = usablePeerName(session.BuyerName)
 	return &session, nil
 }
 
@@ -698,6 +641,7 @@ func (s *ChatStore) ListSessionPage(ctx context.Context, userID int64, cookieID 
 			&session.AccountRole, &session.BuyerUserID, &session.SellerUserID, &session.RoleItemID, &session.RoleSource); scanErr != nil {
 			return ChatSessionPage{}, scanErr
 		}
+		session.BuyerName = usablePeerName(session.BuyerName)
 		sessions = append(sessions, session)
 	}
 	// iterationErr 保存数据库驱动在耗尽行流时报告的错误，不能把不完整页面视为成功。

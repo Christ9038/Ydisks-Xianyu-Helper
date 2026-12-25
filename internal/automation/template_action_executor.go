@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/deliverytemplate"
+	"xianyu-go/internal/logsafe"
 )
 
 // templateBindingCard 保存模板变量绑定的卡密组及本次订单需要的发货份数。
@@ -60,6 +63,7 @@ func (e *automationActionExecutor) sendTemplate(ctx context.Context, task Task, 
 	if err != nil {
 		return actionExecutionResult{}, err
 	}
+	task.BuyerNickname = e.templateBuyerNickname(ctx, task, action.TemplateMessages)
 	// result 保存已经确认投递成功的模板消息数量和发货凭证。
 	result := actionExecutionResult{}
 	result.proof.expectedUnits = len(action.TemplateMessages)
@@ -143,6 +147,26 @@ func (e *automationActionExecutor) sendTemplate(ctx context.Context, task Task, 
 		return result, notSentErr
 	}
 	return result, nil
+}
+
+// buyerNicknameTimeout 是发货前等待买家昵称的最长时间；超时后照常发货，变量替换为空。
+const buyerNicknameTimeout = 8 * time.Second
+
+// templateBuyerNickname 返回模板使用的买家昵称；只有模板用到该变量且本地没有昵称时才查询一次。
+// 查询在领取卡密之前完成，失败只记录日志，不影响发货。
+func (e *automationActionExecutor) templateBuyerNickname(ctx context.Context, task Task, messages []string) string {
+	if task.BuyerNickname != "" || task.ChatID == "" || e.buyerNickname == nil || !slices.ContainsFunc(messages, deliverytemplate.UsesBuyerNickname) {
+		return task.BuyerNickname
+	}
+	// lookupCtx、cancel 限制发货等待时长。
+	lookupCtx, cancel := context.WithTimeout(ctx, buyerNicknameTimeout)
+	defer cancel()
+	// nickname、err 是查询到的昵称及错误。
+	nickname, err := e.buyerNickname(lookupCtx, task.AccountID, task.ChatID)
+	if err != nil && e.logger != nil {
+		e.logger.Warn("发货前未取得买家昵称，按空昵称发货", "account", task.AccountID, "order_id", task.OrderID, "err", logsafe.Error(err))
+	}
+	return strings.TrimSpace(nickname)
 }
 
 // prepareTemplateDelivery 读取并校验模板绑定，构造后续消息渲染需要的动作状态。

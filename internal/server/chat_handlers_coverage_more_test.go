@@ -40,18 +40,16 @@ type chatHandlerCoveragePort struct {
 	// listSessionsResult 与 listSessionsErr 保存会话列表结果。
 	listSessionsResult []chatapp.Session
 	listSessionsErr    error
-	// refreshIdentitiesResult 与 refreshIdentitiesErr 保存会话身份补全结果。
-	refreshIdentitiesResult []chatapp.Session
-	refreshIdentitiesErr    error
+	// requestedIdentities 记录每次列表刷新请求补全的会话数。
+	requestedIdentities []int
 	// findSessionResult 与 findSessionErr 保存当前会话查询结果。
 	findSessionResult chatapp.Session
 	findSessionErr    error
 	// listStoredPage 与 listStoredErr 保存本地聊天消息查询结果。
 	listStoredPage chatapp.Page
 	listStoredErr  error
-	// resolveIdentityResult 与 resolveIdentityErr 保存单个会话身份补全结果。
-	resolveIdentityResult chatapp.Session
-	resolveIdentityErr    error
+	// openedIdentities 记录打开会话时请求补全的会话标识。
+	openedIdentities []string
 	// sendTextResult 与 sendTextErr 保存文字发送结果。
 	sendTextResult *chatapp.Message
 	sendTextErr    error
@@ -189,9 +187,9 @@ func (port *chatHandlerCoveragePort) ListSessionPage(context.Context, int64, str
 	return chatapp.SessionPage{Sessions: port.listSessionsResult}, port.listSessionsErr
 }
 
-// RefreshSessionIdentities 返回测试配置的会话身份补全结果。
-func (port *chatHandlerCoveragePort) RefreshSessionIdentities(context.Context, string, []chatapp.Session) ([]chatapp.Session, error) {
-	return port.refreshIdentitiesResult, port.refreshIdentitiesErr
+// RequestSessionIdentities 记录列表刷新请求补全的会话数。
+func (port *chatHandlerCoveragePort) RequestSessionIdentities(_ string, sessions []chatapp.Session) {
+	port.requestedIdentities = append(port.requestedIdentities, len(sessions))
 }
 
 // FindSession 返回测试配置的当前会话结果。
@@ -204,9 +202,9 @@ func (port *chatHandlerCoveragePort) ListStoredMessages(context.Context, int64, 
 	return port.listStoredPage, port.listStoredErr
 }
 
-// ResolveSessionIdentity 返回测试配置的单个会话身份补全结果。
-func (port *chatHandlerCoveragePort) ResolveSessionIdentity(context.Context, chatapp.Session) (chatapp.Session, error) {
-	return port.resolveIdentityResult, port.resolveIdentityErr
+// RequestSessionIdentity 记录打开会话时请求补全的会话。
+func (port *chatHandlerCoveragePort) RequestSessionIdentity(session chatapp.Session) {
+	port.openedIdentities = append(port.openedIdentities, session.ChatID)
 }
 
 // SendText 返回测试配置的文字发送结果。
@@ -503,11 +501,9 @@ func TestChatSessionAndMessageHandlersCoverRefreshFallbacks(t *testing.T) {
 	port := &chatHandlerCoveragePort{
 		ownsAccountResult:        true,
 		listSessionsResult:       []chatapp.Session{{AccountID: "acc1", ChatID: "chat1", PeerUserID: "buyer1", PeerName: "买家"}},
-		refreshIdentitiesResult:  []chatapp.Session{{AccountID: "acc1", ChatID: "chat1", PeerUserID: "buyer1", PeerName: "补全买家"}},
 		refreshConversationsPage: chatapp.ConversationPage{HasMore: true, NextCursor: 9},
 		refreshHistoryPage:       chatapp.HistoryPage{Session: chatapp.Session{AccountID: "acc1", ChatID: "chat1", PeerUserID: "buyer1"}, HasMore: true, NextCursor: 10},
 		listStoredPage:           chatapp.Page{Session: chatapp.Session{AccountID: "acc1", ChatID: "chat1", PeerUserID: "buyer1"}},
-		resolveIdentityResult:    chatapp.Session{AccountID: "acc1", ChatID: "chat1", PeerUserID: "buyer1", PeerName: "本地补全"},
 	}
 	srv.applications.chat = port
 	// handler 是注入可控聊天端口后的真实路由。
@@ -519,6 +515,9 @@ func TestChatSessionAndMessageHandlersCoverRefreshFallbacks(t *testing.T) {
 	refreshSessionsRecorder := serveChatCoverageRequest(handler, cookie, http.MethodGet, "/api/v1/chat/sessions?account_id=acc1&refresh=1&cursor=3&limit=20", "")
 	if refreshSessionsRecorder.Code != http.StatusOK {
 		t.Fatalf("refresh sessions status=%d body=%s", refreshSessionsRecorder.Code, refreshSessionsRecorder.Body.String())
+	}
+	if len(port.requestedIdentities) != 1 || port.requestedIdentities[0] != 1 {
+		t.Fatalf("列表刷新应把本页会话交给后台补全: %v", port.requestedIdentities)
 	}
 	port.refreshConversationsErr = chatapp.ErrRefreshUnavailable
 	// unavailableRefreshRecorder 保存平台刷新不可用时的本地会话响应。
@@ -566,13 +565,9 @@ func TestChatSessionAndMessageHandlersCoverRefreshFallbacks(t *testing.T) {
 	if messageSuccessRecorder.Code != http.StatusOK {
 		t.Fatalf("message refresh status=%d body=%s", messageSuccessRecorder.Code, messageSuccessRecorder.Body.String())
 	}
-	port.resolveIdentityErr = errors.New("identity expired")
-	// messageIdentityErrorRecorder 保存历史刷新后身份补全失败但仍返回消息的响应。
-	messageIdentityErrorRecorder := serveChatCoverageRequest(handler, cookie, http.MethodGet, "/api/v1/chat/messages?account_id=acc1&chat_id=chat1", "")
-	if messageIdentityErrorRecorder.Code != http.StatusOK {
-		t.Fatalf("message identity error status=%d", messageIdentityErrorRecorder.Code)
+	if len(port.openedIdentities) != 1 || port.openedIdentities[0] != "chat1" {
+		t.Fatalf("打开会话应请求后台补全: %v", port.openedIdentities)
 	}
-	port.resolveIdentityErr = nil
 	port.refreshHistoryErr = chatapp.ErrRefreshPersist
 	// messagePersistRecorder 保存聊天历史持久化失败响应。
 	messagePersistRecorder := serveChatCoverageRequest(handler, cookie, http.MethodGet, "/api/v1/chat/messages?account_id=acc1&chat_id=chat1", "")

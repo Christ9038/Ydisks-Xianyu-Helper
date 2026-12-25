@@ -154,6 +154,17 @@ type VariableValues struct {
 	CustomValues map[string]string
 }
 
+// UsesBuyerNickname 判断消息是否包含买家昵称变量。
+func UsesBuyerNickname(message string) bool {
+	// match 是单个变量的捕获组，首组为固定变量名。
+	for _, match := range anyVariablePattern.FindAllStringSubmatch(message, -1) {
+		if match[1] == "buyer_nickname" {
+			return true
+		}
+	}
+	return false
+}
+
 // Replace 将模板支持的变量替换为当前订单和规则上下文中的值。
 // 只扫描一次原文：昵称和卡密内容由外部提供，其中的变量写法必须原样输出，不能再次展开。
 func Replace(message string, values VariableValues) string {

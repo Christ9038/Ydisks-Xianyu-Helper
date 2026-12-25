@@ -101,15 +101,7 @@ func BuildRuntime(options RuntimeOptions, infrastructure RuntimeInfrastructure) 
 	pendingVerifications := accountapp.NewPendingVerificationRegistry()
 	renewalScheduler.SetVerificationRegistry(pendingVerifications)
 	// component 是按依赖顺序登记的基础后台组件，协调器负责后续取消和等待。
-	for _, component := range []lifecycle.NamedComponent{
-		// egress 必须先于账号运行时启动：路由载入失败时整个启动失败，避免绑定了代理的账号以本机 IP 连接（失败即停）。
-		{Name: "egress", Component: lifecycle.FuncComponent{StartFunc: egressRuntime.reloader.Start, CloseFunc: egressRuntime.reloader.Close}},
-		{Name: "order-refund-notifications", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.OrderRefunds.Start, CloseFunc: runtimeBundle.OrderRefunds.WaitContext}},
-		{Name: "notifier", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { runtimeBundle.Notifier.Start(ctx); return nil }, CloseFunc: runtimeBundle.Notifier.WaitContext}},
-		{Name: "account-manager", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.Manager.StartAll, CloseFunc: runtimeBundle.Manager.StopAllContext}},
-		{Name: "automation-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go automationScheduler.Run(ctx); return nil }, CloseFunc: automationScheduler.WaitContext}},
-		{Name: "renewal-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go renewalScheduler.Run(ctx); return nil }, CloseFunc: renewalScheduler.StopContext}},
-	} {
+	for _, component := range backgroundComponents(runtimeBundle, egressRuntime, automationScheduler, renewalScheduler) {
 		// addErr 是当前后台组件登记失败原因。
 		if addErr := lifecycleCoordinator.Add(component); addErr != nil {
 			return Runtime{}, fmt.Errorf("登记生命周期组件 %q 失败: %w", component.Name, addErr)
@@ -248,4 +240,18 @@ func newRuntimeBrowserManager(noBrowser bool, logger *slog.Logger) *browser.Mana
 		logger.Info("无浏览器模式：已启用静态兜底浏览器指纹", "user_agent", xianyu.CurrentBrowserFingerprint().UserAgent)
 	}
 	return nil
+}
+
+// backgroundComponents 按启动顺序返回基础后台组件；关闭顺序由生命周期协调器决定。
+func backgroundComponents(runtimeBundle *adapter.RuntimeBundle, egressRuntime egressRuntime, automationScheduler *automation.Scheduler, renewalScheduler *renewal.Scheduler) []lifecycle.NamedComponent {
+	return []lifecycle.NamedComponent{
+		// egress 必须先于账号运行时启动：路由载入失败时整个启动失败，避免绑定了代理的账号以本机 IP 连接（失败即停）。
+		{Name: "egress", Component: lifecycle.FuncComponent{StartFunc: egressRuntime.reloader.Start, CloseFunc: egressRuntime.reloader.Close}},
+		{Name: "order-refund-notifications", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.OrderRefunds.Start, CloseFunc: runtimeBundle.OrderRefunds.WaitContext}},
+		{Name: "notifier", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { runtimeBundle.Notifier.Start(ctx); return nil }, CloseFunc: runtimeBundle.Notifier.WaitContext}},
+		{Name: "chat-identity-lookups", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.ChatApplication.StartIdentityLookups, CloseFunc: runtimeBundle.ChatApplication.WaitIdentityLookups}},
+		{Name: "account-manager", Component: lifecycle.FuncComponent{StartFunc: runtimeBundle.Manager.StartAll, CloseFunc: runtimeBundle.Manager.StopAllContext}},
+		{Name: "automation-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go automationScheduler.Run(ctx); return nil }, CloseFunc: automationScheduler.WaitContext}},
+		{Name: "renewal-scheduler", Component: lifecycle.FuncComponent{StartFunc: func(ctx context.Context) error { go renewalScheduler.Run(ctx); return nil }, CloseFunc: renewalScheduler.StopContext}},
+	}
 }

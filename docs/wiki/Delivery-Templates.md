@@ -18,7 +18,7 @@ Template messages can use these variables:
 
 - `{{order_id}}`: order ID
 - `{{buyer_id}}`: buyer ID
-- `{{buyer_nickname}}`: buyer nickname (replaced with an empty string when missing)
+- `{{buyer_nickname}}`: buyer nickname; when it is not stored locally it is looked up once before delivery, waiting at most 8 seconds. Delivery continues without it and an empty string is used
 - `{{card_name}}`: name of the card inventory bound to the rule
 - `{{cards.<name>}}`: card content bound to the rule, for example `{{cards.main}}`
 - `{{custom.<name>}}`: custom text entered in the automation rule

@@ -110,7 +110,7 @@ func TestChatSessionAndMessageLifecycle(t *testing.T) {
 		t.Fatalf("paged=%+v err=%v", paged, pagedErr)
 	}
 	// err 表示把会话摘要改为平台遮罩昵称时的数据库错误。
-	if err := store.Chats.UpdateSessionIdentity(ctx, cookieID, "chat", "", "x***3", ""); err != nil {
+	if _, err := store.DB.ExecContext(ctx, `UPDATE chat_sessions SET buyer_name=? WHERE cookie_id=? AND chat_id=?`, "x***3", cookieID, "chat"); err != nil {
 		t.Fatal(err)
 	}
 	// nickname、nicknameErr 保存未遮罩历史昵称回退结果。

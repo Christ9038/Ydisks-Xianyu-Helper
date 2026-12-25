@@ -40,4 +40,13 @@ describe('ConversationListItem', /* 当前测试组验证会话选择与悬停�
 		fireEvent.click(deleteButton);
 		expect(onDelete).not.toHaveBeenCalled();
 	});
+
+  test('只在对方是卖家时标注', /* 对方是买家或身份未知时昵称后不加标签。 */ () => {
+    for (const /* role 是我方身份。 */ role of ['buyer', 'seller', 'unknown'] as const) {
+      // view 是当前身份的渲染结果。
+      const view = render(<ConversationListItem session={{ account_id: 'a', chat_id: 'c', peer_user_id: 'p', peer_name: '对方', account_role: role, last_message: '', last_message_at: 1, unread_count: 0 }} active={false} formatClock={/* 固定时间文本。 */ () => ''} onSelect={/* 无操作。 */ () => {}} onDelete={/* 无操作。 */ () => {}} />);
+      expect(screen.queryAllByText('卖家')).toHaveLength(role === 'buyer' ? 1 : 0);
+      view.unmount();
+    }
+  });
 });

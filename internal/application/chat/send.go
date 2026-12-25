@@ -138,7 +138,7 @@ func NewWithSendingAndDownloader(repository Repository, outgoing OutgoingReposit
 		sessionOperations: newSessionOperationGate(),
 	}
 	if len(identity) > 0 {
-		service.identityResolver = identity[0]
+		service.identities = newIdentityLookup(repository, identity[0])
 	}
 	return service
 }

@@ -731,7 +731,7 @@ func TestDeleteEmptySessionsRemovesGhostsButKeepsRealConversation(t *testing.T) 
 // TestValidNicknameRejectsSystemReminderTitles 封装Test有效NicknameRejects系统ReminderTitles业务协调。
 func TestValidNicknameRejectsSystemReminderTitles(t *testing.T) {
 	// value 表示当前遍历过程中的值
-	for _, value := range []string{"", "203591535", "x***3", "快给ta一个评价吧～", "[卖家已发货]", "闲小蜜发来一条新消息"} {
+	for _, value := range []string{"", "203591535", "x***3", "快给ta一个评价吧～", "[卖家已发货]", "闲小蜜发来一条新消息", "你有一条新消息", "等待你发货", "买家已拍下，待付款", "订单已签收提醒"} {
 		if ValidNickname(value) {
 			t.Fatalf("system reminder accepted as nickname: %q", value)
 		}

@@ -114,13 +114,6 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 		if len(last) == 0 {
 			continue
 		}
-		// reminderTitle belongs to the message presentation layer. Depending on
-		// the message type it may contain a nickname, an order-state prompt, or
-		// another card title. The official web client resolves conversation
-		// identity separately through pc.user.query, so never persist this field
-		// as the session nickname.
-		// peerName 用于本次流程后续判断的peer名称
-		peerName := ""
 		// custom 用于本次流程后续判断的custom
 		custom := map[string]any{}
 		// extension 用于本次流程后续判断的extension
@@ -157,8 +150,8 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 		if summary == "" {
 			summary = "暂无消息"
 		}
-		// avatar 用于本次流程后续判断的avatar
-		avatar := ""
+		// peerName、avatar 是联系人页能直接确认的昵称和头像；其余由平台身份查询补全。
+		peerName, avatar := conversationPeerName(last, extension, custom, peerID), ""
 		if peerID == "1400" {
 			peerName, avatar = "闲小蜜", xianxiaomiAvatar
 		}
@@ -177,26 +170,18 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 			LastMessageAt: lastMessageAt, UnreadCount: unreadCount}
 		// roleRepository、roleSupported 表示生产仓储是否支持纯本地商品归属判断和角色持久化。
 		roleRepository, roleSupported := s.repository.(sessionRoleRepository)
-		if roleSupported && session.ItemID != "" && strings.TrimSpace(myID) != "" {
-			// owned、ownedErr 表示会话商品是否已存在于当前账号的本地商品表。
-			owned, ownedErr := roleRepository.ItemExists(ctx, accountID, session.ItemID)
-			if ownedErr != nil {
-				return page, ownedErr
-			}
-			if owned {
-				session.AccountRole = "seller"
-				session.BuyerUserID = peerID
-				session.SellerUserID = myID
-				session.RoleItemID = session.ItemID
-				session.RoleSource = "local_item"
+		if roleSupported {
+			// assignErr 保存本地商品归属查询错误；身份只取本地商品和会话自带的卖家标识，不额外请求平台。
+			if assignErr := assignSessionRole(ctx, roleRepository, &session, myID, peerID, cleanNilString(ext["itemSellerId"])); assignErr != nil {
+				return page, assignErr
 			}
 		}
 		if // err 用于本次流程后续判断的err
 		err := s.repository.UpsertSession(ctx, session); err != nil {
 			return page, err
 		}
-		if roleSupported && session.AccountRole == "seller" {
-			// roleErr 保存本地商品证据的角色写入结果；会话刚写入后必须固定该结论。
+		if roleSupported && session.AccountRole != "" {
+			// roleErr 保存身份结论的写入结果；会话刚写入后必须固定该结论。
 			if roleErr := roleRepository.UpdateSessionRole(ctx, accountID, cid, session.ItemID, session.AccountRole, session.BuyerUserID, session.SellerUserID, session.RoleSource); roleErr != nil {
 				return page, roleErr
 			}
@@ -209,14 +194,19 @@ func (s *Service) RecordConversationPage(ctx context.Context, accountID, myID st
 	return page, nil
 }
 
-// invalidNicknames 保存不能作为买家真实昵称持久化的系统展示文本。
-var invalidNicknames = map[string]struct{}{
-	"交易消息": {}, "系统消息": {}, "卡片消息": {}, "我完成了评价": {}, "对方完成了评价": {},
-	"快给ta一个评价吧～": {}, "卖家已发货": {}, "买家已付款": {}, "买家已确认收货": {},
-	"等待您发货": {}, "超时未付款，系统关闭了订单": {}, "邀您填写售后问卷": {},
+// conversationPeerName 从联系人页最后一条消息提取对方昵称；只有对方发出的普通消息才以昵称作标题，其余返回空。
+func conversationPeerName(last, extension, custom map[string]any, peerID string) string {
+	// name 是消息标题；senderID 是发送者标识。
+	name := cleanNilString(extension["reminderTitle"])
+	// senderID 是去除协议后缀的发送者标识。
+	senderID := strings.Split(cleanNilString(extension["senderUserId"]), "@")[0]
+	if senderID != peerID || cleanNilString(custom["type"]) != "1" || isOfficialSystemMessage(last, senderID, "") || !ValidNickname(name) {
+		return ""
+	}
+	return name
 }
 
-// ValidNickname 封装有效Nickname业务协调。
+// ValidNickname 判断文本能否作为会话昵称保存；空值、遮罩昵称、纯数字标识和平台卡片标题均不可用。
 func ValidNickname(value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -229,13 +219,7 @@ func ValidNickname(value string) bool {
 	_, err := strconv.ParseUint(value, 10, 64); err == nil {
 		return false
 	}
-	// trimmed 用于本次流程后续判断的trimmed
-	trimmed := strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
-	if // invalid 用于本次流程后续判断的invalid
-	_, invalid := invalidNicknames[trimmed]; invalid {
-		return false
-	}
-	return !strings.Contains(value, "发来一条新消息")
+	return !db.IsChatCardTitle(value)
 }
 
 // cleanNilString 封装cleanNilString业务协调。
@@ -327,16 +311,9 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 		ItemID: in.ItemID, ItemTitle: extractString(in.Raw, "itemTitle", "title"), ItemImageURL: extractString(in.Raw, "itemMainPic", "itemImage", "itemImageUrl")}
 	// roleRepository 是可选的本地角色仓储；生产实现具备该能力，轻量测试替身可保持 unknown。
 	roleRepository, roleSupported := s.repository.(sessionRoleRepository)
-	if roleSupported && strings.TrimSpace(in.ItemID) != "" && strings.TrimSpace(in.AccountUserID) != "" && strings.TrimSpace(in.BuyerID) != "" {
-		// owned、ownedErr 表示当前商品是否存在于账号的本地有效商品集合。
-		owned, ownedErr := roleRepository.ItemExists(ctx, in.AccountID, in.ItemID)
-		if ownedErr == nil && owned {
-			session.AccountRole = "seller"
-			session.BuyerUserID = in.BuyerID
-			session.SellerUserID = in.AccountUserID
-			session.RoleItemID = in.ItemID
-			session.RoleSource = "local_item"
-		}
+	if roleSupported {
+		// 归属查询失败时保持身份未知，不能阻止消息落库；平台报文未带卖家标识时同样保留已有结论。
+		_ = assignSessionRole(ctx, roleRepository, &session, in.AccountUserID, in.BuyerID, extractString(in.Raw, "itemSellerId"))
 	}
 	// messageType、content 用于本次流程后续判断的消息Type、content
 	messageType, content := extractMessageContent(in.Raw, in.Text)
@@ -344,11 +321,16 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	mediaDuration := extractMediaDuration(in.Raw, messageType)
 	if isOfficialSystemMessage(in.Raw, in.BuyerID, in.Text) {
 		messageType = "system"
+		// 卡片标题与昵称使用同一平台字段，不能写入会话昵称。
+		session.BuyerName = ""
 		if strings.TrimSuffix(strings.TrimSpace(in.BuyerID), "@goofish") == "1400" {
 			in.BuyerName = "闲小蜜"
 			session.BuyerName = "闲小蜜"
 			session.BuyerAvatar = xianxiaomiAvatar
 		}
+	}
+	if messageType != "system" && !ValidNickname(session.BuyerName) {
+		session.BuyerName = ""
 	}
 	// message 用于本次流程后续判断的消息
 	message := db.ChatMessage{MessageKey: key, Direction: "incoming", SenderID: in.BuyerID,
@@ -360,8 +342,8 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	}
 	// roleErr 保存消息落库之后的角色持久化错误；它只能阻止自动回复，不能阻止已落库消息广播。
 	var roleErr error
-	if session.AccountRole == "seller" && roleSupported {
-		// roleErr 保存本地商品证据的会话角色写入结果；消息已经安全落库时仍向调用方报告数据库失败。
+	if session.AccountRole != "" && roleSupported {
+		// roleErr 保存会话身份结论的写入结果；消息已经安全落库时仍向调用方报告数据库失败。
 		roleErr = roleRepository.UpdateSessionRole(ctx, in.AccountID, in.ChatID, in.ItemID, session.AccountRole, session.BuyerUserID, session.SellerUserID, session.RoleSource)
 		if errors.Is(roleErr, db.ErrNotFound) {
 			roleErr = nil

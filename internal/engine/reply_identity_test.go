@@ -306,3 +306,24 @@ func TestReplyIdentityMissingInputs(t *testing.T) {
 		t.Fatal("缺少身份或商品仍允许回复")
 	}
 }
+
+// TestReplyIdentityPlatformSellerStillRequiresLocalItem 验证会话报文判定的买卖身份不会放宽自动回复的本地商品门禁。
+func TestReplyIdentityPlatformSellerStillRequiresLocalItem(t *testing.T) {
+	// role 是会话报文给出的两种身份结论。
+	for _, role := range []string{"seller", "buyer"} {
+		// observer 保存已由会话报文判定身份、但商品不在本地商品库的会话。
+		observer := &localOwnershipHandlerFixture{roleHandlerFixture: &roleHandlerFixture{recordingHandler: &recordingHandler{},
+			role: db.ChatSession{AccountRole: role, SellerUserID: "self", RoleItemID: "item", RoleSource: "platform_session"}}, owned: false}
+		// dispatcher 只注入本地商品归属能力。
+		dispatcher := newMessageDispatcher(messageDispatcherConfig{
+			CurrentCookie:  func() string { return "unb=self" },
+			CurrentHandler: func() Handler { return observer },
+		})
+		if dispatcher.canAutoReply(context.Background(), ChatMessage{AccountID: "cid", ChatID: "chat", ItemID: "item", SenderUserID: "peer"}) {
+			t.Fatalf("身份 %s 的商品不在本地库时不应自动回复", role)
+		}
+		if observer.roleWrites != 0 || observer.role.AccountRole != role {
+			t.Fatalf("自动回复门禁不应改写已有身份: 写入=%d 身份=%q", observer.roleWrites, observer.role.AccountRole)
+		}
+	}
+}

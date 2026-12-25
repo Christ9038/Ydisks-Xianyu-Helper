@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 	"testing"
 )
@@ -251,13 +250,6 @@ func (r *fakeRepository) UpdateSessionIdentity(_ context.Context, accountID, cha
 	return r.updateErr
 }
 
-// updatedSessionSnapshot 返回身份写入记录的独立副本，允许测试断言与并发刷新安全同步。
-func (r *fakeRepository) updatedSessionSnapshot() []Session {
-	r.updatedSessionsMu.Lock()
-	defer r.updatedSessionsMu.Unlock()
-	return append([]Session(nil), r.updatedSessions...)
-}
-
 // ExistsOwned 返回预设账号归属结果。
 func (r *fakeRepository) ExistsOwned(_ context.Context, _ int64, _ string) (bool, error) {
 	return r.owned, r.ownedErr
@@ -335,30 +327,6 @@ type readMessageRepository struct {
 // FindInboundParsedJSONContaining 返回预设的旧版消息关联诊断帧。
 func (r *readMessageRepository) FindInboundParsedJSONContaining(context.Context, string, string, int) ([]string, error) {
 	return r.values, r.err
-}
-
-// countingIdentityResolver 记录平台身份查询次数，并可在指定次数返回错误，用于验证批量查询的上限与停止行为。
-type countingIdentityResolver struct {
-	// calls 统计已发起的平台查询次数；顺序查询下无需额外同步。
-	calls *int
-	// failAt 为大于零时表示第几次查询返回 err。
-	failAt int
-	// err 是 failAt 次查询返回的平台错误。
-	err error
-	// onCall 在每次查询开始时被调用，可用于在测试中取消上下文。
-	onCall func()
-}
-
-// Resolve 记录一次查询并按配置返回错误或固定身份。
-func (r countingIdentityResolver) Resolve(context.Context, string, string) (Identity, error) {
-	*r.calls++
-	if r.onCall != nil {
-		r.onCall()
-	}
-	if r.failAt > 0 && *r.calls == r.failAt {
-		return Identity{}, r.err
-	}
-	return Identity{PeerName: "名称", PeerAvatar: "头像"}, nil
 }
 
 // historyOnlyRepository 仅实现历史读取端口，用于验证可选会话维护能力缺失时的错误。
@@ -481,12 +449,12 @@ func TestListStoredMessagesDoesNotCrossUserBoundary(t *testing.T) {
 	}
 }
 
-// TestSessionPortCoversCleanupOwnershipAndIdentity 验证会话维护和身份补全都通过应用端口完成。
-func TestSessionPortCoversCleanupOwnershipAndIdentity(t *testing.T) {
+// TestSessionPortCoversCleanupAndOwnership 验证会话维护通过应用端口完成。
+func TestSessionPortCoversCleanupAndOwnership(t *testing.T) {
 	// repository 是记录端口调用的测试仓储。
 	repository := &fakeRepository{owned: true}
 	// service 是带平台身份替身的聊天应用服务。
-	service := NewWithIdentity(repository, fakeIdentityResolver{identity: Identity{PeerName: "买家新名", PeerAvatar: "avatar-new"}})
+	service := New(repository)
 	// err 表示清理空会话时的应用层错误。
 	if err := service.CleanupEmptySessions(context.Background(), "account-1"); err != nil {
 		t.Fatalf("CleanupEmptySessions() error = %v", err)
@@ -495,50 +463,6 @@ func TestSessionPortCoversCleanupOwnershipAndIdentity(t *testing.T) {
 	owned, err := service.OwnsAccount(context.Background(), 8, "account-1")
 	if err != nil || !owned {
 		t.Fatalf("OwnsAccount() = %v, %v", owned, err)
-	}
-	// resolved 和 resolveErr 保存身份补全后的会话及平台错误。
-	resolved, resolveErr := service.ResolveSessionIdentity(context.Background(), Session{AccountID: "account-1", ChatID: "chat-1", PeerUserID: "buyer-1"})
-	// updatedSessions 保存身份解析成功后的线程安全写入快照。
-	updatedSessions := repository.updatedSessionSnapshot()
-	if resolveErr != nil || resolved.PeerName != "买家新名" || len(updatedSessions) != 1 {
-		t.Fatalf("ResolveSessionIdentity() = %+v, %v; updates=%+v", resolved, resolveErr, updatedSessions)
-	}
-}
-
-// TestSessionPortPreservesIdentityErrorAndCachedSession 验证平台身份失败时仍保留会话并返回错误供恢复流程处理。
-func TestSessionPortPreservesIdentityErrorAndCachedSession(t *testing.T) {
-	// wantErr 是模拟平台会话失效的错误。
-	wantErr := errors.New("session expired")
-	// repository 是接收身份缓存写入的测试仓储。
-	repository := &fakeRepository{}
-	// service 是返回平台错误的聊天应用服务。
-	service := NewWithIdentity(repository, fakeIdentityResolver{err: wantErr})
-	// session 和 err 保存身份失败后的会话及错误。
-	session, err := service.ResolveSessionIdentity(context.Background(), Session{AccountID: "account-1", ChatID: "chat-1", PeerUserID: "buyer-1", PeerName: "旧名称"})
-	// failedUpdates 保存身份查询失败后的线程安全写入快照。
-	failedUpdates := repository.updatedSessionSnapshot()
-	if !errors.Is(err, wantErr) || session.PeerName != "旧名称" || len(failedUpdates) != 1 {
-		t.Fatalf("session=%+v err=%v updates=%+v", session, err, failedUpdates)
-	}
-}
-
-// TestRefreshSessionIdentitiesKeepsOfficialSessionAndUpdatesPeers 验证批量身份补全保持闲小蜜会话并更新普通联系人。
-func TestRefreshSessionIdentitiesKeepsOfficialSessionAndUpdatesPeers(t *testing.T) {
-	// repository 是记录身份缓存写入的测试仓储。
-	repository := &fakeRepository{}
-	// service 是返回统一买家身份的批量补全服务。
-	service := NewWithIdentity(repository, fakeIdentityResolver{identity: Identity{PeerName: "批量名称", PeerAvatar: "批量头像"}})
-	// sessions 是包含普通联系人和官方会话的测试列表。
-	sessions := []Session{
-		{AccountID: "account-1", ChatID: "chat-1", PeerUserID: "buyer-1"},
-		{AccountID: "account-1", ChatID: "chat-official", PeerUserID: "1400", PeerName: "闲小蜜"},
-	}
-	// refreshed 和 refreshErr 保存批量补全结果及首个错误。
-	refreshed, refreshErr := service.RefreshSessionIdentities(context.Background(), "account-1", sessions)
-	// refreshedUpdates 保存并发身份刷新完成后的线程安全写入快照。
-	refreshedUpdates := repository.updatedSessionSnapshot()
-	if refreshErr != nil || refreshed[0].PeerName != "批量名称" || refreshed[1].PeerName != "闲小蜜" || len(refreshedUpdates) != 1 {
-		t.Fatalf("refreshed=%+v err=%v updates=%+v", refreshed, refreshErr, refreshedUpdates)
 	}
 }
 
@@ -673,7 +597,7 @@ func TestSessionOwnershipAndRefreshBoundaries(t *testing.T) {
 	// repository 是返回维护错误的聊天仓储。
 	repository := &fakeRepository{deleteErr: wantErr, ownedErr: wantErr}
 	// service 是绑定身份解析端口的聊天服务。
-	service := NewWithIdentity(repository, fakeIdentityResolver{err: wantErr})
+	service := New(repository)
 	// cleanupErr 保存空会话清理端口错误。
 	if cleanupErr := service.CleanupEmptySessions(context.Background(), "account-1"); !errors.Is(cleanupErr, wantErr) {
 		t.Fatalf("cleanup error=%v", cleanupErr)
@@ -686,66 +610,6 @@ func TestSessionOwnershipAndRefreshBoundaries(t *testing.T) {
 	// invalidErr 保存无效账号归属请求的输入错误。
 	if _, invalidErr := service.OwnsAccount(context.Background(), 7, ""); !errors.Is(invalidErr, ErrInvalidInput) {
 		t.Fatalf("invalid ownership error=%v", invalidErr)
-	}
-	// identitySession、identityErr 保存平台身份失败时的缓存会话和错误。
-	identitySession, identityErr := service.ResolveSessionIdentity(context.Background(), Session{AccountID: "account-1", ChatID: "chat-1", PeerUserID: "buyer-1"})
-	if !errors.Is(identityErr, wantErr) || identitySession.ChatID != "chat-1" {
-		t.Fatalf("identitySession=%+v err=%v", identitySession, identityErr)
-	}
-	// noIdentityService 是未装配平台身份解析器的服务。
-	noIdentityService := New(&fakeRepository{})
-	// sessions、refreshErr 保存无解析器时原样返回的会话集合。
-	sessions := []Session{{AccountID: "account-1", ChatID: "chat-1", PeerUserID: "buyer-1"}}
-	// refreshed、refreshErr 保存无解析器时原样返回的会话集合和错误。
-	refreshed, refreshErr := noIdentityService.RefreshSessionIdentities(context.Background(), "account-1", sessions)
-	if refreshErr != nil || len(refreshed) != 1 {
-		t.Fatalf("no identity refresh=%+v err=%v", refreshed, refreshErr)
-	}
-	// calls 统计平台身份查询次数。
-	calls := 0
-	// manySessions 保存全部缺少身份的联系人，数量超过单次上限。
-	manySessions := make([]Session, maxIdentityLookupsPerRefresh+4)
-	// index 表示当前需要填充的会话下标。
-	for index := range manySessions {
-		manySessions[index] = Session{AccountID: "account-1", ChatID: "chat-" + strconv.Itoa(index), PeerUserID: "buyer"}
-	}
-	// cappedService 使用只计数的解析器验证单次查询上限。
-	cappedService := NewWithIdentity(&fakeRepository{}, countingIdentityResolver{calls: &calls})
-	// capErr 保存超过单次上限的批量刷新返回的错误。
-	if _, capErr := cappedService.RefreshSessionIdentities(context.Background(), "account-1", manySessions); capErr != nil || calls != maxIdentityLookupsPerRefresh {
-		t.Fatalf("单次刷新必须限制平台查询数: calls=%d err=%v", calls, capErr)
-	}
-	// 已有昵称和头像的联系人不应触发平台查询。
-	calls = 0
-	// completeSessions 是昵称和头像都已存在的联系人列表。
-	completeSessions := []Session{{AccountID: "account-1", ChatID: "done", PeerUserID: "buyer", PeerName: "甲", PeerAvatar: "头像"}}
-	// completeErr 保存身份完整列表刷新返回的错误。
-	if _, completeErr := cappedService.RefreshSessionIdentities(context.Background(), "account-1", completeSessions); completeErr != nil || calls != 0 {
-		t.Fatalf("身份完整的联系人不应查询平台: calls=%d err=%v", calls, completeErr)
-	}
-	// 第二次查询返回风控错误后必须立即停止，不能继续请求其余联系人。
-	calls = 0
-	// riskErr 模拟平台返回的风控错误。
-	riskErr := errors.New("RGV587_ERROR")
-	// stoppingService 在第二次查询时返回风控错误。
-	stoppingService := NewWithIdentity(&fakeRepository{}, countingIdentityResolver{calls: &calls, failAt: 2, err: riskErr})
-	// stopErr 保存风控后刷新返回的首个错误。
-	if _, stopErr := stoppingService.RefreshSessionIdentities(context.Background(), "account-1", manySessions); !errors.Is(stopErr, riskErr) || calls != 2 {
-		t.Fatalf("平台错误后必须停止后续查询: calls=%d err=%v", calls, stopErr)
-	}
-	// 上下文取消后不再发起后续查询。
-	calls = 0
-	// cancelContext、cancel 保存可在首次查询时取消的上下文及取消函数。
-	cancelContext, cancel := context.WithCancel(context.Background())
-	// cancelService 在首次查询时取消上下文。
-	cancelService := NewWithIdentity(&fakeRepository{}, countingIdentityResolver{calls: &calls, onCall: cancel})
-	// cancelErr 保存取消后刷新返回的错误。
-	if _, cancelErr := cancelService.RefreshSessionIdentities(cancelContext, "account-1", manySessions); cancelErr != nil || calls != 1 {
-		t.Fatalf("取消后不得继续查询: calls=%d err=%v", calls, cancelErr)
-	}
-	// invalidRefreshErr 保存空账号刷新返回的输入错误。
-	if _, invalidRefreshErr := service.RefreshSessionIdentities(context.Background(), "", sessions); !errors.Is(invalidRefreshErr, ErrInvalidInput) {
-		t.Fatalf("invalid refresh error=%v", invalidRefreshErr)
 	}
 }
 

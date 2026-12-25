@@ -12544,7 +12544,7 @@ components:
       type: object
       required: [type]
       properties:
-        type: {type: string, enum: [message.created, message.updated]}
+        type: {type: string, enum: [message.created, message.updated, session.identity]}
         message: {$ref: '#/components/schemas/ChatMessage'}
         session: {$ref: '#/components/schemas/ChatSession'}
     ChatWebSocketEvent:

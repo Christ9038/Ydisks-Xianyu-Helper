@@ -96,10 +96,9 @@ func TestChatSessionListGapBranches(t *testing.T) {
 		t.Errorf("refresh failure status=%d", rec.Code)
 	}
 	base.refreshConversationsErr = nil
-	base.refreshIdentitiesErr = errors.New("identity down")
 	// rec 本次请求返回的 HTTP 响应记录，用于断言状态码与正文
 	if rec := serveChatCoverageRequest(handler, cookie, "GET", "/api/v1/chat/sessions?account_id=acc1&refresh=1", ""); rec.Code != http.StatusOK {
-		t.Errorf("identity failure status=%d", rec.Code)
+		t.Errorf("refresh without lookup wait status=%d", rec.Code)
 	}
 	port.nextCursor = &chatapp.SessionCursor{ChatID: " "}
 	// rec 本次请求返回的 HTTP 响应记录，用于断言状态码与正文

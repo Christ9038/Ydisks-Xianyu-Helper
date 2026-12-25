@@ -5,7 +5,7 @@ import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { useChat } from './hooks';
 import { transferChatConversation } from './api';
-import { publishChatConnectionState,publishChatLiveMessage } from './liveEvents';
+import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity } from './liveEvents';
 import { requestChatAccount } from '../../../shared/browser/chatAccountTarget';
 import type { ChatDeepLink } from '../../router/routes';
 
@@ -144,6 +144,28 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
     expect(catches.length).toBeGreaterThan(callsBefore);
     for (const /* caught 是单次上报的 catch 监视。 */ caught of catches) expect(caught).toHaveBeenCalled();
     expect(hook.result.current.error).toBe('');
+    hook.unmount();
+  });
+
+  test('资料推送只更新对应账号的那一行，空值不覆盖', /* 同 ID 会话和未加载会话不受影响。 */ async () => {
+    /** secondAccount 是具有相同会话 ID 的另一账号。 */
+    const secondAccount = { ...accountFixture, id: 'account-2' };
+    getDetailsMock.mockResolvedValue([accountFixture, secondAccount]);
+    getSessionPageMock.mockImplementation(/* id 是请求账号；两个账号返回同 ID 会话。 */ async id => ({ sessions: [{ ...sessionFixture, account_id: id }], has_more: false, next_cursor: 0 }));
+    // hook 是被测聊天 Hook。
+    const hook = renderHook(/* 创建聊天 Hook。 */ () => useChat());
+    await waitFor(/* 等待会话加载。 */ () => expect(hook.result.current.filteredSessions.length).toBeGreaterThan(0));
+    /** names 返回当前账号列表的昵称与头像。 */
+    const names = () => hook.result.current.filteredSessions.map(/* row 是会话行。 */ row => [row.peer_name, row.peer_avatar_url]);
+    // before 是推送前的资料。
+    const before = names();
+    act(/* 推送另一账号与未加载会话的资料。 */ () => {
+      publishChatSessionIdentity({ account_id: 'account-2', chat_id: sessionFixture.chat_id, peer_name: '别人', peer_avatar_url: '' });
+      publishChatSessionIdentity({ account_id: 'account-1', chat_id: 'not-loaded', peer_name: '别人', peer_avatar_url: '' });
+    });
+    expect(names()).toEqual(before);
+    act(/* 推送当前会话资料，头像为空时保留旧值。 */ () => publishChatSessionIdentity({ account_id: 'account-1', chat_id: sessionFixture.chat_id, peer_name: '新昵称', peer_avatar_url: '' }));
+    expect(names()).toEqual([['新昵称', before[0][1]]]);
     hook.unmount();
   });
 

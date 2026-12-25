@@ -84,3 +84,16 @@ test('退款回调进行中时定时重读，结论到达后停止', /* 验证 p
     vi.useRealTimers();
   }
 });
+
+test('我方是买家时不读取订单，切回卖家会话后正常读取', /* 验证买家身份的请求门禁与切换。 */ async () => {
+  vi.mocked(getConversationOrders).mockResolvedValue({ orders: [makeOrder('a')] });
+  // hook 是可切换会话身份的被测实例。
+  const hook = renderHook(/* props 是当前会话。 */ ({ session }) => useConversationOrders(session, 0), { initialProps: { session: { ...makeSession('acc', 'chat'), account_role: 'buyer' } as ChatSession } });
+  expect(getConversationOrders).not.toHaveBeenCalled();
+  expect(hook.result.current).toMatchObject({ data: null, loading: false, error: '', selectedOrderID: '' });
+  hook.rerender({ session: { ...makeSession('acc', 'chat'), account_role: 'seller' } });
+  await waitFor(/* 等待卖家会话读取完成。 */ () => expect(hook.result.current.selectedOrderID).toBe('a'));
+  hook.rerender({ session: { ...makeSession('acc', 'chat'), account_role: 'buyer' } });
+  expect(hook.result.current.data).toBeNull();
+  expect(getConversationOrders).toHaveBeenCalledTimes(1);
+});

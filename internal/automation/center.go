@@ -219,6 +219,7 @@ func NewWithDependencies(store *db.Store, senders SenderProvider, logger *slog.L
 		},
 		apiFetcher:            func() APICardFetcher { return center.dependencies.apiFetcher },
 		wakeCredentialBlocked: center.wakeCredentialBlockedAutomation,
+		buyerNickname:         dependencies.BuyerNickname,
 	}
 	center.notifications = deliveryNotifier{
 		current: func() Notifier {

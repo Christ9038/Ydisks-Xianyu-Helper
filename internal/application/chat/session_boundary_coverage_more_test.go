@@ -26,18 +26,6 @@ func TestSessionQueryAndIdentityRejectInvalidBoundaries(t *testing.T) {
 	if _, invalidOwnsErr := service.OwnsAccount(context.Background(), 0, "account"); !errors.Is(invalidOwnsErr, ErrInvalidInput) {
 		t.Fatalf("零用户归属查询错误=%v", invalidOwnsErr)
 	}
-	// invalidResolveAccountErr 保存身份补全缺少账号标识的输入错误。
-	if _, invalidResolveAccountErr := service.ResolveSessionIdentity(context.Background(), Session{ChatID: "chat", PeerUserID: "buyer"}); !errors.Is(invalidResolveAccountErr, ErrInvalidInput) {
-		t.Fatalf("缺少账号身份补全错误=%v", invalidResolveAccountErr)
-	}
-	// invalidResolveChatErr 保存身份补全缺少会话标识的输入错误。
-	if _, invalidResolveChatErr := service.ResolveSessionIdentity(context.Background(), Session{AccountID: "account", PeerUserID: "buyer"}); !errors.Is(invalidResolveChatErr, ErrInvalidInput) {
-		t.Fatalf("缺少会话身份补全错误=%v", invalidResolveChatErr)
-	}
-	// invalidRefreshErr 保存空账号批量身份补全的输入错误。
-	if _, invalidRefreshErr := service.RefreshSessionIdentities(context.Background(), "", nil); !errors.Is(invalidRefreshErr, ErrInvalidInput) {
-		t.Fatalf("空账号批量身份补全错误=%v", invalidRefreshErr)
-	}
 	// nilService 表示未初始化的聊天服务指针。
 	var nilService *Service
 	// nilListErr 保存空服务查询会话列表时的输入错误。
@@ -55,14 +43,6 @@ func TestSessionQueryAndIdentityRejectInvalidBoundaries(t *testing.T) {
 	// nilOwnsErr 保存空服务查询归属时的输入错误。
 	if _, nilOwnsErr := nilService.OwnsAccount(context.Background(), 7, "account"); !errors.Is(nilOwnsErr, ErrInvalidInput) {
 		t.Fatalf("空服务归属查询错误=%v", nilOwnsErr)
-	}
-	// nilResolveErr 保存空服务补全身份时的输入错误。
-	if _, nilResolveErr := nilService.ResolveSessionIdentity(context.Background(), Session{AccountID: "account", ChatID: "chat"}); !errors.Is(nilResolveErr, ErrInvalidInput) {
-		t.Fatalf("空服务身份补全错误=%v", nilResolveErr)
-	}
-	// nilRefreshErr 保存空服务批量补全身份时的输入错误。
-	if _, nilRefreshErr := nilService.RefreshSessionIdentities(context.Background(), "account", nil); !errors.Is(nilRefreshErr, ErrInvalidInput) {
-		t.Fatalf("空服务批量身份补全错误=%v", nilRefreshErr)
 	}
 	// queryErr 是会话列表仓储需要透传的底层错误。
 	queryErr := errors.New("session list failed")
@@ -82,15 +62,6 @@ func TestSessionQueryAndIdentityRejectInvalidBoundaries(t *testing.T) {
 	nilRepositoryReadID := nilRepositoryService.ResolveReadMessageID(context.Background(), "account", "chat", "legacy")
 	if nilRepositoryReadID != "legacy" {
 		t.Fatalf("缺少仓储时旧消息标识应保持原值：%q", nilRepositoryReadID)
-	}
-	// identityErr 是批量身份补全需要保留的首个平台查询错误。
-	identityErr := errors.New("identity lookup failed")
-	// identityFailureService 是绑定身份查询失败替身的聊天服务。
-	identityFailureService := NewWithIdentity(&fakeRepository{}, fakeIdentityResolver{err: identityErr})
-	// refreshedSessions、refreshFailureErr 保存批量身份补全失败结果。
-	refreshedSessions, refreshFailureErr := identityFailureService.RefreshSessionIdentities(context.Background(), "account", []Session{{AccountID: "account", ChatID: "chat", PeerUserID: "buyer"}})
-	if len(refreshedSessions) != 1 || !errors.Is(refreshFailureErr, identityErr) {
-		t.Fatalf("批量身份错误 sessions=%+v err=%v", refreshedSessions, refreshFailureErr)
 	}
 	// noMatchService 是诊断帧能够读取但不包含目标旧标识的聊天服务。
 	noMatchService := New(&readMessageRepository{fakeRepository: &fakeRepository{}, values: []string{`{"other":"value"}`}})

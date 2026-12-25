@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/db"
 )
@@ -236,5 +239,49 @@ func TestSendTemplatePreservesProofWhenLaterCardLoadFails(t *testing.T) {
 	result, runErr := executor.sendTemplate(ctx, Task{AccountID: "cid", OrderID: "template-proof-order", ChatID: "chat", BuyerID: "buyer"}, action)
 	if runErr == nil || result.sent != 1 || result.proof.preparedUnits != 1 || len(result.proof.messages) != 1 || result.proof.messages[0].Content != "第一条 FIRST" {
 		t.Fatalf("后续取卡失败丢失前序凭证: result=%+v err=%v messages=%v", result, runErr, sender.texts)
+	}
+}
+
+// TestSendTemplateLooksUpNicknameOnlyWhenNeeded 验证仅在模板用到昵称且本地没有时查询一次，失败或空结果照常发货，等待时间有上限。
+func TestSendTemplateLooksUpNicknameOnlyWhenNeeded(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// testCase 是一种昵称来源组合。
+	for name, testCase := range map[string]struct {
+		// local、remote 是本地与查询到的昵称；want 是期望发送内容。
+		local, remote, want string
+		// messages 是模板消息。
+		messages []string
+		// err 是查询错误。
+		err error
+		// calls 是期望查询次数。
+		calls int
+	}{
+		"本地已有":   {local: "甲", remote: "乙", messages: []string{"{{buyer_nickname}}好"}, want: "甲好"},
+		"模板未用":   {remote: "乙", messages: []string{"你好"}, want: "你好"},
+		"两条只查一次": {remote: " 乙 ", messages: []string{"{{buyer_nickname}}好", "{{buyer_nickname}}再见"}, want: "乙好|乙再见", calls: 1},
+		"查询失败":   {err: context.DeadlineExceeded, messages: []string{"{{buyer_nickname}}你好"}, want: "你好", calls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// sender 记录发送内容；calls 是查询次数。
+			sender, calls := &testSender{}, 0
+			// executor 是带昵称查询的模板执行器。
+			executor := automationActionExecutor{store: store, senders: testSenderProvider{sender: sender}, logger: slog.New(slog.DiscardHandler), buyerNickname: func(ctx context.Context, accountID, chatID string) (string, error) {
+				calls++
+				// deadline、limited 是等待期限及其是否存在。
+				if deadline, limited := ctx.Deadline(); !limited || time.Until(deadline) > buyerNicknameTimeout || accountID != "cid" || chatID != "chat" {
+					t.Errorf("查询参数或期限错误")
+				}
+				return testCase.remote, testCase.err
+			}}
+			// err 保存发货错误。
+			if _, err := executor.sendTemplate(context.Background(), Task{AccountID: "cid", ChatID: "chat", BuyerID: "buyer", BuyerNickname: testCase.local}, db.AutomationAction{ConfigJSON: "{}", TemplateMessages: testCase.messages}); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(sender.texts, "|") != testCase.want || calls != testCase.calls {
+				t.Fatalf("texts=%v calls=%d", sender.texts, calls)
+			}
+		})
 	}
 }

@@ -703,6 +703,18 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
         }
         return;
       }
+      if (event.type === 'identity') {
+        // identity 是服务端后台补全的会话资料，只更新对应账号的那一行。
+        const identity = event.session;
+        setSessionsByAccount(/* current 是更新前的会话映射；会话未加载时原样返回，避免无意义渲染。 */ current => {
+          // rows 是该账号已加载的会话。
+          const rows = current[identity.account_id];
+          if (!rows?.some(/* row 是当前比较的会话。 */ row => row.chat_id === identity.chat_id)) return current;
+          return { ...current, [identity.account_id]: rows.map(/* row 是当前会话；空值不覆盖已有资料。 */ row => (row.chat_id === identity.chat_id
+            ? { ...row, peer_name: identity.peer_name || row.peer_name, peer_avatar_url: identity.peer_avatar_url || row.peer_avatar_url } : row)) };
+        });
+        return;
+      }
       handleLiveMessage(event.message);
     };
     // unsubscribe 取消实时事件订阅。
