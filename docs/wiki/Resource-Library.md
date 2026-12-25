@@ -49,6 +49,8 @@ To create many templates at once, import a sheet and choose accounts later:
 5. Click "导入 N 个模板" (Import N templates): only valid rows are imported, progress advances in segments, and "停止导入" (Stop) keeps the templates already created. A failed row (for example an image that cannot be downloaded) does not affect the others; failures are listed.
 6. When done, the new templates are selected in the list — click "发布所选" (Publish selected) and choose accounts. If every row fails, the list keeps your existing filters and selection.
 
+For drive resources, click 用网盘助手导入 (import with Drive Assistant) next to 从 Excel 导入 to open the tutorial: [Ydisks Drive Assistant](https://www.ydisks.com/drive-assistant) can turn share links into product templates in bulk and upload them here. See the steps in [Card Inventory](Card-Inventory#use-with-ydisks-drive-assistant).
+
 Importing never calls Xianyu platform APIs. Unfinished import tasks are cleaned up after 24 hours.
 
 ## Publishing templates to accounts

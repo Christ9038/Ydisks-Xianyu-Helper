@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLibraryImages } from '../hooks';
 import { defaultImageFilters, isImageFilterActive, queryImages, type ImageFilters } from '../imageQuery';
-import { fillToLimit } from '../selection';
+import { fillToLimit } from '../../../../shared/selection/selection';
 import type { LibraryImage, LibraryImagePickerProps } from '../types';
 import { ImageGrid } from './ImageGrid';
 import { ImageUploadButton } from './ImageUploadButton';

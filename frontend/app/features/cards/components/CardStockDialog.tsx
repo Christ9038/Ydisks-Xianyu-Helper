@@ -4,10 +4,12 @@ import { createPortal } from 'react-dom';
 import { formatLocalDateTime } from '../../../../dateTime';
 import type { Card,CardSaleRecord,CardSaleStatus } from '../models';
 import { useSaleSubmission } from '../saleCorrections';
-import { unsoldLines,useCardExport,useCardSaleRecords } from '../saleRecords';
+import { useCardExport,useCardSaleRecords } from '../saleRecords';
 import { updateSaleCost } from '../api';
+import { useUnsoldSelection } from '../unsoldSelection';
 import { CostBackfillForm } from './CostBackfillForm';
 import { ManualSaleForm } from './ManualSaleForm';
+import { UnsoldStockPanel } from './UnsoldStockPanel';
 
 // CardStockDialogProps 描述库存记录弹窗需要的卡密组和关闭回调。
 export interface CardStockDialogProps {
@@ -69,9 +71,6 @@ const SaleCostCell: React.FC<SaleCostCellProps> = ({ cardId, record, onSaved, on
   );
 };
 
-// unsoldPreviewLimit 限制未售页签一次渲染的行数，避免超大库存拖慢页面；完整内容通过导出获取。
-const unsoldPreviewLimit = 200;
-
 // statusLabels 是售出状态的展示文案。
 const statusLabels: Record<CardSaleStatus, string> = { sold: '已售', reserved: '待核对' };
 
@@ -107,8 +106,6 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose,
   const sales = useCardSaleRecords(card.id);
   // exporter 是导出请求状态和操作。
   const exporter = useCardExport(card.id);
-  // lines 是从卡密组库存正文派生出的未售卡密，不另存状态。
-  const lines = unsoldLines(card.data_content);
   // panel 是当前打开的操作表单，属于瞬时 UI 状态；关闭即丢弃表单内的卡密。
   const [panel, setPanel] = useState<StockPanel | null>(null);
   // notice 是最近一次写入成功的提示。
@@ -126,12 +123,14 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose,
     sales.reload();
     onChanged();
   };
+  // selection 是未售卡密多选状态；放在弹窗层，打开补录表单或切换页签后选择仍保留。
+  const selection = useUnsoldSelection({ cardId: card.id, dataContent: card.data_content, onBusy: setWriting, onRemoved: handleChanged, onFailed: onChanged });
 
   return createPortal(
     <div className="modal-overlay-centered">
       <div className="modal-container" role="dialog" aria-label={`库存记录 ${card.name}`}>
         <fieldset disabled={writing} className="contents">
-        <div className="modal-header">
+        <div className="modal-header flex items-center justify-between gap-4">
           <h3 className="text-2xl font-extrabold text-gray-900">库存记录 · {card.name}</h3>
           <button onClick={onClose} aria-label="关闭库存记录" className="p-2 rounded-xl hover:bg-gray-100 transition-colors">
             <X className="w-5 h-5 text-gray-500" />
@@ -142,7 +141,7 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose,
             {supportsUnsold && (
               <button role="tab" aria-selected={tab === 'unsold'} onClick={/* 点击切换到未售页签。 */ () => selectTab('unsold')}
                 className={`px-4 py-2 rounded-xl font-bold ${tab === 'unsold' ? 'bg-contrast text-on-contrast' : 'bg-gray-100 text-gray-600'}`}>
-                未售 {lines.length}
+                未售 {selection.total}
               </button>
             )}
             <button role="tab" aria-selected={tab === 'sold'} onClick={/* 点击切换到已售页签。 */ () => selectTab('sold')}
@@ -163,31 +162,7 @@ export const CardStockDialog: React.FC<CardStockDialogProps> = ({ card, onClose,
           )}
 
           {!panel && tab === 'unsold' && supportsUnsold && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-gray-500">当前库存 {lines.length} 条，发货时按顺序取用。</p>
-                <button onClick={/* 点击导出未售 TXT。 */ () => void exporter.runExport('unsold')} disabled={exporter.exporting !== null || lines.length === 0}
-                  className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 font-bold text-sm flex items-center gap-2 disabled:opacity-50">
-                  <Download className="w-4 h-4" />{exporter.exporting === 'unsold' ? '导出中…' : '导出未售 TXT'}
-                </button>
-              </div>
-              {lines.length === 0 ? (
-                <p className="py-8 text-center text-gray-400">暂无未售卡密</p>
-              ) : (
-                <ul className="max-h-80 overflow-y-auto rounded-xl border border-gray-100 divide-y divide-gray-50">
-                  {lines.slice(0, unsoldPreviewLimit).map(/* line 是一条未售卡密，index 是其在库存中的位置。 */ (line, index) => (
-                    <li key={index} className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="min-w-0 break-all font-mono text-xs">{line}</span>
-                      <button type="button" onClick={/* 以该行卡密打开补录表单。 */ () => openPanel({ kind: 'manual', content: line })} aria-label={`标记已售 ${line}`}
-                        className="shrink-0 rounded-lg bg-gray-100 px-2 py-1 text-xs font-bold text-gray-600 hover:bg-gray-200">标记已售</button>
-                    </li>
-                  ))}
-                  {lines.length > unsoldPreviewLimit && (
-                    <li className="px-3 py-2 text-xs text-gray-400">仅预览前 {unsoldPreviewLimit} 条，完整内容请导出。</li>
-                  )}
-                </ul>
-              )}
-            </div>
+            <UnsoldStockPanel selection={selection} exporter={exporter} onMarkSold={/* content 是要标记的卡密。 */ content => openPanel({ kind: 'manual', content })} />
           )}
 
           {!panel && tab === 'sold' && (

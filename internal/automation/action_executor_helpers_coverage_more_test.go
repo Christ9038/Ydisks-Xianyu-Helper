@@ -45,7 +45,7 @@ func TestActionExecutorHelperBranches(t *testing.T) {
 	if actionMatchesOrderSpec(matchingTask, db.AutomationAction{ConfigJSON: "{}"}) || !actionMatchesOrderSpec(matchingTask, db.AutomationAction{ConfigJSON: `{"spec_name":"套餐","spec_value":"标准"}`}) || actionMatchesOrderSpec(matchingTask, db.AutomationAction{ConfigJSON: `{"spec_name":"套餐","spec_value":"高级"}`}) || actionMatchesOrderSpec(matchingTask, db.AutomationAction{ConfigJSON: "bad-json"}) {
 		t.Fatal("动作规格匹配异常")
 	}
-	// multiSpecCases 覆盖多维 SKU 的完整匹配、维度顺序、部分匹配和空规格拒绝。
+	// multiSpecCases 覆盖多维 SKU 的完整匹配、不同维度顺序、部分匹配和空规格拒绝。
 	multiSpecCases := []struct {
 		name   string
 		task   Task
@@ -54,7 +54,8 @@ func TestActionExecutorHelperBranches(t *testing.T) {
 	}{
 		{name: "exact combination", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"颜色；尺码","spec_value":"红色；M"}`, want: true},
 		{name: "different second dimension", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"颜色；尺码","spec_value":"红色；L"}`},
-		{name: "different dimension order", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"尺码；颜色","spec_value":"M；红色"}`},
+		{name: "different dimension order", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"尺码；颜色","spec_value":"M；红色"}`, want: true},
+		{name: "different order and value", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"尺码；颜色","spec_value":"L；红色"}`},
 		{name: "only first dimension is not wildcard", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{"spec_name":"颜色","spec_value":"红色"}`},
 		{name: "empty filter rejected", task: Task{SpecName: "颜色；尺码", SpecValue: "红色；M"}, config: `{}`},
 	}

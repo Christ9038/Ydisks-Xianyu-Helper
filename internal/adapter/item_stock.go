@@ -158,7 +158,7 @@ func toStockSnapshot(detail *mtop.ItemEditDetail) itemapp.StockSnapshot {
 	snapshot := itemapp.StockSnapshot{ItemID: detail.ItemID, MultiSpec: detail.MultiSpec, Quantity: detail.Quantity}
 	// sku 是当前规格行。
 	for _, sku := range detail.SKUs {
-		snapshot.SKUs = append(snapshot.SKUs, itemapp.StockSKU{Key: sku.Key, Label: sku.Label, PriceCents: sku.PriceCents, Quantity: sku.Quantity})
+		snapshot.SKUs = append(snapshot.SKUs, itemapp.StockSKU{Key: sku.Key, Label: sku.Label, SpecName: sku.SpecName, SpecValue: sku.SpecValue, PriceCents: sku.PriceCents, Quantity: sku.Quantity})
 	}
 	return snapshot
 }

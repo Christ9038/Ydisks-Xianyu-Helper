@@ -66,6 +66,41 @@ On phones, each card group shows its name, group ID, type, and stock in a separa
 - Deleting asks for confirmation. A group still referenced by an automation rule (a delivery action or a delivery-template variable) is not deleted; the message states how many rules reference it, so remove those references first. If it mentions rules removed together with a product, those rules still have pending runs: cancel them in the manual-handling panel on the automation page, then delete (in-progress runs may take a few minutes to appear). Bulk-listing references are not checked, so confirm those yourself.
 - Before launch, check that the group is enabled, inventory is sufficient, and card values contain no unintended spaces or blank lines.
 
+### Enable, disable or delete in bulk
+
+Tick card groups, or use "Select all current results" (全选当前结果) in the filter bar, and a bulk toolbar appears above the list.
+
+- Select all covers only the current filter results. Selected groups hidden by the filter stay selected, and the toolbar shows how many there are.
+- Before deleting, the confirmation states how many groups and unsold cards will be removed. Deletion cannot be undone.
+- Groups still referenced by an automation rule are not deleted. Failed groups are listed with the reason and stay selected.
+
+If a spreadsheet import created wrong groups, search by name, select all results and delete them.
+
+### Delete unsold cards in bulk
+
+If wrong cards were added to a group, open its sales records (库存记录) and use the **Unsold** (未售) tab:
+
+1. Click 粘贴选中 (select by pasting) and paste the wrong batch, one card per line. You can also search and select all current results, which includes matches not shown in the preview.
+2. Turn on 只看已选 (selected only) to review. Cards that the import skipped because they were already in stock are matched too, so untick them first.
+3. Click 删除所选 (delete selected). Export the unsold TXT first if you want a backup.
+
+Deletion cannot be undone and does not create sold records. Cards taken by automatic delivery in the meantime are skipped and counted in the result. When stock contains duplicate lines, only as many lines as you ticked are removed. This requires a web login session; access tokens cannot use it.
+
+## Use with Ydisks Drive Assistant
+
+[Ydisks Drive Assistant](https://www.ydisks.com/drive-assistant) is the official Ydisks tool for managing Quark, Baidu and Xunlei drive resources; full functionality needs a subscription. This project is an open-source third-party component that works with it. Drive Assistant 1.1.1 or later can turn share links into virtual products in bulk and upload them to this project. See the [video tutorial](https://www.bilibili.com/video/BV1EzUkz4EVT/) (Chinese).
+
+1. **Collect share links**: in Drive Assistant, click 导出为虚拟商品 (export as virtual products) in the bulk share results, 我的分享 (my shares) or the transfer history.
+2. **Set up products**: export to 本地资源库 (resource library) and give each link a title, price and images. This step needs the desktop version.
+3. **Automated delivery**: click 直传闲鱼助手 (upload to Xianyu Helper) and either write the link and access code into the card or use a delivery template. Each product gets one card group and one library template.
+4. **Publish**: in this project's [resource library](Resource-Library), select the uploaded products and click 发布所选 (publish selected).
+
+Before the first upload, issue an access token under API 管理 (API management) with `cards:manage` and `library:manage`, plus `automation:read` and `automation:manage` when using delivery templates. Then enter the service address and token in Drive Assistant under 设置 → 闲鱼助手 (Settings → Xianyu Helper).
+
+Without uploading directly, use 打包导出 (export package) in Drive Assistant, then 从 Excel 导入 (import from Excel) in the resource library, and upload the matching CSV and image ZIP together. If you only need cards, export to 卡密组 (card groups) and use 批量导入 (batch import) on the card page.
+
+The introduction at the top of the card page can be dismissed, after which the 网盘链接导入 (import drive links) button next to the title opens the tutorial. The 用网盘助手导入 (import with Drive Assistant) button in the resource library opens the same tutorial.
+
 ## Unit cost
 
 Batch-data and API card groups have an optional **成本单价** (unit cost, in yuan, 0–10,000,000 with up to two decimals) in the create and edit dialogs; leave it empty for zero. Every card sent records the group's unit cost at that moment, so changing the cost later only affects cards sent afterwards; recorded sales can be corrected explicitly (see "Correct sold costs" below). Sales Statistics uses these records for total cost and gross profit (see [Sales Statistics](Sales-Statistics)). Text and image cards have no cost field. The API field is `unit_cost` (a yuan string) on card create/update and in the card list.

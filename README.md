@@ -53,6 +53,12 @@ Ydisks identifies where visits and conversion leads come from, while this projec
 and automated delivery. See the [Ydisks Referral Assistant guide](https://docs.ydisks.com/guide/quick-start) to create
 links and view data.
 
+[Ydisks Drive Assistant](https://www.ydisks.com/drive-assistant), the official Ydisks tool (full functionality needs
+a subscription), can turn Quark, Baidu and Xunlei share links into virtual products in bulk and upload them to this
+project. This project is an open-source third-party component that works with it. See the
+[video tutorial](https://www.bilibili.com/video/BV1EzUkz4EVT/) (Chinese) and the steps in
+[Card Inventory](docs/wiki/Card-Inventory.md#use-with-ydisks-drive-assistant).
+
 ### Use cases
 
 - Unified online status and message management for multiple Xianyu accounts
@@ -73,9 +79,9 @@ links and view data.
 | Account management | Multi-account start/stop, QR login, profile refresh, online status, login audit, and notes. Per-account IP proxies (HTTP/SOCKS5) with one tab per proxy, account transfer, connectivity test, and fail-closed behavior (never falls back to the local IP). |
 | Credential renewal | Scheduled Cookie/token renewal, WebSocket credential updates, recovery, cooldowns, and failure disabling. |
 | Instant messaging | Account-isolated chat, history, Xianyu emoji, text/images, official system-message recognition, keyword replies (multiple expressions, contains or regular-expression matching, multi-product scope), default replies, and one-reply limits. Per-item first replies send one preset message (text and optional image) the first time a buyer asks about selected items. |
-| Automation center | Unpaid-order price changes, paid delivery, staged bargain free shipping, review gifts, review reminders, failure recovery, manual-intervention notifications, and idempotency checkpoints. |
+| Automation center | Unpaid-order price changes, paid delivery, automatic specification prefill for multi-spec products, staged bargain free shipping, review gifts, review reminders, failure recovery, manual-intervention notifications, and idempotency checkpoints. |
 | Account tasks | Event-driven automatic reviews and once-per-order red-flower requests based on locally recorded buyer-confirmed-receipt events, daily product refresh, manual execution, execution records, and idempotency protection. |
-| Card inventory | Text, batch cards, images, and API delivery, with batch import, quantity, and delay settings, plus sales records, manual sold marking, and cost correction. |
+| Card inventory | Text, batch cards, images, and API delivery, with batch import, bulk enable/disable/delete, quantity, and delay settings, plus sales records, manual sold marking, and cost correction. |
 | Product management | Optional per-account auto relist after sale (web-editable categories only; not for shop accounts), per-item stock adjustment (single- and multi-variant, optimistic concurrency), synchronization, manual association, list-card `isSKU`-based single- or multi-variant detection (missing or `false` means single-variant), publishing, image ordering, category lookup, and bulk listing. |
 | Delivery templates | Ordered multi-message delivery and order, buyer, card, and custom variables. |
 | Resource library | Reusable image library and product templates published to several accounts at once; templates can be imported from Excel (up to 300 rows per import) and bulk-listing sheets can reference shared delivery templates with per-row variables. |

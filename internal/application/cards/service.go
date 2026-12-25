@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"xianyu-go/internal/money"
+	"xianyu-go/internal/textenc"
 )
 
 // ErrInvalidUser 表示调用方未提供有效的用户身份。
@@ -238,6 +239,8 @@ type Repository interface {
 	Delete(ctx context.Context, cardID int64) error
 	// AppendData 向 data 类型卡券组追加逐行卡密，并返回新增行数。
 	AppendData(ctx context.Context, cardID int64, content string) (int, error)
+	// RemoveData 从用户的 data 卡券组未售库存删除指定卡密，返回实际删除的行数；不影响售出台账。
+	RemoveData(ctx context.Context, userID, cardID int64, lines []string) (int, error)
 	// SaleCounts 返回用户每个卡密组已确认售出的记录数，键为卡密组标识。
 	SaleCounts(ctx context.Context, userID int64) (map[int64]int64, error)
 	// ListSaleRecords 按已规范化的条件分页读取售出记录，必须以 userID 隔离。
@@ -489,6 +492,39 @@ func (s *Service) AppendData(ctx context.Context, userID, cardID int64, content 
 		return 0, ErrNotDataType
 	}
 	return s.repository.AppendData(ctx, cardID, content)
+}
+
+// RemoveData 校验卡券归属和类型后批量删除未售卡密。lines 是逐条卡密明文，空行忽略；
+// 返回实际删除的行数，以及提交时已不在库存（例如刚被发出）的条数。
+func (s *Service) RemoveData(ctx context.Context, userID, cardID int64, lines []string) (removed, missing int, err error) {
+	// userErr 表示用户身份或应用仓储未满足执行条件的错误。
+	if userErr := s.validateUser(userID); userErr != nil {
+		return 0, 0, userErr
+	}
+	// targets 是去掉空行后的待删除卡密；重复内容保留，表示要删除多行。
+	targets := make([]string, 0, len(lines))
+	// line 是当前待整理的提交行。
+	for _, line := range lines {
+		if textenc.TrimLine(line) != "" {
+			targets = append(targets, line)
+		}
+	}
+	if len(targets) == 0 {
+		return 0, 0, &ValidationError{Message: "请选择要删除的卡密"}
+	}
+	// card、cardErr 保存已通过归属校验的卡券组及读取错误。
+	card, cardErr := s.ownedCard(ctx, userID, cardID)
+	if cardErr != nil {
+		return 0, 0, cardErr
+	}
+	if card.Type != "data" {
+		return 0, 0, &ValidationError{Message: "只有 data（批量卡密）类型支持删除未售卡密"}
+	}
+	removed, err = s.repository.RemoveData(ctx, userID, cardID, targets)
+	if err != nil {
+		return 0, 0, err
+	}
+	return removed, len(targets) - removed, nil
 }
 
 // validateUser 检查应用服务及用户身份是否具备执行卡券用例的条件。

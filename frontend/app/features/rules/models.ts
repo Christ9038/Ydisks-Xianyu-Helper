@@ -283,6 +283,8 @@ export interface AutomationAction {
 export interface ShippingVariant {
   /** 规格变体标识。 */
   id?: string;
+  /** 编辑器内的稳定行标识，仅用于界面定位，不提交给服务端。 */
+  row_key?: string;
   /** 规格名称。 */
   spec_name: string;
   /** 规格值。 */
@@ -311,6 +313,29 @@ export interface ShippingVariant {
   template_bindings?: DeliveryTemplateBinding[];
   /** 传给发货模板的自定义字符串键值表，按 custom.<键名> 对应。 */
   custom_variables?: Record<string, string>;
+}
+
+/** SkuReadBlockedError 表示账号需要安全验证或登录已失效：读取该账号的任何商品都不会成功，应停止自动读取。 */
+export class SkuReadBlockedError extends Error {}
+
+/** ItemSkuSpec 是闲鱼商品的一个规格组合，由库存接口响应归一而来。 */
+export interface ItemSkuSpec {
+  /** specName 是以中文分号拼接的规格名称；平台数据无法可靠识别时为空。 */
+  specName: string;
+  /** specValue 是与 specName 同序的规格值；无法可靠识别时为空。 */
+  specValue: string;
+  /** label 是展示给用户的规格组合文案。 */
+  label: string;
+  /** priceCents 是该规格售价（分），仅用于展示。 */
+  priceCents: number;
+}
+
+/** ItemSkuSpecs 是一次读取得到的商品规格结果。 */
+export interface ItemSkuSpecs {
+  /** multiSpec 表示闲鱼当前是否把该商品视为多规格商品。 */
+  multiSpec: boolean;
+  /** skus 是平台顺序的规格组合，单规格商品为空。 */
+  skus: ItemSkuSpec[];
 }
 
 /** 关键词匹配模式；历史 fuzzy/exact 响应在适配边界统一归一为 contains。 */

@@ -827,6 +827,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cards/{card_id}/remove-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * postApiV1CardsBycard_idRemoveData
+         * @description 从 data 类型卡密组的未售库存批量删除指定卡密，不影响售出记录。仅限登录会话。
+         */
+        post: operations["postApiV1CardsBycard_idRemoveData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cards/{card_id}/api-editor": {
         parameters: {
             query?: never;
@@ -1378,7 +1398,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求） */
+        /** 读取当前用户闲鱼商品的库存与规格组合（单规格数量或多规格各行，一次平台请求） */
         get: operations["getApiV1ItemsBycookie_idByitem_idStock"];
         /**
          * 修改当前用户闲鱼商品的库存（先读最新详情再提交，两次平台请求，失败不重试）
@@ -3831,6 +3851,10 @@ export interface components {
         CardAppendRequest: {
             content: string;
         };
+        CardRemoveDataRequest: {
+            /** @description 待删除的卡密，每个元素一条；同一内容出现几次就最多删除几行。 */
+            lines: string[];
+        };
         CardBatchResultResponse: {
             row_no: number;
             success: boolean;
@@ -4021,6 +4045,13 @@ export interface components {
         CardAppendResponse: {
             success: boolean;
             added: number;
+        };
+        CardRemoveDataResponse: {
+            success: boolean;
+            /** @description 实际从未售库存删除的条数 */
+            removed: number;
+            /** @description 提交时已不在库存的条数 */
+            missing: number;
         };
         MutationIDResponse: {
             success: boolean;
@@ -5362,6 +5393,10 @@ export interface components {
                 skus: {
                     key: string;
                     label: string;
+                    /** @description 按平台维度顺序以“；”拼接的规格名称，可直接用于自动化规则；无法可靠识别时为空串 */
+                    spec_name: string;
+                    /** @description 与 spec_name 同序的规格值；无法可靠识别时为空串 */
+                    spec_value: string;
                     /** Format: int64 */
                     price_cents: number;
                     quantity: number;
@@ -9754,6 +9789,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardAppendResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1CardsBycard_idRemoveData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardRemoveDataRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardRemoveDataResponse"];
                 };
             };
             /** @description 统一错误响应 */

@@ -50,7 +50,7 @@ func TestItemStockHandlerContract(t *testing.T) {
 	defer cleanup()
 	// port 是预设多规格库存与修改成功结果的应用端口替身。
 	port := &itemStockPortStub{
-		snapshot: itemapp.StockSnapshot{ItemID: "item-1", MultiSpec: true, Quantity: 9, SKUs: []itemapp.StockSKU{{Key: "sku:a", Label: "红色", PriceCents: 100, Quantity: 4}, {Key: "sku:b", Label: "蓝色", PriceCents: 200, Quantity: 5}}},
+		snapshot: itemapp.StockSnapshot{ItemID: "item-1", MultiSpec: true, Quantity: 9, SKUs: []itemapp.StockSKU{{Key: "sku:a", Label: "红色", SpecName: "颜色", SpecValue: "红色", PriceCents: 100, Quantity: 4}, {Key: "sku:b", Label: "蓝色", PriceCents: 200, Quantity: 5}}},
 		outcome:  itemapp.StockUpdateOutcome{ItemID: "item-1", Message: "SUCCESS::调用成功", CookiePersisted: true},
 	}
 	srv.applications.itemStock = port
@@ -72,7 +72,11 @@ func TestItemStockHandlerContract(t *testing.T) {
 	if err := json.Unmarshal(getRecorder.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Success || !got.Data.MultiSpec || got.Data.Quantity != 9 || len(got.Data.SKUs) != 2 || got.Data.SKUs[0].Label != "红色" || got.Data.SKUs[1].PriceCents != 200 {
+	// 第二行没有可靠规格，空串字段仍必须出现在响应中。
+	if !strings.Contains(getRecorder.Body.String(), `"spec_name":"","spec_value":""`) {
+		t.Fatalf("无法识别的规格应返回空串: %s", getRecorder.Body.String())
+	}
+	if !got.Success || !got.Data.MultiSpec || got.Data.Quantity != 9 || len(got.Data.SKUs) != 2 || got.Data.SKUs[0].Label != "红色" || got.Data.SKUs[0].SpecName != "颜色" || got.Data.SKUs[0].SpecValue != "红色" || got.Data.SKUs[1].PriceCents != 200 {
 		t.Fatalf("读取响应异常: %+v", got)
 	}
 	if port.userID <= 0 || port.cookieID != "acc1" || port.itemID != "item-1" {

@@ -45,6 +45,12 @@ func TestActionPlannerMultiSKUSelectsOnlyExactCombination(t *testing.T) {
 		{ID: 2, ActionType: ActionSendCard, Enabled: true, ConfigJSON: `{"spec_name":"颜色；尺码","spec_value":"红色；M"}`},
 		{ID: 4, ActionType: ActionConfirmShipment, Enabled: true},
 	}
+	// reversed 是同一订单规格的另一种维度顺序，应得到相同计划且不多发。
+	reversed := task
+	reversed.SpecName, reversed.SpecValue = "尺码；颜色", "M；红色"
+	if !reflect.DeepEqual((actionPlanner{}).plan(reversed, actions), (actionPlanner{}).plan(task, actions)) {
+		t.Fatal("订单规格的维度顺序不应改变动作计划")
+	}
 	// plan 保存按规格精确匹配后的动作顺序。
 	plan := (actionPlanner{}).plan(task, actions)
 	// got 保存精确组合和确认动作的规划顺序。

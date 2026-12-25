@@ -338,6 +338,8 @@ type CardsPort interface {
 	// DeleteRestricted 供访问令牌删除卡券组，拒绝 API 卡。
 	DeleteRestricted(context.Context, int64, int64) error
 	AppendData(context.Context, int64, int64, string) (int, error)
+	// RemoveData 批量删除未售卡密，返回实际删除数与已不在库存的条数。
+	RemoveData(context.Context, int64, int64, []string) (int, int, error)
 	// CardSalesPort 提供售出台账的读取、导出、手动补录与成本修正能力。
 	CardSalesPort
 }

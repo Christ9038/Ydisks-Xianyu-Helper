@@ -3,6 +3,7 @@ package orderspec
 
 import (
 	"errors"
+	"maps"
 	"strings"
 )
 
@@ -44,14 +45,36 @@ func NormalizeColumns(name, value string) (Normalized, error) {
 	return Normalized{Name: strings.Join(names, "；"), Value: strings.Join(values, "；"), Dimensions: len(names)}, nil
 }
 
-// Equal 比较两个规格元组的规范化结果。
+// Equal 判断两个规格是否为同一组合：每个维度的名称和值都必须相同，维度不能多也不能少，但不要求维度顺序一致。
+// 任一侧含重名维度时无法按名称对应，退回按原顺序逐项比较。
 func Equal(leftName, leftValue, rightName, rightValue string) bool {
 	// left、right 保存两侧规格的规范化结果；对应错误值表示规格无效。
 	// left、leftErr 保存左侧规格及其校验错误。
 	left, leftErr := NormalizeColumns(leftName, leftValue)
 	// right、rightErr 保存右侧规格及其校验错误。
 	right, rightErr := NormalizeColumns(rightName, rightValue)
-	return leftErr == nil && rightErr == nil && left.Name == right.Name && left.Value == right.Value
+	if leftErr != nil || rightErr != nil || left.Dimensions != right.Dimensions {
+		return false
+	}
+	if left.Name == right.Name && left.Value == right.Value {
+		return true
+	}
+	// leftPairs、rightPairs 是两侧按名称索引的规格值；含重名维度时数量少于维度数。
+	leftPairs, rightPairs := pairsByName(left), pairsByName(right)
+	return len(leftPairs) == left.Dimensions && len(rightPairs) == right.Dimensions && maps.Equal(leftPairs, rightPairs)
+}
+
+// pairsByName 把规范化规格转换为“名称到值”的映射；重名维度只保留最后一个，由调用方按数量识别。
+func pairsByName(spec Normalized) map[string]string {
+	// names、values 是按位置对应的规格维度，规范化已保证两者数量一致。
+	names, values := split(spec.Name), split(spec.Value)
+	// pairs 是待返回的映射。
+	pairs := make(map[string]string, len(names))
+	// index、name 是当前维度的位置和名称。
+	for index, name := range names {
+		pairs[name] = values[index]
+	}
+	return pairs
 }
 
 // split 按两种受支持的分号拆分单个规格列，并清理每个维度的边界空白。

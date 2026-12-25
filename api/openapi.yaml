@@ -2952,6 +2952,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/cards/{card_id}/remove-data":
+    post:
+      operationId: postApiV1CardsBycard_idRemoveData
+      summary: postApiV1CardsBycard_idRemoveData
+      description: 从 data 类型卡密组的未售库存批量删除指定卡密，不影响售出记录。仅限登录会话。
+      parameters:
+          - name: card_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardRemoveDataRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardRemoveDataResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/cards/{card_id}/api-editor":
     get:
       operationId: getApiV1CardsBycard_idApiEditor
@@ -4712,7 +4767,7 @@ paths:
   "/api/v1/items/{cookie_id}/{item_id}/stock":
     get:
       operationId: getApiV1ItemsBycookie_idByitem_idStock
-      summary: 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求）
+      summary: 读取当前用户闲鱼商品的库存与规格组合（单规格数量或多规格各行，一次平台请求）
       security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
@@ -11551,6 +11606,14 @@ components:
       required: [content]
       properties:
         content: {type: string}
+    CardRemoveDataRequest:
+      type: object
+      required: [lines]
+      properties:
+        lines:
+          type: array
+          items: {type: string}
+          description: 待删除的卡密，每个元素一条；同一内容出现几次就最多删除几行。
     CardBatchResultResponse:
       type: object
       required: [row_no, success, name]
@@ -11730,6 +11793,13 @@ components:
       properties:
         success: {type: boolean}
         added: {type: integer}
+    CardRemoveDataResponse:
+      type: object
+      required: [success, removed, missing]
+      properties:
+        success: {type: boolean}
+        removed: {type: integer, description: 实际从未售库存删除的条数}
+        missing: {type: integer, description: 提交时已不在库存的条数}
     MutationIDResponse:
       type: object
       required: [success, id]
@@ -13527,10 +13597,12 @@ components:
               description: 多规格商品的规格行，单规格商品为空数组
               items:
                 type: object
-                required: [key, label, price_cents, quantity]
+                required: [key, label, spec_name, spec_value, price_cents, quantity]
                 properties:
                   key: {type: string}
                   label: {type: string}
+                  spec_name: {type: string, description: 按平台维度顺序以“；”拼接的规格名称，可直接用于自动化规则；无法可靠识别时为空串}
+                  spec_value: {type: string, description: 与 spec_name 同序的规格值；无法可靠识别时为空串}
                   price_cents: {type: integer, format: int64}
                   quantity: {type: integer}
     ItemStockUpdateRequest:

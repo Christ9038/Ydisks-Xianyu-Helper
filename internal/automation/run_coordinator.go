@@ -242,7 +242,8 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	}
 	// AllowAllItems 固化当前规则的显式全商品授权；恢复历史运行时仍以当前有效规则授权为准，不从订单规格推断通配范围。
 	task.AllowAllItems = ruleAllowsAllItems(rule, task.TriggerType)
-	if len(task.ActionPlan) == 0 && task.TriggerType != TriggerOrderPaid {
+	// 付款发货与评价赠品按订单规格选择动作，必须等准备阶段补全规格后再生成计划。
+	if len(task.ActionPlan) == 0 && task.TriggerType != TriggerOrderPaid && task.TriggerType != TriggerBuyerReviewed {
 		task.ActionPlan = r.planner.plan(task, rule.Actions)
 	}
 	if r.paidEventAlreadySettled(ctx, task, rule) {
@@ -296,6 +297,9 @@ func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task,
 	// resumeID 是延迟任务或恢复任务携带的既有运行 ID。
 	if resumeID := taskAutomationRunID(preparedTask); resumeID > 0 {
 		return r.resumeRuleRun(ctx, preparedTask, rule, resumeID, blockedReason, amountBlocked)
+	}
+	if r.skipUnmatchedReviewGift(ctx, preparedTask, rule) {
+		return preparedTask, nil, true, nil
 	}
 	// allowedToday、claimErr 表示买家每日名额是否可用及占位错误；占位必须先于运行创建。
 	allowedToday, claimErr := r.claimBuyerDaily(ctx, preparedTask, rule, triggerKey)

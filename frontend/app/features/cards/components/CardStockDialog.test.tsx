@@ -2,13 +2,14 @@
 import { cleanup,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import { downloadBlob } from '../../../../shared/browser/download';
-import { exportCard,getCardSaleRecords } from '../api';
+import { exportCard,getCardSaleRecords,removeCardData } from '../api';
 import type { Card,CardSalePage } from '../models';
 import { CardStockDialog } from './CardStockDialog';
 
 vi.mock('../api', /* stockApiMockFactory 提供库存记录弹窗的确定性 API 替身。 */ () => ({
   getCardSaleRecords: vi.fn(),
   exportCard: vi.fn(),
+  removeCardData: vi.fn(),
 }));
 vi.mock('../../../../shared/browser/download', /* downloadMockFactory 屏蔽真实浏览器下载。 */ () => ({ downloadBlob: vi.fn() }));
 
@@ -64,6 +65,26 @@ describe('CardStockDialog', /* 当前回调验证库存记录弹窗的页签、�
     render(<CardStockDialog card={{ ...dataCard, data_content: many }} onChanged={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByText(/仅预览前 200 条/)).toBeTruthy();
     expect(screen.queryByText('C204')).toBeNull();
+  });
+
+  // 用例：粘贴导错的卡密后批量删除，并提示结果与刷新库存。
+  test('粘贴选中后批量删除未售卡密', async () => {
+    vi.mocked(removeCardData).mockResolvedValue({ removed: 2, missing: 0 });
+    // confirmMock 自动确认删除。
+    const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // onChanged 是库存刷新回调替身。
+    const onChanged = vi.fn();
+    render(<CardStockDialog card={dataCard} onChanged={onChanged} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByText('粘贴选中'));
+    fireEvent.change(screen.getByLabelText('粘贴要选中的卡密'), { target: { value: 'K2\nK3\nX' } });
+    fireEvent.click(screen.getByText('匹配并选中'));
+    expect(screen.getByRole('status').textContent).toContain('匹配到 2 条，1 条不在未售库存');
+    expect(screen.queryByText('K1')).toBeNull();
+    fireEvent.click(screen.getByText('删除所选 2 条'));
+    await waitFor(/* 等待删除结果。 */ () => expect(screen.getByText('已删除 2 条未售卡密')).toBeTruthy());
+    expect(vi.mocked(removeCardData)).toHaveBeenCalledWith(5, ['K2', 'K3']);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    confirmMock.mockRestore();
   });
 
   // 用例：已售页签展示记录与状态标签，并支持筛选、搜索和翻页。
