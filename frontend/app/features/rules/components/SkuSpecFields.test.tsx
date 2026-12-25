@@ -44,6 +44,9 @@ describe('VariantSpecFields', /* 覆盖下拉选择、手动填写和未知规�
     view.rerender(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '颜色', spec_value: '绿' }} skus={skus} updateVariant={vi.fn()} />);
     expect(screen.getByText(/未找到此规格/)).toBeTruthy();
     expect((screen.getByLabelText('规格值') as HTMLInputElement).value).toBe('绿');
+    view.rerender(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '尺码；颜色', spec_value: 'M；红' }} skus={skus} updateVariant={vi.fn()} />);
+    expect(screen.queryByText(/未找到此规格/)).toBeNull();
+    expect(screen.getByText(/名称顺序与闲鱼返回的不同/)).toBeTruthy();
   });
 });
 

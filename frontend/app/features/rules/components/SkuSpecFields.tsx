@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import React,{ useState } from 'react';
 import type { ItemSkuSpec } from '../models';
-import { MAX_PREFILL_SKUS,specKey,usableSkus,variantSpecKey } from '../skuPrefill';
+import { MAX_PREFILL_SKUS,specKey,unorderedSpecKey,usableSkus,variantSpecKey } from '../skuPrefill';
 import type { ShippingVariant } from '../types';
 import type { SkuPrefillState } from '../useItemSkuPrefill';
 
@@ -70,6 +70,8 @@ export const VariantSpecFields: React.FC<VariantSpecFieldsProps> = ({ index, var
   const currentKey = variantSpecKey(variant);
   // known 表示当前规格存在于平台返回的结果。
   const known = options.some(/* sku 是待比较的平台规格。 */ sku => specKey(sku.specName, sku.specValue) === currentKey);
+  // reordered 表示闲鱼有同一规格，只是维度顺序不同。
+  const reordered = !known && !!currentKey && options.some(/* sku 是待比较的平台规格。 */ sku => unorderedSpecKey(sku.specName, sku.specValue) === unorderedSpecKey(variant.spec_name, variant.spec_value));
   // blank 表示当前行还没有填写任何规格。
   const blank = !variant.spec_name.trim() && !variant.spec_value.trim();
   // showInputs 表示显示手动输入框：没有平台规格、用户主动选择，或当前规格不在平台结果里。
@@ -94,7 +96,7 @@ export const VariantSpecFields: React.FC<VariantSpecFieldsProps> = ({ index, var
             {options.map(/* sku 渲染为规格与价格选项。 */ sku => <option key={specKey(sku.specName, sku.specValue)} value={specKey(sku.specName, sku.specValue)}>{sku.label}（¥{(sku.priceCents / 100).toFixed(2)}）</option>)}
             <option value={MANUAL_OPTION}>手动填写</option>
           </select>
-          {currentKey && !known && <p className="mt-1.5 text-xs text-amber-700">闲鱼商品中未找到此规格，请核对。</p>}
+          {currentKey && !known && <p className="mt-1.5 text-xs text-amber-700">{reordered ? '此规格的名称顺序与闲鱼返回的不同。发货时按订单中的顺序匹配，请对照订单详情核对。' : '闲鱼商品中未找到此规格，请核对。'}</p>}
         </div>
       )}
       {showInputs && (

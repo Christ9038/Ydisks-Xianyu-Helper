@@ -1,4 +1,4 @@
-import{a as u,j as t}from"./react-vendor-Bf9ELcll.js";import{u as g,A as x,a as _,i as f,b}from"./AgentConfigFields-BtnXRnmm.js";import{T as y}from"./rules-reply-controls-WHeIbu4C.js";import{d as h}from"./icons-vendor-CXqRbCkO.js";import"./api-CBd4KRGf.js";import"./chat-api-LnYfsRf9.js";import"./vendor-MPw9mnqr.js";import"./item-template-clone-CwNm38xE.js";import"./item-location-picker-BLXpHxBP.js";const A=2500,k=`方向：助手向你配置的 Agent/工作流地址发起出站 POST JSON；工作流同步返回回复，不需要反向调用助手发送 API。
+import{a as u,j as t}from"./react-vendor-Bf9ELcll.js";import{u as g,A as x,a as _,i as f,b}from"./AgentConfigFields-Cup0hPjX.js";import{T as y}from"./rules-reply-controls-WHeIbu4C.js";import{d as h}from"./icons-vendor-CXqRbCkO.js";import"./api-B1AWty_-.js";import"./chat-api-LnYfsRf9.js";import"./vendor-MPw9mnqr.js";import"./item-template-clone-CwNm38xE.js";import"./item-location-picker-BLXpHxBP.js";const A=2500,k=`方向：助手向你配置的 Agent/工作流地址发起出站 POST JSON；工作流同步返回回复，不需要反向调用助手发送 API。
 可选认证头：Authorization: Bearer <由你设置的令牌>。不要将闲鱼 Cookie 或助手登录凭据发送给工作流。
 
 文字请求示例：

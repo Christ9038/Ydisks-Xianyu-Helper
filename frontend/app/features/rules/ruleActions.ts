@@ -18,8 +18,8 @@ import { precheckRegexpExpression } from './regexpPrecheck';
 import { finishRuleSubmission,idleRuleSubmitState,startRuleSubmission,type RuleSubmitState } from './interactionState';
 import type { AutomationTriggerType,Card,DefaultReplyForm,DeliveryTemplate,Item,ReplyRule,RulesProps,RulesTab,ShippingRule,ShippingVariant } from './types';
 import { buildReviewActions,parseReviewPlan,validateReviewPlan } from './reviewPlan';
-import { adjustPriceTarget,boolFlag,buildAdjustPriceConfig,buildReviewConfig,cardActionsForTrigger,defaultRuleName,emptyVariant,hasCompleteTemplateBindings,isValidAdjustPrice,parseJSONObject,shouldReplaceGeneratedName,triggerMeta,productMatchConfig,withAllItemsConfirmation } from './utils';
-import { isDeliveryTrigger,isVariantConfigured,ruleItemKey,skippedVariantsPrompt,withoutPrefilledVariants } from './skuPrefill';
+import { adjustPriceTarget,boolFlag,buildAdjustPriceConfig,buildReviewConfig,cardActionsForTrigger,defaultRuleName,emptyVariant,hasCompleteTemplateBindings,isValidAdjustPrice,parseJSONObject,shouldReplaceGeneratedName,triggerMeta,productMatchConfig,variantPatchForCreatedCard,withAllItemsConfirmation } from './utils';
+import { BLANK_ROW_KEY,isDeliveryTrigger,isVariantConfigured,ruleItemKey,skippedVariantsPrompt,withoutPrefilledVariants,withRowKeys } from './skuPrefill';
 import { useItemSkuPrefill,type SkuPrefillState } from './useItemSkuPrefill';
 import type { ToastValue } from './components/Toast';
 
@@ -122,6 +122,8 @@ export interface RuleActionsState {
   dropPrefilledVariants: () => ShippingVariant[];
   // updateVariant 更新指定发货规格的字段。
   updateVariant: (index: number, patch: Partial<ShippingVariant>) => void;
+  // fillCreatedCard 把新建卡密回填到指定标识的发货行；该行已不存在或发货方式已改变时不修改草稿并返回 false。
+  fillCreatedCard: (rowKey: string, cardId: number, variableKey?: string) => boolean;
   // updateAdjustPriceTarget 更新拍下改价草稿的目标价格。
   updateAdjustPriceTarget: (targetPrice: string) => void;
   // updateAdjustPriceNotifyText 更新拍下改价草稿的可选买家提醒文案。
@@ -189,7 +191,14 @@ export const useRuleActions = ({
   // defaultReplySubmitState 保存默认回复提交状态。
   const [defaultReplySubmitState, setDefaultReplySubmitState] = useState<RuleSubmitState>(idleRuleSubmitState);
   // editingAutomationRule 保存当前自动化规则草稿。
-  const [editingAutomationRule, setEditingAutomationRule] = useState<Partial<ShippingRule> | null>(null);
+  const [editingAutomationRule, setRawAutomationRule] = useState<Partial<ShippingRule> | null>(null);
+  // setEditingAutomationRule 是草稿的唯一写入口，保证每个发货行都有稳定标识。
+  const setEditingAutomationRule = useCallback(/* action 是新草稿或基于最新草稿的更新函数。 */ (action: SetStateAction<Partial<ShippingRule> | null>) => {
+    setRawAutomationRule(/* current 是最新草稿。 */ current => withRowKeys(typeof action === 'function' ? action(current) : action));
+  }, []);
+  // latestRule 保存最近一次渲染的草稿，供异步回调判断发起行是否仍存在。
+  const latestRule = useRef(editingAutomationRule);
+  useEffect(/* 渲染后同步最新草稿。 */ () => { latestRule.current = editingAutomationRule; }, [editingAutomationRule]);
   // editingReplyRule 保存当前关键词回复草稿。
   const [editingReplyRule, setEditingReplyRule] = useState<Partial<ReplyRule> | null>(null);
   // defaultForm 保存当前默认回复草稿。
@@ -236,7 +245,7 @@ export const useRuleActions = ({
   // reviewConfig 将当前评价规则配置解析为对象。
   const reviewConfig = parseJSONObject(editingAutomationRule?.config_json);
   // displayVariants 为编辑器提供至少一行规格数据。
-  const displayVariants = editingAutomationRule?.variants?.length ? editingAutomationRule.variants : [emptyVariant()];
+  const displayVariants = editingAutomationRule?.variants?.length ? editingAutomationRule.variants : [{ ...emptyVariant(), row_key: BLANK_ROW_KEY }];
 
   // buildAutomationDraft 创建指定触发类型的默认规则草稿。
   const buildAutomationDraft = useCallback(/* buildDraftAction 创建规则默认草稿。 */ (trigger: AutomationTriggerType = 'order_paid', cookieID = selectedAccountId, itemID = ''): Partial<ShippingRule> => {
@@ -339,7 +348,7 @@ export const useRuleActions = ({
       name: shouldReplaceGeneratedName(editingAutomationRule.name) ? defaultRuleName(trigger, itemLabel) : editingAutomationRule.name,
       card_group_id: currentCardID, config_json: trigger === 'review_missing_timeout' ? buildReviewConfig(editingAutomationRule.config_json) : productMatchConfig(editingAutomationRule.config_json),
       actions: cardActionsForTrigger(trigger, currentCardID),
-      variants: !isDeliveryTrigger(trigger) || refillsSpecs ? [] : (editingAutomationRule.variants?.length ? editingAutomationRule.variants : [{ ...emptyVariant(), card_id: currentCardID }]),
+      variants: !isDeliveryTrigger(trigger) ? [] : refillsSpecs ? [emptyVariant()] : (editingAutomationRule.variants?.length ? editingAutomationRule.variants : [{ ...emptyVariant(), card_id: currentCardID }]),
     });
     if (refillsSpecs && selectedRuleItem && skuPrefill.status !== 'loading') loadSkuSpecs(selectedRuleItem.cookie_id, selectedRuleItem.item_id);
   }, [currentTrigger, editingAutomationRule, loadSkuSpecs, selectedRuleItem, skuPrefill.status]);
@@ -375,6 +384,24 @@ export const useRuleActions = ({
     const next = displayVariants.map(/* 当前回调合并指定规格字段。 */ (variant, variantIndex) => variantIndex === index ? { ...variant, ...patch } : variant);
     setEditingAutomationRule({ ...editingAutomationRule, variants: next, card_group_id: next[0]?.card_id || 0 });
   }, [displayVariants, editingAutomationRule]);
+
+  // fillCreatedCard 在异步创建完成后按行标识写入最新草稿，不受期间规格读取改变行数和顺序的影响。
+  const fillCreatedCard = useCallback(/* fillAction 回填新建卡密。 */ (rowKey: string, cardId: number, variableKey?: string): boolean => {
+    // accepts 判断行是否就是发起行，且仍能接收该卡密。
+    const accepts = (variant: ShippingVariant): boolean => variant.row_key === rowKey && (variableKey === undefined
+      ? variant.delivery_mode !== 'template'
+      : variant.delivery_mode === 'template' && !!variant.template_bindings?.some(/* binding 查找目标变量。 */ binding => binding.variable_key === variableKey));
+    // rowsOf 返回草稿的发货行；没有任何行时使用界面显示的占位空白行。
+    const rowsOf = (rule: Partial<ShippingRule>): ShippingVariant[] => rule.variants?.length ? rule.variants : [{ ...emptyVariant(), row_key: BLANK_ROW_KEY }];
+    if (!latestRule.current || !rowsOf(latestRule.current).some(accepts)) return false;
+    setEditingAutomationRule(/* current 是最新草稿。 */ current => {
+      if (!current) return current;
+      // variants 是回填后的发货行。
+      const variants = rowsOf(current).map(/* variant 只更新发起行。 */ variant => accepts(variant) ? { ...variant, ...variantPatchForCreatedCard(variant, cardId, variableKey) } : variant);
+      return { ...current, variants, card_group_id: variants[0]?.card_id || 0 };
+    });
+    return true;
+  }, [setEditingAutomationRule]);
 
   // updateAdjustPriceTarget 更新拍下改价草稿中的目标价格。
   const updateAdjustPriceTarget = useCallback(/* adjustPriceAction 更新改价目标价格。 */ (targetPrice: string) => {
@@ -605,7 +632,7 @@ export const useRuleActions = ({
     automationSubmitState, replySubmitState, defaultReplySubmitState, editingAutomationRule, setEditingAutomationRule,
     editingReplyRule, setEditingReplyRule, defaultForm, setDefaultForm, selectedRuleItem, isMultiSpecRule, currentTrigger,
     currentMeta, reviewConfig, displayVariants, buildAutomationDraft, openAutomationRule, openNewAutomationRule,
-    handleTriggerChange, handleAutomationItemChange, skuPrefill, reloadSkuSpecs, dropPrefilledVariants, updateVariant, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule,
+    handleTriggerChange, handleAutomationItemChange, skuPrefill, reloadSkuSpecs, dropPrefilledVariants, updateVariant, fillCreatedCard, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule,
     handleDeleteAutomation, handleToggleAutomation, handleResolveRunIssue, handleResolveDeferredIssue, handleAddReplyRule,
     handleSaveReplyRule, handleDeleteReply, toast, showReplyToast,
     openDefaultReplyModal, handleSaveDefaultReply, handleDeleteDefaultReply,

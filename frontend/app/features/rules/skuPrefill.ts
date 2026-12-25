@@ -18,6 +18,47 @@ export const specKey = (specName: string, specValue: string): string => {
 /** variantSpecKey 返回发货行的规格比较键。 */
 export const variantSpecKey = (variant: ShippingVariant): string => specKey(variant.spec_name, variant.spec_value);
 
+/** specPairs 把规格列拆成“名称、值”对；不完整或两列维度数不同时返回空数组。 */
+const specPairs = (specName: string, specValue: string): string[][] => {
+  // names、values 是按位置对应的规格维度。
+  const [names, values] = [normalizeSpecColumn(specName).split('；'), normalizeSpecColumn(specValue).split('；')];
+  return names.length === values.length && names.every(Boolean) && values.every(Boolean) ? names.map(/* name 与同位置的值配对。 */ (name, index) => [name, values[index]]) : [];
+};
+
+/** unorderedSpecKey 生成忽略维度顺序的比较键，只用于识别同一规格是否已有对应行；订单匹配仍区分顺序。 */
+export const unorderedSpecKey = (specName: string, specValue: string): string => {
+  // pairs 是排序后的规格对文本。
+  const pairs = specPairs(specName, specValue).map(/* pair 序列化为可排序文本。 */ pair => JSON.stringify(pair)).sort();
+  return pairs.length > 0 ? pairs.join() : specKey(specName, specValue);
+};
+
+/** variantUnorderedKey 返回发货行忽略维度顺序的规格键。 */
+const variantUnorderedKey = (variant: ShippingVariant): string => unorderedSpecKey(variant.spec_name, variant.spec_value);
+
+/** alignSkuOrder 按已有行的维度顺序改写平台规格；同一规则的规格名称顺序必须一致，否则无法保存。维度不同时原样返回。 */
+const alignSkuOrder = (sku: ItemSkuSpec, specName: string): ItemSkuSpec => {
+  // names 是已有行的规格名称顺序。
+  const names = normalizeSpecColumn(specName).split('；');
+  // pairs 是平台规格的名称与值。
+  const pairs = specPairs(sku.specName, sku.specValue);
+  // values 是按已有顺序排列的规格值；缺少的维度为 undefined。
+  const values = names.map(/* name 查找同名维度的值。 */ name => pairs.find(/* pair 是平台规格的一个维度。 */ pair => pair[0] === name)?.[1]);
+  if (new Set(names).size !== pairs.length || values.some(/* value 判断维度是否缺失。 */ value => !value)) return sku;
+  return { ...sku, specName: names.join('；'), specValue: values.join('；') };
+};
+
+/** rowKeySequence 是新行标识的页面内递增序号，只保证不重复。 */
+let rowKeySequence = 0;
+
+/** BLANK_ROW_KEY 是草稿没有任何行时占位空白行的标识。 */
+export const BLANK_ROW_KEY = 'blank';
+
+/** withRowKeys 为缺少标识的发货行补上稳定标识：已保存行使用动作 ID，新行使用序号，两者不会相同。 */
+export const withRowKeys = (rule: Partial<ShippingRule> | null): Partial<ShippingRule> | null => {
+  if (!rule?.variants?.some(/* variant 判断是否缺少标识。 */ variant => !variant.row_key)) return rule;
+  return { ...rule, variants: rule.variants.map(/* variant 只在缺少时补标识。 */ variant => variant.row_key ? variant : { ...variant, row_key: variant.id ? `id:${variant.id}` : `new:${++rowKeySequence}` }) };
+};
+
 /** isDeliveryTrigger 判断触发类型是否按规格行发货；改价和求评价规则不使用规格行。 */
 export const isDeliveryTrigger = (trigger: AutomationTriggerType): boolean => trigger === 'order_paid' || trigger === 'buyer_reviewed';
 
@@ -39,7 +80,7 @@ export const usableSkus = (skus: ItemSkuSpec[]): ItemSkuSpec[] => {
 
 /**
  * mergeSkuVariants 为缺少的平台规格补上空白发货行。已有行的内容和顺序不变，只丢弃既无规格又未配置的空白行；
- * 规格数超过上限时不展开，原样返回。
+ * 仅维度顺序不同的规格视为已有，新行沿用已有行的顺序。规格数超过上限时不展开，原样返回。
  */
 export const mergeSkuVariants = (variants: ShippingVariant[], skus: ItemSkuSpec[]): ShippingVariant[] => {
   // candidates 是可用于规则匹配的平台规格。
@@ -47,11 +88,14 @@ export const mergeSkuVariants = (variants: ShippingVariant[], skus: ItemSkuSpec[
   if (candidates.length === 0 || candidates.length > MAX_PREFILL_SKUS) return variants;
   // kept 是需要保留的已有发货行。
   const kept = variants.filter(/* variant 是待判断的已有行。 */ variant => isVariantConfigured(variant) || variant.spec_name.trim() || variant.spec_value.trim());
-  // existing 是已有行覆盖的规格。
-  const existing = new Set(kept.map(variantSpecKey));
+  // existing 是已有行覆盖的规格，忽略维度顺序。
+  const existing = new Set(kept.map(variantUnorderedKey));
+  // orderName 是首个完整已有行的规格名称，决定新行的维度顺序；没有时使用平台顺序。
+  const orderName = kept.find(variantSpecKey)?.spec_name || '';
   return [
     ...kept,
-    ...candidates.filter(/* sku 判断平台规格是否还没有对应行。 */ sku => !existing.has(specKey(sku.specName, sku.specValue)))
+    ...candidates.filter(/* sku 判断平台规格是否还没有对应行。 */ sku => !existing.has(unorderedSpecKey(sku.specName, sku.specValue)))
+      .map(/* sku 改写为已有行的维度顺序。 */ sku => alignSkuOrder(sku, orderName))
       .map(/* sku 转换为等待用户选择发货内容的新行。 */ sku => ({ ...emptyVariant(), spec_name: sku.specName, spec_value: sku.specValue })),
   ];
 };
@@ -59,9 +103,9 @@ export const mergeSkuVariants = (variants: ShippingVariant[], skus: ItemSkuSpec[
 /** withoutPrefilledVariants 删除由 skus 预制且用户尚未配置的行，用于切换商品或适用范围时清理旧规格。 */
 export const withoutPrefilledVariants = (variants: ShippingVariant[], skus: ItemSkuSpec[]): ShippingVariant[] => {
   // prefilled 是旧商品的规格键。
-  const prefilled = new Set(usableSkus(skus).map(/* sku 生成规格键。 */ sku => specKey(sku.specName, sku.specValue)));
+  const prefilled = new Set(usableSkus(skus).map(/* sku 生成规格键。 */ sku => unorderedSpecKey(sku.specName, sku.specValue)));
   // kept 是已配置或由用户自行填写的行。
-  const kept = variants.filter(/* variant 是待判断的发货行。 */ variant => isVariantConfigured(variant) || !prefilled.has(variantSpecKey(variant)));
+  const kept = variants.filter(/* variant 是待判断的发货行。 */ variant => isVariantConfigured(variant) || !prefilled.has(variantUnorderedKey(variant)));
   return kept.length === 0 && variants.length > 0 ? [emptyVariant()] : kept;
 };
 
@@ -77,9 +121,9 @@ export const skippedVariantsPrompt = (variants: ShippingVariant[]): string => {
   const skipped = variants.filter(/* variant 是待判断的发货行。 */ variant => !isVariantConfigured(variant));
   if (skipped.length === 0) return '';
   // covered 是已有其他行负责发货的规格。
-  const covered = new Set(variants.filter(isVariantConfigured).map(variantSpecKey));
+  const covered = new Set(variants.filter(isVariantConfigured).map(variantUnorderedKey));
   // missing 是保存后本规则完全不会发货的规格值，按规格去重。
-  const missing = [...new Map(skipped.map(/* variant 生成规格键与展示文案。 */ variant => [variantSpecKey(variant), variant.spec_value.trim()] as const)
+  const missing = [...new Map(skipped.map(/* variant 生成规格键与展示文案。 */ variant => [variantUnorderedKey(variant), variant.spec_value.trim()] as const)
     .filter(/* entry 排除未填规格和已有发货内容的规格。 */ entry => entry[0] && !covered.has(entry[0]))).values()];
   if (missing.length === 0) return `有 ${skipped.length} 行没有选择卡密库存或发货模板，将不会保存。确定继续吗？`;
   // listed 是确认框中展示的规格清单。

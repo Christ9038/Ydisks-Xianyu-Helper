@@ -10,6 +10,7 @@ vi.mock('../../../shared/api-contract/client', /* 提供最小契约客户端。
 
 import { ApiError } from '../../../shared/http/client';
 import { getItemSkuSpecs } from './api';
+import { SkuReadBlockedError } from './models';
 
 describe('getItemSkuSpecs', /* 验证字段归一与错误说明。 */ () => {
   beforeEach(/* 重置替身。 */ () => { getMock.mockReset(); });
@@ -19,6 +20,14 @@ describe('getItemSkuSpecs', /* 验证字段归一与错误说明。 */ () => {
     await expect(getItemSkuSpecs('acc', 'i')).resolves.toEqual({ multiSpec: true, skus: [{ specName: '颜色', specValue: '红', label: '红', priceCents: 990 }] });
     expect(getMock).toHaveBeenCalledTimes(1);
     expect(getMock).toHaveBeenCalledWith('/api/v1/items/{cookie_id}/{item_id}/stock', expect.objectContaining({ params: { path: { cookie_id: 'acc', item_id: 'i' } } }));
+  });
+
+  test.each(['platform_risk_verification', 'platform_session_expired'])('%s 转换为账号受限错误并保留原因', /* code 是账号级错误码。 */ async code => {
+    getMock.mockRejectedValueOnce(new ApiError(502, { code, message: '账号受限', request_id: 'r' }));
+    // failure 是适配器抛出的错误。
+    const failure = await getItemSkuSpecs('acc', 'i').catch(/* error 是失败原因。 */ (error: unknown) => error);
+    expect(failure).toBeInstanceOf(SkuReadBlockedError);
+    expect((failure as Error).message).toBe('账号受限');
   });
 
   test('类目不支持时换成手动填写说明，其他错误原样抛出', /* 错误映射。 */ async () => {

@@ -283,6 +283,8 @@ export interface AutomationAction {
 export interface ShippingVariant {
   /** 规格变体标识。 */
   id?: string;
+  /** 编辑器内的稳定行标识，仅用于界面定位，不提交给服务端。 */
+  row_key?: string;
   /** 规格名称。 */
   spec_name: string;
   /** 规格值。 */
@@ -312,6 +314,9 @@ export interface ShippingVariant {
   /** 传给发货模板的自定义字符串键值表，按 custom.<键名> 对应。 */
   custom_variables?: Record<string, string>;
 }
+
+/** SkuReadBlockedError 表示账号需要安全验证或登录已失效：读取该账号的任何商品都不会成功，应停止自动读取。 */
+export class SkuReadBlockedError extends Error {}
 
 /** ItemSkuSpec 是闲鱼商品的一个规格组合，由库存接口响应归一而来。 */
 export interface ItemSkuSpec {

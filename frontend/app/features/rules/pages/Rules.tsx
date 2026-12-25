@@ -41,7 +41,7 @@ import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
 import type { CreatedCard } from '../../../../shared/ui/cardCreate';
-import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,parseJSONObject,statusPill,triggerMeta,triggerOrder,variantPatchForCreatedCard,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
+import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,parseJSONObject,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -126,7 +126,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
     editingAutomationRule, setEditingAutomationRule,
     editingReplyRule, setEditingReplyRule, defaultForm, setDefaultForm, selectedRuleItem, isMultiSpecRule, currentTrigger,
     currentMeta, reviewConfig, displayVariants, openAutomationRule, openNewAutomationRule, handleTriggerChange,
-    handleAutomationItemChange, skuPrefill, reloadSkuSpecs, dropPrefilledVariants, updateVariant, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule, handleDeleteAutomation,
+    handleAutomationItemChange, skuPrefill, reloadSkuSpecs, dropPrefilledVariants, updateVariant, fillCreatedCard, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule, handleDeleteAutomation,
     handleToggleAutomation, handleResolveRunIssue, handleResolveDeferredIssue, handleAddReplyRule, handleSaveReplyRule,
     handleDeleteReply, toast, showReplyToast, openDefaultReplyModal, handleSaveDefaultReply, handleDeleteDefaultReply,
     handleClearDefaultReplyRecords,
@@ -236,7 +236,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
 
 
   // cardTarget 是正在新建卡密的发货规格位置；variableKey 非空表示回填模板变量绑定。为空表示新建弹窗关闭。
-  const [cardTarget, setCardTarget] = useState<{ /** index 是发货规格行号。 */ index: number; /** variableKey 是要回填的模板变量键。 */ variableKey?: string } | null>(null);
+  const [cardTarget, setCardTarget] = useState<{ /** rowKey 是发起行的稳定标识，不受规格读取增删行影响。 */ rowKey: string; /** variableKey 是要回填的模板变量键。 */ variableKey?: string } | null>(null);
 
   // handleCardCreated 在卡密创建成功后刷新卡密列表，并仅在新卡密可用于自动发货时回填到发起位置。
   const handleCardCreated = async (card: CreatedCard): Promise<void> => {
@@ -250,15 +250,12 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
       if (!cardList) return;
       // created 是刷新后列表中的新卡密。
       const created = cardList.find(/* candidate 是待匹配的卡密。 */ candidate => candidate.id === card.id);
-      // variant 是发起新建的发货规格行。
-      const variant = displayVariants[target.index];
-      // usable 表示发起行仍存在且新卡密能被该位置使用。
-      const usable = !!variant && canUseCreatedCard(created, target.variableKey);
-      if (usable) {
-        updateVariant(target.index, variantPatchForCreatedCard(variant, card.id, target.variableKey));
+      if (!canUseCreatedCard(created, target.variableKey)) {
+        showReplyToast('success', `已创建「${card.name}」，但暂不能用于自动发货（API 配置未就绪、已停用或类型不支持），请在下拉中确认`);
+      } else if (fillCreatedCard(target.rowKey, card.id, target.variableKey)) {
         showReplyToast('success', `已创建并选中「${card.name}」`);
       } else {
-        showReplyToast('success', `已创建「${card.name}」，但暂不能用于自动发货（API 配置未就绪、已停用或类型不支持），请在下拉中确认`);
+        showReplyToast('success', `已创建「${card.name}」，但原来的发货行已变化，请在需要的规格中手动选择`);
       }
     } catch {
       showReplyToast('error', '卡密已创建，但刷新卡密列表失败，请稍后重试');
@@ -977,7 +974,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                       <div className="space-y-3">
                         {displayVariants.map((variant, index) => (/* 当前回调处理集合中的单个元素。 */
                           <div
-                            key={variant.id || index}
+                            key={variant.row_key || index}
                             className={`rules-delivery-grid grid min-w-0 grid-cols-1 gap-3 items-end rounded-2xl border border-gray-200 p-4 ${isMultiSpecRule ? 'rules-delivery-grid-multi' : ''}`}
                           >
                             {isMultiSpecRule && <VariantSpecFields key={`${editingAutomationRule.cookie_id}/${editingAutomationRule.item_id}`} index={index} variant={variant} skus={skuPrefill.skus} updateVariant={updateVariant} />}
@@ -994,7 +991,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                             </div>
                             {variant.delivery_mode === 'template' ? (
                               <TemplateVariantEditor index={index} variant={variant} cards={cards} deliveryTemplates={deliveryTemplates} updateVariant={updateVariant}
-                                onCreateCard={CardCreateDialog ? (/* variableKey 是要回填的模板变量键。 */ variableKey => setCardTarget({ index, variableKey })) : undefined} />
+                                onCreateCard={CardCreateDialog ? (/* variableKey 是要回填的模板变量键。 */ variableKey => setCardTarget({ rowKey: variant.row_key || '', variableKey })) : undefined} />
                             ) : (
                               <div>
                                 <label className="block text-xs font-bold text-gray-600 mb-2">卡密库存</label>
@@ -1005,7 +1002,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                                   placeholder="请选择卡密库存"
                                   ariaLabel="卡密库存"
                                 />
-                                {CardCreateDialog && <button type="button" aria-label="新建卡密库存" className="mt-2 text-xs font-bold text-brand hover:underline" onClick={/* 新建并回填到本行卡密库存。 */ () => setCardTarget({ index })}>+ 新建卡密</button>}
+                                {CardCreateDialog && <button type="button" aria-label="新建卡密库存" className="mt-2 text-xs font-bold text-brand hover:underline" onClick={/* 新建并回填到本行卡密库存。 */ () => setCardTarget({ rowKey: variant.row_key || '' })}>+ 新建卡密</button>}
 
                               </div>
                             )}

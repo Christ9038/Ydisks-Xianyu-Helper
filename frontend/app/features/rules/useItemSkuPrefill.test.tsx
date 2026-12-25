@@ -3,7 +3,7 @@ import { act,renderHook } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import { getItemSkuSpecs } from './api';
-import type { ItemSkuSpecs } from './models';
+import { SkuReadBlockedError,type ItemSkuSpecs } from './models';
 import { ruleItemKey } from './skuPrefill';
 import type { ShippingRule } from './types';
 import { AUTO_LOAD_DELAY_MS,useItemSkuPrefill } from './useItemSkuPrefill';
@@ -80,6 +80,33 @@ describe('useItemSkuPrefill', /* 覆盖成功、失败、取消、切换与缓�
     await act(/* 再次读取失败。 */ async () => hook.result.current.prefill.load('acc', 'a', true));
     expect(hook.result.current.prefill).toMatchObject({ status: 'failed', message: '读取商品规格失败，请稍后重试' });
     expect(hook.result.current.prefill.skus).toHaveLength(1);
+    hook.unmount();
+  });
+
+  test('账号需要安全验证或登录失效后停止自动读取，手动读取成功才恢复', /* 防止风控后继续请求。 */ async () => {
+    // hook 是被测渲染。
+    const hook = renderHook(useHarness);
+    // select 切换到指定账号的商品并等待自动读取。
+    const select = async (cookieId: string, itemId: string) => {
+      act(/* 切换商品。 */ () => { hook.result.current.setRule(draft(itemId, { cookie_id: cookieId })); hook.result.current.prefill.load(cookieId, itemId); });
+      await settle();
+    };
+    specsMock.mockRejectedValueOnce(new SkuReadBlockedError('账号受限')).mockResolvedValue(specs('红'));
+    await select('acc', 'a');
+    expect(hook.result.current.prefill.message).toContain('已停止自动读取');
+    await select('acc', 'b');
+    act(/* 关闭弹窗。 */ () => hook.result.current.setOpen(false));
+    act(/* 重新打开。 */ () => hook.result.current.setOpen(true));
+    await select('acc', 'a');
+    expect(hook.result.current.prefill).toMatchObject({ status: 'failed', skus: [] });
+    expect(specsMock).toHaveBeenCalledTimes(1);
+    await select('other', 'x');
+    expect(specsMock).toHaveBeenCalledTimes(2);
+    act(/* 切回受限账号。 */ () => hook.result.current.setRule(draft('a')));
+    await act(/* 用户手动读取成功。 */ async () => hook.result.current.prefill.load('acc', 'a', true));
+    expect(hook.result.current.prefill.status).toBe('ready');
+    await select('acc', 'b');
+    expect(specsMock).toHaveBeenCalledTimes(4);
     hook.unmount();
   });
 

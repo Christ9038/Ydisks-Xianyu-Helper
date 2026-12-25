@@ -1,6 +1,6 @@
 import { describe,expect,test } from 'vitest';
 import type { ItemSkuSpec } from './models';
-import { isVariantConfigured,MAX_PREFILL_SKUS,mergeSkuVariants,ruleItemKey,skippedVariantsPrompt,specKey,usableSkus,withoutPrefilledVariants } from './skuPrefill';
+import { isVariantConfigured,unorderedSpecKey,withRowKeys,MAX_PREFILL_SKUS,mergeSkuVariants,ruleItemKey,skippedVariantsPrompt,specKey,usableSkus,withoutPrefilledVariants } from './skuPrefill';
 import type { ShippingVariant } from './types';
 import { emptyVariant } from './utils';
 
@@ -56,6 +56,39 @@ describe('规格预制纯函数', /* 覆盖合并、清理与确认文案。 */ 
     expect(withoutPrefilledVariants([configured, manual, prefilled], [sku('红'), sku('蓝')])).toEqual([configured, manual]);
     expect(withoutPrefilledVariants([prefilled], [sku('蓝')])).toEqual([emptyVariant()]);
     expect(withoutPrefilledVariants([], [sku('蓝')])).toEqual([]);
+  });
+
+  test('仅维度顺序不同的规格视为已有，新行沿用已有顺序', /* 避免重复行和无法保存的混合顺序。 */ () => {
+    // saved 是按相反顺序保存的已配置行。
+    const saved = row({ spec_name: '尺码；颜色', spec_value: 'M；红', card_id: 1 });
+    // platform 是平台顺序的两个规格。
+    const platform = [sku('红；M', '颜色；尺码'), sku('蓝；M', '颜色；尺码')];
+    // merged 是合并结果。
+    const merged = mergeSkuVariants([saved], platform);
+    expect(merged.map(/* item 取规格列。 */ item => [item.spec_name, item.spec_value])).toEqual([['尺码；颜色', 'M；红'], ['尺码；颜色', 'M；蓝']]);
+    expect(mergeSkuVariants(merged, platform)).toEqual(merged);
+    expect(withoutPrefilledVariants(merged, platform)).toEqual([saved]);
+    expect(skippedVariantsPrompt([saved, row({ spec_name: '颜色；尺码', spec_value: '红；M' })])).toContain('有 1 行');
+    expect(unorderedSpecKey('颜色；尺码', '红；M')).not.toBe(unorderedSpecKey('颜色；尺码', 'M；红'));
+  });
+
+  test('已有行的维度与平台不同时新行使用平台顺序', /* 不猜测缺少的维度。 */ () => {
+    // rows 覆盖维度名称不同、维度更少和两列维度数不一致。
+    const rows = [row({ spec_name: '款式；尺码', spec_value: 'A；M', card_id: 1 }), row({ spec_name: '颜色', spec_value: '红', card_id: 1 }), row({ spec_name: '颜色；尺码', spec_value: '红', card_id: 1 })];
+    for (const /* saved 是当前已有行。 */ saved of rows) {
+      expect(mergeSkuVariants([saved], [sku('红；M', '颜色；尺码')])[1]).toMatchObject({ spec_name: '颜色；尺码', spec_value: '红；M' });
+    }
+  });
+
+  test('行标识对数据库编号与新行不重复且保持稳定', /* 防止界面错行。 */ () => {
+    // rule 是含一条已保存行和多条新行的草稿。
+    const rule = withRowKeys({ variants: [row({ id: '3' }), row({}), row({}), row({}), row({})] });
+    // keys 是全部行标识。
+    const keys = rule?.variants?.map(/* item 取行标识。 */ item => item.row_key);
+    expect(keys?.[0]).toBe('id:3');
+    expect(new Set(keys).size).toBe(5);
+    expect(withRowKeys(rule)).toBe(rule);
+    expect(withRowKeys(null)).toBeNull();
   });
 
   test('配置判断与商品键', /* 卡密、模板和未绑定商品。 */ () => {

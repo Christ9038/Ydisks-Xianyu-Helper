@@ -1,6 +1,6 @@
 import { useCallback,useEffect,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import { getItemSkuSpecs } from './api';
-import type { ItemSkuSpec,ItemSkuSpecs } from './models';
+import { SkuReadBlockedError,type ItemSkuSpec,type ItemSkuSpecs } from './models';
 import { isDeliveryTrigger,mergeSkuVariants,ruleItemKey } from './skuPrefill';
 import type { ShippingRule } from './types';
 
@@ -32,6 +32,7 @@ const idleState: SkuPrefillState = { status: 'idle', skus: [], message: '' };
 /**
  * useItemSkuPrefill 管理规则编辑器的商品规格读取。每次 load 最多一次平台请求，失败不重试；
  * targetKey 是当前草稿绑定的商品键，弹窗关闭时为空串。目标变化或卸载会取消在途请求，
+ * 账号遇到安全验证或登录失效后，自动读取停止，直到用户点击按钮读取成功。
  * 迟到的响应既不更新状态，也不写入其他商品的草稿。
  */
 export const useItemSkuPrefill = (targetKey: string, setRule: Dispatch<SetStateAction<Partial<ShippingRule> | null>>): ItemSkuPrefill => {
@@ -41,6 +42,9 @@ export const useItemSkuPrefill = (targetKey: string, setRule: Dispatch<SetStateA
   const request = useRef<{ /** key 是请求的商品键。 */ key: string; /** controller 取消该请求。 */ controller: AbortController } | null>(null);
   // cache 保存本次弹窗内已读取的规格，关闭弹窗即清空。
   const cache = useRef(new Map<string, ItemSkuSpecs>());
+
+  // blockedAccounts 保存停止自动读取的账号及原因；关闭弹窗不清除，避免重新打开后继续请求。
+  const blockedAccounts = useRef(new Map<string, string>());
 
   useEffect(/* 目标商品变化时取消旧商品的请求；弹窗关闭时同时清空缓存。 */ () => {
     if (request.current && request.current.key !== targetKey) {
@@ -85,6 +89,12 @@ export const useItemSkuPrefill = (targetKey: string, setRule: Dispatch<SetStateA
       apply(cached);
       return;
     }
+    // blockedMessage 是该账号停止自动读取的原因；用户主动点击时仍可读取一次。
+    const blockedMessage = blockedAccounts.current.get(cookieId);
+    if (blockedMessage && !force) {
+      setState({ key, status: 'failed', skus: [], message: blockedMessage });
+      return;
+    }
     // controller 取消本次读取，同时作为判断响应是否迟到的代次标识。
     const controller = new AbortController();
     request.current = { key, controller };
@@ -103,12 +113,20 @@ export const useItemSkuPrefill = (targetKey: string, setRule: Dispatch<SetStateA
       })
       .then(/* result 是平台返回的商品规格。 */ result => {
         if (controller.signal.aborted) return;
+        blockedAccounts.current.delete(cookieId);
         cache.current.set(key, result);
         apply(result);
       })
       .catch(/* error 是读取失败原因；主动取消不提示。 */ (error: unknown) => {
         if (controller.signal.aborted) return;
-        setState(/* previous 是读取前的状态。 */ previous => ({ key, status: 'failed', skus: previous.key === key ? previous.skus : [], message: error instanceof Error && error.message ? error.message : '读取商品规格失败，请稍后重试' }));
+        // reason 是平台或网络返回的失败原因。
+        const reason = error instanceof Error && error.message ? error.message : '读取商品规格失败，请稍后重试';
+        // blocked 表示失败影响整个账号，需要停止自动读取。
+        const blocked = error instanceof SkuReadBlockedError;
+        // message 是用户可见说明。
+        const message = blocked ? `${reason}。已停止自动读取该账号的商品规格，处理后请点击“从闲鱼读取规格”` : reason;
+        if (blocked) blockedAccounts.current.set(cookieId, message);
+        setState(/* previous 是读取前的状态。 */ previous => ({ key, status: 'failed', skus: previous.key === key ? previous.skus : [], message }));
       })
       .finally(/* 只清理本次请求的登记。 */ () => {
         if (request.current?.controller === controller) request.current = null;

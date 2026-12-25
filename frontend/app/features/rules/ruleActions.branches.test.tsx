@@ -421,6 +421,44 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
     hook.unmount();
   });
 
+  test('新建卡密按行标识回填最新草稿，发起行消失时不写入', /* 当前回调防止规格读取期间错配或覆盖。 */ async () => {
+    vi.mocked(api.getItemSkuSpecs).mockResolvedValue(twoSpecs);
+    // hook 是规则动作渲染。
+    const hook = setup();
+    expect(hook.result.current.fillCreatedCard('blank', 9)).toBe(false);
+    act(/* 新建草稿。 */ () => hook.result.current.openNewAutomationRule());
+    act(/* 选中多规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-2'));
+    // blankKey 是读取完成前唯一空白行的标识。
+    const blankKey = hook.result.current.displayVariants[0].row_key || '';
+    // fill 是读取完成前捕获的旧回调，模拟弹窗等待期间的闭包。
+    const fill = hook.result.current.fillCreatedCard;
+    await vi.waitFor(/* 等待规格行。 */ () => expect(hook.result.current.displayVariants).toHaveLength(2), { timeout: 5000 });
+    // filled 记录回填是否成功。
+    let filled = true;
+    act(/* 空白行已被规格行取代。 */ () => { filled = fill(blankKey, 9); });
+    expect(filled).toBe(false);
+    expect(hook.result.current.displayVariants.map(/* row 取卡密。 */ row => row.card_id)).toEqual([0, 0]);
+    // blueKey 是“蓝”行的标识。
+    const blueKey = hook.result.current.displayVariants[1].row_key || '';
+    act(/* 删除“红”行，使“蓝”行号改变。 */ () => hook.result.current.setEditingAutomationRule(/* current 是最新草稿。 */ current => ({ ...current, variants: current?.variants?.slice(1) })));
+    act(/* 用旧回调回填“蓝”。 */ () => { filled = fill(blueKey, 9); });
+    expect(filled).toBe(true);
+    expect(hook.result.current.displayVariants).toMatchObject([{ spec_value: '蓝', card_id: 9 }]);
+    act(/* 改为模板发货。 */ () => hook.result.current.updateVariant(0, { delivery_mode: 'template', card_id: 0, template_bindings: [{ variable_key: 'card', card_id: 0, delivery_count: 1 }] }));
+    act(/* 依次尝试直接回填、未知变量和正确变量。 */ () => { filled = fill(blueKey, 8); });
+    expect(filled).toBe(false);
+    act(/* 变量不存在。 */ () => { filled = fill(blueKey, 8, 'other'); });
+    expect(filled).toBe(false);
+    act(/* 回填模板变量。 */ () => { filled = fill(blueKey, 8, 'card'); });
+    expect(filled).toBe(true);
+    expect(hook.result.current.displayVariants[0]).toMatchObject({ card_id: 0, template_bindings: [{ variable_key: 'card', card_id: 8 }] });
+    act(/* 清空全部行，界面显示占位行。 */ () => hook.result.current.setEditingAutomationRule(/* current 是最新草稿。 */ current => ({ ...current, variants: [] })));
+    act(/* 回填占位行。 */ () => { filled = fill(hook.result.current.displayVariants[0].row_key || '', 7); });
+    expect(filled).toBe(true);
+    expect(hook.result.current.editingAutomationRule?.variants).toMatchObject([{ card_id: 7 }]);
+    hook.unmount();
+  });
+
   test('读取失败后切换触发类型不自动重试', /* 当前回调防止风控后重复请求。 */ async () => {
     vi.mocked(api.getItemSkuSpecs).mockRejectedValueOnce(new Error('需要安全验证'));
     // hook 是规则动作渲染。

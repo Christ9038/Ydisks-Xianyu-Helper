@@ -28,6 +28,7 @@ ReplyRule,
 ReplyMatchType,
 ShippingRule
 } from './models';
+import { SkuReadBlockedError } from './models';
 import { ApiError,type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
 import type { AutomationAuditEventListTransport,AutomationAuditEventTransport } from '../../../shared/api-contract/automation';
@@ -69,7 +70,8 @@ export const getItemSkuSpecs = async (cookieId: string, itemId: string, options?
       multiSpec: response.data.multi_spec,
       skus: response.data.skus.map(/* sku 是平台返回的一行规格。 */ sku => ({ specName: sku.spec_name, specValue: sku.spec_value, label: sku.label, priceCents: sku.price_cents })),
     };
-  } catch (error /* error 是读取失败原因，除类目不支持外原样抛出。 */) {
+  } catch (error /* error 是读取失败原因，账号受限和类目不支持转换为明确的错误，其余原样抛出。 */) {
+    if (error instanceof ApiError && (error.code === 'platform_risk_verification' || error.code === 'platform_session_expired')) throw new SkuReadBlockedError(error.message, { cause: error });
     if (error instanceof ApiError && error.code === 'item_edit_unsupported') throw new Error('该商品类目暂不支持读取规格，请手动填写', { cause: error });
     throw error;
   }
