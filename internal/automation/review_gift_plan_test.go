@@ -23,12 +23,12 @@ func (f reviewGiftFixture) giftCard(t *testing.T, id int64, content string, enab
 
 // giftAction 返回一条按 color 规格发送 cardID 的赠品动作；color 为空表示不填规格，delay 单位为秒。
 func giftAction(cardID int64, color string, delay int) db.AutomationActionInput {
-	// config 是动作的规格配置。
-	config := map[string]string{}
+	// config 是动作的规格配置；delay_override 使动作延时覆盖卡密默认延时。
+	config := map[string]any{"delay_override": true}
 	if color != "" {
 		config["spec_name"], config["spec_value"] = "颜色", color
 	}
-	// raw 是配置 JSON，字符串映射必定可编码。
+	// raw 是配置 JSON，输入必定可编码。
 	raw, _ := json.Marshal(config)
 	return db.AutomationActionInput{ActionType: ActionSendCard, CardID: cardID, DeliveryCount: 1, DelaySeconds: delay, ConfigJSON: string(raw), Enabled: true}
 }
