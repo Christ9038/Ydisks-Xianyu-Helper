@@ -3,7 +3,7 @@ import { cleanup,fireEvent,render,screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach,describe,expect,test,vi } from 'vitest';
 import type { ItemSkuSpec } from '../models';
-import { MAX_PREFILL_SKUS,specKey } from '../skuPrefill';
+import { MAX_PREFILL_SKUS,unorderedSpecKey } from '../skuPrefill';
 import { emptyVariant } from '../utils';
 import { SkuPrefillBar,VariantSpecFields } from './SkuSpecFields';
 
@@ -29,7 +29,7 @@ describe('VariantSpecFields', /* 覆盖下拉选择、手动填写和未知规�
     render(<VariantSpecFields index={0} variant={emptyVariant()} skus={skus} updateVariant={update} />);
     expect(screen.queryByLabelText('规格名称')).toBeNull();
     expect(screen.getByRole('option', { name: '红 / M（¥9.90）' })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: specKey('颜色；尺码', '蓝；M') } });
+    fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: unorderedSpecKey('颜色；尺码', '蓝；M') } });
     expect(update).toHaveBeenCalledWith(0, { spec_name: '颜色；尺码', spec_value: '蓝；M' });
     fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: 'manual' } });
     expect(screen.getByLabelText('规格名称')).toBeTruthy();
@@ -39,14 +39,22 @@ describe('VariantSpecFields', /* 覆盖下拉选择、手动填写和未知规�
   test('已知规格正常选中，未知规格保留输入并提示核对', /* 不自动删除。 */ () => {
     // view 用于切换当前行规格。
     const view = render(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '颜色;尺码', spec_value: '红;M' }} skus={skus} updateVariant={vi.fn()} />);
-    expect((screen.getByLabelText('商品规格') as HTMLSelectElement).value).toBe(specKey('颜色；尺码', '红；M'));
+    expect((screen.getByLabelText('商品规格') as HTMLSelectElement).value).toBe(unorderedSpecKey('颜色；尺码', '红；M'));
     expect(screen.queryByText(/未找到此规格/)).toBeNull();
     view.rerender(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '颜色', spec_value: '绿' }} skus={skus} updateVariant={vi.fn()} />);
     expect(screen.getByText(/未找到此规格/)).toBeTruthy();
     expect((screen.getByLabelText('规格值') as HTMLInputElement).value).toBe('绿');
     view.rerender(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '尺码；颜色', spec_value: 'M；红' }} skus={skus} updateVariant={vi.fn()} />);
     expect(screen.queryByText(/未找到此规格/)).toBeNull();
-    expect(screen.getByText(/名称顺序与闲鱼返回的不同/)).toBeTruthy();
+    expect((screen.getByLabelText('商品规格') as HTMLSelectElement).value).toBe(unorderedSpecKey('颜色；尺码', '红；M'));
+  });
+
+  test('改选规格时沿用本行已有的维度顺序', /* 避免同一规则混用两种顺序而无法保存。 */ () => {
+    // update 记录字段更新。
+    const update = vi.fn();
+    render(<VariantSpecFields index={0} variant={{ ...emptyVariant(), spec_name: '尺码；颜色', spec_value: 'M；红' }} skus={skus} updateVariant={update} />);
+    fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: unorderedSpecKey('颜色；尺码', '蓝；M') } });
+    expect(update).toHaveBeenCalledWith(0, { spec_name: '尺码；颜色', spec_value: 'M；蓝' });
   });
 });
 
@@ -69,7 +77,7 @@ describe('VariantSpecFields 连续输入', /* 使用真实状态承载当前行�
     fireEvent.change(input, { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('规格名称'), { target: { value: '' } });
     expect(screen.getByLabelText('规格值')).toBe(input);
-    fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: specKey('颜色；尺码', '蓝；M') } });
+    fireEvent.change(screen.getByLabelText('商品规格'), { target: { value: unorderedSpecKey('颜色；尺码', '蓝；M') } });
     expect(screen.queryByLabelText('规格值')).toBeNull();
   });
 });

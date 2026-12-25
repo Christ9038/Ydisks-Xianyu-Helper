@@ -1,7 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import React,{ useState } from 'react';
 import type { ItemSkuSpec } from '../models';
-import { MAX_PREFILL_SKUS,specKey,unorderedSpecKey,usableSkus,variantSpecKey } from '../skuPrefill';
+import { alignSkuOrder,MAX_PREFILL_SKUS,unorderedSpecKey,usableSkus } from '../skuPrefill';
 import type { ShippingVariant } from '../types';
 import type { SkuPrefillState } from '../useItemSkuPrefill';
 
@@ -57,7 +57,7 @@ export interface VariantSpecFieldsProps {
   updateVariant: (index: number, patch: Partial<ShippingVariant>) => void;
 }
 
-/** MANUAL_OPTION 是下拉框中“手动填写”的选项值；规格键是 JSON 数组，不会与它相同。 */
+/** MANUAL_OPTION 是下拉框中“手动填写”的选项值；规格键由 JSON 数组组成，不会与它相同。 */
 const MANUAL_OPTION = 'manual';
 
 /** VariantSpecFields 编辑一行的规格：已读取规格时用下拉框选择，否则手动填写名称和值。 */
@@ -66,12 +66,10 @@ export const VariantSpecFields: React.FC<VariantSpecFieldsProps> = ({ index, var
   const [manual, setManual] = useState(false);
   // options 是可选的平台规格。
   const options = usableSkus(skus);
-  // currentKey 是当前行的规格键，规格不完整时为空。
-  const currentKey = variantSpecKey(variant);
+  // currentKey 是当前行忽略维度顺序的规格键，规格不完整时为空。
+  const currentKey = unorderedSpecKey(variant.spec_name, variant.spec_value);
   // known 表示当前规格存在于平台返回的结果。
-  const known = options.some(/* sku 是待比较的平台规格。 */ sku => specKey(sku.specName, sku.specValue) === currentKey);
-  // reordered 表示闲鱼有同一规格，只是维度顺序不同。
-  const reordered = !known && !!currentKey && options.some(/* sku 是待比较的平台规格。 */ sku => unorderedSpecKey(sku.specName, sku.specValue) === unorderedSpecKey(variant.spec_name, variant.spec_value));
+  const known = options.some(/* sku 是待比较的平台规格。 */ sku => unorderedSpecKey(sku.specName, sku.specValue) === currentKey);
   // blank 表示当前行还没有填写任何规格。
   const blank = !variant.spec_name.trim() && !variant.spec_value.trim();
   // showInputs 表示显示手动输入框：没有平台规格、用户主动选择，或当前规格不在平台结果里。
@@ -86,17 +84,20 @@ export const VariantSpecFields: React.FC<VariantSpecFieldsProps> = ({ index, var
             value={showInputs ? MANUAL_OPTION : currentKey}
             onChange={/* event 是规格选择；选中平台规格时同时写入名称和值。 */ event => {
               // selected 是用户选中的平台规格。
-              const selected = options.find(/* sku 按规格键匹配。 */ sku => specKey(sku.specName, sku.specValue) === event.target.value);
+              const selected = options.find(/* sku 按规格键匹配。 */ sku => unorderedSpecKey(sku.specName, sku.specValue) === event.target.value);
               setManual(event.target.value === MANUAL_OPTION);
-              if (selected) updateVariant(index, { spec_name: selected.specName, spec_value: selected.specValue });
+              if (!selected) return;
+              // aligned 沿用本行已有的维度顺序，避免与同一规则的其他行顺序不同而无法保存。
+              const aligned = alignSkuOrder(selected, variant.spec_name);
+              updateVariant(index, { spec_name: aligned.specName, spec_value: aligned.specValue });
             }}
             className="w-full ios-input px-3 py-2.5 rounded-lg"
           >
             <option value="" disabled>请选择规格</option>
-            {options.map(/* sku 渲染为规格与价格选项。 */ sku => <option key={specKey(sku.specName, sku.specValue)} value={specKey(sku.specName, sku.specValue)}>{sku.label}（¥{(sku.priceCents / 100).toFixed(2)}）</option>)}
+            {options.map(/* sku 渲染为规格与价格选项。 */ sku => <option key={unorderedSpecKey(sku.specName, sku.specValue)} value={unorderedSpecKey(sku.specName, sku.specValue)}>{sku.label}（¥{(sku.priceCents / 100).toFixed(2)}）</option>)}
             <option value={MANUAL_OPTION}>手动填写</option>
           </select>
-          {currentKey && !known && <p className="mt-1.5 text-xs text-amber-700">{reordered ? '此规格的名称顺序与闲鱼返回的不同。发货时按订单中的顺序匹配，请对照订单详情核对。' : '闲鱼商品中未找到此规格，请核对。'}</p>}
+          {currentKey && !known && <p className="mt-1.5 text-xs text-amber-700">闲鱼商品中未找到此规格，请核对。</p>}
         </div>
       )}
       {showInputs && (

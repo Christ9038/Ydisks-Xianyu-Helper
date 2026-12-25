@@ -25,18 +25,20 @@ const specPairs = (specName: string, specValue: string): string[][] => {
   return names.length === values.length && names.every(Boolean) && values.every(Boolean) ? names.map(/* name 与同位置的值配对。 */ (name, index) => [name, values[index]]) : [];
 };
 
-/** unorderedSpecKey 生成忽略维度顺序的比较键，只用于识别同一规格是否已有对应行；订单匹配仍区分顺序。 */
+/** unorderedSpecKey 生成忽略维度顺序的比较键，与后端发货匹配口径一致；含重名维度时退回区分顺序的比较键。 */
 export const unorderedSpecKey = (specName: string, specValue: string): string => {
-  // pairs 是排序后的规格对文本。
-  const pairs = specPairs(specName, specValue).map(/* pair 序列化为可排序文本。 */ pair => JSON.stringify(pair)).sort();
-  return pairs.length > 0 ? pairs.join() : specKey(specName, specValue);
+  // pairs 是规格的名称与值。
+  const pairs = specPairs(specName, specValue);
+  // distinct 表示维度名称互不相同，可以按名称对应。
+  const distinct = new Set(pairs.map(/* pair 取维度名称。 */ pair => pair[0])).size === pairs.length;
+  return pairs.length > 0 && distinct ? pairs.map(/* pair 序列化为可排序文本。 */ pair => JSON.stringify(pair)).sort().join() : specKey(specName, specValue);
 };
 
 /** variantUnorderedKey 返回发货行忽略维度顺序的规格键。 */
 const variantUnorderedKey = (variant: ShippingVariant): string => unorderedSpecKey(variant.spec_name, variant.spec_value);
 
 /** alignSkuOrder 按已有行的维度顺序改写平台规格；同一规则的规格名称顺序必须一致，否则无法保存。维度不同时原样返回。 */
-const alignSkuOrder = (sku: ItemSkuSpec, specName: string): ItemSkuSpec => {
+export const alignSkuOrder = (sku: ItemSkuSpec, specName: string): ItemSkuSpec => {
   // names 是已有行的规格名称顺序。
   const names = normalizeSpecColumn(specName).split('；');
   // pairs 是平台规格的名称与值。

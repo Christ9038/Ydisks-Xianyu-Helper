@@ -70,6 +70,7 @@ describe('规格预制纯函数', /* 覆盖合并、清理与确认文案。 */ 
     expect(withoutPrefilledVariants(merged, platform)).toEqual([saved]);
     expect(skippedVariantsPrompt([saved, row({ spec_name: '颜色；尺码', spec_value: '红；M' })])).toContain('有 1 行');
     expect(unorderedSpecKey('颜色；尺码', '红；M')).not.toBe(unorderedSpecKey('颜色；尺码', 'M；红'));
+    expect(unorderedSpecKey('规格；规格', 'A；B')).not.toBe(unorderedSpecKey('规格；规格', 'B；A'));
   });
 
   test('已有行的维度与平台不同时新行使用平台顺序', /* 不猜测缺少的维度。 */ () => {
