@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { ConversationOrder, RefundCheckResult } from './models';
 import {
-  PENDING_SYNC, UNKNOWN_QUANTITY, formatYuan, isRefundRequestMessage, itemPageURL, maskPhone, orderStatusLabel, orderTimeLabel, quantityLabel,
+  PENDING_SYNC, UNKNOWN_QUANTITY, formatYuan, isRefundRequestMessage, itemPageURL, maskPhone, orderStatusLabel, orderTimeLabel, peerRoleLabel, quantityLabel,
   refundCheckReason, refundDecision, refundDecisionView, refundMessageStatusLabel, messageSeconds, refundNoticeOrders, resolveSelectedOrderID, sellerRefundURL, specLabel,
 } from './orderSummary';
 
@@ -122,7 +122,18 @@ describe('多笔订单选择', /* 验证订单选择与退款提示的订单范�
     expect(ids(refundNoticeOrders(orders, 'a', 'pnm-0', sentAtMs - 86_400_000, true))).toEqual(['b', 'keyed']);
     expect(ids(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'a', '', sentAtMs, true))).toEqual(['a']);
     expect(refundNoticeOrders([makeOrder({ order_id: 'a' })], 'x', '', sentAtMs, true)).toEqual([]);
+    // only 是会话中唯一且没有回调结论的订单，旧退款消息也能对应。
+    const only = [makeOrder({ order_id: 'only' })];
+    expect(ids(refundNoticeOrders(only, '', 'pnm-0', sentAtMs, false))).toEqual(['only']);
+    expect(refundNoticeOrders([orders[1]], '', 'pnm-0', sentAtMs - 86_400_000, false)).toEqual([]);
     expect(messageSeconds(sentAtMs)).toBe(sentAt);
     expect(messageSeconds(sentAt)).toBe(sentAt);
   } /* 断言退款提示的订单选择。 */);
+});
+
+test('只有对方是卖家时才标注身份', /* 对方是买家或身份未知时不标注。 */ () => {
+  expect(peerRoleLabel('buyer')).toBe('卖家');
+  expect(peerRoleLabel('seller')).toBe('');
+  expect(peerRoleLabel('unknown')).toBe('');
+  expect(peerRoleLabel(undefined)).toBe('');
 });

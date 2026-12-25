@@ -3,7 +3,7 @@ import { act,renderHook } from '@testing-library/react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import type { ChatMessage } from './api';
 import { getAccountDetails,getChatSessionPage } from './api';
-import { publishChatUnreadStatus } from './liveEvents';
+import { publishChatUnreadStatus,subscribeToChatLiveEvents } from './liveEvents';
 import { showBrowserNotification } from '../../../shared/browser/browserNotifications';
 import { CHAT_HEARTBEAT_INTERVAL_MS,CHAT_HEARTBEAT_TIMEOUT_MS,formatChatBrowserNotification,formatChatNewMessageTitle,useChatTitleNotification,useChatTitleNotifier } from './titleNotification';
 
@@ -194,6 +194,15 @@ describe('chat title notification', /* 当前测试组验证后台实时消息�
     );
     expect(document.title).toBe('【新消息】Ydisks闲鱼助手');
     expect(hook.result.current.hasUnreadChatMessage).toBe(true);
+    // listener 接收聊天页可见的实时事件。
+    const listener = vi.fn();
+    // unsubscribe 取消本用例的订阅。
+    const unsubscribe = subscribeToChatLiveEvents(listener);
+    // identity 是后台补全后的会话资料。
+    const identity = { account_id: 'account-1', chat_id: 'chat-1', peer_name: '新昵称', peer_avatar_url: 'a.png' };
+    act(/* 模拟服务端推送资料更新。 */ () => latestSocket?.onmessage?.({ data: JSON.stringify({ type: 'session.identity', session: identity }) }));
+    expect(listener).toHaveBeenLastCalledWith({ type: 'identity', session: identity });
+    unsubscribe();
     hook.unmount();
     expect(latestSocket?.close).toHaveBeenCalledTimes(1);
   });

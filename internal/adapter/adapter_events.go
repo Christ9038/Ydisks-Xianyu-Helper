@@ -42,6 +42,9 @@ func (a *Adapter) HandleChatMessage(ctx context.Context, message engine.ChatMess
 		a.logger.Debug("实时聊天消息已入库", "account", message.AccountID, "chat_id", message.ChatID,
 			"message_key", stored.MessageKey, "message_type", stored.MessageType, "inserted", inserted)
 	}
+	if stored != nil && inserted && a.requestIdentity != nil {
+		a.requestIdentity(message.AccountID, message.ChatID)
+	}
 	if stored != nil && inserted && err == nil {
 		a.notifyIncomingChatMessage(ctx, message, stored)
 	}

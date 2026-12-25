@@ -8,50 +8,48 @@ export interface RefundRequestNoticeProps {
   /** 退款系统消息正文。 */ content: React.ReactNode;
   /** 消息时间文本。 */ time: string;
   /** 需要展示退款判断的订单。 */ orders: ConversationOrder[];
+  /** 没有对应订单时的说明；订单读取中传空字符串，暂不显示结论。 */ emptyText: string;
 }
 
-// toneClasses 把结论色调映射为徽标样式。
+// toneClasses 把结论色调映射为文字颜色。
 const toneClasses = {
-  positive: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-  negative: 'border-red-200 bg-red-50 text-red-800',
-  attention: 'border-amber-300 bg-amber-50 text-amber-900',
-  neutral: 'border-slate-200 bg-white text-slate-700',
+  positive: 'text-emerald-700', negative: 'text-red-700', attention: 'text-amber-800', neutral: 'text-slate-600',
 } as const;
 
-/** 单笔订单的退款判断与跳转按钮；只有退款 API 明确返回全部可退时才显示“去鱼小铺退货”。 */
+/** 单笔订单的退款结论；只有退款 API 明确返回全部可退时才显示“去鱼小铺退货”。 */
 const RefundOrderResult: React.FC<{ /** 当前订单。 */ order: ConversationOrder }> = ({ order }) => {
   // decision 是订单的退款判断。
   const decision = refundDecision(order);
   // view 是判断的展示文案。
   const view = refundDecisionView(decision);
+  // paid 是有退款 API 结论时附带的实付金额；无法判断的订单只提示原因。
+  const paid = decision === 'not_api' || decision === 'unconfigured' ? '' : `（实付 ${formatYuan(order.amount)}）`;
   return (
-    <div className={`rounded-lg border px-3 py-2 text-left ${toneClasses[view.tone]}`}>
-      <div className="text-xs font-black">{`订单 ${order.order_id}（实付 ${formatYuan(order.amount)}）：`}{view.title}</div>
-      <div className="mt-0.5 text-[11px] opacity-80">{view.hint}</div>
+    <div className="mt-1 border-t border-amber-200 pt-1">
+      <div className={`font-bold ${toneClasses[view.tone]}`} title={view.hint}>{`订单 ${order.order_id}${paid}：`}{view.title}</div>
       {order.refund_checks.map(/* check 是一次退款 API 回调结论。 */ check => (
-        <div key={check.card_id} className="mt-1 text-[11px]">
-          {check.message && <div className="whitespace-pre-wrap break-words">接口说明：{check.message}</div>}
+        <div key={check.card_id} className="text-[11px] text-slate-600">
+          {check.message && <div>接口说明：{check.message}</div>}
           {refundCheckReason(check) && <div>失败原因：{refundCheckReason(check)}</div>}
-          {refundMessageStatusLabel(check.message_status) && <div className="opacity-80">{refundMessageStatusLabel(check.message_status)}</div>}
+          {refundMessageStatusLabel(check.message_status) && <div>{refundMessageStatusLabel(check.message_status)}</div>}
         </div>
       ))}
       {decision === 'refundable' && <a href={sellerRefundURL(order.order_id)} target="_blank" rel="noopener noreferrer"
-        className="mt-2 inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700">
-        去鱼小铺退货<ExternalLink className="h-3.5 w-3.5" />
+        className="mt-1 inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-700">
+        去鱼小铺退货<ExternalLink className="h-3 w-3" />
       </a>}
     </div>
   );
 };
 
-/** 醒目展示买家退款申请系统消息，并附上 API 发货订单的退款 API 判断结果，方便人工决定是否退款。 */
-const RefundRequestNotice: React.FC<RefundRequestNoticeProps> = ({ content, time, orders }) => (
+/** 用与普通系统消息同尺寸的黄色气泡提示买家申请退款；始终附上每笔订单能否判断退款的结论。 */
+const RefundRequestNotice: React.FC<RefundRequestNoticeProps> = ({ content, time, orders, emptyText }) => (
   <div className="flex justify-center py-1" role="note" aria-label="买家退款申请">
-    <div className="w-full max-w-[calc(100%-1rem)] rounded-xl border-2 border-amber-400 bg-amber-50 px-3 py-2 text-center shadow-sm sm:max-w-[82%] sm:px-4">
-      <div className="flex items-center justify-center gap-1.5 text-sm font-black text-amber-900"><AlertTriangle className="h-4 w-4" />{content}</div>
-      <div className="mt-0.5 text-[10px] text-amber-700">{time}</div>
-      {orders.length > 0 && <div className="mt-2 space-y-1.5">
-        {orders.map(/* order 是需要展示退款判断的订单。 */ order => <RefundOrderResult key={order.order_id} order={order} />)}
-      </div>}
+    <div className="max-w-[calc(100%-1rem)] whitespace-pre-wrap break-words rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-center text-xs leading-5 text-amber-900 [overflow-wrap:anywhere] sm:max-w-[82%] sm:px-4">
+      <div><AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />{content}</div>
+      {orders.map(/* order 是需要展示退款判断的订单。 */ order => <RefundOrderResult key={order.order_id} order={order} />)}
+      {orders.length === 0 && emptyText && <div className="mt-1 border-t border-amber-200 pt-1 font-bold text-slate-600">{emptyText}</div>}
+      <div className="mt-1 text-[10px] text-amber-700">{time}</div>
     </div>
   </div>
 );

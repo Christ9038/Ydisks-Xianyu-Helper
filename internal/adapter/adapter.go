@@ -85,6 +85,8 @@ type Adapter struct {
 	soldItemRelist func(ctx context.Context, accountID, itemID, orderID string)
 	// refundChecker 在买家发起退款时回调 API 卡退款接口；仅在进程组合期注入，nil 表示不处理退款事件。
 	refundChecker *apiRefundChecker
+	// requestIdentity 在收到对方新消息后请求补全会话昵称和头像，立即返回；仅在进程组合期注入，nil 表示不补全。
+	requestIdentity func(accountID, chatID string)
 
 	// orderDetails 协调自动发货订单详情访问；它与订单刷新运行时共享，按账号限流并合并同订单并发请求。
 	orderDetails *OrderDetailCoordinator
@@ -244,7 +246,13 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 		APICardFetcher:     newAPIDeliveryClient(store, logger),
 		// 求评价规则的 AI 好评文案复用全局 AI 配置，构造期固定。
 		ReviewCopyGenerator: newReviewCopyGenerator(store),
+		BuyerNickname: func(ctx context.Context, accountID, chatID string) (string, error) {
+			// session、lookupErr 是补全后的会话及查询错误；失败时仍可能带有本地昵称。
+			session, lookupErr := chatApplication.ResolvePeerIdentity(ctx, accountID, chatID)
+			return session.PeerName, lookupErr
+		},
 	})
+	runtimeAdapter.requestIdentity = chatApplication.RequestIdentityForMessage
 	runtimeAdapter.chat = chatService
 	runtimeAdapter.automation = autoCenter
 	runtimeAdapter.notifier = notifier

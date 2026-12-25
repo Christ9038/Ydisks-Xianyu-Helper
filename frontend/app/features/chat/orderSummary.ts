@@ -1,5 +1,5 @@
 import { formatLocalDateTime } from '../../../dateTime';
-import type { ConversationOrder, RefundCheckResult } from './models';
+import type { ChatSession, ConversationOrder, RefundCheckResult } from './models';
 
 // PENDING_SYNC 是本地尚未同步字段的统一提示文案。
 export const PENDING_SYNC = '待同步';
@@ -56,6 +56,9 @@ export const maskPhone = (phone: string): string => {
   return `${digits.slice(0, 3)}****${digits.slice(-4)}`;
 };
 
+/** 返回对方的身份标签：只在对方是卖家（我方是买家）时标注，对方是买家或身份未知时返回空字符串。 */
+export const peerRoleLabel = (accountRole: ChatSession['account_role']): string => (accountRole === 'buyer' ? '卖家' : '');
+
 // refundRequestPatterns 是平台退款申请卡片的展示文案。
 const refundRequestPatterns = ['我发起了退款申请', '买家申请退款'];
 
@@ -101,8 +104,8 @@ export const refundDecisionView = (decision: RefundDecision): RefundDecisionView
     case 'unknown': return { title: '退款 API：无法判断', hint: '退款接口超时、出错或返回格式不符，请人工判断。', tone: 'attention' };
     case 'waiting': return { title: '退款 API：尚未回调', hint: '已配置退款接口，收到退款申请后会自动回调。', tone: 'neutral' };
     case 'partial': return { title: '退款 API：只能判断部分卡密', hint: '订单里有卡密组未配置退款 API，接口无法判断全部卡密，请人工确认。', tone: 'attention' };
-    case 'unconfigured': return { title: '未配置退款 API', hint: '该订单由 API 卡发货，可在卡密设置里配置退款 API。', tone: 'neutral' };
-    default: return { title: '非 API 发货订单', hint: '该订单不是 API 卡发货，请人工判断是否退款。', tone: 'neutral' };
+    case 'unconfigured': return { title: '未配置退款 API，无法判断能否退款', hint: '该订单由 API 卡发货，可在卡密设置里配置退款 API。', tone: 'neutral' };
+    default: return { title: '非 API 发货订单，无法判断能否退款', hint: '该订单不是 API 卡发货，请人工判断是否退款。', tone: 'neutral' };
   }
 };
 
@@ -160,7 +163,7 @@ const orderCreatedAtSeconds = (value: string): number | null => {
 /** 返回某条退款申请消息应展示的订单。退款消息本身不带订单号，因此：
  *  1. 回调记录的退款卡片消息 ID 与这条消息的 message_key 相同时，直接对应；
  *  2. 否则排除下单时间晚于消息的订单，取回调结论时间落在该消息附近的订单；
- *  3. 只有最新一条退款申请消息才回退到“有结论的订单”或当前选中订单，旧消息不借用新结论；
+ *  3. 只有最新一条退款申请消息才回退到“有结论的订单”或当前选中订单，旧消息不借用新结论；唯一且没有回调结论的订单不会混淆，旧消息也可使用；
  *  订单号总是显示，多笔候选时各自列出，不合并金额。sentAt 是消息时间（毫秒或秒均可）。 */
 export const refundNoticeOrders = (orders: ConversationOrder[], selected: string, messageKey: string, sentAt: number, latest: boolean): ConversationOrder[] => {
   // keyed 是回调记录明确指向这条消息的订单。
@@ -178,7 +181,7 @@ export const refundNoticeOrders = (orders: ConversationOrder[], selected: string
   const matched = messageSentAt ? candidates.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.some(/* check 是当前比较时间的回调结论。 */ check =>
     !check.event_key && check.updated_at >= messageSentAt - refundCheckWindowBefore && check.updated_at <= messageSentAt + refundCheckWindowAfter)) : [];
   if (matched.length > 0) return matched;
-  if (!latest) return [];
+  if (!latest) return candidates.length === 1 && candidates[0].refund_checks.length === 0 ? candidates : [];
   // checked 是已有退款回调结论的订单。
   const checked = candidates.filter(/* order 是当前判断的订单。 */ order => order.refund_checks.length > 0);
   if (checked.length > 0) return checked;

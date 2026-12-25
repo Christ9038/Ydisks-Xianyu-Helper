@@ -22,4 +22,9 @@ type CenterDependencies struct {
 	APICardFetcher APICardFetcher
 	// ReviewCopyGenerator 为求评价规则的 AI 好评文案提供生成能力；为空时只能使用固定模板池。
 	ReviewCopyGenerator ReviewCopyGenerator
+	// BuyerNickname 在模板需要昵称而本地没有时查询一次买家昵称；为空时按没有昵称渲染。
+	BuyerNickname BuyerNicknameSource
 }
+
+// BuyerNicknameSource 查询会话中买家的昵称；实现负责请求频率、去重和平台阻断，调用方用 ctx 限制等待。
+type BuyerNicknameSource func(ctx context.Context, accountID, chatID string) (string, error)

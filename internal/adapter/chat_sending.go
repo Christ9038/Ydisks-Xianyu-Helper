@@ -49,6 +49,15 @@ func NewChatSendingApplication(domainService *domainchat.Service, store *db.Stor
 	if libraryImages, libraryErr := NewLibraryImageSource(store); libraryErr == nil {
 		service = chatapp.WithLibraryImages(service, libraryImages.ReadLibraryImage)
 	}
+	service = chatapp.WithIdentityRuntime(service, chatapp.IdentityRuntime{
+		Publish: func(ctx context.Context, session chatapp.Session) {
+			domainService.PublishContext(ctx, session.AccountID, domainchat.Event{Type: "session.identity", Session: &db.ChatSession{
+				CookieID: session.AccountID, ChatID: session.ChatID, BuyerID: session.PeerUserID, BuyerName: session.PeerName, BuyerAvatar: session.PeerAvatar,
+			}})
+		},
+		Hold:       newChatIdentityHold(store),
+		Background: mtop.WithBackgroundPacing,
+	})
 	return chatapp.WithHandoff(chatapp.WithPlatformReadReporter(chatapp.WithChatItemCatalog(service, NewChatItemCatalog(store, clientProvider, manager)), readReporter), newChatHandoffProvider(manager))
 }
 

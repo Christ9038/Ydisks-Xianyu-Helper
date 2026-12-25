@@ -1,6 +1,7 @@
 import { Trash2,UserRound } from 'lucide-react';
 import React from 'react';
 import type { ChatSession } from '../models';
+import { peerRoleLabel } from '../orderSummary';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
 
 /** ConversationListItemProps 描述单条会话的展示数据和两个相互独立的操作。 */
@@ -32,6 +33,7 @@ export const ConversationListItem: React.FC<ConversationListItemProps> = ({ sess
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-extrabold text-slate-900">{session.peer_name || `用户 ${session.peer_user_id}`}</span>
           {accountLabel && <span className="truncate rounded bg-sky-50 px-1 text-[10px] text-sky-700">{accountLabel}</span>}
+          {peerRoleLabel(session.account_role) && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-700">{peerRoleLabel(session.account_role)}</span>}
         </div>
         <div className="mt-1 flex items-center gap-2">
           <span className="truncate text-xs text-slate-500">{session.last_message || '暂无消息'}</span>

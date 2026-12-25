@@ -20,6 +20,7 @@ export const REFUND_POLL_MAX = 24;
 /**
  * 读取当前会话关联的本地订单。session 变化或 refreshKey 变化（例如新到系统消息）时重新读取；
  * 每次读取都有独立的取消边界，旧会话的迟到响应不会覆盖当前会话。只读本地数据库，不触发平台请求。
+ * 我方是买家的会话没有卖出订单，始终返回空结果且不发请求。
  */
 export const useConversationOrders = (session: ChatSession | undefined, refreshKey: number): ConversationOrdersState => {
   // result/setResult 保存某个会话键对应的读取结果，键不匹配时视为尚未读取。
@@ -36,8 +37,10 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
   const buyerID = session?.peer_user_id || '';
   // itemID 是会话关联商品。
   const itemID = session?.item_id || '';
-  // key 是当前会话的复合身份，用于丢弃不属于当前会话的结果。
-  const key = accountID && chatID ? JSON.stringify([accountID, chatID, buyerID, itemID]) : '';
+  // buying 表示我方是买家；本地只有卖出订单，此时不读取也不轮询。
+  const buying = session?.account_role === 'buyer';
+  // key 是当前会话的复合身份，用于丢弃不属于当前会话的结果；为空时不发请求。
+  const key = accountID && chatID && !buying ? JSON.stringify([accountID, chatID, buyerID, itemID]) : '';
   // pollTick/setPollTick 是退款回调进行中时的自动重读信号。
   const [pollTick, setPollTick] = useState(0);
   // pollCountRef 记录当前会话已自动重读的次数及所属会话键。

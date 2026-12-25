@@ -1,10 +1,15 @@
 import type { ChatMessage } from './api';
+import type { ChatSession } from './models';
 import type { ChatLiveState } from './types';
 
 /** ChatLiveEvent 描述全局聊天连接向已挂载聊天页面发布的最小实时事件集合。 */
 export type ChatLiveEvent =
   | { /** type 标识事件为连接状态变更。 */ type: 'connection'; /** state 保存连接的最新可展示状态。 */ state: ChatLiveState }
-  | { /** type 标识事件为一条实时聊天消息。 */ type: 'message'; /** message 保存已通过服务端权限过滤的非敏感聊天消息。 */ message: ChatMessage };
+  | { /** type 标识事件为一条实时聊天消息。 */ type: 'message'; /** message 保存已通过服务端权限过滤的非敏感聊天消息。 */ message: ChatMessage }
+  | { /** type 标识事件为会话昵称和头像更新。 */ type: 'identity'; /** session 保存资料已更新的会话标识、昵称和头像。 */ session: ChatSessionIdentity };
+
+/** ChatSessionIdentity 是服务端后台补全资料后推送的会话字段。 */
+export type ChatSessionIdentity = Pick<ChatSession, 'account_id' | 'chat_id' | 'peer_name' | 'peer_avatar_url'>;
 
 /** ChatLiveEventListener 描述聊天页订阅全局连接事件时提供的接收回调。 */
 export type ChatLiveEventListener = (event: ChatLiveEvent) => void;
@@ -34,6 +39,12 @@ export const publishChatConnectionState = (state: ChatLiveState): void => {
 export const publishChatLiveMessage = (message: ChatMessage): void => {
   // listener 保存当前遍历到的聊天页面订阅回调。
   for (const listener /* listener 保存当前遍历到的聊天页面订阅回调。 */ of listeners) listener({ type: 'message', message });
+};
+
+/** publishChatSessionIdentity 由认证应用壳唯一 WebSocket 所有者发布会话昵称和头像更新。 */
+export const publishChatSessionIdentity = (session: ChatSessionIdentity): void => {
+  // listener 保存当前遍历到的聊天页面订阅回调。
+  for (const listener /* listener 保存当前遍历到的聊天页面订阅回调。 */ of listeners) listener({ type: 'identity', session });
 };
 
 /** subscribeToChatUnreadStatus 注册全局未读状态监听，返回由通知 owner 卸载时调用的取消订阅函数。 */

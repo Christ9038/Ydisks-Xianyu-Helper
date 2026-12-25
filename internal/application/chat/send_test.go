@@ -68,8 +68,8 @@ func TestServiceAvailabilityReportsRequiredPorts(t *testing.T) {
 	// identity 是构造函数可选的平台身份端口。
 	identity := fakeIdentityResolver{}
 	// withIdentity 是验证可选身份端口装配的服务。
-	withIdentity := NewWithSending(nil, nil, nil, nil, identity)
-	if withIdentity.identityResolver == nil {
+	withIdentity := NewWithSending(&fakeIdentityRepository{}, nil, nil, nil, identity)
+	if withIdentity.identities == nil {
 		t.Fatal("optional identity resolver was not installed")
 	}
 }
