@@ -126,7 +126,8 @@ export type APIAccessScope =
   | 'items:manage'
   | 'chat:manage'
   | 'analytics:read'
-  | 'notifications:read';
+  | 'notifications:read'
+  | 'violations:read';
 
 /** 外部 API 访问令牌的非敏感管理摘要。 */
 export interface APIAccessTokenSummary {
