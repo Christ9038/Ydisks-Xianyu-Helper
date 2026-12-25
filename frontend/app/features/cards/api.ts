@@ -7,6 +7,7 @@ CardBatchResponse,
 	CardAPIConfigInput,
   CardAPIEditor,
   CardExportFile,
+  CardRemoveDataResult,
   CardExportScope,
   CardSalePage,
   CardSaleQuery,
@@ -141,6 +142,13 @@ export const batchCreateCards = async (file: File, options?: RequestControlOptio
 // 往 data 类型卡密组批量追加卡密号
 export const appendCardData = async (cardId: string | number, content: string, options?: RequestControlOptions): Promise<CardAppendResponse> => {
   return runContractRequest(/* signal 控制卡券追加数据请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/{card_id}/append-data', { params: { path: { card_id: String(cardId) } }, body: { content }, signal }), options);
+};
+
+// removeCardData 从 data 类型卡密组的未售库存批量删除指定卡密；lines 每个元素一条，重复内容表示删除多行。
+export const removeCardData = async (cardId: number, lines: string[], options?: RequestControlOptions): Promise<CardRemoveDataResult> => {
+  // response 是删除计数，不回显卡密。
+  const response = await runContractRequest(/* signal 控制删除请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/{card_id}/remove-data', { params: { path: { card_id: String(cardId) } }, body: { lines }, signal }), options);
+  return { removed: response.removed, missing: response.missing };
 };
 
 // testCardAPI 发送一次临时 API 配置测试请求，不保存卡密配置。

@@ -597,6 +597,29 @@ func TestOpenAPIItemAndCardResponses(t *testing.T) {
 	appendCardRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(appendCardRecorder, appendCardRequest)
 	assertOpenAPISuccessResponse(t, appendCardRequest, appendCardRecorder)
+	// removeDataRequest 是批量删除未售卡密的成功请求，其中一条已不在库存。
+	removeDataRequest := httptest.NewRequest(http.MethodPost, "/api/v1/cards/"+cardID+"/remove-data", strings.NewReader(`{"lines":["K2","不存在"]}`))
+	removeDataRequest.AddCookie(sessionCookie)
+	// removeDataRecorder 捕获删除计数响应。
+	removeDataRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(removeDataRecorder, removeDataRequest)
+	assertOpenAPISuccessResponse(t, removeDataRequest, removeDataRecorder)
+	if removeDataRecorder.Body.String() != "{\"success\":true,\"removed\":1,\"missing\":1}\n" || removeDataRecorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("删除未售卡密响应异常: %s", removeDataRecorder.Body.String())
+	}
+	// body 依次是空列表与非法 JSON，均应返回统一的 400 错误。
+	for _, body := range []string{`{"lines":[]}`, `{`} {
+		// badRequest 是无效的删除请求。
+		badRequest := httptest.NewRequest(http.MethodPost, "/api/v1/cards/"+cardID+"/remove-data", strings.NewReader(body))
+		badRequest.AddCookie(sessionCookie)
+		// badRecorder 捕获统一错误响应。
+		badRecorder := httptest.NewRecorder()
+		handler.ServeHTTP(badRecorder, badRequest)
+		assertOpenAPIResponse(t, badRequest, badRecorder)
+		if badRecorder.Code != http.StatusBadRequest {
+			t.Fatalf("无效删除请求应返回 400，got %d", badRecorder.Code)
+		}
+	}
 	// deleteCardRequest 是删除同一资源的成功请求，保证测试不依赖虚构路径参数。
 	deleteCardRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/cards/"+cardID, nil)
 	deleteCardRequest.AddCookie(sessionCookie)

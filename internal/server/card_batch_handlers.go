@@ -196,3 +196,38 @@ func (s *Server) appendCardData(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, cardAppendResponse{Success: true, Added: added})
 }
+
+// cardRemoveDataRequest 是批量删除未售卡密接口的具名请求 DTO；lines 为卡密明文，不得写入日志。
+type cardRemoveDataRequest struct {
+	// Lines 是待删除的卡密，每个元素一条；同一内容出现几次就最多删除几行。
+	Lines []string `json:"lines"`
+}
+
+// cardRemoveDataResponse 是批量删除未售卡密接口的具名响应 DTO，不回显卡密。
+type cardRemoveDataResponse struct {
+	// Success 表示删除请求已处理。
+	Success bool `json:"success"`
+	// Removed 是实际从未售库存删除的条数。
+	Removed int `json:"removed"`
+	// Missing 是提交时已不在库存的条数，例如刚被自动发货取走。
+	Missing int `json:"missing"`
+}
+
+// removeCardData 批量删除 data 类型卡密组的未售卡密，仅登录会话可用；不写售出台账。
+func (s *Server) removeCardData(w http.ResponseWriter, r *http.Request) {
+	// request 保存解码后的删除请求。
+	var request cardRemoveDataRequest
+	// cardID、ok 保存卡密组标识及请求是否有效。
+	cardID, ok := cardSaleRequest(w, r, &request)
+	if !ok {
+		return
+	}
+	// removed、missing、err 保存实际删除数、已不在库存的条数及业务错误。
+	removed, missing, err := s.cardsApplication().RemoveData(r.Context(), auth.SessionFromContext(r.Context()).UserID, cardID, request.Lines)
+	if err != nil {
+		writeCardSaleError(w, r, err, "删除未售卡密失败")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, cardRemoveDataResponse{Success: true, Removed: removed, Missing: missing})
+}

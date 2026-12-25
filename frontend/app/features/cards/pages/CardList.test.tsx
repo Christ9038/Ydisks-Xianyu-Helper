@@ -269,6 +269,24 @@ describe('CardList 页面组合行为', /* 当前回调验证卡密筛选、批�
     expect(screen.queryByDisplayValue('Bearer fixture-secret')).toBeNull();
   });
 
+  test('多选后可批量删除，横幅可收起为小入口', /* 验证批量操作条与网盘助手入口的页面接线。 */ async () => {
+    render(<CardList />);
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    fireEvent.click(screen.getByLabelText('选择卡密 库存一'));
+    expect(screen.getByRole('toolbar').textContent).toContain('已选 1 组');
+    fireEvent.click(screen.getByLabelText('全选当前结果'));
+    fireEvent.click(screen.getByText('删除'));
+    await waitFor(/* 等待两组删除完成。 */ () => expect(screen.getByText('已删除 2 组。')).toBeTruthy());
+    expect(cardListMocks.deleteCard.mock.calls).toEqual([[1], [2]]);
+    expect(cardListMocks.loadCards).toHaveBeenCalledTimes(1);
+
+    expect(screen.queryByRole('button', { name: '网盘链接导入' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('收起网盘助手介绍'));
+    expect(screen.queryByText('了解网盘助手')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '网盘链接导入' }));
+    expect(screen.getByRole('dialog', { name: 'Ydisks 网盘助手' })).toBeTruthy();
+  });
+
   test('启停、复制和删除按钮调用对应页面动作', /* 当前回调验证卡密行级动作边界。 */ async () => {
     render(<CardList />);
     fireEvent.click(screen.getByRole('button', { name: '切换卡密 库存一 状态' }));

@@ -193,6 +193,14 @@ export interface CardAppendResponse {
   added: number;
 }
 
+/** CardRemoveDataResult 是批量删除未售卡密的结果，不含卡密明文。 */
+export interface CardRemoveDataResult {
+  /** removed 是实际从未售库存删除的条数。 */
+  removed: number;
+  /** missing 是提交时已不在库存的条数，例如刚被自动发货取走。 */
+  missing: number;
+}
+
 /** 简单资源创建接口的数值主键响应。 */
 /** 由当前 feature adapter 归一后的 MutationIDResponse UI 模型；不直接暴露 HTTP DTO。 */
 export interface MutationIDResponse {
