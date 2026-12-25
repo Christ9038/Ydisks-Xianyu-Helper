@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -10,6 +11,36 @@ import (
 	"xianyu-go/internal/logging"
 	"xianyu-go/internal/logsafe"
 )
+
+// statusClientClosedRequest 表示客户端在响应前主动断开（沿用 nginx 的 499 约定）。此时已无人接收响应，该值只用于日志归类。
+const statusClientClosedRequest = 499
+
+// failureStatus 返回本次失败应使用的状态码：客户端已断开且失败原因正是该取消时返回 499，否则原样返回 status。
+// 两个条件缺一不可：断开期间发生的数据库等真实故障，以及请求未断开时的内部取消，都必须保留原状态码。
+func failureStatus(r *http.Request, status int, err error) int {
+	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+		return statusClientClosedRequest
+	}
+	return status
+}
+
+// clientClosedLevel 返回客户端断开时的日志等级：读请求没有副作用记 Debug；写请求可能只完成一部分，记 Warn 以便核对。
+func clientClosedLevel(method string) slog.Level {
+	if method == http.MethodGet || method == http.MethodHead {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
+}
+
+// logRequestFailure 记录 writeInternalErr* 的失败原因；status 是 failureStatus 的结果，499 按 clientClosedLevel 降级。
+// 只能由 writeInternalErr* 直接调用，以保证 caller 指向业务位置。
+func logRequestFailure(r *http.Request, status int, err error) {
+	if status == statusClientClosedRequest {
+		logging.LogAt(r.Context(), nil, 2, clientClosedLevel(r.Method), "客户端已断开，接口处理中止", "status", status, "err", logsafe.Error(err))
+		return
+	}
+	logInternalFailureAt(r.Context(), 3, status, err)
+}
 
 // logInternalFailure 在 HTTP 边界记录一次接口失败的底层原因。
 //
@@ -22,7 +53,7 @@ func logInternalFailure(ctx context.Context, status int, err error) {
 }
 
 // logInternalFailureAt 是 logInternalFailure 的实现；skip 是 logging.LogAt 需要跳过的调用栈层数，
-// 直接调用 logInternalFailure 时为 2（跳过本函数与 logInternalFailure），经 writeInternalErr* 再包一层时为 3。
+// 直接调用 logInternalFailure 时为 2（跳过本函数与 logInternalFailure），经 writeInternalErr* 与 logRequestFailure 调用时为 3。
 func logInternalFailureAt(ctx context.Context, skip int, status int, err error) {
 	if err == nil {
 		return
@@ -36,9 +67,11 @@ func logInternalFailureAt(ctx context.Context, skip int, status int, err error) 
 }
 
 // writeInternalErr 记录底层错误后写统一错误响应；响应内容与 writeErr 完全一致，不暴露 err。
+// 客户端已断开导致的取消改记 499，不作为服务端错误。
 // r 提供请求上下文，status 与 msg 是返回给前端的状态码和固定文案，err 是仅写入日志的底层错误。
 func writeInternalErr(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
-	logInternalFailureAt(r.Context(), 3, status, err)
+	status = failureStatus(r, status, err)
+	logRequestFailure(r, status, err)
 	if writePlatformBlock(w, status, "", err) {
 		return
 	}
@@ -48,7 +81,8 @@ func writeInternalErr(w http.ResponseWriter, r *http.Request, status int, msg st
 // writeInternalErrRequest 记录底层错误后写带请求追踪标识的统一错误响应；响应内容与 writeErrRequest 完全一致。
 // 参数含义同 writeInternalErr。
 func writeInternalErrRequest(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
-	logInternalFailureAt(r.Context(), 3, status, err)
+	status = failureStatus(r, status, err)
+	logRequestFailure(r, status, err)
 	if writePlatformBlock(w, status, middleware.GetReqID(r.Context()), err) {
 		return
 	}

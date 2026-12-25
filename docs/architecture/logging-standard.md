@@ -46,6 +46,8 @@
 
 HTTP 请求完成日志的等级由 `server.httpLogLevel` 决定；耗时超过 3 秒至少为 Warn 并带 `slow=true`。
 
+客户端在响应前断开、且失败原因就是该取消时，`writeInternalErr*` 把状态记为 499：读请求为 Debug，写请求为 Warn（可能只完成一部分，需要核对），不受慢请求提升影响。断开期间发生的真实故障仍按原状态码记录。
+
 ## 5. 降噪机制
 
 - **重复抑制**：同一调用点（文件:行号）、等级、message 和关键业务标识（account、order_id、err 等）相同的 Warn/Error，每 60 秒窗口内最多放行 5 条（Error 为 20 条），其余计数。窗口过期后由下一次同类事件或状态表清理时补一条 `已抑制重复日志`，带 `suppressed`、`first_at`、`caller`。Info 及以下不参与抑制。
