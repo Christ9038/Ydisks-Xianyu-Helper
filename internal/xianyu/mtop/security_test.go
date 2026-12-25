@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-// 用真实接口响应验证 parseViolation 的字段映射与状态枚举。
+// TestParseViolation 用真实接口响应验证 parseViolation 的字段映射与状态枚举。
 func TestParseViolation(t *testing.T) {
-	// 处罚中记录（status=0），取自真实 mtot.idle.pc.security.violation.list 响应。
+	// punishing 是处罚中记录（status=0）的真实响应片段。
 	punishing := `{
 	  "punishId": 1206345041129,
 	  "punishTitle": "7天内无法发布商品及互动信息",
@@ -27,10 +27,13 @@ func TestParseViolation(t *testing.T) {
 	    }
 	  }
 	}`
+	// raw 是解析后的平台条目。
 	var raw map[string]any
+	// err 保存 JSON 解析错误。
 	if err := json.Unmarshal([]byte(punishing), &raw); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
+	// v 是解析出的违规记录。
 	v := parseViolation(raw)
 	if v.Status != ViolationStatusPunishing {
 		t.Errorf("status = %d, want %d", v.Status, ViolationStatusPunishing)
@@ -58,8 +61,9 @@ func TestParseViolation(t *testing.T) {
 	}
 }
 
+// TestParseViolationFinished 验证处罚完结记录（status=1）在无 viewConfig 时回退顶层字段。
 func TestParseViolationFinished(t *testing.T) {
-	// 处罚完结记录（status=1），无 viewConfig 时回退顶层字段。
+	// finished 是处罚完结记录的真实响应片段。
 	finished := `{
 	  "punishId": "1206917372778",
 	  "punishTitle": "发布涉嫌出售盗版商品",
@@ -69,10 +73,13 @@ func TestParseViolationFinished(t *testing.T) {
 	  "punishTime": 1766536930000,
 	  "status": 1
 	}`
+	// raw 是解析后的平台条目。
 	var raw map[string]any
+	// err 保存 JSON 解析错误。
 	if err := json.Unmarshal([]byte(finished), &raw); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
+	// v 是解析出的违规记录。
 	v := parseViolation(raw)
 	if v.Status != ViolationStatusFinished || v.StatusText != "处罚完结" {
 		t.Errorf("status/statusText = %d/%q, want 处罚完结", v.Status, v.StatusText)
@@ -85,14 +92,18 @@ func TestParseViolationFinished(t *testing.T) {
 	}
 }
 
+// TestViolationStatusText 验证状态枚举到中文文案的映射。
 func TestViolationStatusText(t *testing.T) {
+	// cases 是状态值到期望文案的映射。
 	cases := map[int]string{
 		ViolationStatusPunishing: "处罚中",
 		ViolationStatusFinished:  "处罚完结",
 		ViolationStatusPending:   "待处罚",
 		999:                      "未知",
 	}
+	// status, want 是当前遍历的状态值与期望文案。
 	for status, want := range cases {
+		// got 保存状态值映射出的中文文案。
 		if got := violationStatusText(status); got != want {
 			t.Errorf("violationStatusText(%d) = %q, want %q", status, got, want)
 		}

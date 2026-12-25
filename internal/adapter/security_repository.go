@@ -71,8 +71,9 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	if !ok {
 		return securityapp.Page{}, errors.New("安全中心平台能力未注入")
 	}
-	// page、pageErr 保存违规列表平台结果；score、scoreErr 保存闲气值平台结果。
+	// page、pageErr 保存违规列表平台结果。
 	page, pageErr := fetcher.FetchViolationListPage(requestContext, latest.Value, query.PageNumber, query.PageSize, query.StatusList)
+	// score、scoreErr 保存闲气值平台结果。
 	score, scoreErr := fetcher.FetchSecurityScore(requestContext, latest.Value)
 
 	// finishRemote 复核账号并写回两次平台请求期间轮换的 Cookie 会话。
@@ -95,7 +96,9 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	} else if score != nil {
 		scoreValue = score.Score
 	}
+	// violations 保存转换后的违规记录视图。
 	violations := make([]securityapp.Violation, 0, len(page.Items))
+	// item 是当前遍历的违规记录。
 	for _, item := range page.Items {
 		violations = append(violations, securityapp.Violation{
 			PunishID:      item.PunishID,
@@ -219,6 +222,7 @@ func (r *SecurityRepository) recoverExpired(ctx context.Context, cookieID string
 // mtopClient 返回当前安全中心查询使用的平台客户端，并在测试构造缺失时提供默认实现。
 func (r *SecurityRepository) mtopClient() mtop.Client {
 	if r != nil && r.client != nil {
+		// client 表示当前回调返回的平台客户端。
 		if client := r.client(); client != nil {
 			return client
 		}

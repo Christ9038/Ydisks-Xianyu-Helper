@@ -19,6 +19,7 @@ type SecurityViolationWatch struct {
 func (w *SecurityViolationWatch) GetLastSeenPunishID(ctx context.Context, cookieID string) (int64, error) {
 	// lastSeen 保存查询到的最高违规编号。
 	var lastSeen int64
+	// err 保存单行查询错误。
 	err := w.DB.QueryRowContext(ctx,
 		`SELECT last_seen_punish_id FROM security_violation_watch WHERE cookie_id=?`, cookieID).Scan(&lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {

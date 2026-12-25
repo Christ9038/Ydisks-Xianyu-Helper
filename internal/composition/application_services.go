@@ -571,6 +571,7 @@ func New(dependencies Dependencies) (*Services, error) {
 	if catalogErr != nil {
 		return nil, catalogErr
 	}
+	securityService, securityMonitor := buildSecurityServices(dependencies, sessionRecovery) // 安全中心查询服务与违规轮询 worker
 	// services 是完成构造后只读注入 Server 的应用服务集合。
 	services := &Services{
 		library:                     libraryService,
@@ -631,11 +632,8 @@ func New(dependencies Dependencies) (*Services, error) {
 		settings:               dependencies.TransportApplications.Settings,
 		admin:                  dependencies.TransportApplications.Admin,
 		runtimeLogs:            dependencies.TransportApplications.RuntimeLogs,
-		security: securityapp.NewService(dependencies.ItemDependencies.NewSecurityRepository(dependencies.MTopClient, dependencies.Logger, dependencies.UpdateRunningCookie, func(ctx context.Context, cookieID string, err error) {
-			if sessionRecovery != nil {
-				sessionRecovery(ctx, cookieID, err)
-			}
-		})),
+		security:               securityService,
+		securityMonitor:        securityMonitor,
 	}
 	// authentication、authenticationErr 分别是认证应用服务及其构造错误。
 	authentication, authenticationErr := accountapp.NewAuthenticationService(dependencies.AccountDependencies.NewAuthenticationRepository())
@@ -643,8 +641,6 @@ func New(dependencies Dependencies) (*Services, error) {
 		return nil, authenticationErr
 	}
 	services.authentication = authentication
-	// securityMonitor 轮询每个启用账号的安全中心，检测新增违规并通过现有通知渠道推送。
-	services.securityMonitor = dependencies.ItemDependencies.NewSecurityMonitor(dependencies.MTopClient, dependencies.Notifier, dependencies.Logger, 0)
 	return services, nil
 }
 

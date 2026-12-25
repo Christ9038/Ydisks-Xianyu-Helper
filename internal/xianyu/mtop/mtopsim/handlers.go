@@ -39,7 +39,23 @@ func (g *Gateway) handlers() map[string]handlerFunc {
 		APIPublish:            g.handlePublish,
 		APIItemEditDetail:     g.handleItemEditDetail,
 		APIItemEdit:           g.handleItemEdit,
+		APIViolationList:      g.handleViolationList,
+		APISecurityScore:      g.handleSecurityScore,
 	}
+}
+
+// handleViolationList 返回空违规列表，供安全中心查询相关测试使用。
+func (g *Gateway) handleViolationList(acct *account, _ map[string]any) ([]string, any) {
+	// payload 是违规列表响应 data 结构。
+	payload := map[string]any{"data": []any{}, "totalCount": 0, "hasNext": false}
+	return success(payload)
+}
+
+// handleSecurityScore 返回固定闲气值，供安全中心查询相关测试使用。
+func (g *Gateway) handleSecurityScore(acct *account, _ map[string]any) ([]string, any) {
+	// payload 是闲气值响应 data 结构。
+	payload := map[string]any{"data": map[string]any{"totalScore": 100}}
+	return success(payload)
 }
 
 // success 返回业务成功的平台标记和 data 字段。

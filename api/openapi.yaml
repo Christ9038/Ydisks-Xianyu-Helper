@@ -13604,7 +13604,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
         write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限。未启用不限时，0 或省略使用默认值 60}
         unlimited_writes: {type: boolean, description: true 表示不限每小时写请求次数，此时 write_limit_per_hour 必须省略或为 0}
@@ -13647,7 +13647,7 @@ components:
           type: array
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
         created_at: {type: integer, format: int64}
         expires_at: {type: integer, format: int64}
         last_used_at: {type: integer, format: int64}

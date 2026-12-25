@@ -20,7 +20,6 @@ import (
 	logsapp "xianyu-go/internal/application/logs"
 	notificationsapp "xianyu-go/internal/application/notifications"
 	orderapp "xianyu-go/internal/application/orders"
-	securityapp "xianyu-go/internal/application/security"
 	settingsapp "xianyu-go/internal/application/settings"
 )
 
@@ -423,11 +422,6 @@ type RuntimeLogsPort interface {
 
 // ApplicationPorts 是构造期注入 HTTP transport 的不可变应用 Port 集合。
 // 它不包含 adapter、数据库、平台 client、账号 Manager 或 worker 生命周期拥有权。
-// SecurityPort 定义安全中心（闲气值 + 违规记录）只读查询能力。
-type SecurityPort interface {
-	FetchViolations(context.Context, securityapp.Query) (securityapp.Page, error)
-}
-
 type ApplicationPorts struct {
 	// orders 是订单应用服务集合，HTTP 仅做 DTO 转换和错误映射。
 	orders OrdersPort
@@ -701,11 +695,6 @@ func (server *Server) itemAISettingsApplication() ItemAISettingsPort {
 // itemSyncApplication 返回商品同步用例。
 func (server *Server) itemSyncApplication() ItemSyncPort {
 	return server.applicationServiceSet().itemSync
-}
-
-// securityApplication 返回安全中心只读查询用例。
-func (server *Server) securityApplication() SecurityPort {
-	return server.applicationServiceSet().security
 }
 
 // libraryApplication 返回本地资源库用例。

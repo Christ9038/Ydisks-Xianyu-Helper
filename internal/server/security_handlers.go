@@ -65,7 +65,7 @@ func (s *Server) writeSecurityError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, securityapp.ErrInvalidCookie), errors.Is(err, securityapp.ErrInvalidUser):
 		writeErr(w, http.StatusBadRequest, "缺少 cookie_id 参数")
 	case errors.Is(err, securityapp.ErrPlatform):
-		writeErr(w, http.StatusBadGateway, "安全中心平台请求失败")
+		writeInternalErr(w, r, http.StatusBadGateway, "安全中心平台请求失败", err)
 	default:
 		writeInternalErr(w, r, http.StatusInternalServerError, "查询违规记录失败", err)
 	}

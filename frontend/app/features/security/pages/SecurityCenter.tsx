@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { fetchSecurityViolations, getAccountDetails, VIOLATION_STATUS_TABS, type AccountDetail, type SecurityViolationList } from '../api';
+import { fetchSecurityViolations, fetchAccounts, VIOLATION_STATUS_TABS, type AccountOption, type SecurityViolationList } from '../api';
 import { toViolationRow, type ViolationRow } from '../types';
 
 // SecurityCenter 展示当前选中账号的闲气值与违规记录。
 const SecurityCenter: React.FC = () => {
   // accounts 保存可选账号列表。
-  const [accounts, setAccounts] = useState<AccountDetail[]>([]);
+  const [accounts, setAccounts] = useState<AccountOption[]>([]);
   // cookieId 是当前选中的账号标识。
   const [cookieId, setCookieId] = useState<string>('');
   // status 是当前处罚状态筛选（''=全部，'0'=处罚中，'10'=待处罚）。
@@ -19,41 +19,41 @@ const SecurityCenter: React.FC = () => {
   const [error, setError] = useState<string>('');
 
   /** effect 在挂载时加载账号列表，并默认选中第一个账号。 */
-  useEffect(() => {
+  useEffect(/* 加载账号列表的回调。 */ () => {
     // controller 取消页面卸载后仍在途的账号读取。
     const controller = new AbortController();
-    getAccountDetails({ signal: controller.signal })
-      .then((list) => {
+    fetchAccounts({ signal: controller.signal })
+      .then(/* 保存账号列表并默认选中第一个账号。 */ (list) => {
         setAccounts(list);
         if (list.length > 0 && !cookieId) setCookieId(list[0].id);
       })
-      .catch((err: unknown) => {
+      .catch(/* 处理账号读取失败。 */ (err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError('账号列表加载失败');
       });
-    return () => controller.abort();
+    return /* 清理在途账号读取。 */ () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** effect 在账号或筛选变化时重新查询违规列表。 */
-  useEffect(() => {
+  useEffect(/* 查询违规列表的回调。 */ () => {
     if (!cookieId) return;
     // controller 取消上一轮尚未完成的查询。
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, controller.signal)
-      .then((data) => setResult(data))
-      .catch((err: unknown) => {
+    fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, { signal: controller.signal })
+      .then(/* 保存查询结果。 */ (data) => setResult(data))
+      .catch(/* 处理查询失败。 */ (err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : '违规记录查询失败');
       })
-      .finally(() => setLoading(false));
-    return () => controller.abort();
+      .finally(/* 结束加载态。 */ () => setLoading(false));
+    return /* 清理在途查询。 */ () => controller.abort();
   }, [cookieId, page, status]);
 
   /** rows 保存当前结果转换后的表格行。 */
-  const rows: ViolationRow[] = useMemo(() => (result ? result.data.map(toViolationRow) : []), [result]);
+  const rows: ViolationRow[] = useMemo(/* 转换表格行。 */ () => (result ? result.data.map(toViolationRow) : []), [result]);
 
   /** handleAccountChange 切换账号并重置页码。 */
   const handleAccountChange = (value: string): void => {
@@ -80,10 +80,10 @@ const SecurityCenter: React.FC = () => {
           <select
             id="security-account"
             value={cookieId}
-            onChange={(event) => handleAccountChange(event.target.value)}
+            onChange={/* 切换账号并重置页码。 */ (event) => handleAccountChange(event.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 shadow-sm focus:border-brand focus:outline-none"
           >
-            {accounts.map((account) => (
+            {accounts.map(/* 渲染账号选项。 */ (account) => (
               <option key={account.id} value={account.id}>{account.nickname || account.id}</option>
             ))}
           </select>
@@ -105,13 +105,13 @@ const SecurityCenter: React.FC = () => {
 
       {/* 状态筛选 */}
       <div className="flex gap-2" role="tablist" aria-label="处罚状态筛选">
-        {VIOLATION_STATUS_TABS.map((tab) => (
+        {VIOLATION_STATUS_TABS.map(/* 渲染状态筛选标签。 */ (tab) => (
           <button
             key={tab.value}
             type="button"
             role="tab"
             aria-selected={status === tab.value}
-            onClick={() => handleStatusChange(tab.value)}
+            onClick={/* 切换状态筛选。 */ () => handleStatusChange(tab.value)}
             className={`rounded-full px-4 py-1.5 text-sm font-bold transition-colors ${status === tab.value ? 'bg-brand text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
           >
             {tab.label}
@@ -145,7 +145,7 @@ const SecurityCenter: React.FC = () => {
                   <tr>
                     <td colSpan={7} className="px-4 py-12 text-center text-slate-400">暂无违规记录</td>
                   </tr>
-                ) : rows.map((row) => (
+                ) : rows.map(/* 渲染桌面违规行。 */ (row) => (
                   <tr key={row.punish_id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-semibold text-slate-800">{row.title}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{row.punish_id}</td>
@@ -172,7 +172,7 @@ const SecurityCenter: React.FC = () => {
           <div className="space-y-3 lg:hidden">
             {rows.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white py-12 text-center text-slate-400">暂无违规记录</div>
-            ) : rows.map((row) => (
+            ) : rows.map(/* 渲染手机违规卡片。 */ (row) => (
               <div key={row.punish_id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 font-semibold text-slate-800">{row.title}</div>
@@ -204,7 +204,7 @@ const SecurityCenter: React.FC = () => {
               <button
                 type="button"
                 disabled={page <= 1}
-                onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                onClick={/* 上一页。 */ () => setPage(Math.max(1, page - 1))}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 上一页
@@ -213,7 +213,7 @@ const SecurityCenter: React.FC = () => {
               <button
                 type="button"
                 disabled={!result.has_next}
-                onClick={() => setPage((prev) => prev + 1)}
+                onClick={/* 下一页。 */ () => setPage(page + 1)}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 下一页

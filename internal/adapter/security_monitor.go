@@ -49,7 +49,7 @@ func (m *SecurityMonitor) Start(ctx context.Context) error {
 	if m == nil {
 		return nil
 	}
-	// runCtx、cancel 将调用方生命周期 Context 收敛为可显式停止的轮询上下文。
+	// runCtx, cancel 将调用方生命周期 Context 收敛为可显式停止的轮询上下文。
 	runCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	m.wg.Add(1)
@@ -72,6 +72,7 @@ func (m *SecurityMonitor) Close(ctx context.Context) error {
 
 // loop 按固定间隔执行扫描，直到 ctx 取消。
 func (m *SecurityMonitor) loop(ctx context.Context) {
+	// ticker 是按间隔触发扫描的定时器。
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
 	for {
@@ -89,12 +90,13 @@ func (m *SecurityMonitor) scan(ctx context.Context) {
 	if m == nil || m.store == nil || m.store.Cookies == nil || m.store.SecurityViolationWatch == nil {
 		return
 	}
-	// creds、err 保存所有启用账号的运行时 Cookie 凭证。
+	// creds, err 保存所有启用账号的运行时 Cookie 凭证。
 	creds, err := m.store.Cookies.ListEnabledRuntimeCredentials(ctx)
 	if err != nil {
 		m.logger.Warn("安全中心轮询读取启用账号失败", "err", err)
 		return
 	}
+	// cred 是当前遍历的账号凭证。
 	for _, cred := range creds {
 		m.scanAccount(ctx, cred.ID, cred.Value)
 	}
@@ -105,12 +107,13 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID, cookieValue
 	if m.client == nil {
 		return
 	}
+	// fetcher, ok 将基础 MTOP 客户端投影为安全中心只读能力。
 	fetcher, ok := m.client().(mtop.SecurityCenterFetcher)
 	if !ok {
 		m.logger.Warn("安全中心平台能力未注入，跳过违规轮询")
 		return
 	}
-	// page、err 保存账号第 1 页违规列表（最新 20 条）。
+	// page, err 保存账号第 1 页违规列表（最新 20 条）与错误。
 	page, err := fetcher.FetchViolationListPage(ctx, cookieValue, 1, 20, "")
 	if err != nil {
 		m.logger.Debug("安全中心违规列表读取失败", "account_id", cookieID, "err", err)
@@ -119,7 +122,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID, cookieValue
 	if page == nil {
 		return
 	}
-	// lastSeen、err 保存账号已见过的最高违规编号；0 表示尚未建立基线。
+	// lastSeen, err 保存账号已见过的最高违规编号；0 表示尚未建立基线。
 	lastSeen, err := m.store.SecurityViolationWatch.GetLastSeenPunishID(ctx, cookieID)
 	if err != nil {
 		m.logger.Warn("安全中心读取轮询水位失败", "account_id", cookieID, "err", err)
@@ -127,8 +130,9 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID, cookieValue
 	}
 	// maxID 保存本轮观察到的最高违规编号。
 	maxID := lastSeen
+	// v 是当前遍历的违规记录。
 	for _, v := range page.Items {
-		// id、parseErr 保存违规编号的数值形式；非数值或非正数跳过。
+		// id, parseErr 保存违规编号的数值形式与解析错误。
 		id, parseErr := strconv.ParseInt(v.PunishID, 10, 64)
 		if parseErr != nil || id <= 0 {
 			continue
@@ -138,6 +142,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID, cookieValue
 		}
 		// 首轮（lastSeen==0）只建立基线不通知，避免历史违规刷屏；之后只通知新增违规。
 		if lastSeen > 0 && id > lastSeen {
+			// level 是通知级别：处罚中用 critical，其余用 warn。
 			level := "warn"
 			if v.Status == mtop.ViolationStatusPunishing {
 				level = "critical"
@@ -148,6 +153,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID, cookieValue
 		}
 	}
 	if maxID > lastSeen {
+		// err 保存写回轮询水位的错误。
 		if err := m.store.SecurityViolationWatch.SetLastSeenPunishID(ctx, cookieID, maxID); err != nil {
 			m.logger.Warn("安全中心写回轮询水位失败", "account_id", cookieID, "err", err)
 		}

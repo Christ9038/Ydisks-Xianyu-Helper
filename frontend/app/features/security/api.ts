@@ -1,75 +1,62 @@
-// 安全中心（闲气值 + 违规记录）只读查询。注意：该端点尚未并入 OpenAPI 生成的 contractClient 类型，
-// 待执行 `npm run api:generate` 后再切换为 contractClient.GET('/api/v1/security/violations', ...) 保持全仓库一致。
-import { getAccountDetails, type AccountDetail } from '../accounts/api';
+// 安全中心（闲气值 + 违规记录）只读查询。
+import { type RequestControlOptions } from '../../../shared/http/client';
+import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
+import type { SecurityViolationListTransport, SecurityViolationTransport } from '../../../shared/api-contract/security';
 
 export type * from './types';
 
 /** SecurityViolation 表示一条违规记录（对齐卖家工作台「安全中心」表格列）。 */
-export interface SecurityViolation {
-  /** 违规编号。 */
-  punish_id: string;
-  /** 违规名称。 */
-  title: string;
-  /** 违规原因。 */
-  reason: string;
-  /** 违规影响。 */
-  impact: string;
-  /** 闲气值扣分。 */
-  point: number;
-  /** 违规时间（Unix 毫秒）。 */
-  punish_time: number;
-  /** 处罚结束时间（Unix 毫秒，处罚中记录才有意义）。 */
-  punish_end_time: number;
-  /** 处罚状态：0=处罚中，1=处罚完结，10=待处罚。 */
-  status: number;
-  /** 处罚状态中文。 */
-  status_text: string;
-  /** 平台规则码。 */
-  rule_code: string;
-}
-
+export type SecurityViolation = SecurityViolationTransport;
 /** SecurityViolationList 是违规列表查询的稳定响应。 */
-export interface SecurityViolationList {
-  success: boolean;
-  /** 当前账号闲气值。 */
-  score: number;
-  data: SecurityViolation[];
-  total: number;
-  page: number;
-  page_size: number;
-  has_next: boolean;
+export type SecurityViolationList = SecurityViolationListTransport;
+/** AccountOption 是账号选择器使用的账号摘要。 */
+export interface AccountOption {
+  /** id 是账号标识。 */
+  id: string;
+  /** nickname 是账号展示名。 */
+  nickname: string;
 }
 
-/** SecurityQuery 描述一次违规列表查询的参数。 */
-export interface SecurityQuery {
+/** ViolationStatusTab 是违规状态筛选项。 */
+export interface ViolationStatusTab {
+  /** value 是传给后端的处罚状态筛选值。 */
+  value: string;
+  /** label 是展示给用户的中文标签。 */
+  label: string;
+}
+
+/** SecurityViolationQuery 是违规列表查询参数。 */
+export interface SecurityViolationQuery {
+  /** cookie_id 是要查询的账号标识。 */
   cookie_id: string;
+  /** page 是页码（从 1 开始）。 */
   page?: number;
+  /** page_size 是单页大小。 */
   page_size?: number;
-  /** 空=全部，'0'=处罚中，'10'=待处罚。 */
+  /** status 是处罚状态筛选（空=全部，'0'=处罚中，'10'=待处罚）。 */
   status?: string;
 }
 
 /** 违规状态筛选项。 */
-export const VIOLATION_STATUS_TABS: ReadonlyArray<{ value: string; label: string }> = [
+export const VIOLATION_STATUS_TABS: ReadonlyArray<ViolationStatusTab> = [
   { value: '', label: '全部' },
   { value: '10', label: '待处罚' },
   { value: '0', label: '处罚中' },
 ];
 
 /** fetchSecurityViolations 查询指定账号的一页违规记录并附带闲气值。 */
-export const fetchSecurityViolations = async (query: SecurityQuery, signal?: AbortSignal): Promise<SecurityViolationList> => {
-  // search 只携带后端支持的查询参数，空状态筛选不发送。
-  const search = new URLSearchParams();
-  search.set('cookie_id', query.cookie_id);
-  if (query.page !== undefined) search.set('page', String(query.page));
-  if (query.page_size !== undefined) search.set('page_size', String(query.page_size));
-  if (query.status) search.set('status', query.status);
-  const response = await fetch(`/api/v1/security/violations?${search.toString()}`, { credentials: 'include', signal });
-  if (!response.ok) {
-    throw new Error(`安全中心查询失败（HTTP ${response.status}）`);
-  }
-  return (await response.json()) as SecurityViolationList;
+export const fetchSecurityViolations = async (query: SecurityViolationQuery, options?: RequestControlOptions): Promise<SecurityViolationList> => {
+  // response 是违规列表的传输响应。
+  const response = await runContractRequest(/* signal 是本次违规列表请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/security/violations', {
+    params: { query: { cookie_id: query.cookie_id, page: query.page, page_size: query.page_size, status: query.status } },
+    signal,
+  }), options);
+  return response;
 };
 
-export { getAccountDetails };
-export type { AccountDetail };
+/** fetchAccounts 返回账号选择器使用的账号摘要列表。 */
+export const fetchAccounts = async (options?: RequestControlOptions): Promise<AccountOption[]> => {
+  // response 是账号摘要传输 DTO 集合，转换后只暴露选择器需要的非敏感字段。
+  const response = await runContractRequest(/* signal 是本次账号摘要请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/accounts/details', { signal }), options);
+  return response.map(/* item 是当前待转换的账号摘要 DTO。 */ item => ({ id: item.id, nickname: item.nickname || item.remark || `账号 ${item.id.substring(0, 6)}` }));
+};

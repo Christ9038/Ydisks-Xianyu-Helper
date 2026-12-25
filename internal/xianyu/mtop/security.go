@@ -80,20 +80,26 @@ type SecurityCenterFetcher interface {
 	FetchSecurityScore(ctx context.Context, cookies string) (*SecurityScore, error)
 }
 
+// 编译期保证 *ClientImpl 实现 SecurityCenterFetcher 接口。
 var _ SecurityCenterFetcher = (*ClientImpl)(nil)
 
 // FetchViolationListPage 读取第 pageNumber 页（从 1 开始）的违规记录，pageSize 为每页条数。
 // statusList 为空表示「全部」；"0" 为处罚中，"10" 为待处罚。
 // 仅 MTOP 签名 Token 过期会刷新后重试，Session、风控与业务错误立即返回。
 func (c *ClientImpl) FetchViolationListPage(ctx context.Context, cookies string, pageNumber, pageSize int, statusList string) (*ViolationPage, error) {
+	// currentCookies 保存本轮请求实际使用的 Cookie，不向日志或错误输出。
 	currentCookies := cookies
+	// session 若存在则用上下文里的最新 Cookie 覆盖入参。
 	if session := cookieSessionFromContext(ctx); session != nil {
 		currentCookies, _, _ = session.State()
 	} else {
 		ctx, _ = WithFlatCookieSession(ctx, currentCookies)
 	}
+	// lastFailure 保存 Token 重试耗尽时最后一次平台失败。
 	var lastFailure error
+	// attempt 表示含首次请求在内的重试序号。
 	for attempt := 0; attempt < 4; attempt++ {
+		// page, err 保存一次违规列表请求的结果与错误。
 		page, err := c.fetchViolationListPageOnce(ctx, currentCookies, pageNumber, pageSize, statusList)
 		if err == nil {
 			return page, nil
@@ -105,17 +111,21 @@ func (c *ClientImpl) FetchViolationListPage(ctx context.Context, cookies string,
 		if attempt == 3 {
 			break
 		}
+		// previousCookies 保存刷新前的 Cookie，用于判断是否已经换发新令牌。
 		previousCookies := currentCookies
+		// session 若存在则读取响应刚吸收的最新 Cookie。
 		if session := cookieSessionFromContext(ctx); session != nil {
 			currentCookies, _, _ = session.State()
 		}
 		if !mtopTokenCookieChanged(previousCookies, currentCookies) {
+			// refreshed, refreshErr 保存主动刷新 Token 的结果与错误。
 			refreshed, refreshErr := c.RefreshTokenContext(ctx, currentCookies)
 			if refreshErr != nil {
 				return nil, fmt.Errorf("违规列表 Token 过期且刷新失败: %w", refreshErr)
 			}
 			currentCookies = refreshed.UpdatedCookies
 		}
+		// sleepErr 保存两次请求之间等待的取消错误。
 		if sleepErr := sleepCtx(ctx, MTopRetryGap); sleepErr != nil {
 			return nil, sleepErr
 		}
@@ -131,7 +141,9 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
+	// signingCookies, requestCookies 分别提供签名输入与请求作用域 Cookie。
 	signingCookies, requestCookies := mtopRequestCookies(ctx, cookies, securityCenterReferer, ViolationListAPI)
+	// token 是仅在当前请求内参与签名的明文令牌，禁止记录。
 	token := protocol.SignToken(signingCookies)
 	if token == "" {
 		return nil, &MTopResponseError{Kind: MTopErrorTokenExpired, API: "违规列表接口", Detail: "cookie 缺少 _m_h5_tk，无法获取违规列表"}
@@ -145,14 +157,19 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 	if strings.TrimSpace(statusList) != "" {
 		payload["statusList"] = strings.TrimSpace(statusList)
 	}
+	// rawPayload, err 是分页参数序列化结果及错误。
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
+	// dataVal 是参与签名并提交的平台查询参数文本。
 	dataVal := string(rawPayload)
+	// timestamp 是当前请求签名使用的 Unix 毫秒时间。
 	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	// sign 是请求签名，禁止在错误中回显请求 URL。
 	sign := protocol.GenerateSign(timestamp, token, dataVal)
 
+	// req, err 是带取消上下文的请求及构造错误。
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ViolationListAPI+"?"+buildSecurityQuery(timestamp, sign, "mtop.idle.pc.security.violation.list", "a21107h.43128391.0.0"), strings.NewReader("data="+url.QueryEscape(dataVal)))
 	if err != nil {
 		return nil, errors.New("违规列表请求地址无效")
@@ -163,7 +180,9 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 	req.Header.Set("Referer", securityCenterReferer)
 	req.Header.Set("idle_site_biz_code", "COMMONPRO")
 
+	// hc 复用客户端已配置的超时与传输行为。
 	hc := c.httpClient()
+	// resp, err 保存平台 HTTP 响应及传输错误。
 	resp, err := hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -173,10 +192,12 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 	}
 	defer resp.Body.Close()
 	absorbMTopResponseCookies(ctx, cookies, resp)
+	// raw, err 保存受大小上限保护的响应体和读取错误。
 	raw, err := readMTopBody(resp)
 	if err != nil {
 		return nil, c.mtopResponseFailureWithCause("违规列表接口", resp.StatusCode, nil, "读取响应失败", err)
 	}
+	// decoded 仅接收违规列表返回的 data 容器与分页字段。
 	var decoded struct {
 		Ret  []string `json:"ret"`
 		Data struct {
@@ -185,6 +206,7 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 			HasNext    bool             `json:"hasNext"`
 		} `json:"data"`
 	}
+	// decodeErr 保存 JSON 语法或结构错误。
 	if decodeErr := json.Unmarshal(raw, &decoded); decodeErr != nil {
 		return nil, c.mtopResponseFailureWithCause("违规列表接口", resp.StatusCode, nil, "JSON 解析失败", decodeErr)
 	}
@@ -194,7 +216,9 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 	if !hasMTopSuccess(decoded.Ret) {
 		return nil, c.mtopResponseFailure("违规列表接口", resp.StatusCode, decoded.Ret, "平台 ret 未包含 SUCCESS")
 	}
+	// items 保存本页全部违规记录。
 	items := make([]Violation, 0, len(decoded.Data.Data))
+	// rawItem 是当前待解析的违规条目。
 	for _, rawItem := range decoded.Data.Data {
 		items = append(items, parseViolation(rawItem))
 	}
@@ -207,21 +231,29 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 
 // FetchSecurityScore 读取当前账号闲气值。
 func (c *ClientImpl) FetchSecurityScore(ctx context.Context, cookies string) (*SecurityScore, error) {
+	// currentCookies 保存本轮请求实际使用的 Cookie。
 	currentCookies := cookies
+	// session 若存在则用上下文里的最新 Cookie 覆盖入参。
 	if session := cookieSessionFromContext(ctx); session != nil {
 		currentCookies, _, _ = session.State()
 	} else {
 		ctx, _ = WithFlatCookieSession(ctx, currentCookies)
 	}
+	// signingCookies, requestCookies 分别提供签名输入与请求作用域 Cookie。
 	signingCookies, requestCookies := mtopRequestCookies(ctx, currentCookies, securityCenterReferer, SecurityScoreAPI)
+	// token 是仅在当前请求内参与签名的明文令牌。
 	token := protocol.SignToken(signingCookies)
 	if token == "" {
 		return nil, &MTopResponseError{Kind: MTopErrorTokenExpired, API: "闲气值接口", Detail: "cookie 缺少 _m_h5_tk，无法获取闲气值"}
 	}
+	// dataVal 是闲气值接口固定的空查询参数。
 	dataVal := `{"appName":"FM","scoreType":1,"queryScoreLimit":false}`
+	// timestamp 是当前请求签名使用的 Unix 毫秒时间。
 	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	// sign 是请求签名。
 	sign := protocol.GenerateSign(timestamp, token, dataVal)
 
+	// req, err 是带取消上下文的请求及构造错误。
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, SecurityScoreAPI+"?"+buildSecurityQuery(timestamp, sign, "mtop.idle.pc.security.score.get", "a21ybx.home.0.0"), strings.NewReader("data="+url.QueryEscape(dataVal)))
 	if err != nil {
 		return nil, errors.New("闲气值请求地址无效")
@@ -232,7 +264,9 @@ func (c *ClientImpl) FetchSecurityScore(ctx context.Context, cookies string) (*S
 	req.Header.Set("Referer", securityCenterReferer)
 	req.Header.Set("idle_site_biz_code", "COMMONPRO")
 
+	// hc 复用客户端已配置的超时与传输行为。
 	hc := c.httpClient()
+	// resp, err 保存平台 HTTP 响应及传输错误。
 	resp, err := hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -242,10 +276,12 @@ func (c *ClientImpl) FetchSecurityScore(ctx context.Context, cookies string) (*S
 	}
 	defer resp.Body.Close()
 	absorbMTopResponseCookies(ctx, currentCookies, resp)
+	// raw, err 保存受大小上限保护的响应体和读取错误。
 	raw, err := readMTopBody(resp)
 	if err != nil {
 		return nil, c.mtopResponseFailureWithCause("闲气值接口", resp.StatusCode, nil, "读取响应失败", err)
 	}
+	// decoded 仅接收闲气值返回的总分字段。
 	var decoded struct {
 		Ret  []string `json:"ret"`
 		Data struct {
@@ -254,6 +290,7 @@ func (c *ClientImpl) FetchSecurityScore(ctx context.Context, cookies string) (*S
 			} `json:"data"`
 		} `json:"data"`
 	}
+	// decodeErr 保存 JSON 语法或结构错误。
 	if decodeErr := json.Unmarshal(raw, &decoded); decodeErr != nil {
 		return nil, c.mtopResponseFailureWithCause("闲气值接口", resp.StatusCode, nil, "JSON 解析失败", decodeErr)
 	}
@@ -268,6 +305,7 @@ func (c *ClientImpl) FetchSecurityScore(ctx context.Context, cookies string) (*S
 
 // buildSecurityQuery 构造安全中心两个接口的 query string（签名不覆盖 query）。
 func buildSecurityQuery(timestamp, sign, api, spmCnt string) string {
+	// values 是平台协议固定的查询参数集合。
 	values := url.Values{
 		"jsv":            {"2.7.2"},
 		"appKey":         {protocol.SignAppKey},
@@ -289,25 +327,33 @@ func buildSecurityQuery(timestamp, sign, api, spmCnt string) string {
 
 // parseViolation 把平台违规条目解析为 Violation；未知状态仍保留原始 status 数值并回退「未知」。
 func parseViolation(raw map[string]any) Violation {
+	// status 是平台返回的处罚状态数值。
 	status := mtopInt(raw["status"])
 	// viewConfig 是平台配置容器，PC 展示文案优先于顶层短字段。
 	viewConfig, _ := raw["viewConfig"].(map[string]any)
+	// viewConfigInner 是 viewConfig 里真正承载 PC 文案的内层。
 	viewConfigInner, _ := viewConfig["viewConfig"].(map[string]any)
 
+	// title 是违规名称，优先取 PC 展示文案。
 	title := firstMTopString(viewConfigInner, "punishTitleFromPc")
 	if title == "" {
 		title = mtopString(raw["punishTitle"])
 	}
+	// reason 是违规原因，优先取 PC 展示文案。
 	reason := firstMTopString(viewConfigInner, "punishReasonFromPc")
 	if reason == "" {
 		reason = mtopString(raw["punishReason"])
 	}
+	// impact 是违规影响，优先取 PC 展示文案。
 	impact := firstMTopString(viewConfigInner, "punishResultFromPc")
 	if impact == "" {
 		impact = mtopString(raw["punishResult"])
 	}
+	// point 是闲气值扣分（取 point 字段，不取 pointPunish）。
 	point := mtopInt(raw["point"])
+	// punishTime 是违规时间的毫秒时间戳。
 	punishTime, _ := strconv.ParseInt(strings.TrimSpace(mtopString(raw["punishTime"])), 10, 64)
+	// punishEndTime 是处罚结束时间的毫秒时间戳。
 	punishEndTime, _ := strconv.ParseInt(strings.TrimSpace(mtopString(raw["punishEndTime"])), 10, 64)
 
 	return Violation{

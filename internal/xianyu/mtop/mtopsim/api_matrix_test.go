@@ -40,6 +40,16 @@ func allOperations() []operation {
 		{name: "账号资料", api: mtopsim.APIUserNav, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			return func(ctx context.Context) error { _, err := client.FetchUserProfile(ctx, cookie); return err } // err 是调用错误。
 		}},
+		{name: "违规列表", api: mtopsim.APIViolationList, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			return func(ctx context.Context) error {
+				// err 是调用错误。
+				_, err := client.FetchViolationListPage(ctx, cookie, 1, 20, "")
+				return err
+			}
+		}},
+		{name: "闲气值", api: mtopsim.APISecurityScore, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			return func(ctx context.Context) error { _, err := client.FetchSecurityScore(ctx, cookie); return err } // err 是调用错误。
+		}},
 		{name: "商品列表单页", api: mtopsim.APIItemList, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			return func(ctx context.Context) error { _, err := client.FetchItemsPage(ctx, cookie, 1, 20); return err } // err 是调用错误。
 		}},
