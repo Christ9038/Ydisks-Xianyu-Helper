@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -101,5 +102,48 @@ func TestWriteInternalErrKeepsResponseAndLogsCause(t *testing.T) {
 				t.Fatalf("日志应记录底层错误: %s", buffer.String())
 			}
 		})
+	}
+}
+
+// TestWriteInternalErrClientDisconnect 验证客户端断开引起的取消不再记为服务端错误，而真实故障与内部取消仍保持 ERROR。
+func TestWriteInternalErrClientDisconnect(t *testing.T) {
+	// wrapped 模拟仓储层包装后的取消错误。
+	wrapped := fmt.Errorf("读取会话: %w", context.Canceled)
+	// cases 组合请求方法、客户端是否断开与失败原因。
+	cases := []struct {
+		name, method string
+		disconnected bool
+		err          error
+		status       int
+		level        string
+	}{
+		{"读请求断开", http.MethodGet, true, wrapped, statusClientClosedRequest, "level=DEBUG"},
+		{"写请求断开", http.MethodPost, true, wrapped, statusClientClosedRequest, "level=WARN"},
+		{"断开期间真实故障", http.MethodGet, true, errors.New("db down"), http.StatusInternalServerError, "level=ERROR"},
+		{"未断开的内部取消", http.MethodGet, false, wrapped, http.StatusInternalServerError, "level=ERROR"},
+	}
+	// writers 是两个行为必须一致的错误响应封装。
+	writers := map[string]func(http.ResponseWriter, *http.Request, int, string, error){"plain": writeInternalErr, "request": writeInternalErrRequest}
+	for /* writerName、write 是当前封装 */ writerName, write := range writers {
+		for /* tc 是当前场景 */ _, tc := range cases {
+			t.Run(writerName+"/"+tc.name, func(t *testing.T) {
+				// buffer 捕获日志，包含 Debug 记录。
+				buffer := captureDefaultLogger(t)
+				// ctx、cancel 模拟客户端连接的生命周期。
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tc.disconnected {
+					cancel()
+				}
+				// recorder 捕获写出的状态码。
+				recorder := httptest.NewRecorder()
+				write(recorder, httptest.NewRequest(tc.method, "/api/v1/chat/sessions", nil).WithContext(ctx), http.StatusInternalServerError, "读取失败", tc.err)
+				// output 是本次写出的日志。
+				output := buffer.String()
+				if recorder.Code != tc.status || !strings.Contains(output, tc.level) || !strings.Contains(output, "internal_error_test.go") {
+					t.Fatalf("status=%d want=%d log=%s", recorder.Code, tc.status, output)
+				}
+			})
+		}
 	}
 }
