@@ -47,7 +47,7 @@ describe('SecurityCenter', () => {
     vi.clearAllMocks();
   });
 
-  test('闲气值读取失败时展示“读取失败”而不是 0 分', async () => {
+  test('闲气值读取失败时展示“读取失败”而不是 0 分', /* 断言读取失败文案且不显示 0 分。 */ async () => {
     // score 为 null 表示平台闲气值读取失败。
     securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(null));
     render(<SecurityCenter />);
@@ -57,7 +57,7 @@ describe('SecurityCenter', () => {
     expect(screen.queryByText('0')).toBeNull();
   });
 
-  test('切换账号后新结果返回前清空上一账号结果', async () => {
+  test('切换账号后新结果返回前清空上一账号结果', /* 断言切换账号后旧结果被清空。 */ async () => {
     securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(95));
     render(<SecurityCenter />);
     // 等待首个账号加载完成，出现闲气值。
@@ -65,7 +65,7 @@ describe('SecurityCenter', () => {
       expect(screen.getByText('95')).toBeTruthy();
     });
     // 切换账号：新查询挂起，上一账号结果应被清空。
-    securityMocks.fetchSecurityViolations.mockReturnValue(new Promise(() => {}));
+    securityMocks.fetchSecurityViolations.mockReturnValue(new Promise(/* 挂起新查询保持加载态，观察旧结果是否被清空。 */ () => {}));
     fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'account-2' } });
     await waitFor(/* 等待旧结果被清空。 */ () => {
       expect(screen.queryByText('95')).toBeNull();

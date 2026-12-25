@@ -131,6 +131,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 	// 跳过没有渠道订阅违规通知的账号，避免无谓的平台请求。
 	if m.notifier != nil {
+		// has、err 保存是否有订阅违规通知的渠道及查询错误。
 		if has, err := m.notifier.HasChannelFor(ctx, cookieID, notify.EventViolationDetected); err != nil || !has {
 			return
 		}
@@ -179,6 +180,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 	// 首次成功读取：只建立基线不通知历史违规；即使列表为空也写基线，避免把第一条违规当成基线吞掉。
 	if baseline == 0 {
+		// err 保存写回轮询基线的错误。
 		if err := m.store.SecurityViolationWatch.SetBaselineTime(ctx, cookieID, m.now().UnixMilli()); err != nil {
 			m.logger.Warn("安全中心写回轮询基线失败", "account_id", cookieID, "err", err)
 		}
@@ -206,6 +208,7 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 			level = "critical"
 		}
 		if m.notifier != nil {
+			// notifyErr 保存违规通知入队错误。
 			if notifyErr := m.notifier.NotifyViolation(ctx, cookieID, "", v.PunishID, v.Title, v.Reason, v.Impact, v.StatusText, level, v.Point); notifyErr != nil {
 				// 通知未成功入队：不标记已通知，下一轮重试。
 				m.logger.Warn("安全中心违规通知入队失败，保留待重试", "account_id", cookieID, "punish_id", v.PunishID, "err", notifyErr)

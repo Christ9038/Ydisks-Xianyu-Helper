@@ -74,8 +74,10 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	// page、pageErr 保存违规列表平台结果。
 	page, pageErr := fetcher.FetchViolationListPage(requestContext, latest.Value, query.PageNumber, query.PageSize, query.StatusList)
 	// score、scoreErr 保存闲气值平台结果；列表失败时不发起闲气值请求，避免风控时多发一次请求。
-	var score *mtop.SecurityScore
-	var scoreErr error
+	var (
+		score    *mtop.SecurityScore
+		scoreErr error
+	)
 	if pageErr == nil && page != nil {
 		score, scoreErr = fetcher.FetchSecurityScore(requestContext, latest.Value)
 	}
