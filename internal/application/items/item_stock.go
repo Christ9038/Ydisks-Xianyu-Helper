@@ -34,6 +34,10 @@ type StockSKU struct {
 	Key string
 	// Label 是展示给用户的规格组合文案。
 	Label string
+	// SpecName 是按平台维度顺序以中文分号拼接的规格名称；无法可靠识别时与 SpecValue 同为空。
+	SpecName string
+	// SpecValue 是与 SpecName 同序的规格值，格式与订单规格一致，可直接用于发货规则匹配。
+	SpecValue string
 	// PriceCents 是该规格行售价（分），仅用于展示。
 	PriceCents int64
 	// Quantity 是该规格行当前库存。

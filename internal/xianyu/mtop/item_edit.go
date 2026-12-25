@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"xianyu-go/internal/orderspec"
 )
 
 // ItemEditDetailAPI 是 PC 编辑页读取可编辑商品详情的端点。
@@ -45,6 +47,10 @@ type ItemStockSKU struct {
 	Key string
 	// Label 是展示给用户的规格组合文案，例如“红色 / XL”。
 	Label string
+	// SpecName 是按平台维度顺序以中文分号拼接的规格名称；无法可靠识别时与 SpecValue 同为空。
+	SpecName string
+	// SpecValue 是与 SpecName 同序的规格值，格式与订单规格一致，可直接用于发货规则匹配。
+	SpecValue string
 	// PriceCents 是该规格行的售价（分）；解析失败时为 0，仅用于展示。
 	PriceCents int64
 	// Quantity 是该规格行当前库存。
@@ -325,6 +331,8 @@ func parseItemStockSKU(sku map[string]any) ItemStockSKU {
 	var labels, keyParts []string
 	// properties 是该规格行的规格名与规格值列表。
 	properties, _ := sku["propertyList"].([]any)
+	// pairs 保存名称和值都存在的规格对，数量少于平台属性数时说明该行规格不完整。
+	pairs := make([]orderSpecPair, 0, len(properties))
 	// property 是当前规格名与规格值。
 	for _, property := range properties {
 		// fields 是当前规格项的对象形式。
@@ -341,6 +349,9 @@ func parseItemStockSKU(sku map[string]any) ItemStockSKU {
 		}
 		labels = append(labels, value)
 		keyParts = append(keyParts, name+"="+value)
+		if name != "" {
+			pairs = append(pairs, orderSpecPair{name: name, value: value})
+		}
 	}
 	// key 是规格行标识。
 	key := strings.TrimSpace(mtopString(sku["skuId"]))
@@ -351,7 +362,31 @@ func parseItemStockSKU(sku map[string]any) ItemStockSKU {
 	}
 	// price 是售价（分）；解析失败按 0 处理，仅用于展示。
 	price, _ := strconv.ParseInt(strings.TrimSpace(mtopString(sku["priceInCent"])), 10, 64)
-	return ItemStockSKU{Key: key, Label: strings.Join(labels, " / "), PriceCents: price, Quantity: mtopInt(sku["quantity"])}
+	// specName、specValue 是可直接用于规则匹配的规格列。
+	specName, specValue := ruleSpecFromPairs(pairs, len(properties))
+	return ItemStockSKU{Key: key, Label: strings.Join(labels, " / "), SpecName: specName, SpecValue: specValue, PriceCents: price, Quantity: mtopInt(sku["quantity"])}
+}
+
+// ruleSpecFromPairs 把规格对转换为发货规则使用的规格名称和值；expected 是平台返回的属性数。
+// 规格不完整，或名称和值含分隔符、使同一规格按订单文本解析后得到不同结果时返回两个空串，不猜测规格。
+func ruleSpecFromPairs(pairs []orderSpecPair, expected int) (string, string) {
+	// normalized、err 是与规则保存时相同的规范化结果及校验错误。
+	normalized, err := orderspec.NormalizeColumns(joinOrderSpecPairs(pairs))
+	if err != nil || len(pairs) != expected || normalized.Dimensions != expected {
+		return "", ""
+	}
+	// segments 是按订单规格文本格式拼接的各维度，用于核对买家订单会解析出相同规格。
+	segments := make([]string, 0, len(pairs))
+	// pair 是当前规格维度。
+	for _, pair := range pairs {
+		segments = append(segments, pair.name+"："+pair.value)
+	}
+	// orderName、orderValue 是订单侧对同一规格文本的解析结果。
+	orderName, orderValue := splitOrderSpecText(strings.Join(segments, "；"))
+	if !orderspec.Equal(normalized.Name, normalized.Value, orderName, orderValue) {
+		return "", ""
+	}
+	return normalized.Name, normalized.Value
 }
 
 // validateItemStockEditShape 在发起任何平台请求前校验请求自身：范围、规格行重复。

@@ -313,6 +313,26 @@ export interface ShippingVariant {
   custom_variables?: Record<string, string>;
 }
 
+/** ItemSkuSpec 是闲鱼商品的一个规格组合，由库存接口响应归一而来。 */
+export interface ItemSkuSpec {
+  /** specName 是以中文分号拼接的规格名称；平台数据无法可靠识别时为空。 */
+  specName: string;
+  /** specValue 是与 specName 同序的规格值；无法可靠识别时为空。 */
+  specValue: string;
+  /** label 是展示给用户的规格组合文案。 */
+  label: string;
+  /** priceCents 是该规格售价（分），仅用于展示。 */
+  priceCents: number;
+}
+
+/** ItemSkuSpecs 是一次读取得到的商品规格结果。 */
+export interface ItemSkuSpecs {
+  /** multiSpec 表示闲鱼当前是否把该商品视为多规格商品。 */
+  multiSpec: boolean;
+  /** skus 是平台顺序的规格组合，单规格商品为空。 */
+  skus: ItemSkuSpec[];
+}
+
 /** 关键词匹配模式；历史 fuzzy/exact 响应在适配边界统一归一为 contains。 */
 export type ReplyMatchType = 'contains' | 'regexp';
 

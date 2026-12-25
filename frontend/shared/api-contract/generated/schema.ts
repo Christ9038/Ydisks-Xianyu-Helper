@@ -1378,7 +1378,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求） */
+        /** 读取当前用户闲鱼商品的库存与规格组合（单规格数量或多规格各行，一次平台请求） */
         get: operations["getApiV1ItemsBycookie_idByitem_idStock"];
         /**
          * 修改当前用户闲鱼商品的库存（先读最新详情再提交，两次平台请求，失败不重试）
@@ -5307,6 +5307,10 @@ export interface components {
                 skus: {
                     key: string;
                     label: string;
+                    /** @description 按平台维度顺序以“；”拼接的规格名称，可直接用于自动化规则；无法可靠识别时为空串 */
+                    spec_name: string;
+                    /** @description 与 spec_name 同序的规格值；无法可靠识别时为空串 */
+                    spec_value: string;
                     /** Format: int64 */
                     price_cents: number;
                     quantity: number;

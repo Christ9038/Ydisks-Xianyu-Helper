@@ -13,7 +13,7 @@ vi.mock('./api', /* ruleActionsApiMockFactory 提供规则动作 Hook 的确定�
   deleteShippingRule: vi.fn(),
   getCards: vi.fn(),
   getDefaultReply: vi.fn(),
-  getItems: vi.fn(),
+  getItems: vi.fn(), getItemSkuSpecs: vi.fn(/* emptySpecs 返回没有规格的读取结果。 */ async () => ({ multiSpec: true, skus: [] })),
   getShippingRules: vi.fn(),
   resolveAutomationRun: vi.fn(),
   resolveDeferredAutomationTask: vi.fn(),

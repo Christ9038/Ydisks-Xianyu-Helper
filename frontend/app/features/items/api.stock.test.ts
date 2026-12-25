@@ -24,7 +24,7 @@ import { getItemStock,isItemStockChangedError,updateItemStock } from './api';
 describe('商品库存 API 适配器', /* stockApiSuite 验证路径、DTO 映射与错误判定。 */ () => {
   beforeEach(/* apiMockReset 重置每个用例的请求替身。 */ () => {
     vi.clearAllMocks();
-    apiMocks.get.mockResolvedValue({ data: { success: true, data: { item_id: 'item-1', multi_spec: true, quantity: 7, skus: [{ key: 'sku:a', label: '红色', price_cents: 100, quantity: 3 }, { key: 'sku:b', label: '蓝色', price_cents: 200, quantity: 4 }] } } });
+    apiMocks.get.mockResolvedValue({ data: { success: true, data: { item_id: 'item-1', multi_spec: true, quantity: 7, skus: [{ key: 'sku:a', label: '红色', spec_name: '颜色', spec_value: '红色', price_cents: 100, quantity: 3 }, { key: 'sku:b', label: '蓝色', spec_name: '颜色', spec_value: '蓝色', price_cents: 200, quantity: 4 }] } } });
     apiMocks.put.mockResolvedValue({ data: { success: true, data: { item_id: 'item-1', message: 'ok', cookie_persisted: true } } });
   });
 

@@ -4712,7 +4712,7 @@ paths:
   "/api/v1/items/{cookie_id}/{item_id}/stock":
     get:
       operationId: getApiV1ItemsBycookie_idByitem_idStock
-      summary: 读取当前用户闲鱼商品的库存（单规格数量或多规格各行库存，一次平台请求）
+      summary: 读取当前用户闲鱼商品的库存与规格组合（单规格数量或多规格各行，一次平台请求）
       security: [{cookieAuth: []}, {bearerAuth: []}]
       parameters:
         - name: cookie_id
@@ -13443,10 +13443,12 @@ components:
               description: 多规格商品的规格行，单规格商品为空数组
               items:
                 type: object
-                required: [key, label, price_cents, quantity]
+                required: [key, label, spec_name, spec_value, price_cents, quantity]
                 properties:
                   key: {type: string}
                   label: {type: string}
+                  spec_name: {type: string, description: 按平台维度顺序以“；”拼接的规格名称，可直接用于自动化规则；无法可靠识别时为空串}
+                  spec_value: {type: string, description: 与 spec_name 同序的规格值；无法可靠识别时为空串}
                   price_cents: {type: integer, format: int64}
                   quantity: {type: integer}
     ItemStockUpdateRequest:

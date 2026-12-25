@@ -27,6 +27,7 @@ import Toast from '../components/Toast';
 import AllItemsConfirmation from '../components/AllItemsConfirmation';
 import BuyerDailyOnceToggle from '../components/BuyerDailyOnceToggle';
 import { AutomationIssuePanel } from '../components/AutomationIssuePanel';
+import { SkuPrefillBar,VariantSpecFields } from '../components/SkuSpecFields';
 import TemplateVariantEditor from '../components/TemplateVariantEditor';
 import ReplyRuleEditor from '../components/ReplyRuleEditor';
 import AgentReplyPanel from '../components/AgentReplyPanel';
@@ -125,7 +126,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
     editingAutomationRule, setEditingAutomationRule,
     editingReplyRule, setEditingReplyRule, defaultForm, setDefaultForm, selectedRuleItem, isMultiSpecRule, currentTrigger,
     currentMeta, reviewConfig, displayVariants, openAutomationRule, openNewAutomationRule, handleTriggerChange,
-    handleAutomationItemChange, updateVariant, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule, handleDeleteAutomation,
+    handleAutomationItemChange, skuPrefill, reloadSkuSpecs, dropPrefilledVariants, updateVariant, updateAdjustPriceTarget, updateAdjustPriceNotifyText, appendDeliveryContent, handleSaveAutomationRule, handleDeleteAutomation,
     handleToggleAutomation, handleResolveRunIssue, handleResolveDeferredIssue, handleAddReplyRule, handleSaveReplyRule,
     handleDeleteReply, toast, showReplyToast, openDefaultReplyModal, handleSaveDefaultReply, handleDeleteDefaultReply,
     handleClearDefaultReplyRecords,
@@ -834,6 +835,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                             item_id: '',
                             item_title: '',
                             item_keyword: '',
+                            variants: dropPrefilledVariants(),
                           })}
                           className="w-full ios-input px-4 py-3 rounded-xl"
                         >
@@ -847,7 +849,7 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                         <label className="block text-sm font-bold text-gray-700 mb-2">商品匹配</label>
                         <select
                           value={reviewConfig.product_match_mode === 'name' ? 'name' : 'product'}
-                          onChange={/* event 是用户选择的匹配方式；切换时清除商品选择和全商品授权。 */ event => setEditingAutomationRule({ ...editingAutomationRule, item_id: '', item_title: '', config_json: JSON.stringify({ ...reviewConfig, product_match_mode: event.target.value === 'name' ? 'name' : undefined, product_name: '', product_spec: 'single', allow_all_items: false }) })}
+                          onChange={/* event 是用户选择的匹配方式；切换时清除商品选择和全商品授权。 */ event => setEditingAutomationRule({ ...editingAutomationRule, item_id: '', item_title: '', variants: dropPrefilledVariants(), config_json: JSON.stringify({ ...reviewConfig, product_match_mode: event.target.value === 'name' ? 'name' : undefined, product_name: '', product_spec: 'single', allow_all_items: false }) })}
                           className="w-full ios-input px-4 py-3 rounded-xl mb-2"
                         >
                           <option value="product">选择商品／全部商品</option>
@@ -971,34 +973,14 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                         </button>
                       </div>
 
+                      {isMultiSpecRule && selectedRuleItem && <SkuPrefillBar prefill={skuPrefill} onLoad={reloadSkuSpecs} />}
                       <div className="space-y-3">
                         {displayVariants.map((variant, index) => (/* 当前回调处理集合中的单个元素。 */
                           <div
                             key={variant.id || index}
                             className={`rules-delivery-grid grid min-w-0 grid-cols-1 gap-3 items-end rounded-2xl border border-gray-200 p-4 ${isMultiSpecRule ? 'rules-delivery-grid-multi' : ''}`}
                           >
-                            {isMultiSpecRule && (
-                              <>
-                                <div>
-                                  <label className="block text-xs font-bold text-gray-600 mb-2">规格名称（多 SKU 用；连接）</label>
-                                  <input
-                                    value={variant.spec_name}
-                                    onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => updateVariant(index, { spec_name: event.target.value })}
-                                    className="w-full ios-input px-3 py-2.5 rounded-lg"
-                                    placeholder="例如：颜色；尺码"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-bold text-gray-600 mb-2">规格值（按同顺序填写）</label>
-                                  <input
-                                    value={variant.spec_value}
-                                    onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => updateVariant(index, { spec_value: event.target.value })}
-                                    className="w-full ios-input px-3 py-2.5 rounded-lg"
-                                    placeholder="例如：红色；M"
-                                  />
-                                </div>
-                              </>
-                            )}
+                            {isMultiSpecRule && <VariantSpecFields key={`${editingAutomationRule.cookie_id}/${editingAutomationRule.item_id}`} index={index} variant={variant} skus={skuPrefill.skus} updateVariant={updateVariant} />}
                             <div>
                               <label className="block text-xs font-bold text-gray-600 mb-2">发货方式</label>
                               <select

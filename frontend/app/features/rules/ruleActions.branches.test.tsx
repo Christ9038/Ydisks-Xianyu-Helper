@@ -4,11 +4,12 @@ import { useState } from 'react';
 import { afterEach,beforeEach,describe,expect,test,vi } from 'vitest';
 import * as api from './api';
 import { useRuleActions,type RuleActionsOptions } from './ruleActions';
+import { AUTO_LOAD_DELAY_MS } from './useItemSkuPrefill';
 import type { Card,DeliveryTemplate,Item,ShippingRule } from './types';
 
 vi.mock('./api', /* branchApiMockFactory 提供规则动作分支测试的确定性 API 替身。 */ () => ({
   clearDefaultReplyRecords: vi.fn(), deleteDefaultReply: vi.fn(), deleteReplyRule: vi.fn(), deleteShippingRule: vi.fn(),
-  getCards: vi.fn(), getDefaultReply: vi.fn(), getItems: vi.fn(), getShippingRules: vi.fn(),
+  getCards: vi.fn(), getDefaultReply: vi.fn(), getItems: vi.fn(), getItemSkuSpecs: vi.fn(/* emptySpecs 返回没有规格的读取结果。 */ async () => ({ multiSpec: true, skus: [] })), getShippingRules: vi.fn(),
   resolveAutomationRun: vi.fn(), resolveDeferredAutomationTask: vi.fn(),
   updateDefaultReply: vi.fn(), updateReplyRule: vi.fn(), updateShippingRule: vi.fn(),
 }));
@@ -349,6 +350,124 @@ describe('useRuleActions 分支', /* 当前套件覆盖校验提示、异常路�
     act(/* 连续选择两个账号。 */ () => { tasks = ['a', 'b'].map(/* id 是被选择的账号。 */ id => hook.result.current.openDefaultReplyModal(id)); });
     await act(/* 新账号先返回，旧账号后返回。 */ async () => { releases[1]('新'); releases[0]('旧'); await Promise.all(tasks); });
     expect(hook.result.current.defaultForm).toMatchObject({ cookie_id: 'b', reply_content: '新' });
+    hook.unmount();
+  });
+
+  // twoSpecs 是多规格商品的两个平台规格。
+  const twoSpecs = { multiSpec: true, skus: ['红', '蓝'].map(/* value 生成平台规格。 */ value => ({ specName: '颜色', specValue: value, label: value, priceCents: 100 })) };
+
+  test('选中多规格商品自动预制规格，切换商品清理未配置行', /* 当前回调覆盖自动读取、清理与手动重读。 */ async () => {
+    vi.mocked(api.getItemSkuSpecs).mockResolvedValue(twoSpecs);
+    // hook 是规则动作渲染。
+    const hook = setup();
+    act(/* 当前回调新建草稿。 */ () => hook.result.current.openNewAutomationRule());
+    act(/* 当前回调选中单规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-1'));
+    expect(api.getItemSkuSpecs).not.toHaveBeenCalled();
+    act(/* 当前回调尝试对未绑定多规格的草稿切换。 */ () => hook.result.current.handleAutomationItemChange(''));
+    act(/* 当前回调在没有商品时点击重读。 */ () => hook.result.current.reloadSkuSpecs());
+    expect(api.getItemSkuSpecs).not.toHaveBeenCalled();
+    act(/* 当前回调选中多规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-2'));
+    await vi.waitFor(/* 等待选择稳定后的读取结果。 */ () => expect(hook.result.current.skuPrefill.status).toBe('ready'), { timeout: 5000 });
+    expect(api.getItemSkuSpecs).toHaveBeenCalledTimes(1);
+    expect(hook.result.current.displayVariants.map(/* row 取规格值。 */ row => row.spec_value)).toEqual(['红', '蓝']);
+    await act(/* 当前回调点击重新读取。 */ async () => hook.result.current.reloadSkuSpecs());
+    expect(api.getItemSkuSpecs).toHaveBeenCalledTimes(2);
+    expect(hook.result.current.displayVariants).toHaveLength(2);
+    act(/* 当前回调切回单规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-1'));
+    expect(hook.result.current.displayVariants).toHaveLength(1);
+    expect(hook.result.current.displayVariants[0].spec_value).toBe('');
+    hook.unmount();
+  });
+
+  test('改价规则选中多规格商品与打开已有规则都不读取平台', /* 当前回调验证请求频率边界。 */ async () => {
+    // hook 是规则动作渲染。
+    const hook = setup();
+    act(/* 当前回调新建改价草稿。 */ () => hook.result.current.openNewAutomationRule('order_created'));
+    await act(/* 当前回调选中多规格商品。 */ async () => hook.result.current.handleAutomationItemChange('item-2'));
+    await act(/* 当前回调打开已有多规格规则。 */ async () => hook.result.current.openAutomationRule({ id: 'r', cookie_id: 'account-1', item_id: 'item-2', trigger_type: 'order_paid', variants: [], actions: [] } as unknown as ShippingRule));
+    // 切到改价再切回：已保存的规则仍不自动读取。
+    act(/* 切到改价。 */ () => hook.result.current.handleTriggerChange('order_created'));
+    act(/* 切回付款发货。 */ () => hook.result.current.handleTriggerChange('order_paid'));
+    expect(hook.result.current.skuPrefill.status).toBe('idle');
+    await act(/* 超过自动读取的等待时间。 */ async () => { await new Promise(/* resolve 结束等待。 */ resolve => { setTimeout(resolve, AUTO_LOAD_DELAY_MS + 50); }); });
+    expect(api.getItemSkuSpecs).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  test('切换触发类型后重新补齐规格并复用已读取结果', /* 当前回调覆盖先改价后发货、往返切换和读取中切换。 */ async () => {
+    vi.mocked(api.getItemSkuSpecs).mockResolvedValue(twoSpecs);
+    // hook 是规则动作渲染。
+    const hook = setup();
+    // values 返回当前规格值。
+    const values = () => hook.result.current.displayVariants.map(/* row 取规格值。 */ row => row.spec_value);
+    // change 切换触发类型。
+    const change = (trigger: 'order_paid' | 'order_created' | 'buyer_reviewed') => act(/* 执行切换。 */ () => hook.result.current.handleTriggerChange(trigger));
+    act(/* 新建改价草稿。 */ () => hook.result.current.openNewAutomationRule('order_created'));
+    act(/* 选中多规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-2'));
+    expect(hook.result.current.skuPrefill.status).toBe('idle');
+    change('order_paid');
+    expect(hook.result.current.skuPrefill.status).toBe('loading');
+    change('order_created');
+    change('order_paid');
+    await vi.waitFor(/* 等待读取完成。 */ () => expect(values()).toEqual(['红', '蓝']), { timeout: 5000 });
+    act(/* 配置第一行。 */ () => hook.result.current.updateVariant(0, { card_id: 7 }));
+    change('buyer_reviewed');
+    expect(hook.result.current.displayVariants[0].card_id).toBe(7);
+    change('order_created');
+    expect(hook.result.current.editingAutomationRule?.variants).toEqual([]);
+    change('order_paid');
+    expect(values()).toEqual(['红', '蓝']);
+    expect(api.getItemSkuSpecs).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  test('读取失败后切换触发类型不自动重试', /* 当前回调防止风控后重复请求。 */ async () => {
+    vi.mocked(api.getItemSkuSpecs).mockRejectedValueOnce(new Error('需要安全验证'));
+    // hook 是规则动作渲染。
+    const hook = setup();
+    act(/* 新建草稿。 */ () => hook.result.current.openNewAutomationRule());
+    act(/* 选中多规格商品。 */ () => hook.result.current.handleAutomationItemChange('item-2'));
+    await vi.waitFor(/* 等待失败。 */ () => expect(hook.result.current.skuPrefill.status).toBe('failed'), { timeout: 5000 });
+    act(/* 切到改价。 */ () => hook.result.current.handleTriggerChange('order_created'));
+    act(/* 切回付款发货。 */ () => hook.result.current.handleTriggerChange('order_paid'));
+    expect(hook.result.current.skuPrefill.status).toBe('failed');
+    expect(api.getItemSkuSpecs).toHaveBeenCalledTimes(1);
+    hook.unmount();
+  });
+
+  test('商品页联动到没有规则的多规格商品时预制一次规格', /* 当前回调覆盖联动读取。 */ async () => {
+    vi.mocked(api.getShippingRules).mockResolvedValue([]);
+    vi.mocked(api.getItems).mockResolvedValue([itemFixture, multiItemFixture]);
+    vi.mocked(api.getItemSkuSpecs).mockResolvedValue(twoSpecs);
+    // target 是稳定的联动目标。
+    const target = { cookieId: 'account-1', itemId: 'item-2' } as never;
+    // hook 是联动渲染。
+    const hook = setup({ initialDeliveryTarget: target });
+    await vi.waitFor(/* 当前回调等待规格行。 */ () => expect(hook.result.current.displayVariants).toHaveLength(2), { timeout: 5000 });
+    hook.unmount();
+  });
+
+  test('保存多规格规则时确认后跳过未配置行，取消则不保存', /* 当前回调覆盖确认、取消与全部未配置。 */ async () => {
+    // hook 是规则动作渲染。
+    const hook = setup();
+    // rows 是一行已配置、一行未配置的规格。
+    const rows = [{ spec_name: '颜色', spec_value: '红', card_id: 0, delivery_count: 1, enabled: true }, { spec_name: '颜色', spec_value: '蓝', card_id: 7, delivery_count: 1, enabled: true }];
+    // save 写入草稿后保存。
+    const save = async (/* variants 是草稿规格行。 */ variants: typeof rows) => {
+      act(/* 当前回调写入草稿。 */ () => hook.result.current.setEditingAutomationRule({ trigger_type: 'order_paid', cookie_id: 'account-1', item_id: 'item-2', variants }));
+      await act(/* 当前回调保存草稿。 */ async () => hook.result.current.handleSaveAutomationRule());
+    };
+    await save([rows[0]]);
+    expect(alertMock).toHaveBeenLastCalledWith('请选择发货卡密库存或发货模板');
+    expect(confirm).not.toHaveBeenCalled();
+    vi.mocked(confirm).mockReturnValueOnce(false);
+    await save(rows);
+    expect(vi.mocked(confirm).mock.calls[0][0]).toContain('- 红');
+    expect(api.updateShippingRule).not.toHaveBeenCalled();
+    expect(hook.result.current.editingAutomationRule?.variants).toHaveLength(2);
+    await save(rows);
+    expect(api.updateShippingRule).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.updateShippingRule).mock.calls[0][0].variants?.map(/* row 取规格值。 */ row => row.spec_value)).toEqual(['蓝']);
     hook.unmount();
   });
 });
