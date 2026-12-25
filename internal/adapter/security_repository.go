@@ -73,10 +73,14 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	}
 	// page、pageErr 保存违规列表平台结果。
 	page, pageErr := fetcher.FetchViolationListPage(requestContext, latest.Value, query.PageNumber, query.PageSize, query.StatusList)
-	// score、scoreErr 保存闲气值平台结果。
-	score, scoreErr := fetcher.FetchSecurityScore(requestContext, latest.Value)
+	// score、scoreErr 保存闲气值平台结果；列表失败时不发起闲气值请求，避免风控时多发一次请求。
+	var score *mtop.SecurityScore
+	var scoreErr error
+	if pageErr == nil && page != nil {
+		score, scoreErr = fetcher.FetchSecurityScore(requestContext, latest.Value)
+	}
 
-	// finishRemote 复核账号并写回两次平台请求期间轮换的 Cookie 会话。
+	// finishRemote 复核账号并写回平台请求期间轮换的 Cookie 会话。
 	if persistErr := r.finishRemote(ctx, query, latest, session); persistErr != nil {
 		return securityapp.Page{}, persistErr
 	}
@@ -87,14 +91,16 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	if page == nil {
 		return securityapp.Page{}, securityapp.ErrPlatform
 	}
-	// 闲气值按尽力而为读取：失败不阻断违规列表，但保留诊断日志。
-	scoreValue := 0
+	// 闲气值按尽力而为读取：失败不阻断违规列表，但返回 nil 让页面显示“读取失败”。
+	var scoreValue *int
 	if scoreErr != nil {
 		if r.logger != nil {
 			r.logger.Warn("安全中心闲气值读取失败", "account_id", query.CookieID, "err", scoreErr)
 		}
 	} else if score != nil {
-		scoreValue = score.Score
+		// value 保存读取到的闲气值，仅供本次响应返回。
+		value := score.Score
+		scoreValue = &value
 	}
 	// violations 保存转换后的违规记录视图。
 	violations := make([]securityapp.Violation, 0, len(page.Items))

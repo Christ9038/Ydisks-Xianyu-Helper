@@ -12863,7 +12863,7 @@ components:
       required: [success, score, data, total, page, page_size, has_next]
       properties:
         success: {type: boolean}
-        score: {type: integer, description: 当前账号闲气值}
+        score: {type: integer, nullable: true, description: 当前账号闲气值；读取失败时为 null}
         data: {type: array, items: {$ref: '#/components/schemas/SecurityViolationDTO'}}
         total: {type: integer}
         page: {type: integer}

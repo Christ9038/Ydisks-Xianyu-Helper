@@ -4836,8 +4836,8 @@ export interface components {
         };
         SecurityViolationListResponse: {
             success: boolean;
-            /** @description 当前账号闲气值 */
-            score: number;
+            /** @description 当前账号闲气值；读取失败时为 null */
+            score: number | null;
             data: components["schemas"]["SecurityViolationDTO"][];
             total: number;
             page: number;

@@ -58,8 +58,8 @@ type Violation struct {
 
 // Page 是违规列表查询结果，附带当前账号闲气值。
 type Page struct {
-	// Score 是当前账号闲气值；读取失败时保持 0 并降级返回违规列表。
-	Score int `json:"score"`
+	// Score 是当前账号闲气值；读取失败时为 nil（页面据此显示“读取失败”而不是 0 分）。
+	Score *int `json:"score"`
 	// Violations 是本页违规记录。
 	Violations []Violation `json:"violations"`
 	// Total 是平台提供的违规全集条数。

@@ -21,6 +21,33 @@ type RuntimeCookieCredential struct {
 	Value string
 }
 
+// ListEnabledIDs 返回所有启用账号的 ID，不做解密；供后台轮询在取得完整凭证前先过滤账号集合。
+func (c *Cookies) ListEnabledIDs(ctx context.Context) ([]string, error) {
+	// rows 是按启用状态过滤后仅包含账号 ID 的查询结果集。
+	rows, err := c.DB.QueryContext(ctx, `
+		SELECT c.id
+		FROM cookies c
+		LEFT JOIN cookie_status cs ON cs.cookie_id = c.id
+		WHERE COALESCE(cs.enabled, 1) <> 0
+		ORDER BY c.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// ids 保存启用账号的标识集合。
+	ids := make([]string, 0)
+	for rows.Next() {
+		// id 是当前遍历到的账号标识。
+		var id string
+		// scanErr 表示当前行无法读取账号标识的原因。
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return nil, scanErr
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // ListEnabledRuntimeCredentials 返回所有启用账号的运行时 Cookie 凭证；该系统启动视图只选择并解密 Cookie，不读取密码、metadata 或其他账号资料。
 func (c *Cookies) ListEnabledRuntimeCredentials(ctx context.Context) ([]RuntimeCookieCredential, error) {
 	// rows 是按启用状态过滤后仅包含账号 ID 和 Cookie 密文的查询结果集。

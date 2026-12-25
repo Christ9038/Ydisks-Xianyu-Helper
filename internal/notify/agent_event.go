@@ -32,7 +32,7 @@ func agentOnlyEvent(eventType string) bool {
 
 // NotifyChatUnanswered 上报一条没有任何自动回复的买家消息；只携带标识，不含消息正文。
 func (n *Notifier) NotifyChatUnanswered(ctx context.Context, accountID, chatID, itemID, buyerID string) {
-	n.notifyEvent(ctx, NotificationEvent{
+	_ = n.notifyEvent(ctx, NotificationEvent{
 		AccountID: accountID, Type: EventChatUnanswered, Level: "info", Title: "买家消息未自动回复",
 		Body: "有买家消息没有命中任何自动回复。",
 		Ref:  map[string]string{"chat_id": chatID, "item_id": itemID, "buyer_id": buyerID},
@@ -41,7 +41,7 @@ func (n *Notifier) NotifyChatUnanswered(ctx context.Context, accountID, chatID, 
 
 // NotifyPublishBatchFinished 上报批次终态；同一账号、批次和状态使用稳定幂等键。
 func (n *Notifier) NotifyPublishBatchFinished(ctx context.Context, accountID, batchID, status string) {
-	n.notifyEvent(ctx, NotificationEvent{
+	_ = n.notifyEvent(ctx, NotificationEvent{
 		AccountID: accountID, Type: EventPublishBatchFinished, Level: "info", Title: "批量发布已结束",
 		Body: "批量发布批次已结束。",
 		Ref:  map[string]string{"batch_id": batchID, "status": status},

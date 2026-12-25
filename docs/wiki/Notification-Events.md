@@ -15,6 +15,7 @@ A channel with no event selected under "Notification content" receives every eve
 | Disabled | `account_disabled` | UI description: the account was stopped because of consecutive failures, wrong account password and similar. |
 | Renewal (续期通知) | `token_renewal` | Problems in Cookie/token renewal and automatic recovery; sent once when scheduled API renewal has failed 3 times in a row. |
 | Risk verification | `security_verification` | Xianyu asks for a slider, face or QR-code security check, including when scheduled API renewal is answered with a security-verification redirect (sent on the first occurrence, once per 10 minutes per account; the message never contains the verification link). |
+| Violation detected (违规通知) | `violation_detected` | The security center polling detects a new violation record for the account (deduplicated by violation number; one notification per violation); critical level for an in-progress punishment, warning otherwise. |
 | Order-created price change | `automation_order_created` | The "order-created price change" automation task reaches a success or failure end state. |
 | Paid delivery | `automation_order_paid` | The "paid delivery" automation task reaches a success or failure end state (post-payment delivery of bargain orders belongs here too). |
 | Review gift | `automation_buyer_reviewed` | The "review gift" automation task reaches a success or failure end state. |
@@ -50,6 +51,7 @@ Agent event channels subscribe to the same categories as above; the `type` field
 | `chat_manual_requested` | `chat.manual_requested` |
 | `chat_unanswered` | `chat.unanswered` |
 | `security_verification` | `account.risk_blocked` |
+| `violation_detected` | `account.violation_detected` |
 | `token_renewal` | `account.credential_expired` |
 | `account_offline` | `account.offline` |
 | `account_recovered` | `account.recovered` |

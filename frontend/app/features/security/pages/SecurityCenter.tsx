@@ -48,23 +48,27 @@ const SecurityCenter: React.FC = () => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : '违规记录查询失败');
       })
-      .finally(/* 结束加载态。 */ () => setLoading(false));
+      .finally(/* 结束加载态（被取消的旧请求不覆盖新请求的加载态）。 */ () => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
     return /* 清理在途查询。 */ () => controller.abort();
   }, [cookieId, page, status]);
 
   /** rows 保存当前结果转换后的表格行。 */
   const rows: ViolationRow[] = useMemo(/* 转换表格行。 */ () => (result ? result.data.map(toViolationRow) : []), [result]);
 
-  /** handleAccountChange 切换账号并重置页码。 */
+  /** handleAccountChange 切换账号并重置页码，同时清掉上一账号的查询结果，避免新结果返回前展示旧数据。 */
   const handleAccountChange = (value: string): void => {
     setCookieId(value);
     setPage(1);
+    setResult(null);
   };
 
-  /** handleStatusChange 切换状态筛选并重置页码。 */
+  /** handleStatusChange 切换状态筛选并重置页码，同时清掉旧筛选的查询结果。 */
   const handleStatusChange = (value: string): void => {
     setStatus(value);
     setPage(1);
+    setResult(null);
   };
 
   return (
@@ -94,11 +98,11 @@ const SecurityCenter: React.FC = () => {
       {result && (
         <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex h-14 w-14 items-center justify-center rounded-full bg-sky-100 text-sky-700">
-            <span className="text-lg font-black">{result.score}</span>
+            <span className="text-lg font-black">{result.score === null ? '—' : result.score}</span>
           </div>
           <div>
             <div className="text-sm font-bold text-slate-500">当前闲气值</div>
-            <div className="text-xs text-slate-400">闲气值越高账号越健康，违规会扣分</div>
+            <div className="text-xs text-slate-400">{result.score === null ? '闲气值读取失败' : '闲气值越高账号越健康，违规会扣分'}</div>
           </div>
         </div>
       )}

@@ -49,7 +49,7 @@ func (s *Server) listSecurityViolations(w http.ResponseWriter, r *http.Request) 
 // securityListResponse 是违规列表查询的稳定 HTTP 响应。
 type securityListResponse struct {
 	Success  bool                    `json:"success"`
-	Score    int                     `json:"score"`
+	Score    *int                    `json:"score"`
 	Data     []securityapp.Violation `json:"data"`
 	Total    int                     `json:"total"`
 	Page     int                     `json:"page"`
