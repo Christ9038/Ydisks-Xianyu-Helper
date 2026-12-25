@@ -3,6 +3,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import type { Card } from '../api';
 import type { CardBatchModalProps } from '../types';
+import { DriveLinkHint } from './DriveLinkHint';
 
 // BatchCardImportModal 负责卡密批量创建和单组库存追加的交互界面。
 export const BatchCardImportModal: React.FC<CardBatchModalProps> = ({
@@ -119,6 +120,7 @@ export const BatchCardImportModal: React.FC<CardBatchModalProps> = ({
                     <label className="block text-sm font-bold text-gray-800">卡密号（每行一个）</label>
                     <textarea value={state.appendContent} onChange={handleAppendContentChange} placeholder={'VIP-001\nVIP-002\nVIP-003'} className="w-full ios-input px-4 py-3 rounded-xl text-sm font-mono h-40 resize-y" />
                     <p className="text-xs text-gray-500">预览：{state.appendPreview.length} 个有效卡密{state.appendDuplicateCount > 0 ? `（已去掉 ${state.appendDuplicateCount} 个重复行）` : ''}，空行自动忽略；已在库存或已售出的卡密会自动跳过。</p>
+                    <DriveLinkHint content={state.appendContent} />
                   </div>
                   {state.appendError && (
                     <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700 flex items-center justify-between gap-3">

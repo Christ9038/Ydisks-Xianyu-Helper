@@ -30,6 +30,10 @@ type cardRepositoryStub struct {
 	appendedContent string
 	// appendedCount 是追加成功时返回的有效库存行数。
 	appendedCount int
+	// removedLines 记录批量删除未售卡密收到的行，removedCount、removeErr 是预设删除数与错误。
+	removedLines []string
+	removedCount int
+	removeErr    error
 	// guardedExpected 是库存快照守卫更新收到的旧库存；guardedCalls 记录守卫更新调用次数。
 	guardedExpected string
 	guardedCalls    int
@@ -162,6 +166,12 @@ func (r *cardRepositoryStub) AppendData(_ context.Context, cardID int64, content
 	r.appendedCardID = cardID
 	r.appendedContent = content
 	return r.appendedCount, r.appendErr
+}
+
+// RemoveData 记录待删除卡密，并返回预设行数或错误。
+func (r *cardRepositoryStub) RemoveData(_ context.Context, _, _ int64, lines []string) (int, error) {
+	r.removedLines = lines
+	return r.removedCount, r.removeErr
 }
 
 // TestServiceListAndGet 验证列表隔离、详情归属和查询错误边界。
@@ -457,6 +467,56 @@ func TestServiceAppendData(t *testing.T) {
 	// err 表示库存持久化端口返回的基础设施错误。
 	if _, err := service.AppendData(context.Background(), 7, 8, "C"); !errors.Is(err, infraErr) {
 		t.Fatalf("追加基础设施错误应透传，err=%v", err)
+	}
+}
+
+// TestServiceRemoveData 验证批量删除未售卡密的计数、输入、归属、类型和持久化错误边界。
+func TestServiceRemoveData(t *testing.T) {
+	// ctx 是本测试使用的非取消上下文。
+	ctx := context.Background()
+	// repository 是记录删除请求的持久化替身，提交三条时只命中两条。
+	repository := &cardRepositoryStub{card: Card{ID: 8, UserID: 7, Type: "data"}, removedCount: 2}
+	// service 是绑定替身仓储的应用服务。
+	service := NewService(repository)
+	// removed、missing、removeErr 保存正常删除的计数与错误；空行与仅含 BOM 的行不计入。
+	removed, missing, removeErr := service.RemoveData(ctx, 7, 8, []string{"A", " ", "A", "\uFEFF", "B"})
+	if removeErr != nil || removed != 2 || missing != 1 || !reflect.DeepEqual(repository.removedLines, []string{"A", "A", "B"}) {
+		t.Fatalf("删除结果异常 removed=%d missing=%d lines=%q err=%v", removed, missing, repository.removedLines, removeErr)
+	}
+	// infraErr 是持久化阶段的基础设施故障。
+	infraErr := errors.New("remove unavailable")
+	// testCase 是一种拒绝场景。
+	for _, testCase := range []struct {
+		// name 是场景名称。
+		name string
+		// userID 是调用方用户。
+		userID int64
+		// lines 是提交的卡密。
+		lines []string
+		// card 是仓储返回的卡券组。
+		card Card
+		// repoErr 是仓储删除错误。
+		repoErr error
+		// want 判断返回错误是否符合预期。
+		want func(error) bool
+		// reaches 表示是否应调用仓储删除。
+		reaches bool
+	}{
+		{name: "invalid-user", lines: []string{"A"}, want: func(err error) bool { return errors.Is(err, ErrInvalidUser) }},
+		{name: "empty", userID: 7, lines: []string{" "}, want: func(err error) bool { return errors.As(err, new(*ValidationError)) }},
+		{name: "forbidden", userID: 7, lines: []string{"A"}, card: Card{ID: 8, UserID: 9, Type: "data"}, want: func(err error) bool { return errors.Is(err, ErrForbidden) }},
+		{name: "not-data", userID: 7, lines: []string{"A"}, card: Card{ID: 8, UserID: 7, Type: "text"}, want: func(err error) bool { return errors.As(err, new(*ValidationError)) }},
+		{name: "infra", userID: 7, lines: []string{"A"}, card: Card{ID: 8, UserID: 7, Type: "data"}, repoErr: infraErr, want: func(err error) bool { return errors.Is(err, infraErr) }, reaches: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			// stub 是当前场景的独立仓储替身。
+			stub := &cardRepositoryStub{card: testCase.card, removeErr: testCase.repoErr}
+			// err 是当前场景的删除错误。
+			_, _, err := NewService(stub).RemoveData(ctx, testCase.userID, 8, testCase.lines)
+			if !testCase.want(err) || (stub.removedLines != nil) != testCase.reaches {
+				t.Fatalf("err=%v lines=%q", err, stub.removedLines)
+			}
+		})
 	}
 }
 

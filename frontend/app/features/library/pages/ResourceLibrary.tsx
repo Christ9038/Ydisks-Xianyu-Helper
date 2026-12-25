@@ -3,16 +3,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ImageGrid } from '../components/ImageGrid';
 import { ImageUploadButton } from '../components/ImageUploadButton';
 import { ListToolbar } from '../components/ListToolbar';
-import { SelectAllCheckbox } from '../components/SelectAllCheckbox';
+import { SelectAllCheckbox } from '../../../../shared/selection/SelectAllCheckbox';
 import { TemplateCard } from '../components/TemplateCard';
 import { TemplateEditorDialog } from '../components/TemplateEditorDialog';
 import { TemplateImportDialog } from '../components/TemplateImportDialog';
 import { TemplatePublishDialog } from '../components/TemplatePublishDialog';
 import { type BatchDeleteResult, useAutomationOptions, useLibraryImages, useProductTemplates } from '../hooks';
 import { defaultImageFilters, imageUsage, isImageFilterActive, queryImages, type ImageFilters } from '../imageQuery';
-import { countHidden, selectionState, toggleAllVisible } from '../selection';
+import { countHidden, selectionState, toggleAllVisible } from '../../../../shared/selection/selection';
 import { defaultTemplateFilters, isTemplateFilterActive, queryTemplates, type TemplateFilters } from '../templateQuery';
 import type { LibraryCategoryFieldComponent, LibraryImage, LibraryLocationFieldComponent, ProductTemplate } from '../types';
+import { DriveAssistantGuide } from '../../../../shared/driveAssistant/DriveAssistantGuide';
+import { driveAssistantIconURL } from '../../../../shared/driveAssistant/links';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 import type { CardCreateDialogComponent } from '../../../../shared/ui/cardCreate';
 import type { LibraryImageChooserComponent } from '../../../../shared/ui/imageSource';
@@ -72,6 +74,8 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
   const [publishing, setPublishing] = useState(false);
   // importing 表示 Excel 导入弹窗是否打开。
   const [importing, setImporting] = useState(false);
+  // driveGuideOpen 表示网盘助手教程弹窗是否打开。
+  const [driveGuideOpen, setDriveGuideOpen] = useState(false);
   // notice 是上传摘要或操作结果，tone 为 warn 时表示存在失败项。
   const [notice, setNotice] = useState<{ /** text 是提示文字。 */ text: string; /** tone 是提示语气。 */ tone: 'ok' | 'warn' }>({ text: '', tone: 'ok' });
   // batchControllerRef 取消进行中的批量删除；页面卸载时停止剩余请求。
@@ -169,6 +173,7 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
           <div className="flex flex-wrap gap-3">
             <button type="button" onClick={/* 打开空白编辑器。 */ () => setEditing(null)} className="inline-flex items-center gap-2 rounded-xl ios-btn-primary px-4 py-3 text-sm font-bold "><Plus className="h-4 w-4" />新建模板</button>
             <button type="button" onClick={/* 打开 Excel 导入弹窗。 */ () => setImporting(true)} className="inline-flex items-center gap-2 rounded-xl ios-btn-secondary px-4 py-3 text-sm font-bold "><FileSpreadsheet className="h-4 w-4" />从 Excel 导入</button>
+            <button type="button" onClick={/* 打开网盘助手教程。 */ () => setDriveGuideOpen(true)} className="inline-flex items-center gap-2 rounded-xl ios-btn-secondary px-4 py-3 text-sm font-bold "><img src={driveAssistantIconURL} alt="" className="h-4 w-4" />用网盘助手导入</button>
             <button type="button" disabled={selectedTemplates.length === 0} onClick={/* 打开发布弹窗。 */ () => setPublishing(true)} className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"><Rocket className="h-4 w-4" />发布所选（{selectedTemplates.length}）</button>
             <button type="button" disabled={selectedTemplates.length === 0 || templates.busy} onClick={/* 批量删除勾选的模板。 */ () => void removeSelectedTemplates()} className="inline-flex items-center gap-2 rounded-xl ios-btn-danger px-4 py-3 text-sm font-bold  disabled:opacity-50"><Trash2 className="h-4 w-4" />删除所选</button>
           </div>
@@ -233,6 +238,7 @@ const ResourceLibrary: React.FC<ResourceLibraryProps> = ({ onBatchStarted, locat
       {importing && (
         <TemplateImportDialog onClose={/* 关闭导入弹窗。 */ () => setImporting(false)} onImported={/* 刷新列表并勾选新模板。 */ ids => void acceptImported(ids)} />
       )}
+      {driveGuideOpen && <DriveAssistantGuide onClose={/* 关闭网盘助手教程。 */ () => setDriveGuideOpen(false)} />}
       {publishing && (
         <TemplatePublishDialog templates={selectedTemplates} accounts={options.accounts} locationField={locationField} onClose={/* 关闭发布弹窗。 */ () => setPublishing(false)}
           onStarted={/* 批次启动后关闭弹窗并通知应用壳。 */ batchId => { setPublishing(false); setSelectedIds([]); setNotice({ text: '发布已开始，可在商品列表的批量铺货中查看进度。', tone: 'ok' }); onBatchStarted?.(batchId); }} />

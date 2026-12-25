@@ -3,46 +3,26 @@ import {
   deleteLibraryImage, deleteProductTemplate, listAccountOptions, listCardOptions, listDeliveryTemplateOptions, listItemGroupOptions,
   libraryErrorMessage, listLibraryImages, listProductTemplates, saveProductTemplate, uploadLibraryImages, type TemplateRequestTransport,
 } from './api';
+import { runSequentially, type SequentialFailure } from '../../../shared/async/sequential';
 import { draftFromTemplate, toRequest } from './templateDraft';
 import type { LibraryAccountOption, LibraryCardOption, LibraryDeliveryTemplateOption, LibraryImage, LibraryItemGroupOption, LibraryUploadResult, ProductTemplate } from './types';
 
 /** isAbort 判断错误是否来自主动取消，取消不应展示给用户。 */
 const isAbort = (error: unknown): boolean => error instanceof Error && error.message.includes('取消');
 
-/** BatchDeleteFailure 是批量删除中单个失败项。 */
-export interface BatchDeleteFailure {
-  /** id 是删除失败的资源主键。 */
-  id: number;
-  /** message 是用户可见的失败原因，图片被引用时包含模板名。 */
-  message: string;
-}
-
 /** BatchDeleteResult 是一次批量删除的汇总结果。 */
 export interface BatchDeleteResult {
   /** deleted 是成功删除的主键。 */
   deleted: number[];
   /** failures 是失败项及原因，单项失败不会中断其余项。 */
-  failures: BatchDeleteFailure[];
+  failures: SequentialFailure[];
 }
 
-/**
- * deleteSequentially 串行删除一批资源并汇总结果：单项失败只记录、不中断；signal 取消后立即停止，
- * 未处理的项既不算成功也不算失败。串行执行是为了避免对本地接口并发扇出。
- */
+/** deleteSequentially 逐个删除一批资源并汇总结果；fallback 是缺少服务端原因时的提示，signal 取消后停止剩余项。 */
 const deleteSequentially = async (ids: number[], deleteOne: (id: number, signal?: AbortSignal) => Promise<void>, fallback: string, signal?: AbortSignal): Promise<BatchDeleteResult> => {
-  // result 累积成功与失败项。
-  const result: BatchDeleteResult = { deleted: [], failures: [] };
-  for (const /* id 是当前要删除的资源主键。 */ id of ids) {
-    if (signal?.aborted) break;
-    try {
-      await deleteOne(id, signal);
-      result.deleted.push(id);
-    } catch (failure /* failure 是该项删除失败原因。 */) {
-      if (signal?.aborted) break;
-      result.failures.push({ id, message: libraryErrorMessage(failure, fallback) });
-    }
-  }
-  return result;
+  // result 是共享逐项执行器的汇总结果。
+  const result = await runSequentially(ids, deleteOne, /* failure 是单项删除失败原因，转换为资源库统一提示。 */ failure => libraryErrorMessage(failure, fallback), signal);
+  return { deleted: result.succeeded, failures: result.failures };
 };
 
 /** LibraryImagesState 是图片库 Hook 的返回值。 */

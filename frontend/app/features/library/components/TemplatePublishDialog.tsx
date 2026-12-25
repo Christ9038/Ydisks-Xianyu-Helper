@@ -3,9 +3,9 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { libraryErrorMessage, previewTemplatePublish, startPublishBatch } from '../api';
 import { estimatePublishSeconds, formatDuration } from '../publishEstimate';
-import { selectionState, toggleAllVisible } from '../selection';
+import { selectionState, toggleAllVisible } from '../../../../shared/selection/selection';
 import type { LibraryAccountOption, LibraryLocationFieldComponent, LibraryPublishLocation, LibraryPublishPreview, ProductTemplate } from '../types';
-import { SelectAllCheckbox } from './SelectAllCheckbox';
+import { SelectAllCheckbox } from '../../../../shared/selection/SelectAllCheckbox';
 
 /** TemplatePublishDialogProps 描述模板发布弹窗。 */
 export interface TemplatePublishDialogProps {

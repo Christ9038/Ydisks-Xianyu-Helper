@@ -91,6 +91,7 @@ func TestRequiredAPIKeyScopeUsesExactMethodAndPathAllowlist(t *testing.T) {
 		{name: "card-test-api-denied", method: http.MethodPost, path: "/api/v1/cards/test-api", wantAllow: false},
 		{name: "card-batch-denied", method: http.MethodPost, path: "/api/v1/cards/batch", wantAllow: false},
 		{name: "card-append", method: http.MethodPost, path: "/api/v1/cards/7/append-data", wantScope: apikey.ScopeCardsManage, wantAllow: true},
+		{name: "card-remove-data-denied", method: http.MethodPost, path: "/api/v1/cards/7/remove-data", wantAllow: false},
 		{name: "card-non-numeric-denied", method: http.MethodPut, path: "/api/v1/cards/batch", wantAllow: false},
 		{name: "library-images", method: http.MethodGet, path: "/api/v1/library/images", wantScope: apikey.ScopeLibraryRead, wantAllow: true},
 		{name: "library-templates", method: http.MethodGet, path: "/api/v1/library/product-templates", wantScope: apikey.ScopeLibraryRead, wantAllow: true},

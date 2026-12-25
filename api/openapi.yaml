@@ -2952,6 +2952,61 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/cards/{card_id}/remove-data":
+    post:
+      operationId: postApiV1CardsBycard_idRemoveData
+      summary: postApiV1CardsBycard_idRemoveData
+      description: 从 data 类型卡密组的未售库存批量删除指定卡密，不影响售出记录。仅限登录会话。
+      parameters:
+          - name: card_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CardRemoveDataRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardRemoveDataResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/cards/{card_id}/api-editor":
     get:
       operationId: getApiV1CardsBycard_idApiEditor
@@ -11492,6 +11547,14 @@ components:
       required: [content]
       properties:
         content: {type: string}
+    CardRemoveDataRequest:
+      type: object
+      required: [lines]
+      properties:
+        lines:
+          type: array
+          items: {type: string}
+          description: 待删除的卡密，每个元素一条；同一内容出现几次就最多删除几行。
     CardBatchResultResponse:
       type: object
       required: [row_no, success, name]
@@ -11671,6 +11734,13 @@ components:
       properties:
         success: {type: boolean}
         added: {type: integer}
+    CardRemoveDataResponse:
+      type: object
+      required: [success, removed, missing]
+      properties:
+        success: {type: boolean}
+        removed: {type: integer, description: 实际从未售库存删除的条数}
+        missing: {type: integer, description: 提交时已不在库存的条数}
     MutationIDResponse:
       type: object
       required: [success, id]

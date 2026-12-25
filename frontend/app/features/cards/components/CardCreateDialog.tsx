@@ -8,6 +8,7 @@ import { buildCreatePayload, costApplies, emptyAddForm, validateAddForm } from '
 import { updateAPIAddForm, apiConfigFromAddForm } from '../editConfig';
 import type { AddCardForm } from '../types';
 import { APIRequestBuilder } from './APIRequestBuilder';
+import { DriveLinkHint } from './DriveLinkHint';
 import { RefundAPIEditor } from './RefundAPIEditor';
 
 // typeOptions 是新增弹窗按显示顺序排列的四种卡密类型及其图标。
@@ -111,6 +112,7 @@ export const CardCreateDialog = ({ onClose, onCreated, libraryImageChooser }: Ca
               {form.type === 'data' && (
                 <p className="text-xs text-gray-500">当前库存：<span className="font-bold text-brand">{form.content.split('\n').filter(/* line 是单行库存文本。 */ line => line.trim()).length}</span> 条</p>
               )}
+              {form.type !== 'image' && <DriveLinkHint content={form.content} />}
             </div>}
 
             {form.type === 'api' && (

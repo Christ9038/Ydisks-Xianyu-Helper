@@ -9,10 +9,17 @@ import { apiConfigFromEditForm, updateAPIEditForm, updateRefundEditForm } from '
 import { emptyRefundDraft } from '../refundDraft';
 import { useCardActions } from '../cardActions';
 import { BatchCardImportModal } from '../components/BatchCardImportModal';
+import { CardBulkBar } from '../components/CardBulkBar';
 import { CardCreateDialog } from '../components/CardCreateDialog';
 import { CardIcon } from '../components/CardIcon';
 import { CardStockDialog } from '../components/CardStockDialog';
+import { DriveAssistantBanner } from '../components/DriveAssistantBanner';
+import { DriveAssistantGuide } from '../../../../shared/driveAssistant/DriveAssistantGuide';
+import { useCardBulkActions } from '../cardBulkActions';
+import { driveAssistantIconURL } from '../../../../shared/driveAssistant/links';
+import { useDriveAssistant } from '../driveAssistant';
 import { useCardBatchActions,useCardsData } from '../hooks';
+import { SelectAllCheckbox } from '../../../../shared/selection/SelectAllCheckbox';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 import type { CardListProps } from '../types';
@@ -49,6 +56,10 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
   } = cardActions;
   // batchState 批量发布状态。
   const batchState = useCardBatchActions({ dataCards, loadCards });
+  // bulk 管理卡密组多选与批量启停、删除。
+  const bulk = useCardBulkActions({ cards, filteredCards, loadCards });
+  // drive 管理网盘助手横幅收起状态与教程弹窗。
+  const drive = useDriveAssistant();
   // stockCardId 是正在查看库存记录的卡密组标识；为空表示弹窗关闭。只存标识，补录后库存刷新能直接反映到弹窗。
   const [stockCardId, setStockCardId] = React.useState<number | null>(null);
   // stockCard 是从最新列表派生的卡密组；卡密组已被删除时弹窗随之关闭。
@@ -58,6 +69,13 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
     <div className="min-w-0 space-y-8 animate-fade-in">
       <PageHeader title="卡密库存" description="管理自动发货的卡密、链接或图片资源。">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {drive.dismissed && (
+            <button type="button" onClick={/* 横幅收起后从小入口打开教程。 */ () => drive.setGuideOpen(true)}
+              className="px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-2xl font-bold text-gray-700 flex items-center gap-2 transition-colors">
+              <img src={driveAssistantIconURL} alt="" className="h-5 w-5" />
+              网盘链接导入
+            </button>
+          )}
           <button
             onClick={batchState.openBatchModal}
             className="px-4 py-3 bg-gray-100 hover:bg-gray-200 rounded-2xl font-bold text-gray-700 flex items-center gap-2 transition-colors"
@@ -74,6 +92,8 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
         </button>
         </div>
       </PageHeader>
+
+      {!drive.dismissed && <DriveAssistantBanner onOpenGuide={/* 打开教程弹窗。 */ () => drive.setGuideOpen(true)} onDismiss={drive.dismiss} />}
 
       <div className="ios-card rounded-xl overflow-hidden shadow-lg border-0 bg-white">
         <div className="flex flex-col gap-3 border-b border-gray-50 bg-surface-muted p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -105,10 +125,12 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
               />
             </div>
           </div>
-          <div className="whitespace-nowrap px-1 text-xs font-bold text-gray-400">
-            显示 {filteredCards.length} / {cards.length} 组
+          <div className="flex items-center justify-between gap-4 whitespace-nowrap px-1">
+            <SelectAllCheckbox label="全选当前结果" state={bulk.allState} disabled={bulk.busy || filteredCards.length === 0} onToggle={bulk.toggleAll} />
+            <span className="text-xs font-bold text-gray-400">显示 {filteredCards.length} / {cards.length} 组</span>
           </div>
         </div>
+        <CardBulkBar bulk={bulk} />
         <div className="lg:overflow-x-auto">
           <table aria-label="卡密组" role="table" className="block w-full text-left lg:table lg:min-w-[52rem] lg:table-fixed lg:border-collapse">
             <thead className="hidden lg:table-header-group">
@@ -145,6 +167,7 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
                   <tr key={card.id} role="row" className="group grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-line p-3 transition-colors lg:table-row lg:border-0 lg:p-0 lg:hover:bg-warning-50/50">
                     <td className="col-span-2 min-w-0 align-middle lg:px-5 lg:py-5">
                       <div className="flex items-center gap-2.5">
+                        <input type="checkbox" aria-label={`选择卡密 ${card.name}`} className="h-4 w-4 shrink-0" checked={bulk.selectedIds.includes(card.id)} disabled={bulk.busy} onChange={/* 切换该卡密组的选择。 */ () => bulk.toggle(card.id)} />
                         <div className="shrink-0 rounded-xl bg-gray-50 p-2 transition-colors group-hover:bg-white">
                           <CardIcon type={card.type} />
                         </div>
@@ -244,6 +267,8 @@ const CardList: React.FC<CardListProps> = ({ libraryImageChooser }) => {
           </div>
         )}
       </div>
+
+      {drive.guideOpen && <DriveAssistantGuide onClose={/* 关闭教程弹窗。 */ () => drive.setGuideOpen(false)} />}
 
       {/* 库存记录弹窗：按卡密组 key 挂载，切换卡密组会重置筛选并取消旧请求 */}
       {stockCard && <CardStockDialog key={stockCard.id} card={stockCard} onChanged={/* 补录或修正成功后刷新库存与已售数量。 */ () => void loadCards()} onClose={/* 关闭弹窗并丢弃卡密明文。 */ () => setStockCardId(null)} />}

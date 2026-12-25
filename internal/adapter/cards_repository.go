@@ -152,6 +152,20 @@ func (r *CardsRepository) AppendData(ctx context.Context, cardID int64, content 
 	return r.store.Cards.AppendBatchData(ctx, cardID, content)
 }
 
+// RemoveData 将未售卡密批量删除能力适配到应用 Port；删除前卡券组已消失时映射为 ErrNotFound。
+func (r *CardsRepository) RemoveData(ctx context.Context, userID, cardID int64, lines []string) (int, error) {
+	// err 表示卡券适配器依赖缺失时的装配错误。
+	if err := r.validate(); err != nil {
+		return 0, err
+	}
+	// removed、err 保存实际删除的行数及数据库错误。
+	removed, err := r.store.Cards.RemoveBatchData(ctx, userID, cardID, lines)
+	if errors.Is(err, db.ErrNotFound) {
+		return 0, cardsapp.ErrNotFound
+	}
+	return removed, err
+}
+
 // SaleCounts 返回用户每个卡密组已确认售出的记录数。
 func (r *CardsRepository) SaleCounts(ctx context.Context, userID int64) (map[int64]int64, error) {
 	// err 保存仓储依赖校验错误，依赖缺失时直接拒绝请求。
