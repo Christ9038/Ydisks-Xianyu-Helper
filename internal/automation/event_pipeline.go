@@ -132,9 +132,12 @@ func (m ruleMatcher) match(ctx context.Context, task Task) ([]db.AutomationRule,
 // actionPlanner 用于本次流程后续判断的动作Planner
 type actionPlanner struct{}
 
-// ruleAllowsAllItems 判断规则是否明确授权账号级付款发货动作适用于全部商品。
-// 只有账号级 order_paid 规则的 JSON 布尔值为 true 时才返回 true，避免把商品级或旧规则误当通配规则。
+// ruleAllowsAllItems 判断账号级规则的空规格动作是否适用于全部商品和规格。
+// 付款规则必须由用户明确确认（JSON 布尔值为 true）；评价赠品规则按 giftCoversAllSpecs 判断，商品级规则一律返回 false。
 func ruleAllowsAllItems(rule db.AutomationRule, triggerType string) bool {
+	if triggerType == TriggerBuyerReviewed {
+		return giftCoversAllSpecs(rule)
+	}
 	if triggerType != TriggerOrderPaid || rule.TriggerType != TriggerOrderPaid || rule.ItemID != "" {
 		return false
 	}
@@ -182,6 +185,9 @@ func (actionPlanner) plan(task Task, actions []db.AutomationAction) []db.Automat
 			out = append(out, db.AutomationAction{ActionType: ActionConfirmShipment, Enabled: true, SortOrder: len(out) + 1})
 		}
 		return out
+	}
+	if task.TriggerType == TriggerBuyerReviewed {
+		return planReviewGift(task, actions)
 	}
 	// action 表示当前遍历过程中的动作
 	for _, action := range actions {

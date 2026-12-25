@@ -67,6 +67,23 @@ func (c *Center) ManualReviewGift(ctx context.Context, order *db.Order) (result 
 		}
 		return ManualReviewGiftResult{}, ErrReviewGiftAlreadyHandled
 	}
+	// mismatch 是待执行规则没有适用于该订单规格的赠品时的原因；必须在写入评价时间之前返回，避免留下已处理的假象。
+	mismatch := ""
+	// eligible 是有适用赠品的规则。
+	eligible := make([]db.AutomationRule, 0, len(pending.rules))
+	// rule 是尚未处理过的评价赠品规则。
+	for _, rule := range pending.rules {
+		if reason := reviewGiftMismatchReason(task, rule); reason != "" { // reason 是当前规则没有适用赠品的原因。
+			mismatch = reason
+			continue
+		}
+		eligible = append(eligible, rule)
+	}
+	if len(eligible) == 0 {
+		c.audit.skipped(ctx, task, "人工补发评价赠品："+mismatch)
+		return ManualReviewGiftResult{}, fmt.Errorf("%w：%s", ErrReviewGiftNotEligible, mismatch)
+	}
+	pending.rules = eligible
 	// recordErr 保存买家评价时间写入错误；订单已归属其他账号时拒绝执行。
 	if recordErr := c.facts.record(ctx, task); recordErr != nil {
 		if errors.Is(recordErr, db.ErrForbidden) {

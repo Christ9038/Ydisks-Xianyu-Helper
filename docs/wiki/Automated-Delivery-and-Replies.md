@@ -43,7 +43,7 @@ For result notifications, bind a notification channel to the account and select 
 
 ## Configure review gifts and reminders
 
-Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit. If a buyer reviewed but no gift was sent, see [Resending a missed review gift](Orders#resending-a-missed-review-gift).
+Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit. A rule sends only the gift that matches the order's specification; delays and card-group status of other specifications do not affect the order. If no gift matches, nothing is sent, the rule log records a skip with the reason, and the once-per-day allowance is not used. A rule that covers all products and has no specification on any gift sends for orders of any specification. If a buyer reviewed but no gift was sent, see [Resending a missed review gift](Orders#resending-a-missed-review-gift).
 
 To configure review reminders:
 

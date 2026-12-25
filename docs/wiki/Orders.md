@@ -48,12 +48,12 @@ Review gifts are sent when the seller account receives Xianyu's "有新交易评
 
 When reporting a missing or very late gift, include these log lines around the order number:
 
-- "评价赠品未执行" (gift not executed): `stage` and `reason` show where it was skipped (no matching rule, event already handled, account paused, and so on).
+- "评价赠品未执行" (gift not executed): `stage` and `reason` show where it was skipped (no matching rule, event already handled, account paused, and so on). `no_matching_spec` means the rule has no gift for the order's specification; `order_has_spec=false` means the local order has no specification, so sync that order first.
 - "评价赠品开始执行", "评价赠品动作已延期", "评价赠品动作执行完成": the gift actually running (started, delayed, action done).
 - "评价赠品延迟动作开始执行": `lag_seconds` is how late the delayed action ran; more than 60 seconds is logged as a warning.
 - "自动评价本轮开始/结束" and "自动评价订单处理完成": compare auto-rating timing with the gift.
 
-To send the gift anyway, open the order's details. Completed and shipped orders have a **评价赠品** (review gift) section; click **补发评价赠品** (resend review gift) and confirm. It runs the account's enabled Review Gift rules once for the order and records the review time, so timed review reminders stop for that order. It shares duplicate protection with the review card: the same rule never sends twice for the same order, even if the review card arrives later. If the last attempt failed because it was definitely not sent, the system retries it automatically and the button reports that instead of sending again.
+To send the gift anyway, open the order's details. Completed and shipped orders have a **评价赠品** (review gift) section; click **补发评价赠品** (resend review gift) and confirm. It runs the account's enabled Review Gift rules once for the order and records the review time, so timed review reminders stop for that order. It shares duplicate protection with the review card: the same rule never sends twice for the same order, even if the review card arrives later. If the rule has no gift for the order's specification, the reason is shown and nothing is sent or recorded; add the gift or sync the order, then resend. If the last attempt failed because it was definitely not sent, the system retries it automatically and the button reports that instead of sending again.
 
 The order must be completed or marked as shipped by the system, belong to an online, enabled, unpaused account, and have a product ID, chat_id, and buyer ID. No Xianyu platform request is made except the chat messages that deliver the gift. Endpoint: `POST /api/v1/orders/{order_id}/review-gift` (no body); 409 means already sent, retry pending, or not eligible, and 422 means no enabled Review Gift rule matches.
 
