@@ -1,1 +1,0 @@
-import{j as a}from"./react-vendor-Bf9ELcll.js";const r=({src:o,alt:s,className:t=""})=>a.jsx("img",{src:o,alt:s,className:`block aspect-square h-auto w-full object-contain ${t}`.trim()});export{r as S};
