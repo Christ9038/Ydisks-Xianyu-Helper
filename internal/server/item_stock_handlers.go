@@ -30,6 +30,10 @@ type itemStockSKUResponse struct {
 	Key string `json:"key"`
 	// Label 是展示给用户的规格组合文案。
 	Label string `json:"label"`
+	// SpecName 是按平台维度顺序以中文分号拼接的规格名称；无法可靠识别时与 SpecValue 同为空。
+	SpecName string `json:"spec_name"`
+	// SpecValue 是与 SpecName 同序的规格值，格式与订单规格一致，可直接用于发货规则匹配。
+	SpecValue string `json:"spec_value"`
 	// PriceCents 是该规格行售价（分），仅用于展示。
 	PriceCents int64 `json:"price_cents"`
 	// Quantity 是该规格行当前库存。
@@ -133,7 +137,7 @@ func (s *Server) getItemStock(w http.ResponseWriter, r *http.Request) {
 	skus := make([]itemStockSKUResponse, 0, len(snapshot.SKUs))
 	// sku 是当前规格行。
 	for _, sku := range snapshot.SKUs {
-		skus = append(skus, itemStockSKUResponse{Key: sku.Key, Label: sku.Label, PriceCents: sku.PriceCents, Quantity: sku.Quantity})
+		skus = append(skus, itemStockSKUResponse{Key: sku.Key, Label: sku.Label, SpecName: sku.SpecName, SpecValue: sku.SpecValue, PriceCents: sku.PriceCents, Quantity: sku.Quantity})
 	}
 	setNoStore(w)
 	writeJSON(w, http.StatusOK, itemStockResponse{Success: true, Data: itemStockData{ItemID: snapshot.ItemID, MultiSpec: snapshot.MultiSpec, Quantity: snapshot.Quantity, SKUs: skus}})

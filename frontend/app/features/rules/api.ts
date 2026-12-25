@@ -18,6 +18,7 @@ ItemGreetingRule,
 ItemGroup,
 ItemGroupMember,
 ItemGroupPayload,
+ItemSkuSpecs,
 DeliveryTemplate,
 DeliveryTemplateBinding,
 KeywordTypedResponse,
@@ -27,7 +28,8 @@ ReplyRule,
 ReplyMatchType,
 ShippingRule
 } from './models';
-import { type RequestControlOptions } from '../../../shared/http/client';
+import { SkuReadBlockedError } from './models';
+import { ApiError,type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
 import type { AutomationAuditEventListTransport,AutomationAuditEventTransport } from '../../../shared/api-contract/automation';
 import { collectionFrom,objectFrom } from '../../../shared/http/contract';
@@ -52,6 +54,28 @@ export const getCards = async (options?: RequestControlOptions): Promise<Card[]>
 
 /** 自动化规则商品选择器读取商品索引。 */
 export const getItems = async (accountID?: string, options?: RequestControlOptions): Promise<Item[]> => runContractRequest(/* signal 控制规则页商品读取的取消和超时。 */ signal => contractClient.GET('/api/v1/items', { params: { query: { cookie_id: accountID } }, signal }), options) as unknown as Promise<Item[]>;
+
+/**
+ * 规则编辑器读取商品在闲鱼的全部规格组合。每次调用对应一次平台请求，只能由选中商品或点击按钮触发，
+ * 不得在列表加载时调用。类目不支持时把“修改库存”类提示换成规则编辑器可执行的说明。
+ */
+export const getItemSkuSpecs = async (cookieId: string, itemId: string, options?: RequestControlOptions): Promise<ItemSkuSpecs> => {
+  try {
+    // response 是商品库存接口的成功响应，只取其中的规格字段。
+    const response = await runContractRequest(/* signal 控制商品规格读取的取消和超时。 */ signal => contractClient.GET('/api/v1/items/{cookie_id}/{item_id}/stock', {
+      params: { path: { cookie_id: cookieId, item_id: itemId } },
+      signal,
+    }), options);
+    return {
+      multiSpec: response.data.multi_spec,
+      skus: response.data.skus.map(/* sku 是平台返回的一行规格。 */ sku => ({ specName: sku.spec_name, specValue: sku.spec_value, label: sku.label, priceCents: sku.price_cents })),
+    };
+  } catch (error /* error 是读取失败原因，账号受限和类目不支持转换为明确的错误，其余原样抛出。 */) {
+    if (error instanceof ApiError && (error.code === 'platform_risk_verification' || error.code === 'platform_session_expired')) throw new SkuReadBlockedError(error.message, { cause: error });
+    if (error instanceof ApiError && error.code === 'item_edit_unsupported') throw new Error('该商品类目暂不支持读取规格，请手动填写', { cause: error });
+    throw error;
+  }
+};
 
 /** 自动化动作编辑器读取当前用户的发货模板。 */
 export const getDeliveryTemplates = async (options?: RequestControlOptions): Promise<DeliveryTemplate[]> => {

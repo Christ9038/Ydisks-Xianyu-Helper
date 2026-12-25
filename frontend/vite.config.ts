@@ -122,7 +122,10 @@ export default defineConfig({
             return 'rules-review-plan';
           }
           // 发货规格变体编辑器只在规则编辑弹窗中使用，独立分片为规则主页面保留预算余量。
-          if (modulePath.includes('/app/features/rules/components/TemplateVariantEditor.')) {
+          if (
+            modulePath.includes('/app/features/rules/components/TemplateVariantEditor.') ||
+            modulePath.includes('/app/features/rules/components/SkuSpecFields.')
+          ) {
             return 'rules-variant-editor';
           }
           // 手动地点选择只在发布表单中使用，独立静态分片可控制商品页主分片预算并保留 feature 边界。

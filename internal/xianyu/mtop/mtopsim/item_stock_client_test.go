@@ -41,7 +41,7 @@ func TestItemEditDetailRoundTripsSingleAndMultiSpec(t *testing.T) {
 	if multiErr != nil || !multi.MultiSpec || multi.Quantity != 7 || len(multi.SKUs) != 2 {
 		t.Fatalf("多规格详情: %+v err=%v", multi, multiErr)
 	}
-	if multi.SKUs[0].Key != "sku:sku-red" || multi.SKUs[0].Label != "红色" || multi.SKUs[0].Quantity != 3 || multi.SKUs[1].PriceCents != 1200 {
+	if multi.SKUs[0].Key != "sku:sku-red" || multi.SKUs[0].Label != "红色" || multi.SKUs[0].SpecName != "颜色" || multi.SKUs[0].SpecValue != "红色" || multi.SKUs[0].Quantity != 3 || multi.SKUs[1].PriceCents != 1200 {
 		t.Fatalf("规格行解析错误: %+v", multi.SKUs)
 	}
 	if gateway.CallCount(mtopsim.APIItemEditDetail) != 2 || gateway.CallCount(mtopsim.APIItemEdit) != 0 {

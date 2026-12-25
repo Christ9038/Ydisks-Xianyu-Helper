@@ -40,13 +40,13 @@ func TestItemPublishPortGetStockConvertsDetailAndPersistsCookie(t *testing.T) {
 			t.Fatalf("读取参数异常: cookies=%q itemID=%q", cookies, itemID)
 		}
 		return &mtop.ItemEditDetail{ItemID: "item-1", MultiSpec: true, Quantity: 9, UpdatedCookies: "unb=2; _m_h5_tk=tk2; havana_lgc2_77=lgc;",
-			SKUs: []mtop.ItemStockSKU{{Key: "sku:a", Label: "红", PriceCents: 100, Quantity: 4}, {Key: "sku:b", Label: "蓝", PriceCents: 200, Quantity: 5}}}, nil
+			SKUs: []mtop.ItemStockSKU{{Key: "sku:a", Label: "红", PriceCents: 100, Quantity: 4}, {Key: "sku:b", Label: "蓝", SpecName: "颜色", SpecValue: "蓝", PriceCents: 200, Quantity: 5}}}, nil
 	}}
 	// port 是绑定测试数据库和平台替身的商品发布端口。
 	port := NewItemPublishPort(store, func() mtop.Client { return client }, nil, nil, nil)
 	// snapshot、err 是读取结果。
 	snapshot, err := port.GetStock(context.Background(), 1, "cid", "item-1")
-	if err != nil || !snapshot.MultiSpec || snapshot.Quantity != 9 || len(snapshot.SKUs) != 2 || snapshot.SKUs[1].Label != "蓝" || snapshot.SKUs[1].PriceCents != 200 {
+	if err != nil || !snapshot.MultiSpec || snapshot.Quantity != 9 || len(snapshot.SKUs) != 2 || snapshot.SKUs[1].Label != "蓝" || snapshot.SKUs[1].SpecName != "颜色" || snapshot.SKUs[1].SpecValue != "蓝" || snapshot.SKUs[1].PriceCents != 200 {
 		t.Fatalf("snapshot=%+v err=%v", snapshot, err)
 	}
 	// value、valueErr 是写回后的 Cookie。
