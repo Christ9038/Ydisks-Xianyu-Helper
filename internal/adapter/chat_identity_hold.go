@@ -42,14 +42,14 @@ func newChatIdentityHold(store *db.Store) *chatIdentityHold {
 	return &chatIdentityHold{store: store, now: time.Now, blocks: map[string]identityBlock{}}
 }
 
-// fingerprint 返回账号当前凭证摘要；读取失败返回空串。
-func (h *chatIdentityHold) fingerprint(ctx context.Context, accountID string, scope credentialScope) string {
+// fingerprint 返回账号当前凭证摘要，供判断 block 能否解除；读取失败返回空串。
+func (h *chatIdentityHold) fingerprint(ctx context.Context, accountID string, block identityBlock) string {
 	// credential、err 是凭证快照及读取错误；明文只用于计算摘要。
 	credential, err := h.store.Cookies.GetCookiePlatformRuntimeData(ctx, accountID)
 	if err != nil {
 		return ""
 	}
-	return uploadCredentialFingerprint(credential, scope)
+	return currentBlockFingerprint(credential, block.scope, block.heldUntil)
 }
 
 // Paused 判断账号是否仍应停止资料查询，满足解除条件时同时清除记录。
@@ -62,7 +62,7 @@ func (h *chatIdentityHold) Paused(ctx context.Context, accountID string) bool {
 		return false
 	}
 	// current 是当前凭证摘要。
-	current := h.fingerprint(ctx, accountID, block.scope)
+	current := h.fingerprint(ctx, accountID, block)
 	return current == "" || h.settle(accountID, block, current)
 }
 

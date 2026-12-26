@@ -325,14 +325,14 @@ func NewSecurityHold(store *db.Store) *SecurityHold {
 	return &SecurityHold{store: store, now: time.Now, blocks: map[string]*securityBlock{}}
 }
 
-// fingerprint 返回账号当前凭证摘要；读取失败返回空串。
-func (h *SecurityHold) fingerprint(ctx context.Context, accountID string, scope credentialScope) string {
+// fingerprint 返回账号当前凭证摘要，供判断 block 能否解除；读取失败返回空串。
+func (h *SecurityHold) fingerprint(ctx context.Context, accountID string, block identityBlock) string {
 	// credential、err 是凭证快照及读取错误；明文只用于计算摘要。
 	credential, err := h.store.Cookies.GetCookiePlatformRuntimeData(ctx, accountID)
 	if err != nil {
 		return ""
 	}
-	return uploadCredentialFingerprint(credential, scope)
+	return currentBlockFingerprint(credential, block.scope, block.heldUntil)
 }
 
 // Paused 判断账号是否仍应停止请求，满足解除条件时同时清除记录。
@@ -350,7 +350,7 @@ func (h *SecurityHold) Cause(ctx context.Context, accountID string) error {
 		return nil
 	}
 	// current 是当前凭证摘要。
-	current := h.fingerprint(ctx, accountID, block.scope)
+	current := h.fingerprint(ctx, accountID, block.identityBlock)
 	if current == "" {
 		return block.cause
 	}

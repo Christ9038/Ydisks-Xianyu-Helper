@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	itemapp "xianyu-go/internal/application/items"
 	securityapp "xianyu-go/internal/application/security"
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/notify"
@@ -1014,5 +1016,77 @@ func TestSecurityMonitorTimelessSeenDoesNotProveHistory(t *testing.T) {
 	monitor.scan(ctx)
 	if repo.enqueued != 0 {
 		t.Fatalf("历史违规不应通知，实际 %d 次", repo.enqueued)
+	}
+}
+
+// TestLoginHoldsRequireLateConfirmation 验证三处登录失效阻断只接受满最短时长后发起的登录检查。
+func TestLoginHoldsRequireLateConfirmation(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx、blockedAt 是测试上下文与阻断时间。
+	ctx, blockedAt := context.Background(), time.Now()
+	// now 是可推进的时间。
+	now := blockedAt
+	// security、chat 是安全中心与聊天资料的阻断记录。
+	security, chat := NewSecurityHold(store), newChatIdentityHold(store)
+	security.now, chat.now = func() time.Time { return now }, func() time.Time { return now }
+	// port 是只使用上传阻断表的批量发布适配器。
+	port := &ItemBatchPublishPort{store: store}
+	// expired 是登录失效错误。
+	expired := &mtop.SessionExpiredError{API: "测试接口"}
+	// load 读取账号当前凭证。
+	load := func() db.CookiePlatformRuntimeData {
+		t.Helper()
+		// data、err 是凭证视图及读取错误。
+		data, err := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	security.Note(load(), expired)
+	chat.Note(ctx, "cid", now, expired)
+	port.blockUpload(ctx, load(), &itemapp.ImageUploadError{Err: expired})
+	now = now.Add(2 * time.Hour)
+	// step 依次为阻断期内与满最短时长后发起的登录检查。
+	for _, step := range []struct {
+		// offset 是检查相对阻断的发起时间。
+		offset time.Duration
+		// paused 表示之后是否仍应阻断。
+		paused bool
+	}{{10 * time.Minute, true}, {time.Hour, false}} {
+		// markErr 是记录登录检查的错误。
+		if markErr := store.Cookies.MarkLoginConfirmed(ctx, "cid", blockedAt.Add(step.offset)); markErr != nil {
+			t.Fatal(markErr)
+		}
+		// got 依次为安全中心、聊天资料与图片上传的阻断状态。
+		got := []bool{security.Paused(ctx, "cid"), chat.Paused(ctx, "cid"), port.blockedUpload("cid", load()) != nil}
+		if !slices.Equal(got, []bool{step.paused, step.paused, step.paused}) {
+			t.Errorf("检查发起于阻断后 %v：阻断=%v，应均为 %v", step.offset, got, step.paused)
+		}
+	}
+}
+
+// TestRenewalWithoutCookiesSurvivesReadFailure 验证续期成功但没有新 Cookie 时，凭证读取失败不会把续期报告为失败，且仍记录成功时间。
+func TestRenewalWithoutCookiesSurvivesReadFailure(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// breakErr 是写入无法解密的 metadata 的错误。
+	if _, breakErr := store.DB.ExecContext(ctx, `UPDATE cookies SET metadata_json='enc:v1:!!!' WHERE id='cid'`); breakErr != nil {
+		t.Fatal(breakErr)
+	}
+	// persistErr 是续期结果写回错误。
+	if persistErr := (&Adapter{store: store, logger: slog.Default()}).persistProtocolRenewalResponse(ctx, &db.CookiePlatformRuntimeData{ID: "cid"}, &renew.Result{Success: true}); persistErr != nil {
+		t.Fatalf("没有 Cookie 需要保存时不应报告失败: %v", persistErr)
+	}
+	// renewedAt 是记录的续期成功时间。
+	var renewedAt int64
+	// readErr 是读取时间的错误。
+	if readErr := store.DB.QueryRowContext(ctx, `SELECT session_renewed_at FROM cookies WHERE id='cid'`).Scan(&renewedAt); readErr != nil || renewedAt == 0 {
+		t.Fatalf("应记录续期成功时间: %d err=%v", renewedAt, readErr)
 	}
 }

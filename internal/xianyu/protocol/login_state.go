@@ -20,14 +20,14 @@ type CredentialState struct {
 	Value string
 	// MetadataJSON 是可能含完整 Cookie 快照的元数据。
 	MetadataJSON string
-	// SessionRenewedAt、ManualUpdatedAt、LoginConfirmedAt 是最近一次续期成功、用户重新登录（扫码或手动保存 Cookie）与平台确认登录有效的 Unix 纳秒时间，0 表示没有记录。
-	SessionRenewedAt, ManualUpdatedAt, LoginConfirmedAt int64
+	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户重新登录（扫码或手动保存 Cookie）的 Unix 纳秒时间，0 表示没有记录。
+	SessionRenewedAt, ManualUpdatedAt int64
 }
 
 // AsOf 返回去掉 at 及之后各时间记录的状态（部分系统时钟只精确到微秒，相等时按之后处理），作为阻断基准：请求开始后才完成的登录或续期不会被基准吸收，之后仍算更新。
 func (s CredentialState) AsOf(at time.Time) CredentialState {
 	// recorded 逐个指向时间记录。
-	for _, recorded := range []*int64{&s.SessionRenewedAt, &s.ManualUpdatedAt, &s.LoginConfirmedAt} {
+	for _, recorded := range []*int64{&s.SessionRenewedAt, &s.ManualUpdatedAt} {
 		if *recorded >= at.UnixNano() {
 			*recorded = 0
 		}
@@ -49,11 +49,20 @@ func RiskEvidence(state CredentialState) string {
 	return joinEvidence(items)
 }
 
-// LoginEvidence 返回能证明登录已恢复的凭证指纹：用户重新登录、续期成功，以及平台确认登录有效的时间。
-// 平台确认登录有效不能证明风控已过，因此不进入 RiskEvidence。
+// LoginEvidence 返回能证明登录已恢复的凭证指纹：用户重新登录与续期成功时间。
 // Cookie 变化本身（包括 cookie2 等登录 Cookie）不算：平台会自行换发，失败的续期也会写回。
 func LoginEvidence(state CredentialState) string {
-	return joinEvidence(appendEvidence(loginEvidenceItems(state), "login_confirmed_at", evidenceTime(state.LoginConfirmedAt)))
+	return joinEvidence(loginEvidenceItems(state))
+}
+
+// WithLoginConfirmed 在登录失效阻断的当前指纹 evidence 中附加登录检查结论，使 EvidenceUpdated 视其为更新；只用于解除判断，不得用于登记基准或风控。
+// confirmedAt 是最近一次确认登录有效的检查的发起时间。登录检查正常不能证明报错的接口已恢复，
+// 因此只接受阻断满最短时长（earliest）之后发起的检查，避免失败与放行反复循环。
+func WithLoginConfirmed(evidence string, confirmedAt int64, earliest time.Time) string {
+	if confirmedAt == 0 || confirmedAt < earliest.UnixNano() {
+		return evidence
+	}
+	return evidence + ",login_confirmed"
 }
 
 // loginEvidenceItems 返回用户重新登录时间与续期成功时间的摘要。

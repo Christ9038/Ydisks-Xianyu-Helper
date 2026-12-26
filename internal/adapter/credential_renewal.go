@@ -16,7 +16,14 @@ const renewalPersistTimeout = 30 * time.Second
 // a 只在本地读取、重放、写回期间持有账号凭证锁；外部续期不在锁内。ctx 控制存储操作。
 // d 是本次调用独占的敏感内存视图，成功后同步更新；返回存储错误，不输出 Cookie 明文。
 func (a *Adapter) persistProtocolRenewalResponse(ctx context.Context, d *db.CookiePlatformRuntimeData, result *renew.Result) error {
-	if len(result.SetCookies) == 0 && !result.Success {
+	if len(result.SetCookies) == 0 {
+		// 没有新 Cookie 需要保存；续期成功时只记录时间，本地读写故障不得把成功的续期报告为失败。
+		if result.Success {
+			// markCtx、markCancel 使续期被取消时仍能记录。
+			markCtx, markCancel := context.WithTimeout(context.WithoutCancel(ctx), renewalPersistTimeout)
+			defer markCancel()
+			a.markSessionRenewed(markCtx, d.ID)
+		}
 		return nil
 	}
 	// unlock 保护重读和写回的一致性，避免覆盖外部请求期间其他流程更新的凭证。
@@ -43,11 +50,7 @@ func (a *Adapter) persistProtocolRenewalResponse(ctx context.Context, d *db.Cook
 		}
 	}
 	if result.Success {
-		// 平台可能只换发无法识别为登录凭证的 Cookie，因此单独记录续期成功，供登录失效阻断解除。
-		// markErr 是记录错误；只影响阻断解除，不能把已成功的续期报告为失败。
-		if markErr := a.store.Cookies.MarkSessionRenewed(ctx, d.ID); markErr != nil {
-			a.logger.Warn("记录续期成功时间失败", "account", d.ID, "err", markErr)
-		}
+		a.markSessionRenewed(ctx, d.ID)
 	}
 	if cookies != latest.Value && a.store.Tokens != nil {
 		// clearErr 仅影响运行期 Token 缓存；Cookie 已提交后不能将缓存清理失败误报为续期回滚。
@@ -57,4 +60,12 @@ func (a *Adapter) persistProtocolRenewalResponse(ctx context.Context, d *db.Cook
 	}
 	d.Value, d.MetadataJSON = cookies, metadata
 	return nil
+}
+
+// markSessionRenewed 记录账号续期成功的时间，供平台阻断解除；记录失败只写日志，不能把已成功的续期报告为失败。
+func (a *Adapter) markSessionRenewed(ctx context.Context, accountID string) {
+	// err 是写入错误。
+	if err := a.store.Cookies.MarkSessionRenewed(ctx, accountID); err != nil {
+		a.logger.Warn("记录续期成功时间失败", "account", accountID, "err", err)
+	}
 }

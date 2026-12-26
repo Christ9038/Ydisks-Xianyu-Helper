@@ -356,6 +356,8 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	// 登录态检查只使用当前快照；慢速 loginuser.get 不得持有共享凭证锁。
 	credentialUnlock()
 	credentialLocked = false
+	// checkedAt 是检查发起时间。
+	checkedAt := time.Now()
 	// res、callErr 用于本次流程后续判断的res、callErr
 	res, callErr := s.mtop.CheckLoginStatusContext(mtopCtx, account.Value)
 	riskRequired = mtop.IsRiskVerificationErr(callErr) || res != nil && res.Status == mtop.LoginStatusRiskRequired
@@ -453,7 +455,7 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 	// 检查期间凭证被其他流程更新时，结论只针对旧凭证，不记录。
 	if loginHealthy && !credentialSnapshotChanged {
 		// confirmErr 是写入错误；只影响登录失效阻断的解除。
-		if confirmErr := s.store.Cookies.MarkLoginConfirmed(ctx, account.ID); confirmErr != nil {
+		if confirmErr := s.store.Cookies.MarkLoginConfirmed(ctx, account.ID, checkedAt); confirmErr != nil {
 			s.logger.Warn("记录登录有效时间失败", "account", account.ID, "err", confirmErr)
 		}
 	}

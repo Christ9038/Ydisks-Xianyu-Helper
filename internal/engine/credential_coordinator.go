@@ -220,6 +220,8 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 		credentialUnlock()
 		credentialLocked = false
 	}
+	// checkedAt 是检查发起时间。
+	checkedAt := time.Now()
 	// res、err 用于本次流程后续判断的res、err
 	res, err := checker.CheckLoginStatusContext(requestCtx, cookieStr)
 	if a.store != nil && a.store.Cookies != nil {
@@ -261,7 +263,7 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 				return loginStatusCheckResult{}
 			}
 			if loginConfirmed {
-				c.markLoginConfirmed(ctx)
+				c.markLoginConfirmed(ctx, checkedAt)
 			}
 			a.replaceCredentialState(value, credentialStateFingerprint(value, metadata))
 			a.clearTokenCache(ctx)
@@ -281,7 +283,7 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 		}
 	}
 	if loginConfirmed {
-		c.markLoginConfirmed(ctx)
+		c.markLoginConfirmed(ctx, checkedAt)
 	}
 	// 以下恢复路径会触发可扩展 Handler；提交阶段已经结束，必须先释放凭证锁。
 	if credentialLocked {
@@ -517,12 +519,12 @@ func (c *credentialCoordinator) markSessionRenewed(ctx context.Context) {
 	}
 }
 
-// markLoginConfirmed 记录平台确认登录有效的时间，供登录失效阻断解除，失败只记录日志。
-func (c *credentialCoordinator) markLoginConfirmed(ctx context.Context) {
+// markLoginConfirmed 记录确认登录有效的检查的发起时间 checkedAt，供登录失效阻断解除，失败只记录日志。
+func (c *credentialCoordinator) markLoginConfirmed(ctx context.Context, checkedAt time.Time) {
 	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
 	a := c.account
 	// err 是写入错误。
-	if err := a.store.Cookies.MarkLoginConfirmed(ctx, a.CookieID); err != nil {
+	if err := a.store.Cookies.MarkLoginConfirmed(ctx, a.CookieID, checkedAt); err != nil {
 		a.logger.Warn("记录登录有效时间失败", "err", err)
 	}
 }

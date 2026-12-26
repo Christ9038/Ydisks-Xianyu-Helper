@@ -126,8 +126,10 @@ func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accoun
 	}
 	// block 是本次登记的风控阻断。
 	block := accountTaskRiskBlock{blockedAt: time.Now(), minHold: accountTaskRiskMinHold}
+	// baselineOf 还原任务开始时的凭证状态：整批请求都使用开始时的凭证，期间登录或续期得到的新凭证没有触发本次风控。
+	baselineOf := func(state protocol.CredentialState) protocol.CredentialState { return state.AsOf(startedAt) }
 	// fingerprint 是任务开始时的凭证指纹；读取失败时留空，阻断只能由手动执行解除，避免在无法判断凭证是否变化时误放行。
-	if fingerprint, fingerprintErr := c.blockFingerprint(ctx, accountID, block, startedAt); fingerprintErr == nil {
+	if fingerprint, fingerprintErr := c.blockFingerprint(ctx, accountID, block, baselineOf); fingerprintErr == nil {
 		block.fingerprint = fingerprint
 	}
 	c.riskBlocked.Store(accountID, block)
@@ -154,7 +156,7 @@ func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *
 		return true, nil
 	}
 	// current、fingerprintErr 是当前凭证指纹及读取错误；无法确认凭证变化时不得放行。
-	current, fingerprintErr := c.blockFingerprint(ctx, accountID, block, time.Time{})
+	current, fingerprintErr := c.blockFingerprint(ctx, accountID, block, nil)
 	if fingerprintErr != nil {
 		return true, fingerprintErr
 	}

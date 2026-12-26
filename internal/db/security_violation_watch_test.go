@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // TestDeleteCookieRemovesSecurityViolationState 验证删除账号会清理违规基线与已通知编号，重新添加同一账号不沿用旧状态。
@@ -98,7 +99,7 @@ func TestCookieEvidenceTimesLeaveCredentialUntouched(t *testing.T) {
 		t.Fatal(seedErr)
 	}
 	// markErr 是记录三个时间的合并错误。
-	if markErr := errors.Join(store.Cookies.MarkSessionRenewed(ctx, cookieID), store.Cookies.MarkManualUpdated(ctx, cookieID), store.Cookies.MarkLoginConfirmed(ctx, cookieID)); markErr != nil {
+	if markErr := errors.Join(store.Cookies.MarkSessionRenewed(ctx, cookieID), store.Cookies.MarkManualUpdated(ctx, cookieID), store.Cookies.MarkLoginConfirmed(ctx, cookieID, time.Now())); markErr != nil {
 		t.Fatal(markErr)
 	}
 	// marked、markedErr 是记录后的凭证视图及读取错误。

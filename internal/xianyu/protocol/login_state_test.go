@@ -83,19 +83,22 @@ func TestEvidenceTimes(t *testing.T) {
 	}
 }
 
-// TestLoginConfirmedAndAsOf 验证平台确认登录有效只解除登录失效，且请求开始后的记录不进入阻断基准。
+// TestLoginConfirmedAndAsOf 验证请求开始后的记录不进入阻断基准，且只有最短时长之后发起的登录检查才算登录恢复。
 func TestLoginConfirmedAndAsOf(t *testing.T) {
-	// started 是请求开始时间；current 含请求前的续期与请求期间的登录、确认。
-	started := time.Unix(0, 10)
-	// current 是请求失败时读到的状态。
-	current := CredentialState{SessionRenewedAt: 9, ManualUpdatedAt: 10, LoginConfirmedAt: 12}
-	// want 是请求开始时的状态。
-	if want := (CredentialState{SessionRenewedAt: 9}); current.AsOf(started) != want {
-		t.Fatalf("基准应只保留请求开始前的记录: %+v", current.AsOf(started))
+	// current 含请求前的续期与请求期间的登录。
+	current := CredentialState{SessionRenewedAt: 9, ManualUpdatedAt: 10}
+	// base 是请求在时间 10 开始时的基准。
+	base := current.AsOf(time.Unix(0, 10))
+	if base != (CredentialState{SessionRenewedAt: 9}) {
+		t.Fatalf("基准应只保留请求开始前的记录: %+v", base)
 	}
-	// confirmed 是只新增登录确认的状态。
-	confirmed := CredentialState{LoginConfirmedAt: 12}
-	if !EvidenceUpdated(LoginEvidence(CredentialState{}), LoginEvidence(confirmed)) || EvidenceUpdated(RiskEvidence(CredentialState{}), RiskEvidence(confirmed)) {
-		t.Fatal("平台确认登录有效应只解除登录失效阻断")
+	// evidence 是没有新登录时的指纹。
+	evidence := LoginEvidence(base)
+	// confirmedAt 是登录检查发起时间，最短时长在时间 20 结束；want 表示是否算恢复。
+	for confirmedAt, want := range map[int64]bool{0: false, 19: false, 20: true} {
+		// got 是附加登录检查后的判断。
+		if got := EvidenceUpdated(evidence, WithLoginConfirmed(evidence, confirmedAt, time.Unix(0, 20))); got != want {
+			t.Errorf("检查发起于 %d：恢复=%v，应为 %v", confirmedAt, got, want)
+		}
 	}
 }

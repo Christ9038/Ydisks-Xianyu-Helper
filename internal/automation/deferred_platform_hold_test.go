@@ -182,3 +182,71 @@ func TestRiskHoldsCountLoginDuringTask(t *testing.T) {
 		}
 	}
 }
+
+// TestDeferredHoldEvidenceRules 验证规则执行期间的续期不解除风控，登录失效只接受阻断满最短时长后发起的登录检查。
+func TestDeferredHoldEvidenceRules(t *testing.T) {
+	// store、cleanup 是隔离数据库。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// tasks 是被测协调器。
+	tasks := &New(store, nil, nil).taskRunner
+	// held 登记 blockErr 并把登记时间拨到 elapsed 之前，执行 after 后返回是否仍阻断。
+	held := func(startedAt time.Time, blockErr error, elapsed time.Duration, after func(blockedAt time.Time) error) bool {
+		t.Helper()
+		tasks.noteDeferredPlatformBlock(ctx, "cid", startedAt, blockErr)
+		// stored、found 是已登记的阻断。
+		stored, found := tasks.deferredBlocked.Load("cid")
+		if !found {
+			t.Fatal("应登记阻断")
+		}
+		// block 是改写登记时间后的副本。
+		block := stored.(accountTaskRiskBlock)
+		block.blockedAt = block.blockedAt.Add(-elapsed)
+		tasks.deferredBlocked.Store("cid", block)
+		// afterErr 是登记后更新凭证记录的错误。
+		if afterErr := after(block.blockedAt); afterErr != nil {
+			t.Fatal(afterErr)
+		}
+		// active、err 是阻断判断结果。
+		active, err := tasks.platformHoldActive(ctx, &tasks.deferredBlocked, "cid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return active
+	}
+	// risk、expired 是风控与登录失效错误。
+	risk, expired := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR"), &mtop.SessionExpiredError{API: "测试接口"}
+	// started 是任务开始时间，续期在其后完成。
+	started := time.Now()
+	// renew 记录一次续期成功。
+	renew := func(time.Time) error { return store.Cookies.MarkSessionRenewed(ctx, "cid") }
+	// renewErr 是任务期间续期的记录错误。
+	if renewErr := renew(started); renewErr != nil {
+		t.Fatal(renewErr)
+	}
+	// nothing 不更新任何记录。
+	nothing := func(time.Time) error { return nil }
+	if !held(started, risk, time.Hour, nothing) {
+		t.Fatal("规则执行期间的续期不得解除风控")
+	}
+	if held(started, risk, time.Hour, renew) {
+		t.Fatal("风控后续期成功且满最短时长应解除")
+	}
+	// offset 是登录检查相对阻断登记的发起时间；want 表示之后是否仍阻断。
+	for offset, want := range map[time.Duration]bool{-time.Minute: true, time.Minute: true, accountTaskRiskMinHold + time.Minute: false} {
+		// confirm 记录相对登记时间 offset 发起的登录检查。
+		confirm := func(blockedAt time.Time) error {
+			return store.Cookies.MarkLoginConfirmed(ctx, "cid", blockedAt.Add(offset))
+		}
+		if got := held(time.Now(), expired, time.Hour, confirm); got != want { // got 是实际阻断状态。
+			t.Errorf("登录检查偏移 %v：阻断=%v，应为 %v", offset, got, want)
+		}
+	}
+	if !held(time.Now(), risk, time.Hour, func(blockedAt time.Time) error {
+		return store.Cookies.MarkLoginConfirmed(ctx, "cid", blockedAt.Add(accountTaskRiskMinHold+time.Minute))
+	}) {
+		t.Fatal("登录检查正常不得解除风控")
+	}
+}
