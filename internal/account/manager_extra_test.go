@@ -924,3 +924,48 @@ func (m *Manager) getInstanceInternal(cookieID string) (*managedAccount, bool) {
 	ma, ok := m.accounts[cookieID]
 	return ma, ok
 }
+
+// blockingRefreshHandler 的续期一直等待到 Context 取消。
+type blockingRefreshHandler struct {
+	noopHandler
+	// started 在续期开始时关闭。
+	started chan struct{}
+}
+
+// OnPasswordLoginRefresh 通知续期已开始并等待取消。
+func (handler blockingRefreshHandler) OnPasswordLoginRefresh(ctx context.Context, _ string) bool {
+	close(handler.started)
+	<-ctx.Done()
+	return false
+}
+
+// TestStopAllCancelsRecovery 验证调用方取消不影响续期，全量停止会取消并等待在途续期。
+func TestStopAllCancelsRecovery(t *testing.T) {
+	// handler 是阻塞续期的账号回调。
+	handler := blockingRefreshHandler{started: make(chan struct{})}
+	// manager 是没有运行账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	// callerCtx、cancelCaller 是触发续期的调用方上下文。
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	// finished 在续期返回后关闭。
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		manager.RecoverExpiredCredential(callerCtx, "account")
+	}()
+	<-handler.started
+	cancelCaller()
+	select {
+	case <-finished:
+		t.Fatal("调用方取消不应中断续期")
+	case <-time.After(20 * time.Millisecond):
+	}
+	// stopCtx、cancelStop 是停止等待上限，远小于续期自身的一分钟时限。
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelStop()
+	// err 是全量停止错误。
+	if err := manager.StopAllContext(stopCtx); err != nil {
+		t.Fatal(err)
+	}
+	<-finished
+}

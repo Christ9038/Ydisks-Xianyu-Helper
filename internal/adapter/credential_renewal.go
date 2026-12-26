@@ -9,6 +9,9 @@ import (
 	"xianyu-go/internal/xianyu/renew"
 )
 
+// renewalPersistTimeout 是续期响应本地写回的最长时间。
+const renewalPersistTimeout = 5 * time.Second
+
 // persistProtocolRenewalResponse 将 result 的响应 Cookie 重放到 d 对应账号的最新 Jar。
 // a 只在本地读取、重放、写回期间持有账号凭证锁；外部续期不在锁内。ctx 控制存储操作。
 // d 是本次调用独占的敏感内存视图，成功后同步更新；返回存储错误，不输出 Cookie 明文。
@@ -16,6 +19,10 @@ func (a *Adapter) persistProtocolRenewalResponse(ctx context.Context, d *db.Cook
 	if len(result.SetCookies) == 0 {
 		return nil
 	}
+	// persistCtx、cancel 给本地写回独立时限：续期被取消时，平台已换发的 Cookie 仍须保存。
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewalPersistTimeout)
+	defer cancel()
+	ctx = persistCtx
 	// unlock 保护重读和写回的一致性，避免覆盖外部请求期间其他流程更新的凭证。
 	unlock := a.store.LockAccountCredentials(d.ID)
 	defer unlock()

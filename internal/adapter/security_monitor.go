@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -244,9 +243,9 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 }
 
-// seedBaseline 登记第 1 页已有的历史编号并写入基线；返回写入后的基线及是否成功。
-// 旧版本基线沿用原时间：本页已有登记过的历史编号时只补历史界线，未见记录照常判断；否则说明当时没有登记，
-// 把不晚于基线或没有时间的记录登记为历史，避免补发旧违规。
+// seedBaseline 原子登记第 1 页已有的历史编号并写入基线；返回写入后的基线及是否成功，失败时下一轮重新执行。
+// 旧版本基线沿用原时间。只有本页存在早于宽限期的记录或后续页、且没有登记过历史编号时，才说明当时漏了登记，
+// 需把不晚于基线或没有时间的记录补记为历史；其余情况（已登记，或基线建立时列表可能为空）未见记录照常通知。
 func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, baseline db.SecurityViolationBaseline, page *mtop.ViolationPage) (db.SecurityViolationBaseline, bool) {
 	// firstRead 表示账号还没有任何基线，本页全部记录都是历史。
 	firstRead := baseline.TimeMs == 0
@@ -260,36 +259,40 @@ func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, bas
 		m.logger.Warn("安全中心读取已通知编号失败", "account_id", cookieID, "err", err)
 		return baseline, false
 	}
-	// registered 表示旧版本建立基线时已登记过本页历史编号。
-	registered := !firstRead && slices.ContainsFunc(page.Items, func(v mtop.Violation) bool {
+	// hasMore 表示第 1 页之后还有记录。
+	hasMore := page.NextPage || page.TotalCount > len(page.Items)
+	// registered 表示旧版本已登记历史编号；history 表示基线建立时列表已有历史违规。
+	registered, history := false, hasMore
+	// v 是本页的违规记录。
+	for _, v := range page.Items {
 		// known 表示该编号已登记；基线之后的已见编号只说明通知过，不能证明历史已登记。
 		_, known := seen[v.PunishID]
-		return known && v.PunishTime <= baseline.TimeMs
-	})
-	// oldest 是本页最早的历史违规时间，0 表示没有可用时间；历史已登记时只看已登记的记录，未见记录可能是新违规。
+		registered = registered || !firstRead && known && v.PunishTime <= baseline.TimeMs
+		history = history || v.PunishTime > 0 && v.PunishTime <= baseline.HistoryBeforeMs
+	}
+	// backfill 表示需要把本页历史记录登记为已见。
+	backfill := firstRead || history && !registered
+	// oldest 是本页最早的历史违规时间，0 表示没有可用时间；不补记时只看已登记的记录，未见记录可能是新违规。
 	var oldest int64
+	// historyIDs 是需要登记的历史编号。
+	var historyIDs []string
 	// v 是本页的违规记录。
 	for _, v := range page.Items {
 		// known 表示该编号已登记。
 		_, known := seen[v.PunishID]
-		if v.PunishTime > 0 && (known || !registered) && (oldest == 0 || v.PunishTime < oldest) {
+		if v.PunishTime > 0 && (known || backfill) && (oldest == 0 || v.PunishTime < oldest) {
 			oldest = v.PunishTime
 		}
-		if registered || !firstRead && v.PunishTime > baseline.TimeMs {
-			continue
-		}
-		// err 保存登记历史编号的错误；基线尚未写入，下一轮会重新登记。
-		if err := m.store.SecurityViolationWatch.MarkPunishIDSeen(ctx, cookieID, v.PunishID); err != nil {
-			m.logger.Warn("安全中心登记历史违规编号失败", "account_id", cookieID, "err", err)
-			return baseline, false
+		if backfill && (firstRead || v.PunishTime <= baseline.TimeMs) {
+			historyIDs = append(historyIDs, v.PunishID)
 		}
 	}
 	// 还有后续页时，未登记的历史记录都不晚于本页最早一条；之后它们移到第 1 页也不得通知。
-	if page.NextPage || page.TotalCount > len(page.Items) {
+	if hasMore {
 		baseline.HistoryBeforeMs = max(baseline.HistoryBeforeMs, min(oldest, baseline.TimeMs))
 	}
-	// err 保存写回轮询基线的错误。
-	if err := m.store.SecurityViolationWatch.SetBaseline(ctx, cookieID, baseline); err != nil {
+	// err 保存登记历史编号与基线的错误。
+	if err := m.store.SecurityViolationWatch.SeedBaseline(ctx, cookieID, baseline, historyIDs); err != nil {
 		m.logger.Warn("安全中心写回轮询基线失败", "account_id", cookieID, "err", err)
 		return baseline, false
 	}
@@ -369,6 +372,26 @@ func (h *SecurityHold) settle(accountID string, block *securityBlock, current st
 	}
 	delete(h.blocks, accountID)
 	return nil
+}
+
+// rebaseLogin 在续期失败后把登录失效阻断的比较基准从 used 更新为 latest：失败响应也会写回 Cookie，不能当成已重新登录。
+// 会话 Cookie 已换成新值说明用户同时完成了登录，保留原基准以便按时解除。
+func (h *SecurityHold) rebaseLogin(used, latest db.CookiePlatformRuntimeData) {
+	// session 是最新的登录会话 Cookie；失败响应可能清除它。
+	if session := credentialCookie(latest, loginSessionCookie); session != "" && session != credentialCookie(used, loginSessionCookie) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// block 是当前登记；不是由 used 登记的登录失效阻断时不改动。
+	block := h.blocks[used.ID]
+	if block == nil || block.scope != credentialScopeLogin || block.fingerprint != uploadCredentialFingerprint(used, credentialScopeLogin) {
+		return
+	}
+	// rebased 是更新基准后的登记；替换指针使并发判断能识别变化。
+	rebased := *block
+	rebased.fingerprint = uploadCredentialFingerprint(latest, credentialScopeLogin)
+	h.blocks[used.ID] = &rebased
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。

@@ -43,10 +43,42 @@ func (w *SecurityViolationWatch) GetBaseline(ctx context.Context, cookieID strin
 	return baseline, nil
 }
 
+// SeedBaseline 在同一事务内登记历史违规编号并写入基线：中途失败时全部回滚，不会留下看似已登记完成的部分编号。
+func (w *SecurityViolationWatch) SeedBaseline(ctx context.Context, cookieID string, baseline SecurityViolationBaseline, punishIDs []string) error {
+	// tx、err 是本次登记的事务及其创建错误。
+	tx, err := w.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// punishID 是待登记的历史违规编号。
+	for _, punishID := range punishIDs {
+		// markErr 是单个编号的写入错误。
+		if markErr := w.markPunishIDSeen(ctx, tx, cookieID, punishID); markErr != nil {
+			return markErr
+		}
+	}
+	// setErr 是基线写入错误。
+	if setErr := w.setBaseline(ctx, tx, cookieID, baseline); setErr != nil {
+		return setErr
+	}
+	return tx.Commit()
+}
+
+// watchExecutor 是数据库连接与事务共有的写入能力。
+type watchExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // SetBaseline 覆盖写入账号的违规基线；账号不存在时由主键写入。
 func (w *SecurityViolationWatch) SetBaseline(ctx context.Context, cookieID string, baseline SecurityViolationBaseline) error {
+	return w.setBaseline(ctx, w.DB, cookieID, baseline)
+}
+
+// setBaseline 用 executor 覆盖写入账号的违规基线。
+func (w *SecurityViolationWatch) setBaseline(ctx context.Context, executor watchExecutor, cookieID string, baseline SecurityViolationBaseline) error {
 	// err 保存 upsert 执行错误。
-	_, err := w.DB.ExecContext(ctx,
+	_, err := executor.ExecContext(ctx,
 		`INSERT INTO security_violation_watch (cookie_id, baseline_time_ms, history_before_ms, updated_at)
 		 VALUES (?, ?, ?, ?)`+
 			dialectUpsert(w.Dialect, []string{"cookie_id"}, map[string]string{
@@ -83,8 +115,13 @@ func (w *SecurityViolationWatch) SeenPunishIDs(ctx context.Context, cookieID str
 
 // MarkPunishIDSeen 记录某个违规编号已通知，冲突时忽略（幂等）。
 func (w *SecurityViolationWatch) MarkPunishIDSeen(ctx context.Context, cookieID, punishID string) error {
+	return w.markPunishIDSeen(ctx, w.DB, cookieID, punishID)
+}
+
+// markPunishIDSeen 用 executor 记录已见编号，冲突时忽略。
+func (w *SecurityViolationWatch) markPunishIDSeen(ctx context.Context, executor watchExecutor, cookieID, punishID string) error {
 	// err 保存插入执行错误。
-	_, err := w.DB.ExecContext(ctx,
+	_, err := executor.ExecContext(ctx,
 		dialectInsertIgnorePrefix(w.Dialect)+
 			` INTO security_violation_seen (cookie_id, punish_id) VALUES (?, ?)`+
 			dialectInsertIgnore(w.Dialect, []string{"cookie_id", "punish_id"}),
