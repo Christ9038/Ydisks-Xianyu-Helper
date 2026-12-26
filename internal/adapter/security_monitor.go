@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,8 +32,8 @@ type SecurityMonitor struct {
 	notifier *notify.Notifier
 	// updateRunningCookie 将平台轮换的 Cookie 同步到运行中的账号实例，可为空。
 	updateRunningCookie func(context.Context, string, string)
-	// recoverExpiredSession 在扫描首先发现登录失效时请求账号自动续期，可为空。
-	recoverExpiredSession func(context.Context, string, error)
+	// recovery 在扫描首先发现登录失效时后台请求账号续期，由 Close 收束，可为空。
+	recovery *SecurityRecovery
 	// logger 记录不含凭证的轮询诊断。
 	logger *slog.Logger
 	// interval 是两轮扫描之间的间隔。
@@ -48,7 +49,7 @@ type SecurityMonitor struct {
 }
 
 // NewSecurityMonitor 构造安全中心轮询 worker；interval 非正值时使用默认值。
-func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recoverExpiredSession func(context.Context, string, error), hold *SecurityHold, interval time.Duration) *SecurityMonitor {
+func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recovery *SecurityRecovery, hold *SecurityHold, interval time.Duration) *SecurityMonitor {
 	if interval <= 0 {
 		interval = defaultSecurityWatchInterval
 	}
@@ -59,15 +60,15 @@ func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *no
 		hold = NewSecurityHold(store)
 	}
 	return &SecurityMonitor{
-		store:                 store,
-		client:                client,
-		notifier:              notifier,
-		updateRunningCookie:   updateRunningCookie,
-		recoverExpiredSession: recoverExpiredSession,
-		logger:                logger,
-		interval:              interval,
-		hold:                  hold,
-		now:                   time.Now,
+		store:               store,
+		client:              client,
+		notifier:            notifier,
+		updateRunningCookie: updateRunningCookie,
+		recovery:            recovery,
+		logger:              logger,
+		interval:            interval,
+		hold:                hold,
+		now:                 time.Now,
 	}
 }
 
@@ -87,14 +88,15 @@ func (m *SecurityMonitor) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close 停止轮询并等待 goroutine 退出。
+// Close 停止轮询，在 ctx 期限内等待轮询 goroutine 与在途续期退出。
 func (m *SecurityMonitor) Close(ctx context.Context) error {
-	if m == nil || m.cancel == nil {
+	if m == nil {
 		return nil
 	}
-	m.cancel()
-	m.wg.Wait()
-	return nil
+	if m.cancel != nil {
+		m.cancel()
+	}
+	return errors.Join(waitGroupContext(ctx, &m.wg), m.recovery.Close(ctx))
 }
 
 // loop 按固定间隔执行扫描，直到 ctx 取消。
@@ -186,8 +188,8 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 		if m.hold.Note(committed, err) {
 			m.logger.Warn("安全中心违规扫描已暂停：平台要求验证或登录已失效，请处理后更新账号凭证", "account_id", cookieID, "err", err)
 			// 阻断期间页面查询不再请求平台，因此由首先发现登录失效的一方触发续期。
-			if m.recoverExpiredSession != nil {
-				m.recoverExpiredSession(ctx, cookieID, err)
+			if ctx.Err() == nil {
+				m.recovery.Request(ctx, committed, err)
 			}
 			return
 		}
@@ -243,7 +245,8 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 }
 
 // seedBaseline 登记第 1 页已有的历史编号并写入基线；返回写入后的基线及是否成功。
-// 旧版本留下的基线没有登记编号：沿用其时间，只把不晚于该时间或没有时间的记录视为历史，之后的新违规照常通知。
+// 旧版本基线沿用原时间：本页已有登记过的历史编号时只补历史界线，未见记录照常判断；否则说明当时没有登记，
+// 把不晚于基线或没有时间的记录登记为历史，避免补发旧违规。
 func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, baseline db.SecurityViolationBaseline, page *mtop.ViolationPage) (db.SecurityViolationBaseline, bool) {
 	// firstRead 表示账号还没有任何基线，本页全部记录都是历史。
 	firstRead := baseline.TimeMs == 0
@@ -251,14 +254,28 @@ func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, bas
 		baseline.TimeMs = m.now().UnixMilli()
 	}
 	baseline.HistoryBeforeMs = baseline.TimeMs - baselineGrace.Milliseconds()
-	// oldest 是本页最早的违规时间，0 表示本页没有可用时间。
+	// seen、err 是已登记编号及读取错误。
+	seen, err := m.store.SecurityViolationWatch.SeenPunishIDs(ctx, cookieID)
+	if err != nil {
+		m.logger.Warn("安全中心读取已通知编号失败", "account_id", cookieID, "err", err)
+		return baseline, false
+	}
+	// registered 表示旧版本建立基线时已登记过本页历史编号。
+	registered := !firstRead && slices.ContainsFunc(page.Items, func(v mtop.Violation) bool {
+		// known 表示该编号已登记；基线之后的已见编号只说明通知过，不能证明历史已登记。
+		_, known := seen[v.PunishID]
+		return known && v.PunishTime <= baseline.TimeMs
+	})
+	// oldest 是本页最早的历史违规时间，0 表示没有可用时间；历史已登记时只看已登记的记录，未见记录可能是新违规。
 	var oldest int64
 	// v 是本页的违规记录。
 	for _, v := range page.Items {
-		if v.PunishTime > 0 && (oldest == 0 || v.PunishTime < oldest) {
+		// known 表示该编号已登记。
+		_, known := seen[v.PunishID]
+		if v.PunishTime > 0 && (known || !registered) && (oldest == 0 || v.PunishTime < oldest) {
 			oldest = v.PunishTime
 		}
-		if !firstRead && v.PunishTime > baseline.TimeMs {
+		if registered || !firstRead && v.PunishTime > baseline.TimeMs {
 			continue
 		}
 		// err 保存登记历史编号的错误；基线尚未写入，下一轮会重新登记。

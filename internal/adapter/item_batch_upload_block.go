@@ -55,9 +55,9 @@ func blockCredentialScope(err error) credentialScope {
 func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, scope credentialScope) string {
 	switch scope {
 	case credentialScopeLogin:
-		return protocol.LoginStateDigest(credential.Value)
+		return protocol.LoginCredentialDigest(credential.Value, credential.MetadataJSON)
 	case credentialScopeRisk:
-		return protocol.RiskStateDigest(credential.Value)
+		return protocol.RiskCredentialDigest(credential.Value, credential.MetadataJSON)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
 }

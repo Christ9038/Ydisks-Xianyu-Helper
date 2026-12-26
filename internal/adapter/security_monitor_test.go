@@ -608,14 +608,18 @@ func TestSecuritySessionExpiredTriggersRecovery(t *testing.T) {
 		recovered := 0
 		// onExpired 记录自动续期请求。
 		onExpired := func(context.Context, string, error) { recovered++ }
-		monitor.recoverExpiredSession = onExpired
-		// repository 与扫描共用阻断和恢复回调。
-		repository := NewSecurityRepository(store, monitor.client, nil, nil, onExpired, monitor.hold)
+		monitor.recovery = NewSecurityRecovery(store, onExpired)
+		// repository 与扫描共用阻断和后台续期。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold)
 		if testCase.scanFirst {
 			monitor.scan(ctx)
 		}
 		_, _ = repository.FetchViolations(ctx, securityTestQuery(t, store))
 		_, _ = repository.FetchViolations(ctx, securityTestQuery(t, store))
+		// closeErr 是等待后台续期结束的错误。
+		if closeErr := monitor.Close(ctx); closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if recovered != 1 || testCase.client.calls != 1 {
 			t.Errorf("%s：续期次数=%d 平台请求=%d，均应为 1", testCase.name, recovered, testCase.client.calls)
 		}
@@ -707,5 +711,100 @@ func TestSecurityMonitorIgnoresShiftedHistory(t *testing.T) {
 	monitor.scan(ctx)
 	if repo.enqueued != 1 {
 		t.Fatalf("延迟上榜的新违规应通知一次，实际 %d 次", repo.enqueued)
+	}
+}
+
+// TestSecurityRecoveryDoesNotBlock 验证慢续期不阻塞页面响应，关闭等待受 ctx 限制，关闭后不再接受续期。
+func TestSecurityRecoveryDoesNotBlock(t *testing.T) {
+	// release 控制续期何时结束；started 在续期开始时收到通知。
+	release, started := make(chan struct{}), make(chan struct{}, 2)
+	// client 违规列表成功、闲气值报告登录失效。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{}, scoreErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { started <- struct{}{}; <-release })
+	// repository 与 worker 共用后台续期。
+	repository := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold)
+	// err 是查询错误；续期尚未结束时也必须返回违规列表。
+	if _, err := repository.FetchViolations(context.Background(), securityTestQuery(t, store)); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	// ctx、cancel 是已到期的关闭预算。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// closeErr 是续期未结束时的关闭结果。
+	if closeErr := monitor.Close(ctx); !errors.Is(closeErr, context.Canceled) {
+		t.Fatalf("关闭应受 ctx 限制: %v", closeErr)
+	}
+	close(release)
+	// closeErr 是续期结束后重复关闭的结果。
+	if closeErr := monitor.Close(context.Background()); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	monitor.recovery.Request(context.Background(), db.CookiePlatformRuntimeData{ID: "cid"}, client.scoreErr)
+	if len(started) != 0 {
+		t.Fatal("关闭后不得再发起续期")
+	}
+}
+
+// TestSecurityRecoverySkipsNewLogin 验证请求期间已重新登录时不续期，仅签名令牌轮换时仍续期。
+func TestSecurityRecoverySkipsNewLogin(t *testing.T) {
+	// testCase 是请求期间写入的 Cookie 与预期续期次数。
+	for _, testCase := range []struct {
+		// cookie 是请求期间写入的新 Cookie。
+		cookie string
+		// want 是预期续期次数。
+		want int
+	}{{"unb=1; cookie2=new; _m_h5_tk=t1", 0}, {"unb=1; cookie2=a; _m_h5_tk=t2", 1}} {
+		// client 报告登录失效。
+		client := &fakeSecurityClient{pageErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
+		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+		saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t1")
+		client.onFetch = func(context.Context) { saveSecurityCookie(t, store, testCase.cookie) }
+		// recovered 是续期次数。
+		recovered := 0
+		monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
+		monitor.scan(context.Background())
+		// closeErr 是等待后台续期结束的错误。
+		if closeErr := monitor.Close(context.Background()); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if recovered != testCase.want {
+			t.Errorf("续期次数=%d，应为 %d", recovered, testCase.want)
+		}
+		cleanup()
+	}
+}
+
+// TestSecurityMonitorKeepsUnseenAfterUpgrade 验证旧版本已登记历史编号时，升级后首次扫描仍通知未见违规，且只补历史界线。
+func TestSecurityMonitorKeepsUnseenAfterUpgrade(t *testing.T) {
+	// ctx、now 是测试上下文与旧基线时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// known 是已登记历史违规的时间。
+	known := now.Add(-3 * time.Hour).UnixMilli()
+	// client 返回延迟上榜、没有时间、已登记以及后移进本页的历史违规，且还有后续页。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{NextPage: true, Items: []mtop.Violation{
+		violation("late", now.UnixMilli()-3_600_000, 0), violation("no-time", 0, 0), violation("known", known, 0), violation("shifted", known-1000, 0),
+	}}}
+	// repo 记录通知入队次数。
+	repo := &fakeNotifyRepository{}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, repo, now.Add(time.Hour))
+	defer cleanup()
+	// insertErr 是写入旧版本基线行的错误。
+	if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO security_violation_watch (cookie_id, baseline_time_ms) VALUES ('cid', ?)`, now.UnixMilli()); insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	// markErr 是登记历史编号的错误。
+	if markErr := store.SecurityViolationWatch.MarkPunishIDSeen(ctx, "cid", "known"); markErr != nil {
+		t.Fatal(markErr)
+	}
+	monitor.scan(ctx)
+	monitor.scan(ctx)
+	if repo.enqueued != 2 {
+		t.Fatalf("应只通知延迟上榜和没有时间的两条，实际 %d 次", repo.enqueued)
 	}
 }
