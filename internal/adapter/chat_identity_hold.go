@@ -8,7 +8,6 @@ import (
 
 	chatapp "xianyu-go/internal/application/chat"
 	"xianyu-go/internal/db"
-	"xianyu-go/internal/xianyu/mtop"
 )
 
 // identityHoldMinimum 是平台阻断后停止会话资料查询的最短时长，与账号任务的风控阻断一致，不得缩短。
@@ -18,8 +17,8 @@ const identityHoldMinimum = 30 * time.Minute
 type identityBlock struct {
 	// fingerprint 是阻断时的凭证摘要；为空表示当时读取失败，之后补记。
 	fingerprint string
-	// loginOnly 表示摘要只覆盖登录态 Cookie，避免签名令牌轮换被当成重新登录。
-	loginOnly bool
+	// scope 是摘要覆盖的凭证范围，由阻断原因决定。
+	scope credentialScope
 	// heldUntil 是最早可放行时间。
 	heldUntil time.Time
 }
@@ -43,13 +42,13 @@ func newChatIdentityHold(store *db.Store) *chatIdentityHold {
 }
 
 // fingerprint 返回账号当前凭证摘要；读取失败返回空串。
-func (h *chatIdentityHold) fingerprint(ctx context.Context, accountID string, loginOnly bool) string {
+func (h *chatIdentityHold) fingerprint(ctx context.Context, accountID string, scope credentialScope) string {
 	// credential、err 是凭证快照及读取错误；明文只用于计算摘要。
 	credential, err := h.store.Cookies.GetCookiePlatformRuntimeData(ctx, accountID)
 	if err != nil {
 		return ""
 	}
-	return uploadCredentialFingerprint(credential, loginOnly)
+	return uploadCredentialFingerprint(credential, scope)
 }
 
 // Paused 判断账号是否仍应停止资料查询，满足解除条件时同时清除记录。
@@ -62,12 +61,19 @@ func (h *chatIdentityHold) Paused(ctx context.Context, accountID string) bool {
 		return false
 	}
 	// current 是当前凭证摘要。
-	current := h.fingerprint(ctx, accountID, block.loginOnly)
-	if current == "" {
-		return true
-	}
+	current := h.fingerprint(ctx, accountID, block.scope)
+	return current == "" || h.settle(accountID, block, current)
+}
+
+// settle 用读库得到的凭证摘要 current 重新判断先前读取的 block，返回账号是否仍处于阻断。
+func (h *chatIdentityHold) settle(accountID string, block identityBlock, current string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// latest、stillHeld 是重新加锁后的登记；读库期间被解除或重新登记时以最新登记为准，不得覆盖或删除。
+	latest, stillHeld := h.blocks[accountID]
+	if !stillHeld || latest != block {
+		return stillHeld
+	}
 	if block.fingerprint == "" {
 		// 登记时没有读到摘要，此刻无法证明凭证已更新，只补记比较基准。
 		block.fingerprint = current
@@ -83,13 +89,13 @@ func (h *chatIdentityHold) Paused(ctx context.Context, accountID string) bool {
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。
 func (h *chatIdentityHold) Note(ctx context.Context, accountID string, err error) bool {
-	// expired 表示登录会话已失效。
-	expired := mtop.IsSessionExpiredErr(err)
-	if errors.Is(err, context.Canceled) || !expired && !mtop.IsRiskVerificationErr(err) && !mtop.IsMTopTokenExpiredErr(err) {
+	if errors.Is(err, context.Canceled) || !IsBatchAbortError(err) {
 		return false
 	}
-	// block 以响应写回后的凭证为基准，避免响应自带的 Cookie 轮换直接解除阻断。
-	block := identityBlock{fingerprint: h.fingerprint(ctx, accountID, expired), loginOnly: expired, heldUntil: h.now().Add(identityHoldMinimum)}
+	// scope 是凭证比较范围；以响应写回后的凭证为基准，避免响应自带的 Cookie 轮换直接解除阻断。
+	scope := blockCredentialScope(err)
+	// block 是本次登记的阻断事实。
+	block := identityBlock{fingerprint: h.fingerprint(ctx, accountID, scope), scope: scope, heldUntil: h.now().Add(identityHoldMinimum)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.blocks[accountID] = block

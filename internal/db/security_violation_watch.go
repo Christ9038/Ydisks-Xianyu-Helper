@@ -16,33 +16,45 @@ type SecurityViolationWatch struct {
 	Dialect Dialect
 }
 
-// GetBaselineTime 返回账号的违规基线时间（Unix 毫秒）；没有记录时返回 0（尚未建立基线）。
-func (w *SecurityViolationWatch) GetBaselineTime(ctx context.Context, cookieID string) (int64, error) {
-	// baseline 保存查询到的基线时间。
-	var baseline int64
+// historyUnseeded 表示基线由旧版本写入，尚未登记第 1 页的历史编号；与迁移 00087 的列默认值一致。
+const historyUnseeded = -1
+
+// SecurityViolationBaseline 是账号的违规轮询基线，时间均为 Unix 毫秒。
+type SecurityViolationBaseline struct {
+	// TimeMs 是首次成功读取的时间；0 表示尚未建立基线。
+	TimeMs int64
+	// HistoryBeforeMs 是历史界线：不晚于它的未见违规视为历史；负值表示尚未登记历史编号。
+	HistoryBeforeMs int64
+}
+
+// Seeded 判断基线是否已建立并登记过第 1 页的历史编号。
+func (b SecurityViolationBaseline) Seeded() bool { return b.TimeMs != 0 && b.HistoryBeforeMs >= 0 }
+
+// GetBaseline 返回账号的违规基线；没有记录时返回 TimeMs 为 0 的未登记基线。
+func (w *SecurityViolationWatch) GetBaseline(ctx context.Context, cookieID string) (SecurityViolationBaseline, error) {
+	// baseline 保存查询到的基线。
+	baseline := SecurityViolationBaseline{HistoryBeforeMs: historyUnseeded}
 	// err 保存单行查询错误。
 	err := w.DB.QueryRowContext(ctx,
-		`SELECT baseline_time_ms FROM security_violation_watch WHERE cookie_id=?`, cookieID).Scan(&baseline)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
+		`SELECT baseline_time_ms, history_before_ms FROM security_violation_watch WHERE cookie_id=?`, cookieID).Scan(&baseline.TimeMs, &baseline.HistoryBeforeMs)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SecurityViolationBaseline{}, err
 	}
 	return baseline, nil
 }
 
-// SetBaselineTime 覆盖写入账号的违规基线时间；账号不存在时由主键写入。
-func (w *SecurityViolationWatch) SetBaselineTime(ctx context.Context, cookieID string, baselineTimeMs int64) error {
+// SetBaseline 覆盖写入账号的违规基线；账号不存在时由主键写入。
+func (w *SecurityViolationWatch) SetBaseline(ctx context.Context, cookieID string, baseline SecurityViolationBaseline) error {
 	// err 保存 upsert 执行错误。
 	_, err := w.DB.ExecContext(ctx,
-		`INSERT INTO security_violation_watch (cookie_id, baseline_time_ms, updated_at)
-		 VALUES (?, ?, ?)`+
+		`INSERT INTO security_violation_watch (cookie_id, baseline_time_ms, history_before_ms, updated_at)
+		 VALUES (?, ?, ?, ?)`+
 			dialectUpsert(w.Dialect, []string{"cookie_id"}, map[string]string{
-				"baseline_time_ms": "excluded.baseline_time_ms",
-				"updated_at":       "excluded.updated_at",
+				"baseline_time_ms":  "excluded.baseline_time_ms",
+				"history_before_ms": "excluded.history_before_ms",
+				"updated_at":        "excluded.updated_at",
 			}),
-		cookieID, baselineTimeMs, time.Now().Unix())
+		cookieID, baseline.TimeMs, baseline.HistoryBeforeMs, time.Now().Unix())
 	return err
 }
 

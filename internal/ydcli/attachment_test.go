@@ -20,7 +20,7 @@ func TestAttachmentContentTypeAndStopCodes(t *testing.T) {
 	}
 	// failure 是必须要求停止的服务端失败。
 	for _, failure := range []apiError{
-		{Code: "platform_risk_verification"}, {Code: "platform_session_expired"}, {Code: "auth_expired"},
+		{Code: "platform_risk_verification"}, {Code: "platform_session_expired"}, {Code: "platform_query_paused"}, {Code: "auth_expired"},
 		{Message: "上传商品图片失败: http=401 body={\"message\":\"not login\"}"}, {Message: "账号 Session 已失效"},
 		{Message: "FAIL_SYS_SESSION_EXPIRED::Session过期"}, {Message: "FAIL_SYS_USER_VALIDATE"},
 	} {

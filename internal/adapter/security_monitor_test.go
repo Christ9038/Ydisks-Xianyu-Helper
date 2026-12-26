@@ -148,7 +148,7 @@ func newTestMonitor(t *testing.T, client *fakeSecurityClient, repo *fakeNotifyRe
 	// notifier 是使用假仓储构造的通知器。
 	notifier := notify.NewWithRepository("", repo, slog.New(slog.NewTextHandler(nilWriter{}, nil)))
 	// monitor 是待测的安全中心轮询 worker。
-	monitor := NewSecurityMonitor(store, func() mtop.Client { return client }, notifier, slog.Default(), nil, nil, time.Minute)
+	monitor := NewSecurityMonitor(store, func() mtop.Client { return client }, notifier, slog.Default(), nil, nil, nil, time.Minute)
 	monitor.now = func() time.Time { return now }
 	return monitor, store, cleanup
 }
@@ -514,5 +514,198 @@ func TestSecurityQueryPersistsCookieAfterCancel(t *testing.T) {
 	_, _ = NewSecurityRepository(store, monitor.client, nil, nil, nil, nil).FetchViolations(ctx, securityTestQuery(t, store))
 	if !strings.Contains(securityCookieValue(t, store), "_m_h5_tk=rotated") {
 		t.Fatal("请求取消后丢失了平台换发的 Cookie")
+	}
+}
+
+// TestSecurityHoldIgnoresSigningTokenRotation 验证风控阻断不因其他请求换发签名令牌而解除，更新验证票据后才解除。
+func TestSecurityHoldIgnoresSigningTokenRotation(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx、now 是测试上下文与可推进的时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// security、chat 是安全中心与聊天资料的阻断记录。
+	security, chat := NewSecurityHold(store), newChatIdentityHold(store)
+	security.now, chat.now = func() time.Time { return now }, func() time.Time { return now }
+	saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t1")
+	// credential、err 是失败请求对应的凭证及读取错误。
+	credential, err := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// risk 是平台风控错误。
+	risk := errors.New("mtop 错误: RGV587_ERROR::SM")
+	security.Note(credential, risk)
+	chat.Note(ctx, "cid", risk)
+	now = now.Add(time.Hour)
+	saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t2")
+	if !security.Paused(ctx, "cid") || !chat.Paused(ctx, "cid") {
+		t.Fatal("签名令牌轮换不得解除风控阻断")
+	}
+	saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t2; x5sec=passed")
+	if security.Paused(ctx, "cid") || chat.Paused(ctx, "cid") {
+		t.Fatal("通过验证并更新凭证后应解除")
+	}
+}
+
+// TestPlatformHoldKeepsConcurrentBlock 验证解除判断读库期间重新登记的阻断不会被旧判断删除。
+func TestPlatformHoldKeepsConcurrentBlock(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx、now 是测试上下文与可推进的时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// security、chat 是安全中心与聊天资料的阻断记录。
+	security, chat := NewSecurityHold(store), newChatIdentityHold(store)
+	security.now, chat.now = func() time.Time { return now }, func() time.Time { return now }
+	// risk、latest 是先后两次登记的风控错误。
+	risk, latest := errors.New("RGV587_ERROR::first"), errors.New("RGV587_ERROR::second")
+	// credential 是登记使用的凭证。
+	credential := db.CookiePlatformRuntimeData{ID: "cid", Value: "unb=1"}
+	security.Note(credential, risk)
+	chat.Note(ctx, "cid", risk)
+	// oldSecurity、oldChat 是并发判断先读到的旧登记。
+	oldSecurity, oldChat := security.blocks["cid"], chat.blocks["cid"]
+	now = now.Add(time.Hour)
+	security.Note(credential, latest)
+	chat.Note(ctx, "cid", latest)
+	// cause 是旧判断得到的阻断原因，必须来自最新登记。
+	if cause := security.settle("cid", oldSecurity, "已更新"); !errors.Is(cause, latest) || security.blocks["cid"] == nil {
+		t.Fatalf("新登记的安全中心阻断被旧判断删除: %v", cause)
+	}
+	// kept 表示聊天资料阻断是否仍有登记。
+	_, kept := chat.blocks["cid"]
+	if !chat.settle("cid", oldChat, "已更新") || !kept {
+		t.Fatal("新登记的聊天资料阻断被旧判断删除")
+	}
+	delete(security.blocks, "cid")
+	delete(chat.blocks, "cid")
+	if security.settle("cid", oldSecurity, "已更新") != nil || chat.settle("cid", oldChat, "已更新") {
+		t.Fatal("已解除的阻断不应被旧判断恢复")
+	}
+}
+
+// TestSecuritySessionExpiredTriggersRecovery 验证扫描、违规列表和闲气值发现登录失效时都触发一次自动续期。
+func TestSecuritySessionExpiredTriggersRecovery(t *testing.T) {
+	// ctx 是测试上下文；expired 是登录失效错误。
+	ctx, expired := context.Background(), &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}
+	// testCase 是首先发现登录失效的来源。
+	for _, testCase := range []struct {
+		// name 是用例名称。
+		name string
+		// client 返回登录失效。
+		client *fakeSecurityClient
+		// scanFirst 表示先由后台扫描请求平台。
+		scanFirst bool
+	}{
+		{"扫描", &fakeSecurityClient{pageErr: expired}, true},
+		{"违规列表", &fakeSecurityClient{pageErr: expired}, false},
+		{"闲气值", &fakeSecurityClient{page: &mtop.ViolationPage{}, scoreErr: expired}, false},
+	} {
+		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+		monitor, store, cleanup := newTestMonitor(t, testCase.client, &fakeNotifyRepository{}, time.Now())
+		// recovered 是自动续期触发次数。
+		recovered := 0
+		// onExpired 记录自动续期请求。
+		onExpired := func(context.Context, string, error) { recovered++ }
+		monitor.recoverExpiredSession = onExpired
+		// repository 与扫描共用阻断和恢复回调。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, onExpired, monitor.hold)
+		if testCase.scanFirst {
+			monitor.scan(ctx)
+		}
+		_, _ = repository.FetchViolations(ctx, securityTestQuery(t, store))
+		_, _ = repository.FetchViolations(ctx, securityTestQuery(t, store))
+		if recovered != 1 || testCase.client.calls != 1 {
+			t.Errorf("%s：续期次数=%d 平台请求=%d，均应为 1", testCase.name, recovered, testCase.client.calls)
+		}
+		cleanup()
+	}
+}
+
+// TestSecurityTokenExpiredHoldScope 验证闲气值令牌过期不停止扫描；违规列表令牌耗尽则暂停并返回专用错误码。
+func TestSecurityTokenExpiredHoldScope(t *testing.T) {
+	// ctx 是测试上下文；tokenErr 是签名令牌过期错误。
+	ctx, tokenErr := context.Background(), &mtop.MTopResponseError{Kind: mtop.MTopErrorTokenExpired}
+	// client 先只让闲气值失败。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{}, scoreErr: tokenErr}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	// repository 与扫描共用阻断。
+	repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+	// page、err 是闲气值失败时的查询结果。
+	if page, err := repository.FetchViolations(ctx, securityTestQuery(t, store)); err != nil || page.Score != nil || monitor.hold.Paused(ctx, "cid") {
+		t.Fatalf("闲气值令牌过期应只影响闲气值: page=%+v err=%v", page, err)
+	}
+	client.pageErr = tokenErr
+	// 首次由平台返回，第二次由本地阻断返回，错误码必须一致。
+	for range 2 {
+		// err 是令牌耗尽后的查询错误。
+		_, err := repository.FetchViolations(ctx, securityTestQuery(t, store))
+		// paused 是带停止类错误码的查询暂停错误。
+		var paused *securityPausedError
+		if !errors.As(err, &paused) || paused.PlatformBlockCode() != securityPausedCode {
+			t.Fatalf("应返回查询暂停错误码: %v", err)
+		}
+	}
+	if client.calls != 2 {
+		t.Fatalf("暂停期间不应请求平台，calls=%d", client.calls)
+	}
+}
+
+// TestSecurityMonitorSeedsLegacyBaseline 验证旧版本基线升级后不补发历史违规，基线之后的新违规仍通知。
+func TestSecurityMonitorSeedsLegacyBaseline(t *testing.T) {
+	// ctx、now 是测试上下文与旧基线时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// client 返回一条略早于基线、一条没有时间和一条基线后的违规。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{Items: []mtop.Violation{
+		violation("new", now.UnixMilli()+1000, 0), violation("old", now.UnixMilli()-3_600_000, 0), violation("no-time", 0, 10),
+	}}}
+	// repo 记录通知入队次数。
+	repo := &fakeNotifyRepository{}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, repo, now.Add(time.Hour))
+	defer cleanup()
+	// insertErr 是写入旧版本基线行的错误；不写新列，由迁移默认值标记为未登记。
+	if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO security_violation_watch (cookie_id, baseline_time_ms) VALUES ('cid', ?)`, now.UnixMilli()); insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	monitor.scan(ctx)
+	monitor.scan(ctx)
+	if repo.enqueued != 1 {
+		t.Fatalf("升级后只应通知基线后的违规，实际 %d 次", repo.enqueued)
+	}
+	// baseline、err 是补记后的基线，时间必须沿用旧值。
+	if baseline, err := store.SecurityViolationWatch.GetBaseline(ctx, "cid"); err != nil || !baseline.Seeded() || baseline.TimeMs != now.UnixMilli() {
+		t.Fatalf("旧基线补记异常: %+v err=%v", baseline, err)
+	}
+}
+
+// TestSecurityMonitorIgnoresShiftedHistory 验证基线页还有后续页时，后移进第 1 页的历史违规不通知，延迟上榜的新违规仍通知。
+func TestSecurityMonitorIgnoresShiftedHistory(t *testing.T) {
+	// ctx、now 是测试上下文与基线时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// oldest 是基线页最早一条的违规时间，与后续页历史同在 24 小时内。
+	oldest := now.Add(-2 * time.Hour).UnixMilli()
+	// client 首轮返回还有后续页的列表。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{NextPage: true, Items: []mtop.Violation{
+		violation("p1", now.UnixMilli()-1000, 0), violation("p20", oldest, 0),
+	}}}
+	// repo 记录通知入队次数。
+	repo := &fakeNotifyRepository{}
+	// monitor、cleanup 是待测 worker 及释放函数。
+	monitor, _, cleanup := newTestMonitor(t, client, repo, now)
+	defer cleanup()
+	monitor.scan(ctx)
+	client.page.Items = append(client.page.Items, violation("p21", oldest-1000, 0))
+	monitor.scan(ctx)
+	if repo.enqueued != 0 {
+		t.Fatalf("后移的历史违规不应通知，实际 %d 次", repo.enqueued)
+	}
+	client.page.Items = append(client.page.Items, violation("late", oldest+1000, 0))
+	monitor.scan(ctx)
+	if repo.enqueued != 1 {
+		t.Fatalf("延迟上榜的新违规应通知一次，实际 %d 次", repo.enqueued)
 	}
 }

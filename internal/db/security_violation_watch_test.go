@@ -15,7 +15,7 @@ func TestDeleteCookieRemovesSecurityViolationState(t *testing.T) {
 	// cookieID 是将被删除的账号。
 	_, cookieID := seedAccount(t, store)
 	// err 是写入违规基线的错误。
-	if err := store.SecurityViolationWatch.SetBaselineTime(ctx, cookieID, 100); err != nil {
+	if err := store.SecurityViolationWatch.SetBaseline(ctx, cookieID, SecurityViolationBaseline{TimeMs: 100, HistoryBeforeMs: 50}); err != nil {
 		t.Fatal(err)
 	}
 	// 重复登记同一编号必须幂等。
@@ -34,8 +34,8 @@ func TestDeleteCookieRemovesSecurityViolationState(t *testing.T) {
 		t.Fatal(err)
 	}
 	// baseline、err 是删除后的违规基线及读取错误。
-	if baseline, err := store.SecurityViolationWatch.GetBaselineTime(ctx, cookieID); err != nil || baseline != 0 {
-		t.Fatalf("baseline=%d err=%v", baseline, err)
+	if baseline, err := store.SecurityViolationWatch.GetBaseline(ctx, cookieID); err != nil || baseline.TimeMs != 0 || baseline.Seeded() {
+		t.Fatalf("baseline=%+v err=%v", baseline, err)
 	}
 	// seen、err 是删除后的已通知编号及读取错误。
 	if seen, err := store.SecurityViolationWatch.SeenPunishIDs(ctx, cookieID); err != nil || len(seen) != 0 {

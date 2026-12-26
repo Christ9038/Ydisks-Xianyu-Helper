@@ -168,3 +168,25 @@ func TestUploadOrdinaryFailureDoesNotHold(t *testing.T) {
 		}
 	}
 }
+
+// TestUploadRiskBlockIgnoresSigningToken 验证上传风控阻断满最短时长后，仅签名令牌轮换不放行，更新验证票据才放行。
+func TestUploadRiskBlockIgnoresSigningToken(t *testing.T) {
+	// credential 是阻断时的凭证。
+	credential := db.CookiePlatformRuntimeData{ID: "cid", Value: "unb=1; _m_h5_tk=t1"}
+	// port 是只使用阻断表的批量发布适配器。
+	port := &ItemBatchPublishPort{}
+	// uploadErr 是上传阶段的风控错误。
+	uploadErr := &itemapp.ImageUploadError{Err: errors.New("RGV587_ERROR::SM")}
+	// scope 是风控对应的比较范围。
+	scope := blockCredentialScope(uploadErr)
+	port.uploadBlocks.Store("cid", publishUploadBlock{scope: scope, fingerprint: uploadCredentialFingerprint(credential, scope), heldUntil: time.Now().Add(-time.Second), err: uploadErr})
+	credential.Value = "unb=1; _m_h5_tk=t2"
+	if port.blockedUpload("cid", credential) == nil {
+		t.Fatal("签名令牌轮换不得解除上传风控阻断")
+	}
+	credential.Value = "unb=1; _m_h5_tk=t2; x5sec=passed"
+	// err 是更新凭证后的阻断判断结果。
+	if err := port.blockedUpload("cid", credential); err != nil {
+		t.Fatalf("更新验证票据后应放行: %v", err)
+	}
+}

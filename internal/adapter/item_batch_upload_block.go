@@ -19,18 +19,45 @@ const uploadRiskMinHold = 30 * time.Minute
 type publishUploadBlock struct {
 	// fingerprint 是阻断时的凭证摘要，不含明文。
 	fingerprint string
-	// loginOnly 表示摘要只覆盖登录态 Cookie；会话失效时使用，避免签名令牌轮换被当成重新登录。
-	loginOnly bool
+	// scope 是摘要覆盖的凭证范围，由阻断原因决定。
+	scope credentialScope
 	// heldUntil 是最早可放行时间；零值表示只等待凭证变化。
 	heldUntil time.Time
 	// err 是触发阻断的上传错误。
 	err *itemapp.ImageUploadError
 }
 
-// uploadCredentialFingerprint 返回 credential 的凭证摘要；loginOnly 为 true 时忽略会自动轮换的 Cookie。
-func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, loginOnly bool) string {
-	if loginOnly {
+// credentialScope 是平台阻断比较凭证是否已更新时使用的范围。
+type credentialScope int
+
+const (
+	// credentialScopeFull 覆盖完整凭证；Token 耗尽时使用，换发新令牌即算更新。
+	credentialScopeFull credentialScope = iota
+	// credentialScopeRisk 忽略签名令牌；风控时使用，其他请求带来的令牌轮换不算用户已处理。
+	credentialScopeRisk
+	// credentialScopeLogin 只覆盖登录态 Cookie；会话失效时使用，只有重新登录或续期才算更新。
+	credentialScopeLogin
+)
+
+// blockCredentialScope 返回平台错误 err 对应的凭证比较范围。
+func blockCredentialScope(err error) credentialScope {
+	switch {
+	case mtop.IsSessionExpiredErr(err):
+		return credentialScopeLogin
+	case mtop.IsRiskVerificationErr(err):
+		return credentialScopeRisk
+	default:
+		return credentialScopeFull
+	}
+}
+
+// uploadCredentialFingerprint 返回 credential 在 scope 范围内的摘要，不含凭证明文。
+func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, scope credentialScope) string {
+	switch scope {
+	case credentialScopeLogin:
 		return protocol.LoginStateDigest(credential.Value)
+	case credentialScopeRisk:
+		return protocol.RiskStateDigest(credential.Value)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
 }
@@ -39,10 +66,10 @@ func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, loginO
 // 会话失效以请求前的登录态为准；风控与 Token 失效以响应写回后的凭证为准，避免响应自带的 Cookie 轮换直接解除阻断。
 func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.CookiePlatformRuntimeData, uploadErr *itemapp.ImageUploadError) {
 	// block 是本次阻断事实。
-	block := publishUploadBlock{loginOnly: mtop.IsSessionExpiredErr(uploadErr), err: uploadErr}
+	block := publishUploadBlock{scope: blockCredentialScope(uploadErr), err: uploadErr}
 	// credential 是作为比较基准的凭证。
 	credential := before
-	if !block.loginOnly {
+	if block.scope != credentialScopeLogin {
 		// current、readErr 是响应写回后的凭证；读取失败时沿用请求前凭证，风控仍受最短时长约束。
 		if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID); readErr == nil {
 			credential = current
@@ -51,7 +78,7 @@ func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.Cookie
 	if mtop.IsRiskVerificationErr(uploadErr) {
 		block.heldUntil = time.Now().Add(uploadRiskMinHold)
 	}
-	block.fingerprint = uploadCredentialFingerprint(credential, block.loginOnly)
+	block.fingerprint = uploadCredentialFingerprint(credential, block.scope)
 	p.uploadBlocks.Store(before.ID, block)
 }
 
@@ -64,7 +91,7 @@ func (p *ItemBatchPublishPort) blockedUpload(accountID string, credential db.Coo
 	}
 	// block 是阻断时的凭证摘要、最短时长和原因。
 	block := entry.(publishUploadBlock)
-	if time.Now().Before(block.heldUntil) || uploadCredentialFingerprint(credential, block.loginOnly) == block.fingerprint {
+	if time.Now().Before(block.heldUntil) || uploadCredentialFingerprint(credential, block.scope) == block.fingerprint {
 		// condition 告诉用户何时可以重试。
 		condition := "重新登录或续期成功后再重试"
 		if !block.heldUntil.IsZero() {
