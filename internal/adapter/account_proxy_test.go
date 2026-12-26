@@ -249,10 +249,10 @@ func TestEgressConnectivityChecker(t *testing.T) {
 		_, _ = io.WriteString(w, body)
 	}))
 	defer target.Close()
-	// old 保存原探测地址，测试结束恢复。
-	old := accountProxyProbeURL
-	accountProxyProbeURL = target.URL + "/ip"
-	defer func() { accountProxyProbeURL = old }()
+	// old 保存原探测地址列表，测试结束恢复。
+	old := accountProxyProbeURLs
+	accountProxyProbeURLs = []string{target.URL + "/ip"}
+	defer func() { accountProxyProbeURLs = old }()
 	// registry 是被测检测器使用的路由表。
 	registry := egress.NewRegistry()
 	t.Cleanup(registry.Close)
@@ -297,6 +297,40 @@ func TestEgressConnectivityChecker(t *testing.T) {
 	// 链路本地地址被出站防护拒绝，且不回传底层错误原文。
 	if r := checker.Check(ctx, accountproxy.Endpoint{Scheme: "http", Host: "169.254.169.254", Port: 80}); r.OK || r.Error != "代理地址不被允许" {
 		t.Fatalf("链路本地代理地址应被拒绝: %+v", r)
+	}
+}
+
+// TestEgressConnectivityCheckerFallback 验证首个探测地址失败后回退到下一个地址。
+func TestEgressConnectivityCheckerFallback(t *testing.T) {
+	// hits 记录各路径的请求次数。
+	hits := map[string]int{}
+	// target 是模拟出口 IP 查询服务：/fail 返回 500，/ok 返回纯文本 IP。
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		if r.URL.Path == "/ok" {
+			_, _ = io.WriteString(w, "203.0.113.7")
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer target.Close()
+	// old 保存原探测地址列表，测试结束恢复。
+	old := accountProxyProbeURLs
+	accountProxyProbeURLs = []string{target.URL + "/fail", target.URL + "/ok"}
+	defer func() { accountProxyProbeURLs = old }()
+	// registry 是被测检测器使用的路由表。
+	registry := egress.NewRegistry()
+	t.Cleanup(registry.Close)
+	// checker 是被测连通性检测器。
+	checker := NewEgressConnectivityChecker(registry)
+	// endpoint 指向本地 CONNECT 代理。
+	endpoint := accountproxy.Endpoint{Scheme: "http", Host: "127.0.0.1", Port: startTestConnectProxy(t)}
+	// r 是被测调用返回的结果。
+	if r := checker.Check(context.Background(), endpoint); !r.OK || r.IP != "203.0.113.7" {
+		t.Fatalf("首个地址失败后应回退到下一个地址: %+v", r)
+	}
+	if hits["/fail"] != 1 || hits["/ok"] != 1 {
+		t.Fatalf("两个地址应各探测一次，实际 hits=%v", hits)
 	}
 }
 

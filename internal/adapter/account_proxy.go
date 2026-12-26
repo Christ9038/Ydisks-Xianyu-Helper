@@ -15,12 +15,16 @@ import (
 	"xianyu-go/internal/xianyu/egress"
 )
 
-// accountProxyProbeURL 是连通性测试访问的中立出口 IP 查询地址；只返回调用方的出口 IP，不涉及闲鱼接口。
-// 测试可替换。
-var accountProxyProbeURL = "https://api.ipify.org?format=json"
+// accountProxyProbeURLs 是连通性测试依次尝试的中立出口 IP 查询地址；只返回调用方的出口 IP，不涉及闲鱼接口。
+// api.ipify.org 是海外服务，国内网络访问常超时，故追加国内可达的免费接口作回退。测试可替换。
+var accountProxyProbeURLs = []string{
+	"https://api.ipify.org?format=json",
+	"https://ip.3322.net",
+	"https://www.pubyun.com/dyndns/getip",
+}
 
-// accountProxyProbeTimeout 是单次连通性探测的总超时。
-const accountProxyProbeTimeout = 15 * time.Second
+// accountProxyProbeTimeout 是单个候选探测地址的超时；超时即换下一个地址。
+const accountProxyProbeTimeout = 5 * time.Second
 
 // AccountProxyRepository 把数据库代理仓储转换为应用层 Port。
 type AccountProxyRepository struct {
@@ -202,7 +206,7 @@ func NewEgressConnectivityChecker(registry *egress.Registry) *EgressConnectivity
 	return &EgressConnectivityChecker{registry: registry}
 }
 
-// Check 通过 endpoint 发起一次 HTTPS GET 并解析出口 IP；失败信息不含凭证。
+// Check 通过 endpoint 依次尝试各探测地址发起 HTTPS GET 并解析出口 IP；失败信息不含凭证。
 func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountproxy.Endpoint) accountproxy.CheckResult {
 	// ep 是构造出的 egress.Endpoint 值，供后续调用与断言使用。
 	ep := egress.Endpoint{Scheme: endpoint.Scheme, Host: endpoint.Host, Port: endpoint.Port, Username: endpoint.Username, Password: endpoint.Password}
@@ -210,29 +214,49 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 	if err := ep.Validate(); err != nil {
 		return accountproxy.CheckResult{Error: "代理参数无效"}
 	}
-	// cancel、probeCtx 保存 context.WithTimeout 的返回值。
-	probeCtx, cancel := context.WithTimeout(ctx, accountProxyProbeTimeout)
-	defer cancel()
-	// req 保存 http.NewRequestWithContext 的返回值；err 保存其失败原因，非空表示 http.NewRequestWithContext 调用失败。
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, accountProxyProbeURL, nil)
-	if err != nil {
-		return accountproxy.CheckResult{Error: "构造探测请求失败"}
-	}
-	// started 保存 time.Now 的返回值。
-	started := time.Now()
-	// resp 保存 c.registry.ClientForEndpoint 的返回值；err 保存其失败原因，非空表示 c.registry.ClientForEndpoint 调用失败。
+	// probeClient 是经 endpoint 出站的探测客户端，复用于所有候选地址。
 	probeClient := c.registry.ClientForEndpoint(ep, accountProxyProbeTimeout)
 	// 一次性客户端用完立即释放空闲连接，不残留到下一次路由刷新。
 	defer probeClient.CloseIdleConnections()
-	// err 保存本语句调用的失败原因，非空时走失败路径（测试中用于断言）。 resp 是 HTTP 响应，使用后必须关闭 Body。
+	// lastErr 保存最后一个候选地址的失败原因，全部失败时返回。
+	var lastErr string
+	// probeURL 是当前尝试的候选探测地址。
+	for _, probeURL := range accountProxyProbeURLs {
+		// result 是当前地址的探测结果。
+		result := c.probeOne(ctx, probeClient, probeURL)
+		if result.OK {
+			return result
+		}
+		lastErr = result.Error
+		// 代理本身不可用（认证/无法连接/握手/地址不允许）时换地址也无效，直接返回。
+		if isProxyFatal(result.Error) {
+			return result
+		}
+	}
+	return accountproxy.CheckResult{Error: lastErr}
+}
+
+// probeOne 通过 probeClient 探测单个地址并解析出口 IP。
+func (c *EgressConnectivityChecker) probeOne(ctx context.Context, probeClient *http.Client, probeURL string) accountproxy.CheckResult {
+	// probeCtx、cancel 保存单个地址的探测超时上下文。
+	probeCtx, cancel := context.WithTimeout(ctx, accountProxyProbeTimeout)
+	defer cancel()
+	// req 保存构造出的探测请求；err 保存其失败原因，非空表示构造请求失败。
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return accountproxy.CheckResult{Error: "构造探测请求失败"}
+	}
+	// started 保存探测开始时间，用于计算延迟。
+	started := time.Now()
+	// resp 是探测响应；err 保存其失败原因，非空时走失败路径。
 	resp, err := probeClient.Do(req)
 	if err != nil {
 		return accountproxy.CheckResult{Error: sanitizeProbeError(err)}
 	}
 	defer resp.Body.Close()
-	// body 保存 io.ReadAll 的返回值。
+	// body 是响应体，读取上限 4096 字节。
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	// latency 保存 int 的返回值。
+	// latency 是探测延迟（毫秒）。
 	latency := int(time.Since(started) / time.Millisecond)
 	if resp.StatusCode != http.StatusOK {
 		return accountproxy.CheckResult{LatencyMS: latency, Error: fmt.Sprintf("出口 IP 查询返回 HTTP %d", resp.StatusCode)}
@@ -241,7 +265,7 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 	var payload struct {
 		IP string `json:"ip"`
 	}
-	// ip 保存 strings.TrimSpace 的返回值。
+	// ip 是解析出的出口 IP 文本。
 	ip := strings.TrimSpace(string(body))
 	if json.Unmarshal(body, &payload) == nil && payload.IP != "" {
 		ip = payload.IP
@@ -250,6 +274,16 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 		return accountproxy.CheckResult{LatencyMS: latency, Error: "未能解析出口 IP"}
 	}
 	return accountproxy.CheckResult{OK: true, IP: ip, LatencyMS: latency}
+}
+
+// isProxyFatal 判断探测错误是否来自代理本身；代理不可用时换地址也无效，应直接返回。
+func isProxyFatal(errText string) bool {
+	switch errText {
+	case "代理地址不被允许", "代理认证失败", "无法连接代理", "代理握手失败":
+		return true
+	default:
+		return false
+	}
 }
 
 // sanitizeProbeError 把探测错误归类为固定文本：不回传底层错误原文，避免连通性测试被用作内网端口探测，也不落库任何主机细节。
