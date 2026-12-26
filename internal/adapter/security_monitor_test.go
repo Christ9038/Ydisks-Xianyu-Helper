@@ -935,3 +935,57 @@ func TestSecurityMonitorCountsLoginDuringRequest(t *testing.T) {
 		t.Fatal("请求期间已重新登录，满最短时长后应解除")
 	}
 }
+
+// TestSecurityRiskReleasesAfterRenewal 验证风控阻断在自动续期成功且满 30 分钟后自动解除，续期失败换发的登录 Cookie 不解除。
+func TestSecurityRiskReleasesAfterRenewal(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx、now 是测试上下文与可推进的时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// hold 是使用可控时间的阻断记录。
+	hold := NewSecurityHold(store)
+	hold.now = func() time.Time { return now }
+	saveSecurityCookie(t, store, "unb=1; cookie2=a")
+	// renewWith 写回一次结果为 success 的续期响应。
+	renewWith := func(success bool) {
+		t.Helper()
+		// data、err 是续期前的凭证及读取错误。
+		data, err := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// persistErr 是续期结果写回错误。
+		if persistErr := (&Adapter{store: store, logger: slog.Default()}).persistProtocolRenewalResponse(ctx, &data, &renew.Result{Success: success, SetCookies: []string{"cookie2=fresh; Path=/"}}); persistErr != nil {
+			t.Fatal(persistErr)
+		}
+	}
+	// credential、err 是触发风控的凭证及读取错误。
+	credential, err := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Note(credential, errors.New("mtop 错误: RGV587_ERROR::SM"))
+	renewWith(false)
+	now = now.Add(securityHoldMinimum - time.Second)
+	renewWith(true)
+	if !hold.Paused(ctx, "cid") {
+		t.Fatal("未满 30 分钟不得解除")
+	}
+	now = now.Add(time.Second)
+	if hold.Paused(ctx, "cid") {
+		t.Fatal("续期成功且满 30 分钟后应自动解除")
+	}
+	// latest、latestErr 是再次触发风控时的凭证及读取错误。
+	latest, latestErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+	if latestErr != nil {
+		t.Fatal(latestErr)
+	}
+	hold.Note(latest, errors.New("mtop 错误: RGV587_ERROR::SM"))
+	saveSecurityCookie(t, store, "unb=1; cookie2=a")
+	renewWith(false)
+	now = now.Add(time.Hour)
+	if !hold.Paused(ctx, "cid") {
+		t.Fatal("失败续期换发的登录 Cookie 不得解除风控阻断")
+	}
+}

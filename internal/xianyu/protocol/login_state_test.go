@@ -64,7 +64,7 @@ func TestEvidenceUpdated(t *testing.T) {
 	}
 }
 
-// TestEvidenceTimes 验证续期成功只解除登录失效，用户重新登录同时算作风控与登录失效已处理。
+// TestEvidenceTimes 验证续期成功与用户重新登录都算作登录失效和风控的恢复证据。
 func TestEvidenceTimes(t *testing.T) {
 	// base 是登记阻断时的状态；之后的状态 Cookie 均未变化。
 	base := CredentialState{Value: "cookie2=a", SessionRenewedAt: 1, ManualUpdatedAt: 1}
@@ -74,8 +74,8 @@ func TestEvidenceTimes(t *testing.T) {
 	// saved 是用户重新登录后的状态。
 	saved := base
 	saved.ManualUpdatedAt = 2
-	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(renewed)) || EvidenceUpdated(RiskEvidence(base), RiskEvidence(renewed)) {
-		t.Fatal("续期成功应只解除登录失效阻断")
+	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(renewed)) || !EvidenceUpdated(RiskEvidence(base), RiskEvidence(renewed)) {
+		t.Fatal("续期成功应解除登录失效与风控阻断")
 	}
 	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(saved)) || !EvidenceUpdated(RiskEvidence(base), RiskEvidence(saved)) {
 		t.Fatal("用户重新登录应解除登录失效与风控阻断")
