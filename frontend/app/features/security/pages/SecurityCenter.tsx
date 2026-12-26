@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { fetchSecurityViolations, fetchAccounts, VIOLATION_STATUS_TABS, type AccountOption, type SecurityViolationList } from '../api';
+import { fetchSecurityViolations, fetchAccounts, isAccountBlockedError, VIOLATION_STATUS_TABS, type AccountOption, type SecurityViolationList } from '../api';
 import { toViolationRow, type ViolationRow } from '../types';
 
 // SecurityCenter 展示当前选中账号的闲气值与违规记录。
@@ -17,6 +17,8 @@ const SecurityCenter: React.FC = () => {
   // loading 与 error 保存查询进行中与失败状态。
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  // blocked 表示账号因风控或登录失效被暂停查询，此时不提供重试。
+  const [blocked, setBlocked] = useState<boolean>(false);
 
   // retryCount 在用户点击重试时递增，用于以相同条件重新查询。
   const [retryCount, setRetryCount] = useState<number>(0);
@@ -47,6 +49,7 @@ const SecurityCenter: React.FC = () => {
     const controller = new AbortController();
     setLoading(true);
     setError('');
+    setBlocked(false);
     fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, { signal: controller.signal })
       .then(/* 保存查询结果；已取消的旧请求不得覆盖新结果。 */ (data) => {
         if (!controller.signal.aborted) setResult(data);
@@ -56,6 +59,7 @@ const SecurityCenter: React.FC = () => {
         if (controller.signal.aborted) return;
         // 清空上一页结果，避免页码与列表内容不一致。
         setResult(null);
+        setBlocked(isAccountBlockedError(err));
         setError(err instanceof Error ? err.message : '违规记录查询失败');
       })
       .finally(/* 结束加载态（被取消的旧请求不覆盖新请求的加载态）。 */ () => {
@@ -136,8 +140,8 @@ const SecurityCenter: React.FC = () => {
       {/* 状态提示 */}
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-          <span>{error}</span>
-          {cookieId && (
+          <span>{error}{blocked && '。该账号的安全中心查询已暂停：处理完成后请更新 Cookie 或重新登录，且至少 30 分钟后才会恢复。'}</span>
+          {cookieId && !blocked && (
             <button type="button" onClick={/* 以当前条件重新查询。 */ () => setRetryCount(/* count 是已重试次数。 */ (count) => count + 1)} className="shrink-0 underline">重试</button>
           )}
         </div>

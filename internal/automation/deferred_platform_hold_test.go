@@ -84,6 +84,14 @@ func TestDeferredHoldStopsProbingAcrossScans(t *testing.T) {
 	block := stored.(accountTaskRiskBlock)
 	block.blockedAt = time.Now().Add(-2 * accountTaskRiskMinHold)
 	center.taskRunner.deferredBlocked.Store("cid", block)
+	// total 证明满最短时长但只有签名令牌轮换时不放行：违规扫描等请求会自行换发令牌。
+	if total := attempts(); total != 1 {
+		t.Fatalf("签名令牌轮换被当成凭证更新: %d", total)
+	}
+	// verifiedErr 是用户通过验证后更新完整 Cookie 的写入错误。
+	if verifiedErr := store.Cookies.Save(ctx, "cid", "unb=123; _m_h5_tk=tk_3; x5sec=passed;", admin.ID); verifiedErr != nil {
+		t.Fatal(verifiedErr)
+	}
 	// total 证明满足两个条件后只再探测一次。
 	if total := attempts(); total != 2 {
 		t.Fatalf("放行后累计执行=%d", total)

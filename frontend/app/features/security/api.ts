@@ -1,5 +1,5 @@
 // 安全中心（闲气值 + 违规记录）只读查询。
-import { type RequestControlOptions } from '../../../shared/http/client';
+import { ApiError, type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
 import type { SecurityViolationListTransport, SecurityViolationTransport } from '../../../shared/api-contract/security';
 
@@ -53,6 +53,10 @@ export const fetchSecurityViolations = async (query: SecurityViolationQuery, opt
   }), options);
   return response;
 };
+
+/** isAccountBlockedError 判断错误是否为平台风控或登录失效；这类错误重试无效，需先处理账号。 */
+export const isAccountBlockedError = (error: unknown): boolean =>
+  error instanceof ApiError && (error.code === 'platform_risk_verification' || error.code === 'platform_session_expired');
 
 /** fetchAccounts 返回账号选择器使用的账号摘要列表。 */
 export const fetchAccounts = async (options?: RequestControlOptions): Promise<AccountOption[]> => {

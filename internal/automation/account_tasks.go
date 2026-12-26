@@ -124,7 +124,7 @@ func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accoun
 		return
 	}
 	// fingerprint 是当前凭证指纹；读取失败时留空，阻断只能由手动执行解除，避免在无法判断凭证是否变化时误放行。
-	fingerprint, fingerprintErr := c.accountCredentialFingerprint(ctx, accountID)
+	fingerprint, fingerprintErr := c.riskCredentialFingerprint(ctx, accountID)
 	if fingerprintErr != nil {
 		fingerprint = ""
 	}
@@ -152,7 +152,7 @@ func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *
 		return true, nil
 	}
 	// current、fingerprintErr 是当前凭证指纹及读取错误；无法确认凭证变化时不得放行。
-	current, fingerprintErr := c.holdFingerprint(ctx, accountID, block.loginOnly)
+	current, fingerprintErr := c.blockFingerprint(ctx, accountID, block)
 	if fingerprintErr != nil {
 		return true, fingerprintErr
 	}

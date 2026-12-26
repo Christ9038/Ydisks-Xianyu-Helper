@@ -16,6 +16,7 @@ const securityMocks = vi.hoisted(/* securityMockFactory 创建页面测试共享
 vi.mock('../api', /* securityApiMockFactory 提供账号与违规列表读取替身。 */ () => ({
   fetchAccounts: securityMocks.fetchAccounts,
   fetchSecurityViolations: securityMocks.fetchSecurityViolations,
+  isAccountBlockedError: /* error 是待判断的查询错误。 */ (error: { /* code 是服务端错误码。 */ code?: string }) => error.code === 'platform_risk_verification',
   VIOLATION_STATUS_TABS: [
     { value: '', label: '全部' },
     { value: '10', label: '待处罚' },
@@ -119,5 +120,12 @@ describe('SecurityCenter', () => {
     render(<SecurityCenter />);
     await screen.findByText('账号列表加载失败');
     expect(securityMocks.fetchSecurityViolations).not.toHaveBeenCalled();
+  });
+
+  test('账号被风控时提示处理方式且不提供重试', /* 断言停止类错误不引导用户继续请求。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockRejectedValue(Object.assign(new Error('闲鱼要求安全验证'), { code: 'platform_risk_verification' }));
+    render(<SecurityCenter />);
+    await screen.findByText(/闲鱼要求安全验证.*已暂停/);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   });
 });
