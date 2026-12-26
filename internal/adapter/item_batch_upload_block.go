@@ -85,18 +85,16 @@ func credentialStateFingerprint(state protocol.CredentialState, scope credential
 }
 
 // blockUpload 登记账号的上传阻断；before 是请求前的凭证。
-// 会话失效以请求前的登录态为准；风控与 Token 失效以响应写回后的凭证为准，避免响应自带的 Cookie 轮换直接解除阻断。
+// 会话失效与风控以请求前的凭证为准，请求期间完成的登录、续期或安全验证算作更新；Token 失效以响应写回后的凭证为准，避免响应自带的 Cookie 轮换直接解除阻断。
 func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.CookiePlatformRuntimeData, uploadErr *itemapp.ImageUploadError) {
 	// block 是本次阻断事实。
 	block := publishUploadBlock{scope: blockCredentialScope(uploadErr), err: uploadErr, confirmAfter: time.Now().Add(uploadRiskMinHold)}
 	// credential 是作为比较基准的凭证。
 	credential := before
-	if block.scope != credentialScopeLogin {
-		// current、readErr 是响应写回后的凭证；读取失败时沿用请求前凭证，风控仍受最短时长约束。
+	if block.scope == credentialScopeFull {
+		// current、readErr 是响应写回后的凭证；读取失败时沿用请求前凭证。
 		if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID); readErr == nil {
 			credential = current
-			// 沿用请求前的登录与续期时间，请求期间完成的登录才会被识别为更新。
-			credential.SessionRenewedAt, credential.ManualUpdatedAt = before.SessionRenewedAt, before.ManualUpdatedAt
 		}
 	}
 	if mtop.IsRiskVerificationErr(uploadErr) {

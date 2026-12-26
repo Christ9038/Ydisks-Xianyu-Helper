@@ -108,6 +108,9 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 
 	// 账号仍处于阻断时直接返回原停止类错误，不向平台发请求；归属已由 begin 复核。
 	if cause := r.hold.Cause(ctx, query.CookieID); cause != nil {
+		if r.hold.RenewalDue(query.CookieID) {
+			r.recovery.Request(ctx, *latest, cause)
+		}
 		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, &securityPausedError{cause: cause})
 	}
 

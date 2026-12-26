@@ -135,10 +135,8 @@ func (m *SecurityMonitor) scan(ctx context.Context) {
 // 项目所有者批准的例外：账号因消息 Token 风控停止重连（account_token_risk）时仍按间隔扫描，
 // 以便及时发现违规并下架其他账号的同款商品；扫描请求自身遇到风控仍由 hold 停止。
 func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
-	// 风控/会话过期/Token 耗尽后的账号在阻断期内跳过，避免每轮都向平台发起请求。
-	if m.hold.Paused(ctx, cookieID) {
-		return
-	}
+	// cause 是账号仍处于阻断时的触发错误。
+	cause := m.hold.Cause(ctx, cookieID)
 	// 跳过已暂停的账号，避免对用户主动暂停的账号发起平台请求。
 	if paused, _, err := m.store.Cookies.IsPaused(ctx, cookieID); err != nil || paused {
 		return
@@ -165,6 +163,13 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 		return
 	}
 	if !hasStoredCredential(detail) {
+		return
+	}
+	// 风控/会话过期/Token 耗尽后的账号在阻断期内不请求安全中心；登录失效时按有限次数补发续期。
+	if cause != nil {
+		if m.hold.RenewalDue(cookieID) {
+			m.recovery.Request(ctx, detail, cause)
+		}
 		return
 	}
 	// 声明账号作用域（代理路由）+ 后台节流 + 完整 Cookie 快照会话。
@@ -300,8 +305,17 @@ func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, bas
 	return baseline, true
 }
 
-// securityBlock 是安全中心的账号阻断事实；登记后不再修改，重新登记时替换指针，用于识别并发更新。
+// securityRenewalRetryDelays 是登录失效阻断期间补发自动续期的间隔，首项从登记起算，其余从上一次补发起算。
+// 首次续期可能因超时或冷却而未成功；每次续期失败都会通知用户，因此只补发有限次数，之后由每 4 小时的定时续期接手。
+var securityRenewalRetryDelays = []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour}
+
+// securityBlock 是安全中心的账号阻断事实；重新登记时替换指针，用于识别并发更新。
+// 除 renewals 与 renewAfter 由 SecurityHold.mu 保护外，其余字段登记后不再修改。
 type securityBlock struct {
+	// renewals 是已补发的续期次数。
+	renewals int
+	// renewAfter 是下一次补发续期的最早时间。
+	renewAfter time.Time
 	identityBlock
 	// cause 是触发阻断的平台错误，手动查询据此返回同样的停止类错误码。
 	cause error
@@ -375,6 +389,22 @@ func (h *SecurityHold) settle(accountID string, block *securityBlock, current st
 	return nil
 }
 
+// RenewalDue 报告登录失效的账号是否应补发一次自动续期，返回 true 时已计入次数；扫描与页面查询共用同一计数。
+func (h *SecurityHold) RenewalDue(accountID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// block、held 是账号阻断事实及其是否存在。
+	block, held := h.blocks[accountID]
+	if !held || !mtop.IsSessionExpiredErr(block.cause) || block.renewals >= len(securityRenewalRetryDelays) || h.now().Before(block.renewAfter) {
+		return false
+	}
+	block.renewals++
+	if block.renewals < len(securityRenewalRetryDelays) {
+		block.renewAfter = h.now().Add(securityRenewalRetryDelays[block.renewals])
+	}
+	return true
+}
+
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。
 // credential 是失败请求对应的凭证（含响应写回）：响应自带的轮换不会解除阻断，请求期间的重新登录则算作凭证已变化。
 func (h *SecurityHold) Note(credential db.CookiePlatformRuntimeData, err error) bool {
@@ -384,7 +414,7 @@ func (h *SecurityHold) Note(credential db.CookiePlatformRuntimeData, err error) 
 	// scope 是以 credential 为基准的凭证比较范围。
 	scope := blockCredentialScope(err)
 	// block 是本次登记的阻断事实。
-	block := &securityBlock{identityBlock: identityBlock{fingerprint: uploadCredentialFingerprint(credential, scope), scope: scope, heldUntil: h.now().Add(securityHoldMinimum)}, cause: err}
+	block := &securityBlock{identityBlock: identityBlock{fingerprint: uploadCredentialFingerprint(credential, scope), scope: scope, heldUntil: h.now().Add(securityHoldMinimum)}, cause: err, renewAfter: h.now().Add(securityRenewalRetryDelays[0])}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.blocks[credential.ID] = block

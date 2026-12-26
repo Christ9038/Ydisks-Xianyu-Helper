@@ -153,6 +153,8 @@ func TestRiskHoldsCountLoginDuringTask(t *testing.T) {
 	tasks := &New(store, nil, nil).taskRunner
 	// before 是登录前的任务开始时间。
 	before := time.Now()
+	// oldBaseline 是登录前的风控证据摘要。
+	oldBaseline := tasks.taskRiskBaseline(ctx, "cid")
 	// loginErr 是记录用户重新登录的错误。
 	if loginErr := store.Cookies.MarkManualUpdated(ctx, "cid"); loginErr != nil {
 		t.Fatal(loginErr)
@@ -161,7 +163,12 @@ func TestRiskHoldsCountLoginDuringTask(t *testing.T) {
 	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
 	// startedAt 依次为登录后与登录前的任务开始时间。
 	for _, startedAt := range []time.Time{time.Now(), before} {
-		tasks.noteAccountTaskRisk(ctx, "cid", startedAt, risk)
+		// baseline 是与 startedAt 对应的风控证据摘要。
+		baseline := oldBaseline
+		if !startedAt.Equal(before) {
+			baseline = tasks.taskRiskBaseline(ctx, "cid")
+		}
+		tasks.noteAccountTaskRisk("cid", baseline, risk)
 		tasks.noteDeferredPlatformBlock(ctx, "cid", startedAt, risk)
 		// holds 是待检查的阻断表。
 		for _, holds := range []*sync.Map{&tasks.riskBlocked, &tasks.deferredBlocked} {
@@ -248,5 +255,49 @@ func TestDeferredHoldEvidenceRules(t *testing.T) {
 		return store.Cookies.MarkLoginConfirmed(ctx, "cid", blockedAt.Add(accountTaskRiskMinHold+time.Minute))
 	}) {
 		t.Fatal("登录检查正常不得解除风控")
+	}
+}
+
+// TestBatchRiskCountsVerificationDuringRun 验证整批任务执行期间通过的安全验证或续期，在满最短时长后解除两类风控阻断。
+func TestBatchRiskCountsVerificationDuringRun(t *testing.T) {
+	// store、cleanup 是隔离数据库。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// tasks 是被测协调器。
+	tasks := &New(store, nil, nil).taskRunner
+	// risk 是平台风控错误。
+	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
+	// change 依次为执行期间保存放行票据与续期成功。
+	for name, change := range map[string]func() error{
+		"安全验证": func() error { return store.Cookies.UpdateValueExisting(ctx, "cid", "unb=1; x5sec=passed") },
+		"续期":   func() error { return store.Cookies.MarkSessionRenewed(ctx, "cid") },
+	} {
+		// startedAt、baseline 是执行前的时间与风控证据摘要。
+		startedAt, baseline := time.Now(), tasks.taskRiskBaseline(ctx, "cid")
+		// changeErr 是更新凭证的错误。
+		if changeErr := change(); changeErr != nil {
+			t.Fatal(changeErr)
+		}
+		tasks.deferredBlocked.Store("cid", accountTaskRiskBlock{blockedAt: startedAt, minHold: accountTaskRiskMinHold})
+		tasks.noteAccountTaskRisk("cid", baseline, risk)
+		tasks.settleDeferredHoldAfterManualRun(ctx, "cid", startedAt, baseline, risk)
+		// holds 是待检查的阻断表。
+		for _, holds := range []*sync.Map{&tasks.riskBlocked, &tasks.deferredBlocked} {
+			// stored、found 是已登记的阻断。
+			stored, found := holds.Load("cid")
+			if !found {
+				t.Fatal("应登记风控阻断")
+			}
+			// block 是最短时长已过的副本。
+			block := stored.(accountTaskRiskBlock)
+			block.blockedAt = time.Now().Add(-accountTaskRiskMinHold)
+			holds.Store("cid", block)
+			// held、err 是阻断判断结果。
+			if held, err := tasks.platformHoldActive(ctx, holds, "cid"); err != nil || held {
+				t.Errorf("%s 后应解除阻断：held=%v err=%v", name, held, err)
+			}
+		}
 	}
 }

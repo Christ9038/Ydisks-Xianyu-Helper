@@ -16,6 +16,11 @@ import (
 // 风控另须保持至少 accountTaskRiskMinHold；规则动作会在续期后用新凭证重试，因此风控以执行后的续期时间为基准，期间的续期不算新证据。
 // Token 失效以执行后的完整指纹为准，避免响应自带的 Cookie 轮换被当成用户已处理。
 func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, accountID string, startedAt time.Time, taskErr error) {
+	c.registerDeferredBlock(ctx, accountID, startedAt, "", taskErr)
+}
+
+// registerDeferredBlock 登记延期任务阻断；riskBaseline 非空时作为风控基准，供整批沿用开始时凭证的手动任务使用，其余参数同 noteDeferredPlatformBlock。
+func (c *accountTaskCoordinator) registerDeferredBlock(ctx context.Context, accountID string, startedAt time.Time, riskBaseline string, taskErr error) {
 	if !isPlatformBlockErr(taskErr) {
 		return
 	}
@@ -40,12 +45,16 @@ func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, 
 	if baseline, baselineErr := c.blockFingerprint(ctx, accountID, block, baselineOf); baselineErr == nil {
 		block.fingerprint = baseline
 	}
+	if risk && riskBaseline != "" {
+		block.fingerprint = riskBaseline
+	}
 	c.deferredBlocked.Store(accountID, block)
 }
 
 // settleDeferredHoldAfterManualRun 按手动执行结果处理延期任务的暂停：平台仍阻断时按新错误续记并沿用已通知标记，
 // 本地已知会话失效时原样保留，其余情况视为用户确认恢复而解除。账号原本没有暂停时不新增登记。
-func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Context, accountID string, startedAt time.Time, runErr error) {
+// riskBaseline 是执行前的风控证据摘要。
+func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Context, accountID string, startedAt time.Time, riskBaseline string, runErr error) {
 	// stored、found 是执行前登记的阻断。
 	stored, found := c.deferredBlocked.Load(accountID)
 	if !found || errors.Is(runErr, errAccountTaskSessionInvalid) {
@@ -55,7 +64,7 @@ func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Co
 		c.deferredBlocked.Delete(accountID)
 		return
 	}
-	c.noteDeferredPlatformBlock(ctx, accountID, startedAt, runErr)
+	c.registerDeferredBlock(ctx, accountID, startedAt, riskBaseline, runErr)
 	if stored.(accountTaskRiskBlock).notified {
 		c.markDeferredHoldNotified(accountID)
 	}

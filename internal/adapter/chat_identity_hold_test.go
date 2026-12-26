@@ -45,10 +45,10 @@ func TestChatIdentityHoldReleaseRules(t *testing.T) {
 	if !mtop.IsRiskVerificationErr(risk) {
 		t.Fatal("测试前提错误：应识别为风控")
 	}
-	if hold.Note(ctx, "cid", time.Now(), errors.New("connection reset")) || hold.Note(ctx, "cid", time.Now(), context.Canceled) || hold.Paused(ctx, "cid") {
+	if hold.Note(ctx, "cid", hold.Baseline(ctx, "cid"), errors.New("connection reset")) || hold.Note(ctx, "cid", hold.Baseline(ctx, "cid"), context.Canceled) || hold.Paused(ctx, "cid") {
 		t.Fatal("普通网络错误不应阻断账号")
 	}
-	if !hold.Note(ctx, "cid", time.Now(), risk) || !hold.Paused(ctx, "cid") || hold.Paused(ctx, "other") {
+	if !hold.Note(ctx, "cid", hold.Baseline(ctx, "cid"), risk) || !hold.Paused(ctx, "cid") || hold.Paused(ctx, "other") {
 		t.Fatal("风控应只阻断当前账号")
 	}
 	now = now.Add(time.Hour)
@@ -63,7 +63,7 @@ func TestChatIdentityHoldReleaseRules(t *testing.T) {
 	if hold.Paused(ctx, "cid") {
 		t.Fatal("凭证变化且满最短时长后应解除")
 	}
-	hold.Note(ctx, "cid", time.Now(), risk)
+	hold.Note(ctx, "cid", hold.Baseline(ctx, "cid"), risk)
 	save("unb=1; cookie2=c; _m_h5_tk=t3")
 	// markErr 是记录用户重新登录时间的错误。
 	if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
@@ -73,7 +73,7 @@ func TestChatIdentityHoldReleaseRules(t *testing.T) {
 		t.Fatal("未满 30 分钟不得解除")
 	}
 	// 账号不存在时凭证不可读，始终保持阻断；凭证出现后先补记基准。
-	hold.Note(ctx, "late", time.Now(), risk)
+	hold.Note(ctx, "late", hold.Baseline(ctx, "late"), risk)
 	now = now.Add(time.Hour)
 	if !hold.Paused(ctx, "late") {
 		t.Fatal("凭证不可读时应保持阻断")
@@ -162,7 +162,7 @@ func TestPaidWithoutChatUsesRealNickname(t *testing.T) {
 	}
 }
 
-// TestChatIdentityHoldCountsLoginDuringRequest 验证查询期间完成的登录在满最短时长后解除阻断，查询开始前的登录不解除。
+// TestChatIdentityHoldCountsLoginDuringRequest 验证查询期间完成的登录或安全验证在满最短时长后解除阻断，查询开始前的登录不解除。
 func TestChatIdentityHoldCountsLoginDuringRequest(t *testing.T) {
 	// store、cleanup 是隔离数据库及释放函数。
 	store, cleanup := newAdapterTestStore(t)
@@ -172,14 +172,14 @@ func TestChatIdentityHoldCountsLoginDuringRequest(t *testing.T) {
 	// hold 是使用可控时间的阻断记录。
 	hold := newChatIdentityHold(store)
 	hold.now = func() time.Time { return now }
-	// before 是登录前的查询开始时间。
-	before := time.Now()
+	// before 是登录前的查询基准。
+	before := hold.Baseline(ctx, "cid")
 	// markErr 是记录用户重新登录时间的错误。
 	if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
 		t.Fatal(markErr)
 	}
-	// after 是登录后的查询开始时间。
-	after := time.Now()
+	// after 是登录后的查询基准。
+	after := hold.Baseline(ctx, "cid")
 	// failure 依次为风控与登录失效。
 	for _, failure := range []error{errors.New("mtop 错误: RGV587_ERROR::SM"), &mtop.SessionExpiredError{API: "测试接口"}} {
 		hold.Note(ctx, "cid", after, failure)
@@ -195,5 +195,11 @@ func TestChatIdentityHoldCountsLoginDuringRequest(t *testing.T) {
 		if hold.Paused(ctx, "cid") {
 			t.Fatalf("查询期间已重新登录，应解除阻断: %v", failure)
 		}
+	}
+	saveSecurityCookie(t, store, "unb=1; x5sec=passed")
+	hold.Note(ctx, "cid", after, errors.New("mtop 错误: RGV587_ERROR::SM"))
+	now = now.Add(time.Hour)
+	if hold.Paused(ctx, "cid") {
+		t.Fatal("查询期间已通过安全验证，应解除风控阻断")
 	}
 }

@@ -1054,3 +1054,26 @@ func TestStopAllCancelsRecoveryWhenAccountHangs(t *testing.T) {
 		t.Fatal("账号停止失败时仍应取消在途续期")
 	}
 }
+
+// TestStopAllKeepsRejectingRecovery 验证全量停止成功后仍拒绝请求续期，重新 StartAll 后恢复。
+func TestStopAllKeepsRejectingRecovery(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文；manager 的续期回调始终成功。
+	ctx, manager := context.Background(), NewManager(store, refreshHandler{}, nil)
+	// stopErr 是全量停止错误。
+	if stopErr := manager.StopAllContext(ctx); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	if manager.RecoverExpiredCredential(ctx, "account") {
+		t.Fatal("停止完成后不得再发起续期")
+	}
+	// startErr 是重新启动错误。
+	if startErr := manager.StartAll(ctx); startErr != nil {
+		t.Fatal(startErr)
+	}
+	if !manager.RecoverExpiredCredential(ctx, "account") {
+		t.Fatal("重新启动后应接受续期")
+	}
+}

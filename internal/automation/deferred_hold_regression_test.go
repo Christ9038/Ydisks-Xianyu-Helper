@@ -78,7 +78,7 @@ func TestManualRunSettlesDeferredHold(t *testing.T) {
 	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
 	// expired 是会话失效错误。
 	expired := &mtop.SessionExpiredError{API: "测试接口", Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}}
-	tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), risk)
+	tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), tasks.taskRiskBaseline(ctx, "cid"), risk)
 	// created 证明没有暂停的账号不会被手动任务牵连。
 	if _, created := tasks.deferredBlocked.Load("cid"); created {
 		t.Fatal("手动任务不应新增延期暂停")
@@ -100,7 +100,7 @@ func TestManualRunSettlesDeferredHold(t *testing.T) {
 		block := heldBlock()
 		block.notified = true
 		tasks.deferredBlocked.Store("cid", block)
-		tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), tc.err)
+		tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), tasks.taskRiskBaseline(ctx, "cid"), tc.err)
 		// stored、held 是处理后的暂停。
 		stored, held := tasks.deferredBlocked.Load("cid")
 		if held != tc.held || held && !stored.(accountTaskRiskBlock).notified {

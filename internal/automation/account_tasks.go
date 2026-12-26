@@ -117,22 +117,25 @@ type accountTaskCoordinator struct {
 	deferredBlocked sync.Map
 }
 
+// taskRiskBaseline 返回账号任务开始前的风控证据摘要；读取失败返回空串。
+// 整批请求都使用开始时的凭证，期间登录、续期或通过安全验证得到的新凭证没有触发风控，因此不计入基准。
+func (c *accountTaskCoordinator) taskRiskBaseline(ctx context.Context, accountID string) string {
+	// data、err 是最小凭证视图及读取错误。
+	data, err := c.repository.GetCookieRuntimeData(ctx, accountID)
+	if err != nil {
+		return ""
+	}
+	return protocol.RiskEvidence(credentialState(data))
+}
+
 // noteAccountTaskRisk 在账号任务返回平台风控验证错误时登记账号级阻断；其他错误不做任何处理。
-// ctx 仅用于读取凭证指纹；startedAt 是任务开始时间，之后完成的登录或续期不计入基准；taskErr 是任务返回的原始错误。阻断后调度扫描不再为该账号请求平台，
-// 直到用户更新凭证（且超过最短保持时长）或手动执行一次任务。
-func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accountID string, startedAt time.Time, taskErr error) {
+// baseline 是任务开始前由 taskRiskBaseline 取得的摘要，为空时无法判断凭证是否变化，阻断只能由手动执行解除；taskErr 是任务返回的原始错误。
+// 阻断后调度扫描不再为该账号请求平台，直到凭证恢复（且超过最短保持时长）或手动执行一次任务。
+func (c *accountTaskCoordinator) noteAccountTaskRisk(accountID, baseline string, taskErr error) {
 	if taskErr == nil || !mtop.IsRiskVerificationErr(taskErr) {
 		return
 	}
-	// block 是本次登记的风控阻断。
-	block := accountTaskRiskBlock{blockedAt: time.Now(), minHold: accountTaskRiskMinHold}
-	// baselineOf 还原任务开始时的凭证状态：整批请求都使用开始时的凭证，期间登录或续期得到的新凭证没有触发本次风控。
-	baselineOf := func(state protocol.CredentialState) protocol.CredentialState { return state.AsOf(startedAt) }
-	// fingerprint 是任务开始时的凭证指纹；读取失败时留空，阻断只能由手动执行解除，避免在无法判断凭证是否变化时误放行。
-	if fingerprint, fingerprintErr := c.blockFingerprint(ctx, accountID, block, baselineOf); fingerprintErr == nil {
-		block.fingerprint = fingerprint
-	}
-	c.riskBlocked.Store(accountID, block)
+	c.riskBlocked.Store(accountID, accountTaskRiskBlock{fingerprint: baseline, blockedAt: time.Now(), minHold: accountTaskRiskMinHold})
 	c.logger.Warn("账号任务命中平台风控验证，已暂停该账号的自动评价与擦亮；请通过验证并更新 Cookie，或在确认恢复后手动执行任务", "account", accountID)
 }
 
@@ -203,6 +206,8 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	c.riskBlocked.Delete(accountID)
 	// startedAt 是执行开始时间；延期任务的暂停要等本次执行证明平台可用后才解除。
 	startedAt := time.Now()
+	// riskBaseline 是执行前的风控证据摘要。
+	riskBaseline := c.taskRiskBaseline(ctx, accountID)
 	// settings、err 用于本次流程后续判断的settings、err
 	settings, err := c.repository.Get(ctx, accountID)
 	if err != nil {
@@ -210,7 +215,7 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	}
 	// summary、runErr 是本次手动执行结果。
 	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType)
-	c.settleDeferredHoldAfterManualRun(ctx, accountID, startedAt, runErr)
+	c.settleDeferredHoldAfterManualRun(ctx, accountID, startedAt, riskBaseline, runErr)
 	return summary, runErr
 }
 
@@ -228,8 +233,8 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 		summary AccountTaskSummary
 		err     error
 	)
-	// startedAt 是任务开始时间，用于识别执行期间完成的登录或续期。
-	startedAt := time.Now()
+	// riskBaseline 是任务开始前的风控证据摘要。
+	riskBaseline := c.taskRiskBaseline(ctx, settings.CookieID)
 	switch taskType {
 	case TaskAutoRate:
 		summary, err = c.runAutoRate(ctx, settings)
@@ -240,7 +245,7 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 	default:
 		return AccountTaskSummary{TaskType: taskType}, fmt.Errorf("不支持的账号任务: %s", taskType)
 	}
-	c.noteAccountTaskRisk(ctx, settings.CookieID, startedAt, err)
+	c.noteAccountTaskRisk(settings.CookieID, riskBaseline, err)
 	if err != nil && mtop.IsSessionExpiredErr(err) {
 		err = c.recoverAccountTaskCredential(ctx, settings.CookieID, err)
 	}
@@ -334,11 +339,11 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
 				continue
 			}
-			// startedAt 是擦亮开始时间，用于识别执行期间完成的登录或续期。
-			startedAt := time.Now()
+			// riskBaseline 是擦亮开始前的风控证据摘要。
+			riskBaseline := c.taskRiskBaseline(ctx, setting.CookieID)
 			// polishSummary、taskErr 保存本轮擦亮结果及其错误；成功结果必须落一条可检索日志。
 			polishSummary, taskErr := c.runAutoPolish(ctx, setting, now, false)
-			c.noteAccountTaskRisk(ctx, setting.CookieID, startedAt, taskErr)
+			c.noteAccountTaskRisk(setting.CookieID, riskBaseline, taskErr)
 			if taskErr != nil && mtop.IsSessionExpiredErr(taskErr) {
 				taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
 			}

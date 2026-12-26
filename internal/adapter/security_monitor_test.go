@@ -549,7 +549,7 @@ func TestSecurityHoldIgnoresSigningTokenRotation(t *testing.T) {
 	// risk 是平台风控错误。
 	risk := errors.New("mtop 错误: RGV587_ERROR::SM")
 	security.Note(credential, risk)
-	chat.Note(ctx, "cid", time.Now(), risk)
+	chat.Note(ctx, "cid", chat.Baseline(ctx, "cid"), risk)
 	now = now.Add(time.Hour)
 	saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t2")
 	if !security.Paused(ctx, "cid") || !chat.Paused(ctx, "cid") {
@@ -576,12 +576,12 @@ func TestPlatformHoldKeepsConcurrentBlock(t *testing.T) {
 	// credential 是登记使用的凭证。
 	credential := db.CookiePlatformRuntimeData{ID: "cid", Value: "unb=1"}
 	security.Note(credential, risk)
-	chat.Note(ctx, "cid", time.Now(), risk)
+	chat.Note(ctx, "cid", chat.Baseline(ctx, "cid"), risk)
 	// oldSecurity、oldChat 是并发判断先读到的旧登记。
 	oldSecurity, oldChat := security.blocks["cid"], chat.blocks["cid"]
 	now = now.Add(time.Hour)
 	security.Note(credential, latest)
-	chat.Note(ctx, "cid", time.Now(), latest)
+	chat.Note(ctx, "cid", chat.Baseline(ctx, "cid"), latest)
 	// cause 是旧判断得到的阻断原因，必须来自最新登记。
 	if cause := security.settle("cid", oldSecurity, "已更新"); !errors.Is(cause, latest) || security.blocks["cid"] == nil {
 		t.Fatalf("新登记的安全中心阻断被旧判断删除: %v", cause)
@@ -1046,7 +1046,7 @@ func TestLoginHoldsRequireLateConfirmation(t *testing.T) {
 		return data
 	}
 	security.Note(load(), expired)
-	chat.Note(ctx, "cid", now, expired)
+	chat.Note(ctx, "cid", chat.Baseline(ctx, "cid"), expired)
 	port.blockUpload(ctx, load(), &itemapp.ImageUploadError{Err: expired})
 	now = now.Add(2 * time.Hour)
 	// step 依次为阻断期内与满最短时长后发起的登录检查。
@@ -1088,5 +1088,88 @@ func TestRenewalWithoutCookiesSurvivesReadFailure(t *testing.T) {
 	// readErr 是读取时间的错误。
 	if readErr := store.DB.QueryRowContext(ctx, `SELECT session_renewed_at FROM cookies WHERE id='cid'`).Scan(&renewedAt); readErr != nil || renewedAt == 0 {
 		t.Fatalf("应记录续期成功时间: %d err=%v", renewedAt, readErr)
+	}
+}
+
+// TestSecurityHoldRetriesRenewal 验证登录失效阻断期间按 30 分钟、1 小时、2 小时补发续期后停止，期间不请求安全中心，风控阻断不补发。
+func TestSecurityHoldRetriesRenewal(t *testing.T) {
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// testCase 是阻断原因与期望的续期总次数。
+	for _, testCase := range []struct {
+		// blockErr 是平台错误。
+		blockErr error
+		// want 依次为各时间点之后累计的续期次数。
+		want []int
+		// viaPage 表示由页面查询而不是后台扫描触发补发。
+		viaPage bool
+	}{
+		{&mtop.SessionExpiredError{API: "测试接口"}, []int{1, 2, 2, 3, 3, 4, 4}, false},
+		{&mtop.SessionExpiredError{API: "测试接口"}, []int{1, 2, 2, 3, 3, 4, 4}, true},
+		{errors.New("mtop 错误: RGV587_ERROR::SM"), []int{0, 0, 0, 0, 0, 0, 0}, false},
+	} {
+		// now 是可推进的时间。
+		now := time.Now()
+		// client 始终返回阻断错误。
+		client := &fakeSecurityClient{pageErr: testCase.blockErr}
+		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, now)
+		monitor.hold.now = func() time.Time { return now }
+		// recovered 是续期次数；续期始终不成功。
+		recovered := 0
+		monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
+		// repository 与扫描共用阻断和后台续期。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold)
+		// step 是时间点序号，elapsed 是距上一时间点的时长。
+		for step, elapsed := range []time.Duration{0, 30 * time.Minute, 59 * time.Minute, time.Minute, 119 * time.Minute, time.Minute, 24 * time.Hour} {
+			now = now.Add(elapsed)
+			if testCase.viaPage {
+				_, _ = repository.FetchViolations(ctx, securityTestQuery(t, store))
+			} else {
+				monitor.scan(ctx)
+			}
+			monitor.recovery.wg.Wait()
+			if recovered != testCase.want[step] {
+				t.Errorf("%v 第 %d 步续期次数=%d，应为 %d", testCase.blockErr, step, recovered, testCase.want[step])
+			}
+		}
+		if client.calls != 1 {
+			t.Errorf("阻断期间不应请求安全中心，calls=%d", client.calls)
+		}
+		cleanup()
+	}
+}
+
+// TestUploadRiskCountsVerificationDuringRequest 验证上传期间通过的安全验证在满最短时长后解除风控阻断。
+func TestUploadRiskCountsVerificationDuringRequest(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文；port 是只使用上传阻断表的批量发布适配器。
+	ctx, port := context.Background(), &ItemBatchPublishPort{store: store}
+	// before、beforeErr 是请求前的凭证及读取错误。
+	before, beforeErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
+	}
+	saveSecurityCookie(t, store, "unb=1; x5sec=passed")
+	port.blockUpload(ctx, before, &itemapp.ImageUploadError{Err: errors.New("mtop 错误: RGV587_ERROR::SM")})
+	// current、currentErr 是通过验证后的凭证及读取错误。
+	current, currentErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, "cid")
+	if currentErr != nil {
+		t.Fatal(currentErr)
+	}
+	if port.blockedUpload("cid", current) == nil {
+		t.Fatal("未满最短时长不得解除")
+	}
+	// entry 是已登记的阻断，改写为最短时长已过。
+	entry, _ := port.uploadBlocks.Load("cid")
+	// block 是可修改的阻断副本。
+	block := entry.(publishUploadBlock)
+	block.heldUntil = time.Now().Add(-time.Second)
+	port.uploadBlocks.Store("cid", block)
+	// err 是上传放行判断。
+	if err := port.blockedUpload("cid", current); err != nil {
+		t.Fatalf("上传期间已通过安全验证，应解除: %v", err)
 	}
 }

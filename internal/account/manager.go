@@ -43,7 +43,9 @@ type Manager struct {
 	stopping map[string]struct{}
 	// stoppingAll 表示管理器正在执行全量关闭；关闭期间禁止新账号进入运行实例表。
 	stoppingAll bool
-	runCtx      context.Context
+	// recoveryClosed 表示已开始全量关闭，不再接受请求续期；关闭完成后仍保持，只由 StartAll 解除，由 mu 保护。
+	recoveryClosed bool
+	runCtx         context.Context
 	// recoveries 按登记序号保存在途请求续期的取消函数，由 mu 保护；全量停止时统一取消。
 	recoveries map[uint64]context.CancelFunc
 	// recoverySeq 是下一个续期登记序号，由 mu 保护。
@@ -103,6 +105,7 @@ func (m *Manager) StartAll(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	m.runCtx = ctx
+	m.recoveryClosed = false
 	m.mu.Unlock()
 	// credentials 是系统启动视角下已过滤启用状态、仅含 Cookie 的最小凭证集合。
 	credentials, err := m.store.Cookies.ListEnabledRuntimeCredentials(ctx)
@@ -295,7 +298,7 @@ func (m *Manager) Sender(cookieID string) (automation.MessageSender, bool) {
 
 // RecoverExpiredCredential 把上层 MTOP API 确认的 Session 失效
 // 统一转交给账号 Handler 的协议续期流程。调用方必须先释放账号凭证锁。
-// 续期不随调用方取消，只在 StopAllContext 时取消；停止期间不接受新续期。
+// 续期不随调用方取消，只在 StopAllContext 时取消；开始停止后不接受新续期，直到再次 StartAll。
 // RecoverExpiredCredential 封装RecoverExpiredCredential业务协调。
 func (m *Manager) RecoverExpiredCredential(ctx context.Context, cookieID string) bool {
 	if m == nil || m.handler == nil {
@@ -305,7 +308,7 @@ func (m *Manager) RecoverExpiredCredential(ctx context.Context, cookieID string)
 	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialRecoveryTimeout)
 	defer cancel()
 	m.mu.Lock()
-	if m.stoppingAll {
+	if m.stoppingAll || m.recoveryClosed {
 		m.mu.Unlock()
 		return false
 	}
@@ -447,6 +450,7 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 	m.mu.Lock()
 	// stoppingAll 在收集账号前建立全局 fencing，防止并发 Start 把新实例遗漏在本次关闭之外。
 	m.stoppingAll = true
+	m.recoveryClosed = true
 	// ids 用于本次流程后续判断的ids
 	ids := make([]string, 0, len(m.accounts))
 	// id 表示当前遍历过程中的标识
@@ -460,7 +464,7 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 	for _, id := range ids {
 		stopErr = errors.Join(stopErr, m.StopContext(ctx, id))
 	}
-	// recovered 在全部在途续期退出后关闭；stoppingAll 已阻止新的登记。
+	// recovered 在全部在途续期退出后关闭；recoveryClosed 已阻止新的登记。
 	recovered := make(chan struct{})
 	go func() {
 		m.recoveryGroup.Wait()
