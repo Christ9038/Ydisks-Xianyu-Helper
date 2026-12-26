@@ -384,6 +384,11 @@ func (a *Adapter) OnPasswordLoginRefresh(ctx context.Context, cookieID string) b
 		a.recordPasswordLogin(ctx, cookieID, platformData.UserID, "success", "", "Go 协议续期成功")
 		return true
 	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// 停机取消不代表登录失效，不得提醒用户重新扫码。
+		a.logger.Info("协议续期因停止服务而取消", "account", cookieID)
+		return false
+	}
 	// message 用于本次流程后续判断的消息
 	message := "Go 协议续期未恢复登录凭证，请重新扫码登录"
 	if renewErr != nil {

@@ -56,7 +56,7 @@ You can also use only the environment variables `YDXIANYU_URL` and `YDXIANYU_TOK
 | 3 | `--yes` required, nothing sent |
 | 4 | Platform risk control or expired login: stop and tell a human |
 
-Exit code 4 corresponds to the error codes `platform_risk_verification`, `platform_session_expired` and `auth_expired`. The first two are returned by the management API itself, so the web page shows the same fixed guidance instead of the raw platform error.
+Exit code 4 corresponds to the error codes `platform_risk_verification`, `platform_session_expired`, `platform_query_paused` (security-center queries for the account are paused because its signing token could not be refreshed) and `auth_expired`. The first three are returned by the management API itself, so the web page shows the same fixed guidance instead of the raw platform error.
 
 ## Creating cloud-drive products one by one
 

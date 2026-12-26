@@ -141,3 +141,52 @@ func TestAccountLoginRepositoryCoversClosedDatabaseOperations(t *testing.T) {
 	nilUnlock := NewAccountLoginRepository(nil).LockCredentials("cid")
 	nilUnlock()
 }
+
+// TestQRLoginRecordsUserLoginTime 验证新增账号和两种扫码写回都会记录用户重新登录时间，供平台阻断解除。
+func TestQRLoginRecordsUserLoginTime(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文；repository 是扫码登录凭证端口。
+	ctx, repository := context.Background(), NewQRLoginRepository(store)
+	// previous 是上一步记录的登录时间。
+	previous := int64(0)
+	// step 依次为新增账号、扁平写回和快照写回。
+	for index, step := range []func() error{
+		func() error { return repository.CreateCookieOwned(ctx, "qr-time", "sid=1", 1) },
+		func() error { return repository.UpdateFlatCookieOwned(ctx, "qr-time", "sid=1") },
+		func() error { return repository.UpdateCookieSnapshotOwned(ctx, "qr-time", "sid=1", nil) },
+	} {
+		// stepErr 是当前写入错误。
+		if stepErr := step(); stepErr != nil {
+			t.Fatal(stepErr)
+		}
+		// data、err 是写入后的凭证视图及读取错误。
+		data, err := store.Cookies.GetCookieRuntimeData(ctx, "qr-time")
+		if err != nil || data.ManualUpdatedAt <= previous {
+			t.Fatalf("第 %d 步未更新登录时间: %d -> %d err=%v", index, previous, data.ManualUpdatedAt, err)
+		}
+		previous = data.ManualUpdatedAt
+	}
+}
+
+// TestQRLoginSucceedsWhenTimeRecordFails 验证新凭证已保存时，登录时间记录失败不会把扫码登录报告为失败。
+func TestQRLoginSucceedsWhenTimeRecordFails(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// triggerErr 是创建只拦截登录时间写入的触发器的错误。
+	if _, triggerErr := store.DB.ExecContext(ctx, `CREATE TRIGGER block_login_time BEFORE UPDATE OF manual_updated_at ON cookies BEGIN SELECT RAISE(ABORT, '写入失败'); END`); triggerErr != nil {
+		t.Fatal(triggerErr)
+	}
+	// saveErr 是扫码凭证写回错误。
+	if saveErr := NewQRLoginRepository(store).UpdateFlatCookieOwned(ctx, "cid", "sid=new"); saveErr != nil {
+		t.Fatalf("凭证已保存，不应报告失败: %v", saveErr)
+	}
+	// value、err 是已保存的 Cookie 及读取错误。
+	if value, err := store.Cookies.GetValue(ctx, "cid"); err != nil || value != "sid=new" {
+		t.Fatalf("新凭证未保存: err=%v", err)
+	}
+}

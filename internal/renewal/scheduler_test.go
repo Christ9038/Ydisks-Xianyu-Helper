@@ -222,6 +222,11 @@ func TestPendingAPIRenewPreservesFailureAndLateCookie(t *testing.T) {
 	if !strings.Contains(detail.Value, "sdkSilent=") {
 		t.Fatalf("迟到 Cookie 未保存: %q", detail.Value)
 	}
+	// data、dataErr 是迟到响应写回后的凭证视图及读取错误；超时终态不算续期成功，不得据此解除登录失效阻断。
+	data, dataErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if dataErr != nil || data.SessionRenewedAt != 0 {
+		t.Fatalf("迟到响应不应记录续期成功: 时间=%d err=%v", data.SessionRenewedAt, dataErr)
+	}
 	// log 保存完成后的日志；业务响应成功不能覆盖 Promise 的超时终态。
 	if log := lastAPIRenewLog(t, store, account.ID); log.status != "failed" || !strings.Contains(log.errorMessage, "超时") {
 		t.Fatalf("迟到响应最终状态异常: %+v", log)
@@ -247,7 +252,21 @@ func TestAPICookieRenewSuccessWithoutCredentialChangeKeepsRuntime(t *testing.T) 
 	// s 用于本次流程后续判断的s
 	s := NewScheduler(store, starter, nil, nil)
 	s.api = apirenew.Service{HTTPClient: srv.Client(), SilentHasLoginURL: srv.URL, RetryDelay: -1}
+	// seedErr 是写入已有刷新时间的错误；0 表示从未刷新，会被填为当前时间，不能用于验证版本号保持。
+	if seedErr := store.Cookies.UpdateRenewalCookie(context.Background(), account.ID, account.Value, account.MetadataJSON, 1000); seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	// before、beforeErr 是续期前的凭证及读取错误。
+	before, beforeErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
+	}
 	s.apiCookieRenewOne(context.Background(), "batch-no-change", account)
+	// after、afterErr 是续期后的凭证及读取错误；必须记录续期成功，但不得改动凭证内容与手动保存所用的版本号。
+	after, afterErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if afterErr != nil || after.SessionRenewedAt == 0 || after.Value != before.Value || after.MetadataJSON != before.MetadataJSON || after.LastRefreshAt != before.LastRefreshAt {
+		t.Fatalf("续期成功记录异常: 已记录=%v 刷新时间=%d->%d err=%v", after.SessionRenewedAt != 0, before.LastRefreshAt, after.LastRefreshAt, afterErr)
+	}
 	if // got 用于本次流程后续判断的got
 	got := starter.restarts.Load(); got != 0 {
 		t.Fatalf("凭证未变化不得重启账号，restarts=%d", got)
@@ -648,6 +667,11 @@ func TestLoginRenewPreservesValidTokenCache(t *testing.T) {
 	if err != nil || !strings.Contains(updated, "_m_h5_tk=new_1") {
 		t.Fatalf("login_renew Cookie 未保存: %q err=%v", updated, err)
 	}
+	// data、dataErr 是检查后的凭证视图及读取错误。
+	data, dataErr := store.Cookies.GetCookieRuntimeData(ctx, account.ID)
+	if dataErr != nil || data.LoginConfirmedAt == 0 || data.SessionRenewedAt != 0 {
+		t.Fatalf("平台确认登录有效时应只记录确认时间: 确认=%d 续期=%d err=%v", data.LoginConfirmedAt, data.SessionRenewedAt, dataErr)
+	}
 }
 
 // TestLoginRenewSessionExpiredStartsImmediateRecovery 封装Test登录Renew会话ExpiredStartsImmediateRecovery业务协调。
@@ -675,6 +699,11 @@ func TestLoginRenewSessionExpiredStartsImmediateRecovery(t *testing.T) {
 	if // got 用于本次流程后续判断的got
 	got := refresher.calls.Load(); got != 1 {
 		t.Fatalf("session 过期应在登录态检查返回后立即触发一次续期，calls=%d", got)
+	}
+	// data、dataErr 是检查后的凭证视图及读取错误。
+	data, dataErr := store.Cookies.GetCookieRuntimeData(ctx, account.ID)
+	if dataErr != nil || data.LoginConfirmedAt != 0 {
+		t.Fatalf("登录失效时不得记录确认时间: 确认=%d err=%v", data.LoginConfirmedAt, dataErr)
 	}
 }
 

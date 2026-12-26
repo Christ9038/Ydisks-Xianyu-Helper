@@ -93,6 +93,16 @@ func (f *uploadBlockFixture) setCookie(t *testing.T, value string) {
 	}
 }
 
+// login 模拟用户重新登录：写入 value 并记录登录时间。
+func (f *uploadBlockFixture) login(t *testing.T, value string) {
+	t.Helper()
+	f.setCookie(t, value)
+	// err 是登录时间写入错误。
+	if err := f.store.Cookies.MarkManualUpdated(context.Background(), "cid"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestUploadSessionExpiredRecoversAndHoldsUntilLogin 验证上传时登录失效会触发账号恢复，且只有登录态变化才解除暂停。
 func TestUploadSessionExpiredRecoversAndHoldsUntilLogin(t *testing.T) {
 	// fixture 是登录失效的批次环境。
@@ -109,7 +119,7 @@ func TestUploadSessionExpiredRecoversAndHoldsUntilLogin(t *testing.T) {
 	if err = fixture.publish(); !IsBatchAbortError(err) || fixture.calls != 1 {
 		t.Fatalf("令牌轮换不应解除暂停: calls=%d err=%v", fixture.calls, err)
 	}
-	fixture.setCookie(t, "unb=1; cookie2=new; _m_h5_tk=b_2")
+	fixture.login(t, "unb=1; cookie2=new; _m_h5_tk=b_2")
 	if err = fixture.publish(); err == nil || fixture.calls != 2 {
 		t.Fatalf("重新登录后应重新请求平台: calls=%d err=%v", fixture.calls, err)
 	}
@@ -144,7 +154,7 @@ func TestUploadRiskHoldsForMinimumDuration(t *testing.T) {
 		t.Fatalf("凭证未变化不应放行: calls=%d err=%v", fixture.calls, err)
 	}
 	fixture.port.uploadBlocks.Store("cid", original)
-	fixture.setCookie(t, "unb=1; cookie2=new")
+	fixture.login(t, "unb=1; cookie2=new")
 	if // err 是未满最短时长时的判定。
 	err := fixture.publish(); !IsBatchAbortError(err) || fixture.calls != 1 {
 		t.Fatalf("未满最短时长不应放行: calls=%d err=%v", fixture.calls, err)
@@ -166,5 +176,51 @@ func TestUploadOrdinaryFailureDoesNotHold(t *testing.T) {
 		err := fixture.publish(); err == nil || IsBatchAbortError(err) || fixture.calls != attempt {
 			t.Fatalf("第 %d 次发布异常: calls=%d err=%v", attempt, fixture.calls, err)
 		}
+	}
+}
+
+// TestUploadRiskBlockIgnoresSigningToken 验证上传风控阻断满最短时长后，仅签名令牌轮换不放行，更新验证票据才放行。
+func TestUploadRiskBlockIgnoresSigningToken(t *testing.T) {
+	// credential 是阻断时的凭证。
+	credential := db.CookiePlatformRuntimeData{ID: "cid", Value: "unb=1; _m_h5_tk=t1"}
+	// port 是只使用阻断表的批量发布适配器。
+	port := &ItemBatchPublishPort{}
+	// uploadErr 是上传阶段的风控错误。
+	uploadErr := &itemapp.ImageUploadError{Err: errors.New("RGV587_ERROR::SM")}
+	// scope 是风控对应的比较范围。
+	scope := blockCredentialScope(uploadErr)
+	port.uploadBlocks.Store("cid", publishUploadBlock{scope: scope, fingerprint: uploadCredentialFingerprint(credential, scope), heldUntil: time.Now().Add(-time.Second), err: uploadErr})
+	credential.Value = "unb=1; _m_h5_tk=t2"
+	if port.blockedUpload("cid", credential) == nil {
+		t.Fatal("签名令牌轮换不得解除上传风控阻断")
+	}
+	credential.Value = "unb=1; _m_h5_tk=t2; x5sec=passed"
+	// err 是更新凭证后的阻断判断结果。
+	if err := port.blockedUpload("cid", credential); err != nil {
+		t.Fatalf("更新验证票据后应放行: %v", err)
+	}
+}
+
+// TestUploadRiskCountsLoginDuringRequest 验证上传请求期间用户重新登录算作阻断后的更新，满最短时长即可恢复。
+func TestUploadRiskCountsLoginDuringRequest(t *testing.T) {
+	// fixture 是触发风控的批次环境。
+	fixture := newUploadBlockFixture(t, &mtop.RiskVerificationError{API: "upload"})
+	// before、err 是请求前的凭证及读取错误。
+	before, err := fixture.store.Cookies.GetCookiePlatformRuntimeData(context.Background(), "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.login(t, "unb=1; cookie2=new")
+	fixture.port.blockUpload(context.Background(), before, &itemapp.ImageUploadError{Err: errors.New("RGV587_ERROR::SM")})
+	// stored 是登记的阻断。
+	stored, _ := fixture.port.uploadBlocks.Load("cid")
+	// block 是最短时长已过的副本。
+	block := stored.(publishUploadBlock)
+	block.heldUntil = time.Now().Add(-time.Second)
+	fixture.port.uploadBlocks.Store("cid", block)
+	// current、readErr 是重新登录后的凭证及读取错误。
+	current, readErr := fixture.store.Cookies.GetCookiePlatformRuntimeData(context.Background(), "cid")
+	if readErr != nil || fixture.port.blockedUpload("cid", current) != nil {
+		t.Fatalf("请求期间的重新登录应可解除阻断: %v", readErr)
 	}
 }

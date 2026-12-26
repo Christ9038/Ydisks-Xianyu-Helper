@@ -16,33 +16,77 @@ type SecurityViolationWatch struct {
 	Dialect Dialect
 }
 
-// GetBaselineTime 返回账号的违规基线时间（Unix 毫秒）；没有记录时返回 0（尚未建立基线）。
-func (w *SecurityViolationWatch) GetBaselineTime(ctx context.Context, cookieID string) (int64, error) {
-	// baseline 保存查询到的基线时间。
-	var baseline int64
+// historyUnseeded 表示基线由旧版本写入，尚未登记第 1 页的历史编号；与迁移 00087 的列默认值一致。
+const historyUnseeded = -1
+
+// SecurityViolationBaseline 是账号的违规轮询基线，时间均为 Unix 毫秒。
+type SecurityViolationBaseline struct {
+	// TimeMs 是首次成功读取的时间；0 表示尚未建立基线。
+	TimeMs int64
+	// HistoryBeforeMs 是历史界线：不晚于它的未见违规视为历史；负值表示尚未登记历史编号。
+	HistoryBeforeMs int64
+}
+
+// Seeded 判断基线是否已建立并登记过第 1 页的历史编号。
+func (b SecurityViolationBaseline) Seeded() bool { return b.TimeMs != 0 && b.HistoryBeforeMs >= 0 }
+
+// GetBaseline 返回账号的违规基线；没有记录时返回 TimeMs 为 0 的未登记基线。
+func (w *SecurityViolationWatch) GetBaseline(ctx context.Context, cookieID string) (SecurityViolationBaseline, error) {
+	// baseline 保存查询到的基线。
+	baseline := SecurityViolationBaseline{HistoryBeforeMs: historyUnseeded}
 	// err 保存单行查询错误。
 	err := w.DB.QueryRowContext(ctx,
-		`SELECT baseline_time_ms FROM security_violation_watch WHERE cookie_id=?`, cookieID).Scan(&baseline)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
+		`SELECT baseline_time_ms, history_before_ms FROM security_violation_watch WHERE cookie_id=?`, cookieID).Scan(&baseline.TimeMs, &baseline.HistoryBeforeMs)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SecurityViolationBaseline{}, err
 	}
 	return baseline, nil
 }
 
-// SetBaselineTime 覆盖写入账号的违规基线时间；账号不存在时由主键写入。
-func (w *SecurityViolationWatch) SetBaselineTime(ctx context.Context, cookieID string, baselineTimeMs int64) error {
+// SeedBaseline 在同一事务内登记历史违规编号并写入基线：中途失败时全部回滚，不会留下看似已登记完成的部分编号。
+func (w *SecurityViolationWatch) SeedBaseline(ctx context.Context, cookieID string, baseline SecurityViolationBaseline, punishIDs []string) error {
+	// tx、err 是本次登记的事务及其创建错误。
+	tx, err := w.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// punishID 是待登记的历史违规编号。
+	for _, punishID := range punishIDs {
+		// markErr 是单个编号的写入错误。
+		if markErr := w.markPunishIDSeen(ctx, tx, cookieID, punishID); markErr != nil {
+			return markErr
+		}
+	}
+	// setErr 是基线写入错误。
+	if setErr := w.setBaseline(ctx, tx, cookieID, baseline); setErr != nil {
+		return setErr
+	}
+	return tx.Commit()
+}
+
+// watchExecutor 是数据库连接与事务共有的写入能力。
+type watchExecutor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// SetBaseline 覆盖写入账号的违规基线；账号不存在时由主键写入。
+func (w *SecurityViolationWatch) SetBaseline(ctx context.Context, cookieID string, baseline SecurityViolationBaseline) error {
+	return w.setBaseline(ctx, w.DB, cookieID, baseline)
+}
+
+// setBaseline 用 executor 覆盖写入账号的违规基线。
+func (w *SecurityViolationWatch) setBaseline(ctx context.Context, executor watchExecutor, cookieID string, baseline SecurityViolationBaseline) error {
 	// err 保存 upsert 执行错误。
-	_, err := w.DB.ExecContext(ctx,
-		`INSERT INTO security_violation_watch (cookie_id, baseline_time_ms, updated_at)
-		 VALUES (?, ?, ?)`+
+	_, err := executor.ExecContext(ctx,
+		`INSERT INTO security_violation_watch (cookie_id, baseline_time_ms, history_before_ms, updated_at)
+		 VALUES (?, ?, ?, ?)`+
 			dialectUpsert(w.Dialect, []string{"cookie_id"}, map[string]string{
-				"baseline_time_ms": "excluded.baseline_time_ms",
-				"updated_at":       "excluded.updated_at",
+				"baseline_time_ms":  "excluded.baseline_time_ms",
+				"history_before_ms": "excluded.history_before_ms",
+				"updated_at":        "excluded.updated_at",
 			}),
-		cookieID, baselineTimeMs, time.Now().Unix())
+		cookieID, baseline.TimeMs, baseline.HistoryBeforeMs, time.Now().Unix())
 	return err
 }
 
@@ -71,8 +115,13 @@ func (w *SecurityViolationWatch) SeenPunishIDs(ctx context.Context, cookieID str
 
 // MarkPunishIDSeen 记录某个违规编号已通知，冲突时忽略（幂等）。
 func (w *SecurityViolationWatch) MarkPunishIDSeen(ctx context.Context, cookieID, punishID string) error {
+	return w.markPunishIDSeen(ctx, w.DB, cookieID, punishID)
+}
+
+// markPunishIDSeen 用 executor 记录已见编号，冲突时忽略。
+func (w *SecurityViolationWatch) markPunishIDSeen(ctx context.Context, executor watchExecutor, cookieID, punishID string) error {
 	// err 保存插入执行错误。
-	_, err := w.DB.ExecContext(ctx,
+	_, err := executor.ExecContext(ctx,
 		dialectInsertIgnorePrefix(w.Dialect)+
 			` INTO security_violation_seen (cookie_id, punish_id) VALUES (?, ?)`+
 			dialectInsertIgnore(w.Dialect, []string{"cookie_id", "punish_id"}),

@@ -80,6 +80,11 @@ func (w *AccountCookieWriter) UpdateOwnedCookie(ctx context.Context, accountID s
 	if updateErr := w.repository.UpdateFlatCookieOwned(ctx, detail, w.cookies); updateErr != nil {
 		return updateErr
 	}
+	// 手动保存表示用户已处理登录失效或风控，记录时间供平台阻断解除；自动资料刷新不经过这里。
+	// markErr 是记录错误；凭证已保存，只记录日志。
+	if markErr := w.repository.MarkManualUpdated(ctx, accountID); markErr != nil && w.logger != nil {
+		w.logger.Warn("记录手动保存 Cookie 时间失败", "cookie_id", accountID, "err", markErr)
+	}
 	// clearErr 保存旧连接 Token 清理错误；凭证已成功写入时清理失败仅记录并继续。
 	if clearErr := w.repository.ClearTokens(ctx, accountID); clearErr != nil && w.logger != nil {
 		w.logger.Warn("更新账号后清理旧连接凭证失败", "cookie_id", accountID, "err", clearErr)

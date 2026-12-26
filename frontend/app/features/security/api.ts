@@ -54,9 +54,12 @@ export const fetchSecurityViolations = async (query: SecurityViolationQuery, opt
   return response;
 };
 
-/** isAccountBlockedError 判断错误是否为平台风控或登录失效；这类错误重试无效，需先处理账号。 */
+/** ACCOUNT_BLOCKED_CODES 是账号查询已暂停、重试无效的服务端错误码。 */
+const ACCOUNT_BLOCKED_CODES: ReadonlySet<string> = new Set(['platform_risk_verification', 'platform_session_expired', 'platform_query_paused']);
+
+/** isAccountBlockedError 判断错误是否为平台风控、登录失效或令牌耗尽；这类错误重试无效，需先处理账号。 */
 export const isAccountBlockedError = (error: unknown): boolean =>
-  error instanceof ApiError && (error.code === 'platform_risk_verification' || error.code === 'platform_session_expired');
+  error instanceof ApiError && ACCOUNT_BLOCKED_CODES.has(error.code);
 
 /** fetchAccounts 返回账号选择器使用的账号摘要列表。 */
 export const fetchAccounts = async (options?: RequestControlOptions): Promise<AccountOption[]> => {

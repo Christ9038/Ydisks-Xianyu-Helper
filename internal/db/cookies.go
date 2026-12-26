@@ -214,7 +214,7 @@ func (c *Cookies) UpdateSettings(ctx context.Context, cookieID string, input Acc
 	return pausedUntil, nil
 }
 
-// CreateOwned 创建归属于 userID 的账号。冲突时绝不修改既有账号的 owner 或 cookie。
+// CreateOwned 创建归属于 userID 的账号，并把创建时间记为用户登录时间，使删除后重新添加的账号能解除旧阻断。冲突时绝不修改既有账号的 owner 或 cookie。
 func (c *Cookies) CreateOwned(ctx context.Context, cookieID, cookieValue string, userID int64) error {
 	if cookieID == "" || userID <= 0 {
 		return errors.New("账号 ID 和 user_id 不能为空")
@@ -226,9 +226,9 @@ func (c *Cookies) CreateOwned(ctx context.Context, cookieID, cookieValue string,
 	}
 	// res、err 用于本次流程后续判断的res、err
 	res, err := c.DB.ExecContext(ctx,
-		dialectInsertIgnorePrefix(c.Dialect)+` INTO cookies (id, value, user_id, updated_at)
-		 VALUES (?, ?, ?, CURRENT_TIMESTAMP)`+dialectInsertIgnore(c.Dialect, []string{"id"}),
-		cookieID, encrypted, userID)
+		dialectInsertIgnorePrefix(c.Dialect)+` INTO cookies (id, value, user_id, manual_updated_at, updated_at)
+		 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`+dialectInsertIgnore(c.Dialect, []string{"id"}),
+		cookieID, encrypted, userID, time.Now().UnixNano())
 	if err != nil {
 		return err
 	}
