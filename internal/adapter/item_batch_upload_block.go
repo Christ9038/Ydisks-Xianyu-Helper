@@ -53,11 +53,13 @@ func blockCredentialScope(err error) credentialScope {
 
 // uploadCredentialFingerprint 返回 credential 在 scope 范围内的指纹，不含凭证明文；是否更新用 protocol.EvidenceUpdated 判断。
 func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, scope credentialScope) string {
+	// state 是有效凭证比较使用的凭证状态。
+	state := protocol.CredentialState{Value: credential.Value, MetadataJSON: credential.MetadataJSON, SessionRenewedAt: credential.SessionRenewedAt, ManualUpdatedAt: credential.ManualUpdatedAt}
 	switch scope {
 	case credentialScopeLogin:
-		return protocol.LoginEvidence(credential.Value, credential.MetadataJSON)
+		return protocol.LoginEvidence(state)
 	case credentialScopeRisk:
-		return protocol.RiskEvidence(credential.Value, credential.MetadataJSON)
+		return protocol.RiskEvidence(state)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
 }

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -80,5 +81,38 @@ func TestSeedBaselineIsAtomic(t *testing.T) {
 	stored, storedErr = store.SecurityViolationWatch.GetBaseline(ctx, cookieID)
 	if seenErr != nil || storedErr != nil || len(seen) != 2 || stored != baseline {
 		t.Fatalf("重新登记应写入全部编号与基线: seen=%v baseline=%+v err=%v/%v", seen, stored, seenErr, storedErr)
+	}
+}
+
+// TestCookieEvidenceTimesLeaveCredentialUntouched 验证记录续期成功与手动保存时间不改动凭证内容和版本号，且不会被后续凭证写回覆盖。
+func TestCookieEvidenceTimesLeaveCredentialUntouched(t *testing.T) {
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// store、cleanup 是测试数据库及释放函数。
+	store, cleanup := newTestDB(t)
+	defer cleanup()
+	// cookieID 是已存在的账号。
+	_, cookieID := seedAccount(t, store)
+	// seedErr 是写入初始凭证的错误。
+	if seedErr := store.Cookies.UpdateRenewalCookie(ctx, cookieID, "cookie2=a", `{"k":1}`, 1000); seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	// markErr 是记录两个时间的合并错误。
+	if markErr := errors.Join(store.Cookies.MarkSessionRenewed(ctx, cookieID), store.Cookies.MarkManualUpdated(ctx, cookieID)); markErr != nil {
+		t.Fatal(markErr)
+	}
+	// marked、markedErr 是记录后的凭证视图及读取错误。
+	marked, markedErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, cookieID)
+	if markedErr != nil || marked.SessionRenewedAt == 0 || marked.ManualUpdatedAt == 0 || marked.Value != "cookie2=a" || marked.MetadataJSON != `{"k":1}` || marked.LastRefreshAt != 1000 {
+		t.Fatalf("记录时间不应改动凭证: %+v err=%v", marked, markedErr)
+	}
+	// writeErr 是用旧元数据写回凭证的错误。
+	if writeErr := store.Cookies.UpdateRenewalCookie(ctx, cookieID, "cookie2=a", "{}", 2000); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	// after、afterErr 是写回后的运行时视图及读取错误。
+	after, afterErr := store.Cookies.GetCookieRuntimeData(ctx, cookieID)
+	if afterErr != nil || after.SessionRenewedAt != marked.SessionRenewedAt || after.ManualUpdatedAt != marked.ManualUpdatedAt {
+		t.Fatalf("凭证写回不应覆盖记录的时间: %+v err=%v", after, afterErr)
 	}
 }

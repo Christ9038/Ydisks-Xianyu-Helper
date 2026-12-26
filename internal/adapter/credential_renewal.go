@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"xianyu-go/internal/db"
-	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/renew"
 )
 
@@ -37,14 +36,17 @@ func (a *Adapter) persistProtocolRenewalResponse(ctx context.Context, d *db.Cook
 	}
 	// cookies、metadata、changed 按响应作用域和头部时间更新最新 Jar，保留并发写入的无关 Cookie。
 	cookies, metadata, changed := renew.RebaseResponseCookies(latest.Value, latest.MetadataJSON, result)
-	if result.Success {
-		// 平台可能只换发无法识别为登录凭证的 Cookie，因此明确记录续期成功，供登录失效阻断解除。
-		metadata, changed = cookierefresh.MetadataWithRenewedAt(metadata, time.Now()), true
-	}
 	if changed {
 		// saveErr 表示原子写回最新 Cookie 及完整 metadata 失败，失败时不更新调用方视图。
 		if saveErr := a.store.Cookies.UpdateRenewalCookie(ctx, d.ID, cookies, metadata, time.Now().Unix()); saveErr != nil {
 			return saveErr
+		}
+	}
+	if result.Success {
+		// 平台可能只换发无法识别为登录凭证的 Cookie，因此单独记录续期成功，供登录失效阻断解除。
+		// markErr 是记录错误；只影响阻断解除，不能把已成功的续期报告为失败。
+		if markErr := a.store.Cookies.MarkSessionRenewed(ctx, d.ID); markErr != nil {
+			a.logger.Warn("记录续期成功时间失败", "account", d.ID, "err", markErr)
 		}
 	}
 	if cookies != latest.Value && a.store.Tokens != nil {

@@ -78,7 +78,7 @@ func (c *accountTaskCoordinator) holdFingerprint(ctx context.Context, accountID 
 	if err != nil {
 		return "", err
 	}
-	return protocol.LoginEvidence(data.Value, data.MetadataJSON), nil
+	return protocol.LoginEvidence(credentialState(data)), nil
 }
 
 // blockFingerprint 返回与 block 登记口径一致的当前凭证指纹；带最短保持时长的阻断是平台风控，使用忽略签名令牌的指纹。
@@ -96,7 +96,12 @@ func (c *accountTaskCoordinator) riskCredentialFingerprint(ctx context.Context, 
 	if err != nil {
 		return "", err
 	}
-	return protocol.RiskEvidence(data.Value, data.MetadataJSON), nil
+	return protocol.RiskEvidence(credentialState(data)), nil
+}
+
+// credentialState 将数据库凭证视图转换为有效凭证比较使用的状态。
+func credentialState(data db.CookieRuntimeData) protocol.CredentialState {
+	return protocol.CredentialState{Value: data.Value, MetadataJSON: data.MetadataJSON, SessionRenewedAt: data.SessionRenewedAt, ManualUpdatedAt: data.ManualUpdatedAt}
 }
 
 // loginCredentialFingerprint 返回当前登录态指纹；读取失败返回空串，表示无法判断凭证变化。

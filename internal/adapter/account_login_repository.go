@@ -103,6 +103,15 @@ func (r *AccountLoginRepository) UpdateRenewalCookie(ctx context.Context, accoun
 	return r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, at)
 }
 
+// MarkManualUpdated 记录用户手动保存 Cookie 的时间，供平台阻断解除。
+func (r *AccountLoginRepository) MarkManualUpdated(ctx context.Context, accountID string) error {
+	// validationErr 表示数据库或 Cookie 仓储未完成装配。
+	if validationErr := r.validateCookies(); validationErr != nil {
+		return validationErr
+	}
+	return r.store.Cookies.MarkManualUpdated(ctx, accountID)
+}
+
 // ClearTokens 清理凭证变化后失效的旧 Token；未装配 Token 仓储时保持兼容空操作。
 func (r *AccountLoginRepository) ClearTokens(ctx context.Context, accountID string) error {
 	// validationErr 表示数据库适配器未完成装配。

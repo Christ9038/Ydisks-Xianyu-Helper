@@ -36,6 +36,8 @@ type CredentialRepository interface {
 	UpdateFlatCookieOwned(context.Context, *CredentialDetail, string) error
 	// UpdateRenewalCookie 保存平台返回的 Cookie 与 metadata；明文只在凭证适配器内短暂存在。
 	UpdateRenewalCookie(context.Context, string, string, string, int64) error
+	// MarkManualUpdated 记录用户手动保存 Cookie 的时间，供平台阻断解除；不改动凭证内容与版本号。
+	MarkManualUpdated(context.Context, string) error
 	// ClearTokens 清理凭证变化后失效的旧连接 Token。
 	ClearTokens(context.Context, string) error
 	// GetStatus 查询账号是否启用；数据库故障按停用处理。

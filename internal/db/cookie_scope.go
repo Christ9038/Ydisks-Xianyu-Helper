@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"xianyu-go/internal/logsafe"
 )
@@ -338,6 +339,8 @@ type CookieRuntimeData struct {
 	MetadataJSON string
 	// LastRefreshAt 是凭证最近一次写回的修订时间戳，用于拒绝旧请求覆盖新登录。
 	LastRefreshAt int64
+	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户手动保存 Cookie 的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
+	SessionRenewedAt, ManualUpdatedAt int64
 }
 
 // CookiePlatformRuntimeData 表示平台调用流程所需的最小账号视图，不包含用户名、登录密码或其他账号资料。
@@ -354,6 +357,8 @@ type CookiePlatformRuntimeData struct {
 	LastRefreshAt int64
 	// ShowBrowser 表示 token 风控恢复是否允许使用可视化浏览器。
 	ShowBrowser bool
+	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户手动保存 Cookie 的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
+	SessionRenewedAt, ManualUpdatedAt int64
 }
 
 // GetCookieRuntimeData 返回运行时所需的最小 Cookie 与 metadata 字段，并严格跳过登录密码、用户名等其他列。
@@ -364,8 +369,8 @@ func (c *Cookies) GetCookieRuntimeData(ctx context.Context, cookieID string) (Co
 	var encryptedValue, encryptedMetadata string
 	// queryErr 表示账号不存在或指纹输入查询失败的原因。
 	if queryErr := c.DB.QueryRowContext(ctx,
-		`SELECT value, COALESCE(metadata_json,''), COALESCE(last_refresh_at,0) FROM cookies WHERE id=?`, cookieID).
-		Scan(&encryptedValue, &encryptedMetadata, &data.LastRefreshAt); queryErr != nil {
+		`SELECT value, COALESCE(metadata_json,''), COALESCE(last_refresh_at,0), session_renewed_at, manual_updated_at FROM cookies WHERE id=?`, cookieID).
+		Scan(&encryptedValue, &encryptedMetadata, &data.LastRefreshAt, &data.SessionRenewedAt, &data.ManualUpdatedAt); queryErr != nil {
 		if errors.Is(queryErr, sql.ErrNoRows) {
 			return CookieRuntimeData{}, ErrNotFound
 		}
@@ -394,8 +399,8 @@ func (c *Cookies) GetCookiePlatformRuntimeData(ctx context.Context, cookieID str
 	var encryptedValue, encryptedMetadata string
 	// queryErr 表示账号不存在或平台运行时查询失败的原因。
 	if queryErr := c.DB.QueryRowContext(ctx,
-		`SELECT id, user_id, value, COALESCE(show_browser,0), COALESCE(metadata_json,''), COALESCE(last_refresh_at,0) FROM cookies WHERE id=?`, cookieID).
-		Scan(&data.ID, &data.UserID, &encryptedValue, &showBrowser, &encryptedMetadata, &data.LastRefreshAt); queryErr != nil {
+		`SELECT id, user_id, value, COALESCE(show_browser,0), COALESCE(metadata_json,''), COALESCE(last_refresh_at,0), session_renewed_at, manual_updated_at FROM cookies WHERE id=?`, cookieID).
+		Scan(&data.ID, &data.UserID, &encryptedValue, &showBrowser, &encryptedMetadata, &data.LastRefreshAt, &data.SessionRenewedAt, &data.ManualUpdatedAt); queryErr != nil {
 		if errors.Is(queryErr, sql.ErrNoRows) {
 			return CookiePlatformRuntimeData{}, ErrNotFound
 		}
@@ -413,6 +418,20 @@ func (c *Cookies) GetCookiePlatformRuntimeData(ctx context.Context, cookieID str
 		return CookiePlatformRuntimeData{}, fmt.Errorf("解密账号 %s Cookie metadata: %w", cookieID, decryptErr)
 	}
 	return data, nil
+}
+
+// MarkSessionRenewed 记录账号续期成功的时间；不改动 Cookie、metadata 与 last_refresh_at，因此不会被视为凭证变化或造成保存冲突。
+func (c *Cookies) MarkSessionRenewed(ctx context.Context, cookieID string) error {
+	// err 是更新错误；账号已删除时无需记录。
+	_, err := c.DB.ExecContext(ctx, `UPDATE cookies SET session_renewed_at=? WHERE id=?`, time.Now().UnixNano(), cookieID)
+	return err
+}
+
+// MarkManualUpdated 记录用户手动保存 Cookie 的时间，约束同 MarkSessionRenewed。
+func (c *Cookies) MarkManualUpdated(ctx context.Context, cookieID string) error {
+	// err 是更新错误；账号已删除时无需记录。
+	_, err := c.DB.ExecContext(ctx, `UPDATE cookies SET manual_updated_at=? WHERE id=?`, time.Now().UnixNano(), cookieID)
+	return err
 }
 
 // GetCookieMetadata 只返回指定账号的 Cookie metadata，供不需要 Cookie 明文的运行时写回流程使用。

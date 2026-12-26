@@ -247,7 +247,21 @@ func TestAPICookieRenewSuccessWithoutCredentialChangeKeepsRuntime(t *testing.T) 
 	// s 用于本次流程后续判断的s
 	s := NewScheduler(store, starter, nil, nil)
 	s.api = apirenew.Service{HTTPClient: srv.Client(), SilentHasLoginURL: srv.URL, RetryDelay: -1}
+	// seedErr 是写入已有刷新时间的错误；0 表示从未刷新，会被填为当前时间，不能用于验证版本号保持。
+	if seedErr := store.Cookies.UpdateRenewalCookie(context.Background(), account.ID, account.Value, account.MetadataJSON, 1000); seedErr != nil {
+		t.Fatal(seedErr)
+	}
+	// before、beforeErr 是续期前的凭证及读取错误。
+	before, beforeErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if beforeErr != nil {
+		t.Fatal(beforeErr)
+	}
 	s.apiCookieRenewOne(context.Background(), "batch-no-change", account)
+	// after、afterErr 是续期后的凭证及读取错误；必须记录续期成功，但不得改动凭证内容与手动保存所用的版本号。
+	after, afterErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if afterErr != nil || after.SessionRenewedAt == 0 || after.Value != before.Value || after.MetadataJSON != before.MetadataJSON || after.LastRefreshAt != before.LastRefreshAt {
+		t.Fatalf("续期成功记录异常: 已记录=%v 刷新时间=%d->%d err=%v", after.SessionRenewedAt != 0, before.LastRefreshAt, after.LastRefreshAt, afterErr)
+	}
 	if // got 用于本次流程后续判断的got
 	got := starter.restarts.Load(); got != 0 {
 		t.Fatalf("凭证未变化不得重启账号，restarts=%d", got)

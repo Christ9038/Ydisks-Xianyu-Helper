@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"xianyu-go/internal/xianyu/cookierefresh"
 )
@@ -45,7 +44,6 @@ func TestEvidenceUpdated(t *testing.T) {
 		{"签名令牌轮换", "cookie2=a; _m_h5_tk=t1", "", "_m_h5_tk=t2; cookie2=a", "", false, false},
 		{"失败续期写回 CSRF", "cookie2=a", "", "cookie2=a; XSRF-TOKEN=n", "", false, false},
 		{"失败续期写回疲劳时间", "cookie2=a", "", "cookie2=a; sdkSilent=9; isg=n; x5secdata=p", "", false, false},
-		{"仅记录续期成功", "cookie2=a", evidenceSnapshot(full...), "cookie2=a", cookierefresh.MetadataWithRenewedAt(evidenceSnapshot(full...), time.Unix(1, 0)), false, true},
 		{"登录 Cookie 被清除", "cookie2=a; unb=1", evidenceSnapshot(full...), "unb=1", evidenceSnapshot(full...), false, false},
 		{"快照被移除", "cookie2=a", evidenceSnapshot(full...), "cookie2=a", "", false, false},
 		{"快照重排", "", evidenceSnapshot(full...), "", evidenceSnapshot(reversed...), false, false},
@@ -57,12 +55,30 @@ func TestEvidenceUpdated(t *testing.T) {
 		{"凭证从无到有", "", "", "cookie2=a", "", true, true},
 	} {
 		if // got 是风控口径结果。
-		got := EvidenceUpdated(RiskEvidence(testCase.oldValue, testCase.oldMetadata), RiskEvidence(testCase.newValue, testCase.newMetadata)); got != testCase.risk {
+		got := EvidenceUpdated(RiskEvidence(CredentialState{Value: testCase.oldValue, MetadataJSON: testCase.oldMetadata}), RiskEvidence(CredentialState{Value: testCase.newValue, MetadataJSON: testCase.newMetadata})); got != testCase.risk {
 			t.Errorf("%s：风控更新=%v，应为 %v", testCase.name, got, testCase.risk)
 		}
 		if // got 是登录口径结果。
-		got := EvidenceUpdated(LoginEvidence(testCase.oldValue, testCase.oldMetadata), LoginEvidence(testCase.newValue, testCase.newMetadata)); got != testCase.login {
+		got := EvidenceUpdated(LoginEvidence(CredentialState{Value: testCase.oldValue, MetadataJSON: testCase.oldMetadata}), LoginEvidence(CredentialState{Value: testCase.newValue, MetadataJSON: testCase.newMetadata})); got != testCase.login {
 			t.Errorf("%s：登录更新=%v，应为 %v", testCase.name, got, testCase.login)
 		}
+	}
+}
+
+// TestEvidenceTimes 验证续期成功只解除登录失效，手动保存同时算作风控与登录失效已处理。
+func TestEvidenceTimes(t *testing.T) {
+	// base 是登记阻断时的状态；之后的状态 Cookie 均未变化。
+	base := CredentialState{Value: "cookie2=a", SessionRenewedAt: 1, ManualUpdatedAt: 1}
+	// renewed 是续期成功后的状态。
+	renewed := base
+	renewed.SessionRenewedAt = 2
+	// saved 是手动保存后的状态。
+	saved := base
+	saved.ManualUpdatedAt = 2
+	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(renewed)) || EvidenceUpdated(RiskEvidence(base), RiskEvidence(renewed)) {
+		t.Fatal("续期成功应只解除登录失效阻断")
+	}
+	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(saved)) || !EvidenceUpdated(RiskEvidence(base), RiskEvidence(saved)) {
+		t.Fatal("手动保存应解除登录失效与风控阻断")
 	}
 }

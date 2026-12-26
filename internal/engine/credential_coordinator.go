@@ -455,6 +455,9 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 	}
 	// 续期写入已经提交，迟到续期 watcher 与 Handler 回调必须在凭证锁外启动。
 	if credentialLocked {
+		if err == nil && res.Success {
+			c.markSessionRenewed(ctx)
+		}
 		credentialUnlock()
 		credentialLocked = false
 	}
@@ -496,6 +499,16 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 	return false, nil
 }
 
+// markSessionRenewed 记录账号续期成功的时间，供登录失效阻断解除；它不属于凭证内容，不会触发重连，失败只记录日志。
+func (c *credentialCoordinator) markSessionRenewed(ctx context.Context) {
+	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
+	a := c.account
+	// err 是写入错误。
+	if err := a.store.Cookies.MarkSessionRenewed(ctx, a.CookieID); err != nil {
+		a.logger.Warn("记录续期成功时间失败", "err", err)
+	}
+}
+
 // persistRenewFlatCookie 封装persistRenewFlat登录凭证业务协调。
 func (c *credentialCoordinator) persistRenewFlatCookie(ctx context.Context, newCookies string) error {
 	// a 是本凭证协调器绑定的账号 facade，提供窄 Cookie repository。
@@ -527,7 +540,7 @@ func (c *credentialCoordinator) watchPendingAPIRenew(parent context.Context, res
 func (c *credentialCoordinator) persistPendingRenewCookies(ctx context.Context, result *renew.Result) error {
 	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
 	a := c.account
-	if result == nil || len(result.SetCookies) == 0 || a.store == nil || a.store.Cookies == nil {
+	if result == nil || len(result.SetCookies) == 0 && !result.Success || a.store == nil || a.store.Cookies == nil {
 		return nil
 	}
 	// releaseRefreshGate 释放迟到 Cookie 收口占用的刷新通道令牌。
@@ -554,6 +567,9 @@ func (c *credentialCoordinator) persistPendingRenewCookies(ctx context.Context, 
 	// 下面的 UpdateRenewalCookie、运行时状态和通知顺序保持原有行为。
 	// newCookies、metadata、changed 用于本次流程后续判断的newCookies、metadata、changed
 	newCookies, metadata, changed := renew.RebaseResponseCookies(runtimeData.Value, runtimeData.MetadataJSON, result)
+	if result.Success {
+		c.markSessionRenewed(ctx)
+	}
 	if !changed {
 		return nil
 	}
