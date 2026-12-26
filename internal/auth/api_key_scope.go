@@ -17,7 +17,7 @@ func requiredAPIKeyScope(method, path string) (string, bool) {
 	// resolvers 是按业务域拆分的权限解析器，任一返回放行即采用其权限。
 	resolvers := []func(method, path string) (string, bool){
 		accountScope, itemScope, orderScope, chatScope, replyScope, automationScope, cardScope, libraryScope,
-		analyticsScope, notificationScope,
+		analyticsScope, notificationScope, violationScope,
 	}
 	// resolve 是当前业务域的权限解析器。
 	for _, resolve := range resolvers {
@@ -178,6 +178,14 @@ func analyticsScope(method, path string) (string, bool) {
 func notificationScope(method, path string) (string, bool) {
 	if method == http.MethodGet && path == "/api/v1/notifications/messages" {
 		return apikey.ScopeNotificationsRead, true
+	}
+	return "", false
+}
+
+// violationScope 只开放安全中心的只读查询（闲气值与违规记录）；申诉、整改等写操作一律不对令牌开放。
+func violationScope(method, path string) (string, bool) {
+	if method == http.MethodGet && path == "/api/v1/security/violations" {
+		return apikey.ScopeViolationsRead, true
 	}
 	return "", false
 }

@@ -5,7 +5,7 @@ import type { ThemePreference } from '../../shared/browser/themePreference';
 import type { LucideIcon } from 'lucide-react';
 import {
   Bell, Box, CreditCard, FileStack, GitCommitHorizontal, LayoutDashboard, Library, LogOut,
-  KeyRound, MessageCircleMore, MoreHorizontal, ScrollText, Settings, ShoppingBag, TrendingUp, Users, X, Zap,
+  KeyRound, MessageCircleMore, MoreHorizontal, ScrollText, Settings, ShieldCheck, ShoppingBag, TrendingUp, Users, X, Zap,
 } from 'lucide-react';
 
 /** MobileNavBuildInfo 描述移动端底部导航展示的公开构建版本信息。 */
@@ -66,6 +66,7 @@ const mobileMoreNavItems: MobileNavItem[] = [
   { id: 'delivery-templates', label: '发货模板', icon: FileStack },
   { id: 'rules', label: '自动化规则', icon: Zap },
   { id: 'notifications', label: '通知设置', icon: Bell },
+  { id: 'security', label: '安全中心', icon: ShieldCheck },
   { id: 'api-access', label: 'API 管理', icon: KeyRound },
 ];
 

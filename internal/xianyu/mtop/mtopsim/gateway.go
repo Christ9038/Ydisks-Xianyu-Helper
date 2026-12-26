@@ -120,6 +120,10 @@ const (
 	APIItemEditDetail = "mtop.idle.pc.idleitem.editDetail"
 	// APIItemEdit 以全量覆盖方式提交商品编辑。
 	APIItemEdit = "mtop.idle.pc.idleitem.edit"
+	// APIViolationList 读取安全中心违规记录。
+	APIViolationList = "mtop.idle.pc.security.violation.list"
+	// APISecurityScore 读取安全中心闲气值。
+	APISecurityScore = "mtop.idle.pc.security.score.get"
 	// APIUpload 是图片上传端点的记录名；它不是 MTOP 接口，没有签名校验。
 	APIUpload = "upload.api"
 )

@@ -41,6 +41,7 @@ const scopeOptions: APIAccessScopeOption[] = [
   { value: 'chat:manage', label: '买家备注与快捷回复', description: '维护买家备注和快捷回复，不包含向买家发送消息' },
   { value: 'analytics:read', label: '经营统计读取', description: '读取仪表盘、订单与销售统计及有效订单明细' },
   { value: 'notifications:read', label: '通知绑定读取', description: '读取账号与通知渠道的绑定摘要，不含渠道地址和密钥' },
+  { value: 'violations:read', label: '违规记录读取', description: '读取账号闲气值与违规记录（安全中心）' },
 ];
 
 // formatUnixTime 将 Unix 秒数转换为本地可读时间；0 表示没有对应记录。

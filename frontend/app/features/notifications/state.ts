@@ -96,6 +96,7 @@ export const notificationEvents: NotificationEventMeta[] = [
   { value: 'chat_message_received', label: '新消息', description: '买家发来新消息时通知；同一会话短时间连续消息会合并' },
   { value: 'chat_unanswered', label: '未回复消息', description: '买家消息没有命中任何自动回复；仅投递给 Agent 事件渠道' },
   { value: 'publish_batch_finished', label: '批量发布', description: '批量发布批次结束；仅投递给 Agent 事件渠道' },
+  { value: 'violation_detected', label: '违规通知', description: '安全中心轮询发现账号新增违规记录' },
   { value: 'token_renewal', label: '续期通知', description: 'Cookie/token 续期和自动恢复过程' },
   { value: 'system_error', label: '系统错误', description: '后台任务或系统级异常' },
 ];
