@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// defaultSecurityWatchInterval 是安全中心违规轮询的默认间隔，与账号任务风控阻断对齐为 30 分钟。
-	defaultSecurityWatchInterval = 30 * time.Minute
+	// defaultSecurityWatchInterval 是安全中心违规轮询的默认间隔（15 分钟，在违规发现及时性与平台请求频率之间折中）。
+	defaultSecurityWatchInterval = 15 * time.Minute
 	// securityHoldMinimum 是风控/会话过期/Token 耗尽后停止轮询的最短时长。
 	securityHoldMinimum = 30 * time.Minute
 )
