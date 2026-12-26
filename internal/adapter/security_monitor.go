@@ -17,6 +17,8 @@ const (
 	defaultSecurityWatchInterval = 15 * time.Minute
 	// securityHoldMinimum 是风控/会话过期/Token 耗尽后停止轮询的最短时长。
 	securityHoldMinimum = 30 * time.Minute
+	// baselineGrace 是基线之前仍视为新违规的时间窗，容纳平台延迟上榜和本机时钟偏差；更早的未见记录是后移进第 1 页的历史。
+	baselineGrace = 24 * time.Hour
 )
 
 // SecurityMonitor 定时轮询每个启用账号的安全中心，检测新增违规并推送通知。
@@ -34,7 +36,7 @@ type SecurityMonitor struct {
 	// interval 是两轮扫描之间的间隔。
 	interval time.Duration
 	// hold 记录因风控/会话过期/Token 耗尽而暂缓轮询的账号。
-	hold *securityHold
+	hold *SecurityHold
 	// now 返回当前时间，测试可注入固定时钟。
 	now func() time.Time
 	// cancel 停止轮询 goroutine。
@@ -44,12 +46,15 @@ type SecurityMonitor struct {
 }
 
 // NewSecurityMonitor 构造安全中心轮询 worker；interval 非正值时使用默认值。
-func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), interval time.Duration) *SecurityMonitor {
+func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), hold *SecurityHold, interval time.Duration) *SecurityMonitor {
 	if interval <= 0 {
 		interval = defaultSecurityWatchInterval
 	}
 	if logger == nil {
 		logger = slog.Default()
+	}
+	if hold == nil {
+		hold = NewSecurityHold(store)
 	}
 	return &SecurityMonitor{
 		store:               store,
@@ -58,7 +63,7 @@ func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *no
 		updateRunningCookie: updateRunningCookie,
 		logger:              logger,
 		interval:            interval,
-		hold:                newSecurityHold(store),
+		hold:                hold,
 		now:                 time.Now,
 	}
 }
@@ -122,6 +127,8 @@ func (m *SecurityMonitor) scan(ctx context.Context) {
 }
 
 // scanAccount 检测单个账号的新增违规并推送通知。
+// 项目所有者批准的例外：账号因消息 Token 风控停止重连（account_token_risk）时仍按间隔扫描，
+// 以便及时发现违规并下架其他账号的同款商品；扫描请求自身遇到风控仍由 hold 停止。
 func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	// 风控/会话过期/Token 耗尽后的账号在阻断期内跳过，避免每轮都向平台发起请求。
 	if m.hold.Paused(ctx, cookieID) {
@@ -173,7 +180,10 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 	if err != nil {
 		// 登记账号级阻断；写回失败不影响登记，网络错误等只影响单个会话的失败不阻断。
-		m.hold.Note(committed, err)
+		if m.hold.Note(committed, err) {
+			m.logger.Warn("安全中心违规扫描已暂停：平台要求验证或登录已失效，请处理后更新账号凭证", "account_id", cookieID, "err", err)
+			return
+		}
 		m.logger.Debug("安全中心违规列表读取失败", "account_id", cookieID, "err", err)
 		return
 	}
@@ -181,7 +191,16 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 		return
 	}
 	// 首次成功读取：只建立基线不通知历史违规；即使列表为空也写基线，避免把第一条违规当成基线吞掉。
+	// 先登记本页已有编号再写基线：中途失败时基线仍为空，下一轮重新建立。
 	if baseline == 0 {
+		// v 是基线页中的历史违规。
+		for _, v := range page.Items {
+			// markErr 保存登记历史编号的错误。
+			if markErr := m.store.SecurityViolationWatch.MarkPunishIDSeen(ctx, cookieID, v.PunishID); markErr != nil {
+				m.logger.Warn("安全中心登记历史违规编号失败", "account_id", cookieID, "err", markErr)
+				return
+			}
+		}
 		// err 保存写回轮询基线的错误。
 		if err := m.store.SecurityViolationWatch.SetBaselineTime(ctx, cookieID, m.now().UnixMilli()); err != nil {
 			m.logger.Warn("安全中心写回轮询基线失败", "account_id", cookieID, "err", err)
@@ -196,8 +215,8 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 	// v 是当前遍历的违规记录。
 	for _, v := range page.Items {
-		// 基线之前的违规视为历史，不再通知。
-		if v.PunishTime <= baseline {
+		// 远早于基线的未见编号是后移进第 1 页的历史违规，不通知；没有违规时间的记录只按编号判断。
+		if v.PunishTime > 0 && v.PunishTime < baseline-baselineGrace.Milliseconds() {
 			continue
 		}
 		// 已通知过的编号跳过，避免重复投递。
@@ -224,9 +243,16 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 }
 
-// securityHold 记录因风控、会话过期或 Token 耗尽而停止安全中心轮询的账号。
+// securityBlock 是安全中心的账号阻断事实。
+type securityBlock struct {
+	identityBlock
+	// cause 是触发阻断的平台错误，手动查询据此返回同样的停止类错误码。
+	cause error
+}
+
+// SecurityHold 记录因风控、会话过期或 Token 耗尽而停止安全中心请求的账号，由后台轮询与页面查询共用。
 // 状态只在内存中，进程重启清空；解除条件是凭证已变化且满最短时长，凭证不可读时保持阻断。
-type securityHold struct {
+type SecurityHold struct {
 	// store 读取账号凭证用于计算摘要。
 	store *db.Store
 	// now 返回当前时间，测试可替换。
@@ -234,16 +260,16 @@ type securityHold struct {
 	// mu 保护 blocks；持锁期间不读取数据库。
 	mu sync.Mutex
 	// blocks 按账号保存阻断事实。
-	blocks map[string]identityBlock
+	blocks map[string]securityBlock
 }
 
-// newSecurityHold 创建安全中心轮询阻断记录。
-func newSecurityHold(store *db.Store) *securityHold {
-	return &securityHold{store: store, now: time.Now, blocks: map[string]identityBlock{}}
+// NewSecurityHold 创建安全中心轮询阻断记录。
+func NewSecurityHold(store *db.Store) *SecurityHold {
+	return &SecurityHold{store: store, now: time.Now, blocks: map[string]securityBlock{}}
 }
 
 // fingerprint 返回账号当前凭证摘要；读取失败返回空串。
-func (h *securityHold) fingerprint(ctx context.Context, accountID string, loginOnly bool) string {
+func (h *SecurityHold) fingerprint(ctx context.Context, accountID string, loginOnly bool) string {
 	// credential、err 是凭证快照及读取错误；明文只用于计算摘要。
 	credential, err := h.store.Cookies.GetCookiePlatformRuntimeData(ctx, accountID)
 	if err != nil {
@@ -252,19 +278,24 @@ func (h *securityHold) fingerprint(ctx context.Context, accountID string, loginO
 	return uploadCredentialFingerprint(credential, loginOnly)
 }
 
-// Paused 判断账号是否仍应停止轮询，满足解除条件时同时清除记录。
-func (h *securityHold) Paused(ctx context.Context, accountID string) bool {
+// Paused 判断账号是否仍应停止请求，满足解除条件时同时清除记录。
+func (h *SecurityHold) Paused(ctx context.Context, accountID string) bool {
+	return h.Cause(ctx, accountID) != nil
+}
+
+// Cause 返回账号仍处于阻断时的触发错误；未阻断或满足解除条件时返回 nil，并清除记录。
+func (h *SecurityHold) Cause(ctx context.Context, accountID string) error {
 	h.mu.Lock()
 	// block、held 是账号阻断事实及其是否存在。
 	block, held := h.blocks[accountID]
 	h.mu.Unlock()
 	if !held {
-		return false
+		return nil
 	}
 	// current 是当前凭证摘要。
 	current := h.fingerprint(ctx, accountID, block.loginOnly)
 	if current == "" {
-		return true
+		return block.cause
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -272,25 +303,25 @@ func (h *securityHold) Paused(ctx context.Context, accountID string) bool {
 		// 登记时没有读到摘要，此刻无法证明凭证已更新，只补记比较基准。
 		block.fingerprint = current
 		h.blocks[accountID] = block
-		return true
+		return block.cause
 	}
 	if current == block.fingerprint || h.now().Before(block.heldUntil) {
-		return true
+		return block.cause
 	}
 	delete(h.blocks, accountID)
-	return false
+	return nil
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。
 // credential 是失败请求对应的凭证（含响应写回）：响应自带的轮换不会解除阻断，请求期间的重新登录则算作凭证已变化。
-func (h *securityHold) Note(credential db.CookiePlatformRuntimeData, err error) bool {
+func (h *SecurityHold) Note(credential db.CookiePlatformRuntimeData, err error) bool {
 	// expired 表示登录会话已失效。
 	expired := mtop.IsSessionExpiredErr(err)
 	if errors.Is(err, context.Canceled) || !expired && !mtop.IsRiskVerificationErr(err) && !mtop.IsMTopTokenExpiredErr(err) {
 		return false
 	}
 	// block 是以 credential 为比较基准的阻断事实。
-	block := identityBlock{fingerprint: uploadCredentialFingerprint(credential, expired), loginOnly: expired, heldUntil: h.now().Add(securityHoldMinimum)}
+	block := securityBlock{identityBlock: identityBlock{fingerprint: uploadCredentialFingerprint(credential, expired), loginOnly: expired, heldUntil: h.now().Add(securityHoldMinimum)}, cause: err}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.blocks[credential.ID] = block

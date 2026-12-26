@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
 )
+
+// securityPersistTimeout 是平台请求结束后写回 Cookie 的独立时限。
+const securityPersistTimeout = 30 * time.Second
 
 // errSecurityCredentialChanged 表示平台请求期间账号凭证已被登录或续期流程更新，本次会话不得写回。
 var errSecurityCredentialChanged = errors.New("账号凭证已变化，请重试")
@@ -27,17 +31,22 @@ type SecurityRepository struct {
 	updateRunningCookie func(context.Context, string, string)
 	// recoverExpiredSession 仅在平台明确报告 Session 过期时触发账号恢复。
 	recoverExpiredSession func(context.Context, string, error)
+	// hold 是与后台轮询共用的账号阻断记录。
+	hold *SecurityHold
 }
 
 // NewSecurityRepository 构造安全中心基础设施适配器。
-func NewSecurityRepository(store *db.Store, client func() mtop.Client, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recoverExpiredSession func(context.Context, string, error)) *SecurityRepository {
+func NewSecurityRepository(store *db.Store, client func() mtop.Client, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recoverExpiredSession func(context.Context, string, error), hold *SecurityHold) *SecurityRepository {
+	if hold == nil {
+		hold = NewSecurityHold(store)
+	}
 	if client == nil {
 		client = func() mtop.Client { return mtop.NewClient() }
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &SecurityRepository{store: store, client: client, logger: logger, updateRunningCookie: updateRunningCookie, recoverExpiredSession: recoverExpiredSession}
+	return &SecurityRepository{store: store, client: client, logger: logger, updateRunningCookie: updateRunningCookie, recoverExpiredSession: recoverExpiredSession, hold: hold}
 }
 
 // OwnsAccount 按非敏感所有者字段判断用户是否拥有账号。
@@ -69,6 +78,11 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	// unlock 在创建完整 Cookie 会话后立即释放，避免慢速平台 I/O 占用账号锁。
 	unlock()
 
+	// 账号仍处于阻断时直接返回原停止类错误，不向平台发请求；归属已由 begin 复核。
+	if cause := r.hold.Cause(ctx, query.CookieID); cause != nil {
+		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, cause)
+	}
+
 	// fetcher、ok 将基础 MTOP 客户端投影为安全中心只读能力。
 	fetcher, ok := r.mtopClient().(mtop.SecurityCenterFetcher)
 	if !ok {
@@ -85,13 +99,21 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 		score, scoreErr = fetcher.FetchSecurityScore(requestContext, latest.Value)
 	}
 
-	// finishRemote 复核账号并写回平台请求期间轮换的 Cookie 会话。
-	if persistErr := r.finishRemote(ctx, query, latest, session); persistErr != nil {
-		return securityapp.Page{}, persistErr
-	}
+	// committed、persistErr 是请求后的凭证与写回错误；平台错误优先返回，写回失败不能掩盖风控或会话失效。
+	committed, persistErr := commitSecuritySession(ctx, r.store, *latest, session, r.updateRunningCookie)
 	if pageErr != nil {
+		if persistErr != nil {
+			r.logger.Warn("安全中心写回 Cookie 失败", "account_id", query.CookieID, "err", persistErr)
+		}
+		r.hold.Note(committed, pageErr)
 		r.recoverExpired(ctx, query.CookieID, pageErr)
-		return securityapp.Page{}, securityapp.ErrPlatform
+		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, pageErr)
+	}
+	if scoreErr != nil {
+		r.hold.Note(committed, scoreErr)
+	}
+	if persistErr != nil {
+		return securityapp.Page{}, persistErr
 	}
 	if page == nil {
 		return securityapp.Page{}, securityapp.ErrPlatform
@@ -161,17 +183,14 @@ func (r *SecurityRepository) begin(ctx context.Context, query securityapp.Query)
 	return &latest, requestContext, session, unlock, nil
 }
 
-// finishRemote 在远端调用后复核账号并写回 Cookie 会话变化。
-func (r *SecurityRepository) finishRemote(ctx context.Context, query securityapp.Query, detail *db.CookiePlatformRuntimeData, session *mtop.CookieSession) error {
-	// err 保存凭证复核或写回错误；提交后的凭证视图只有轮询需要。
-	_, err := commitSecuritySession(ctx, r.store, *detail, session, r.updateRunningCookie)
-	return err
-}
-
 // commitSecuritySession 在平台请求结束后加账号锁复核凭证，仅当凭证仍是请求前的 before 时写回会话轮换的 Cookie，
 // 并在释放账号锁后把新值同步给运行中的账号实例。手动查询与后台轮询共用，防止旧会话覆盖请求期间更新的登录凭证。
 // 返回值是本次请求最终对应的凭证：写回成功时为写回后的凭证，未写回时为 before。
 func commitSecuritySession(ctx context.Context, store *db.Store, before db.CookiePlatformRuntimeData, session *mtop.CookieSession, updateRunningCookie func(context.Context, string, string)) (db.CookiePlatformRuntimeData, error) {
+	// persistCtx、persistCancel 给本地写回独立时限：页面切换或关闭不能丢掉平台已换发的 Cookie。
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), securityPersistTimeout)
+	defer persistCancel()
+	ctx = persistCtx
 	// unlock 保护凭证复核和写回，锁内不执行平台 I/O。
 	unlock := store.LockAccountCredentials(before.ID)
 	// notifyValue 保存提交成功后需要同步给运行时的最新 Cookie；通知必须在释放账号锁后执行。
@@ -219,7 +238,10 @@ func commitSecuritySession(ctx context.Context, store *db.Store, before db.Cooki
 // recoverExpired 在平台会话过期时通知账号恢复协调器。
 func (r *SecurityRepository) recoverExpired(ctx context.Context, cookieID string, err error) {
 	if r.recoverExpiredSession != nil && err != nil {
-		r.recoverExpiredSession(ctx, cookieID, err)
+		// recoverCtx、cancel 让恢复不受页面关闭影响，并保留时限。
+		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), securityPersistTimeout)
+		defer cancel()
+		r.recoverExpiredSession(recoverCtx, cookieID, err)
 	}
 }
 
