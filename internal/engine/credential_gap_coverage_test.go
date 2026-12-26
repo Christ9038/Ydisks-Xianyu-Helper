@@ -448,3 +448,24 @@ func TestPendingRenewMarksOnlyAfterSave(t *testing.T) {
 		t.Fatalf("写回成功应记录续期时间: retry=%v read=%v", retryErr, savedErr)
 	}
 }
+
+// TestLoginStatusCheckRecordsConfirmation 验证登录检查仅在平台确认登录有效时记录时间，失效与请求失败都不记录。
+func TestLoginStatusCheckRecordsConfirmation(t *testing.T) {
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// status 是平台返回的登录状态；want 表示是否应记录。
+	for status, want := range map[string]bool{
+		mtop.LoginStatusSuccess: true, mtop.LoginStatusTokenRefreshed: true,
+		mtop.LoginStatusSessionExpired: false, mtop.LoginStatusRiskRequired: false,
+	} {
+		// acc、store 是待测账号运行时及其隔离数据库。
+		acc, store := gapCredentialAccount(t, &fakeRunMtop{token: "t"})
+		acc.mtop = &statusMtop{result: &mtop.LoginStatusResult{Status: status}}
+		acc.credentials.tryLoginStatusCheck(ctx)
+		// data、err 是检查后的凭证视图及读取错误。
+		data, err := store.Cookies.GetCookieRuntimeData(ctx, "cid")
+		if err != nil || (data.LoginConfirmedAt != 0) != want {
+			t.Errorf("状态 %s：确认时间=%d，应记录=%v err=%v", status, data.LoginConfirmedAt, want, err)
+		}
+	}
+}

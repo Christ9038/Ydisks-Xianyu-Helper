@@ -3,6 +3,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	accountapp "xianyu-go/internal/application/account"
@@ -167,7 +168,11 @@ func (r *AccountLoginRepository) saveQRLoginCookie(ctx context.Context, accountI
 	if saveErr := r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, time.Now().Unix()); saveErr != nil {
 		return saveErr
 	}
-	return r.store.Cookies.MarkManualUpdated(ctx, accountID)
+	// markErr 是登录时间写入错误；新凭证已保存，只记录日志，不能把成功的登录报告为失败。
+	if markErr := r.store.Cookies.MarkManualUpdated(ctx, accountID); markErr != nil {
+		slog.Default().Warn("记录扫码登录时间失败", "account", accountID, "err", markErr)
+	}
+	return nil
 }
 
 // UpdateFlatCookieOwnedForQR 更新扫码登录已有账号的扁平 Cookie并清除快照。

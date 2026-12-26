@@ -450,6 +450,13 @@ func (s *Scheduler) loginRenewOne(ctx context.Context, batchID string, account d
 		}
 	}
 	loginHealthy = res.Status == mtop.LoginStatusSuccess || res.Status == mtop.LoginStatusTokenRefreshed
+	// 检查期间凭证被其他流程更新时，结论只针对旧凭证，不记录。
+	if loginHealthy && !credentialSnapshotChanged {
+		// confirmErr 是写入错误；只影响登录失效阻断的解除。
+		if confirmErr := s.store.Cookies.MarkLoginConfirmed(ctx, account.ID); confirmErr != nil {
+			s.logger.Warn("记录登录有效时间失败", "account", account.ID, "err", confirmErr)
+		}
+	}
 	s.addLoginLog(ctx, batchID, account.ID, res.Status, res.Message, updated, time.Since(started))
 	if res.Status == mtop.LoginStatusSessionExpired {
 		s.markSessionExpired(account.ID)

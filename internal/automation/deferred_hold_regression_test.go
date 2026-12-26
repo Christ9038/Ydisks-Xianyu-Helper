@@ -39,8 +39,8 @@ func TestSessionHoldIgnoresRotatedTokens(t *testing.T) {
 	// tasks 保存延期任务阻断。
 	tasks := &scheduler.center.taskRunner
 	save("unb=123; cookie2=old; _m_h5_tk=a_1;")
-	// before 是执行前的登录态指纹。
-	before := tasks.loginCredentialFingerprint(ctx, "cid")
+	// before 是任务开始时间。
+	before := time.Now()
 	save("unb=123; cookie2=old; _m_h5_tk=b_2;")
 	tasks.noteDeferredPlatformBlock(ctx, "cid", before, &mtop.SessionExpiredError{API: "测试接口", Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}})
 	if !scheduler.deferredAccountHeld(ctx, "cid") {
@@ -78,7 +78,7 @@ func TestManualRunSettlesDeferredHold(t *testing.T) {
 	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
 	// expired 是会话失效错误。
 	expired := &mtop.SessionExpiredError{API: "测试接口", Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}}
-	tasks.settleDeferredHoldAfterManualRun(ctx, "cid", "", risk)
+	tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), risk)
 	// created 证明没有暂停的账号不会被手动任务牵连。
 	if _, created := tasks.deferredBlocked.Load("cid"); created {
 		t.Fatal("手动任务不应新增延期暂停")
@@ -100,7 +100,7 @@ func TestManualRunSettlesDeferredHold(t *testing.T) {
 		block := heldBlock()
 		block.notified = true
 		tasks.deferredBlocked.Store("cid", block)
-		tasks.settleDeferredHoldAfterManualRun(ctx, "cid", "执行前", tc.err)
+		tasks.settleDeferredHoldAfterManualRun(ctx, "cid", time.Now(), tc.err)
 		// stored、held 是处理后的暂停。
 		stored, held := tasks.deferredBlocked.Load("cid")
 		if held != tc.held || held && !stored.(accountTaskRiskBlock).notified {

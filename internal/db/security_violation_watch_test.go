@@ -97,13 +97,13 @@ func TestCookieEvidenceTimesLeaveCredentialUntouched(t *testing.T) {
 	if seedErr := store.Cookies.UpdateRenewalCookie(ctx, cookieID, "cookie2=a", `{"k":1}`, 1000); seedErr != nil {
 		t.Fatal(seedErr)
 	}
-	// markErr 是记录两个时间的合并错误。
-	if markErr := errors.Join(store.Cookies.MarkSessionRenewed(ctx, cookieID), store.Cookies.MarkManualUpdated(ctx, cookieID)); markErr != nil {
+	// markErr 是记录三个时间的合并错误。
+	if markErr := errors.Join(store.Cookies.MarkSessionRenewed(ctx, cookieID), store.Cookies.MarkManualUpdated(ctx, cookieID), store.Cookies.MarkLoginConfirmed(ctx, cookieID)); markErr != nil {
 		t.Fatal(markErr)
 	}
 	// marked、markedErr 是记录后的凭证视图及读取错误。
 	marked, markedErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, cookieID)
-	if markedErr != nil || marked.SessionRenewedAt == 0 || marked.ManualUpdatedAt == 0 || marked.Value != "cookie2=a" || marked.MetadataJSON != `{"k":1}` || marked.LastRefreshAt != 1000 {
+	if markedErr != nil || marked.SessionRenewedAt == 0 || marked.ManualUpdatedAt == 0 || marked.LoginConfirmedAt == 0 || marked.Value != "cookie2=a" || marked.MetadataJSON != `{"k":1}` || marked.LastRefreshAt != 1000 {
 		t.Fatalf("记录时间不应改动凭证: %+v err=%v", marked, markedErr)
 	}
 	// writeErr 是用旧元数据写回凭证的错误。
@@ -112,7 +112,7 @@ func TestCookieEvidenceTimesLeaveCredentialUntouched(t *testing.T) {
 	}
 	// after、afterErr 是写回后的运行时视图及读取错误。
 	after, afterErr := store.Cookies.GetCookieRuntimeData(ctx, cookieID)
-	if afterErr != nil || after.SessionRenewedAt != marked.SessionRenewedAt || after.ManualUpdatedAt != marked.ManualUpdatedAt {
+	if afterErr != nil || after.SessionRenewedAt != marked.SessionRenewedAt || after.ManualUpdatedAt != marked.ManualUpdatedAt || after.LoginConfirmedAt != marked.LoginConfirmedAt {
 		t.Fatalf("凭证写回不应覆盖记录的时间: %+v err=%v", after, afterErr)
 	}
 }

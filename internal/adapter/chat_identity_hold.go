@@ -89,14 +89,19 @@ func (h *chatIdentityHold) settle(accountID string, block identityBlock, current
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。
-func (h *chatIdentityHold) Note(ctx context.Context, accountID string, err error) bool {
+// startedAt 是失败请求的开始时间，之后完成的登录或续期不计入基准，满最短时长后即可解除。
+func (h *chatIdentityHold) Note(ctx context.Context, accountID string, startedAt time.Time, err error) bool {
 	if errors.Is(err, context.Canceled) || !IsBatchAbortError(err) {
 		return false
 	}
 	// scope 是凭证比较范围；以响应写回后的凭证为基准，避免响应自带的 Cookie 轮换直接解除阻断。
 	scope := blockCredentialScope(err)
 	// block 是本次登记的阻断事实。
-	block := identityBlock{fingerprint: h.fingerprint(ctx, accountID, scope), scope: scope, heldUntil: h.now().Add(identityHoldMinimum)}
+	block := identityBlock{scope: scope, heldUntil: h.now().Add(identityHoldMinimum)}
+	// credential、readErr 是响应写回后的凭证及读取错误；读取失败时摘要留空，之后补记。
+	if credential, readErr := h.store.Cookies.GetCookiePlatformRuntimeData(ctx, accountID); readErr == nil {
+		block.fingerprint = credentialStateFingerprint(platformCredentialState(credential).AsOf(startedAt), scope)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.blocks[accountID] = block

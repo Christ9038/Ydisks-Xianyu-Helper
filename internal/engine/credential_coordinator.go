@@ -244,6 +244,8 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 			}
 		}
 	}
+	// loginConfirmed 表示平台确认请求所用凭证的登录有效；凭证已被其他流程更新时 cookieSession 已清空，不作结论。
+	loginConfirmed := cookieSession != nil && err == nil && res != nil && (res.Status == mtop.LoginStatusSuccess || res.Status == mtop.LoginStatusTokenRefreshed)
 	if cookieSession != nil {
 		// value、snapshot、changed 用于本次流程后续判断的value、snapshot、changed
 		value, snapshot, changed := cookieSession.State()
@@ -257,6 +259,9 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 			persistErr := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, value, metadata, time.Now().Unix()); persistErr != nil {
 				a.logger.Warn("登录态检查保存响应 Cookie Jar 失败", "err", persistErr)
 				return loginStatusCheckResult{}
+			}
+			if loginConfirmed {
+				c.markLoginConfirmed(ctx)
 			}
 			a.replaceCredentialState(value, credentialStateFingerprint(value, metadata))
 			a.clearTokenCache(ctx)
@@ -274,6 +279,9 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 				sessionExpired: mtop.IsSessionExpiredErr(err) || (err == nil && res != nil && res.Status == mtop.LoginStatusSessionExpired),
 			}
 		}
+	}
+	if loginConfirmed {
+		c.markLoginConfirmed(ctx)
 	}
 	// 以下恢复路径会触发可扩展 Handler；提交阶段已经结束，必须先释放凭证锁。
 	if credentialLocked {
@@ -506,6 +514,16 @@ func (c *credentialCoordinator) markSessionRenewed(ctx context.Context) {
 	// err 是写入错误。
 	if err := a.store.Cookies.MarkSessionRenewed(ctx, a.CookieID); err != nil {
 		a.logger.Warn("记录续期成功时间失败", "err", err)
+	}
+}
+
+// markLoginConfirmed 记录平台确认登录有效的时间，供登录失效阻断解除，失败只记录日志。
+func (c *credentialCoordinator) markLoginConfirmed(ctx context.Context) {
+	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
+	a := c.account
+	// err 是写入错误。
+	if err := a.store.Cookies.MarkLoginConfirmed(ctx, a.CookieID); err != nil {
+		a.logger.Warn("记录登录有效时间失败", "err", err)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestDeferredHoldStopsProbingAcrossScans(t *testing.T) {
 	}
 }
 
-// TestNoteDeferredPlatformBlockByKind 验证会话失效以执行前指纹为准且无最短时长，指纹不可读时保持阻断，普通错误不登记。
+// TestNoteDeferredPlatformBlockByKind 验证会话失效以执行前的登录记录为准且无最短时长，指纹不可读时保持阻断，普通错误不登记。
 func TestNoteDeferredPlatformBlockByKind(t *testing.T) {
 	// store、cleanup 是隔离数据库。
 	store, cleanup := newAutomationTestStore(t)
@@ -109,28 +110,75 @@ func TestNoteDeferredPlatformBlockByKind(t *testing.T) {
 	scheduler := &Scheduler{center: New(store, nil, nil)}
 	// tasks 是保存阻断表的协调器。
 	tasks := &scheduler.center.taskRunner
-	tasks.noteDeferredPlatformBlock(ctx, "cid", "", errors.New("temporary"))
+	tasks.noteDeferredPlatformBlock(ctx, "cid", time.Now(), errors.New("temporary"))
 	if scheduler.deferredAccountHeld(ctx, "cid") {
 		t.Fatal("普通错误不应阻断")
 	}
 	// expired 是会话失效错误。
 	expired := &mtop.SessionExpiredError{API: "测试接口", Ret: []string{"FAIL_SYS_SESSION_EXPIRED::Session过期"}}
-	tasks.noteDeferredPlatformBlock(ctx, "cid", tasks.loginCredentialFingerprint(ctx, "cid"), expired)
+	tasks.noteDeferredPlatformBlock(ctx, "cid", time.Now(), expired)
 	if !scheduler.deferredAccountHeld(ctx, "cid") {
 		t.Fatal("凭证未变化应保持暂停")
 	}
-	tasks.noteDeferredPlatformBlock(ctx, "cid", "执行前的旧指纹", expired)
+	// started 是任务开始时间，续期在其后完成。
+	started := time.Now()
+	// renewErr 是记录续期成功的错误。
+	if renewErr := store.Cookies.MarkSessionRenewed(ctx, "cid"); renewErr != nil {
+		t.Fatal(renewErr)
+	}
+	tasks.noteDeferredPlatformBlock(ctx, "cid", started, expired)
 	if scheduler.deferredAccountHeld(ctx, "cid") {
 		t.Fatal("执行中已续期应放行")
 	}
 	// risk 是风控错误；账号不存在时指纹不可读。
 	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
-	tasks.noteDeferredPlatformBlock(ctx, "missing", tasks.loginCredentialFingerprint(ctx, "missing"), risk)
+	tasks.noteDeferredPlatformBlock(ctx, "missing", time.Now(), risk)
 	if !scheduler.deferredAccountHeld(ctx, "missing") {
 		t.Fatal("指纹不可读应保持暂停")
 	}
 	tasks.deferredBlocked.Store("missing", accountTaskRiskBlock{fingerprint: "x"})
 	if !scheduler.deferredAccountHeld(ctx, "missing") {
 		t.Fatal("复核时凭证不可读应保持暂停")
+	}
+}
+
+// TestRiskHoldsCountLoginDuringTask 验证任务执行期间完成的登录在满最短时长后解除两类风控阻断，任务开始前的登录不解除。
+func TestRiskHoldsCountLoginDuringTask(t *testing.T) {
+	// store、cleanup 是隔离数据库。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// tasks 是被测协调器。
+	tasks := &New(store, nil, nil).taskRunner
+	// before 是登录前的任务开始时间。
+	before := time.Now()
+	// loginErr 是记录用户重新登录的错误。
+	if loginErr := store.Cookies.MarkManualUpdated(ctx, "cid"); loginErr != nil {
+		t.Fatal(loginErr)
+	}
+	// risk 是平台风控错误。
+	risk := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
+	// startedAt 依次为登录后与登录前的任务开始时间。
+	for _, startedAt := range []time.Time{time.Now(), before} {
+		tasks.noteAccountTaskRisk(ctx, "cid", startedAt, risk)
+		tasks.noteDeferredPlatformBlock(ctx, "cid", startedAt, risk)
+		// holds 是待检查的阻断表。
+		for _, holds := range []*sync.Map{&tasks.riskBlocked, &tasks.deferredBlocked} {
+			// stored、found 是已登记的阻断。
+			stored, found := holds.Load("cid")
+			if !found {
+				t.Fatal("应登记风控阻断")
+			}
+			// block 是最短时长已过的副本。
+			block := stored.(accountTaskRiskBlock)
+			block.blockedAt = time.Now().Add(-accountTaskRiskMinHold)
+			holds.Store("cid", block)
+			// held、err 是阻断判断结果。
+			held, err := tasks.platformHoldActive(ctx, holds, "cid")
+			if err != nil || held == startedAt.Equal(before) {
+				t.Fatalf("开始早于登录=%v 时阻断=%v err=%v", startedAt.Equal(before), held, err)
+			}
+		}
 	}
 }

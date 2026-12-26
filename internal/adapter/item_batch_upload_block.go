@@ -53,15 +53,23 @@ func blockCredentialScope(err error) credentialScope {
 
 // uploadCredentialFingerprint 返回 credential 在 scope 范围内的指纹，不含凭证明文；是否更新用 protocol.EvidenceUpdated 判断。
 func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, scope credentialScope) string {
-	// state 是有效凭证比较使用的凭证状态。
-	state := protocol.CredentialState{Value: credential.Value, MetadataJSON: credential.MetadataJSON, SessionRenewedAt: credential.SessionRenewedAt, ManualUpdatedAt: credential.ManualUpdatedAt}
+	return credentialStateFingerprint(platformCredentialState(credential), scope)
+}
+
+// platformCredentialState 将数据库凭证视图转换为有效凭证比较使用的状态。
+func platformCredentialState(credential db.CookiePlatformRuntimeData) protocol.CredentialState {
+	return protocol.CredentialState{Value: credential.Value, MetadataJSON: credential.MetadataJSON, SessionRenewedAt: credential.SessionRenewedAt, ManualUpdatedAt: credential.ManualUpdatedAt, LoginConfirmedAt: credential.LoginConfirmedAt}
+}
+
+// credentialStateFingerprint 返回 state 在 scope 范围内的指纹，含义同 uploadCredentialFingerprint。
+func credentialStateFingerprint(state protocol.CredentialState, scope credentialScope) string {
 	switch scope {
 	case credentialScopeLogin:
 		return protocol.LoginEvidence(state)
 	case credentialScopeRisk:
 		return protocol.RiskEvidence(state)
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(state.Value+"\x00"+state.MetadataJSON)))
 }
 
 // blockUpload 登记账号的上传阻断；before 是请求前的凭证。
@@ -76,7 +84,7 @@ func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.Cookie
 		if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID); readErr == nil {
 			credential = current
 			// 沿用请求前的登录与续期时间，请求期间完成的登录才会被识别为更新。
-			credential.SessionRenewedAt, credential.ManualUpdatedAt = before.SessionRenewedAt, before.ManualUpdatedAt
+			credential.SessionRenewedAt, credential.ManualUpdatedAt, credential.LoginConfirmedAt = before.SessionRenewedAt, before.ManualUpdatedAt, before.LoginConfirmedAt
 		}
 	}
 	if mtop.IsRiskVerificationErr(uploadErr) {

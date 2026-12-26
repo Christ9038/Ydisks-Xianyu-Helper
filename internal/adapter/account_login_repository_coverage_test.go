@@ -169,3 +169,24 @@ func TestQRLoginRecordsUserLoginTime(t *testing.T) {
 		previous = data.ManualUpdatedAt
 	}
 }
+
+// TestQRLoginSucceedsWhenTimeRecordFails 验证新凭证已保存时，登录时间记录失败不会把扫码登录报告为失败。
+func TestQRLoginSucceedsWhenTimeRecordFails(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// triggerErr 是创建只拦截登录时间写入的触发器的错误。
+	if _, triggerErr := store.DB.ExecContext(ctx, `CREATE TRIGGER block_login_time BEFORE UPDATE OF manual_updated_at ON cookies BEGIN SELECT RAISE(ABORT, '写入失败'); END`); triggerErr != nil {
+		t.Fatal(triggerErr)
+	}
+	// saveErr 是扫码凭证写回错误。
+	if saveErr := NewQRLoginRepository(store).UpdateFlatCookieOwned(ctx, "cid", "sid=new"); saveErr != nil {
+		t.Fatalf("凭证已保存，不应报告失败: %v", saveErr)
+	}
+	// value、err 是已保存的 Cookie 及读取错误。
+	if value, err := store.Cookies.GetValue(ctx, "cid"); err != nil || value != "sid=new" {
+		t.Fatalf("新凭证未保存: err=%v", err)
+	}
+}

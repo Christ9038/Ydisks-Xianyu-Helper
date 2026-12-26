@@ -118,18 +118,19 @@ type accountTaskCoordinator struct {
 }
 
 // noteAccountTaskRisk 在账号任务返回平台风控验证错误时登记账号级阻断；其他错误不做任何处理。
-// ctx 仅用于读取凭证指纹；taskErr 是任务返回的原始错误。阻断后调度扫描不再为该账号请求平台，
+// ctx 仅用于读取凭证指纹；startedAt 是任务开始时间，之后完成的登录或续期不计入基准；taskErr 是任务返回的原始错误。阻断后调度扫描不再为该账号请求平台，
 // 直到用户更新凭证（且超过最短保持时长）或手动执行一次任务。
-func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accountID string, taskErr error) {
+func (c *accountTaskCoordinator) noteAccountTaskRisk(ctx context.Context, accountID string, startedAt time.Time, taskErr error) {
 	if taskErr == nil || !mtop.IsRiskVerificationErr(taskErr) {
 		return
 	}
-	// fingerprint 是当前凭证指纹；读取失败时留空，阻断只能由手动执行解除，避免在无法判断凭证是否变化时误放行。
-	fingerprint, fingerprintErr := c.riskCredentialFingerprint(ctx, accountID)
-	if fingerprintErr != nil {
-		fingerprint = ""
+	// block 是本次登记的风控阻断。
+	block := accountTaskRiskBlock{blockedAt: time.Now(), minHold: accountTaskRiskMinHold}
+	// fingerprint 是任务开始时的凭证指纹；读取失败时留空，阻断只能由手动执行解除，避免在无法判断凭证是否变化时误放行。
+	if fingerprint, fingerprintErr := c.blockFingerprint(ctx, accountID, block, startedAt); fingerprintErr == nil {
+		block.fingerprint = fingerprint
 	}
-	c.riskBlocked.Store(accountID, accountTaskRiskBlock{fingerprint: fingerprint, blockedAt: time.Now(), minHold: accountTaskRiskMinHold})
+	c.riskBlocked.Store(accountID, block)
 	c.logger.Warn("账号任务命中平台风控验证，已暂停该账号的自动评价与擦亮；请通过验证并更新 Cookie，或在确认恢复后手动执行任务", "account", accountID)
 }
 
@@ -153,7 +154,7 @@ func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *
 		return true, nil
 	}
 	// current、fingerprintErr 是当前凭证指纹及读取错误；无法确认凭证变化时不得放行。
-	current, fingerprintErr := c.blockFingerprint(ctx, accountID, block)
+	current, fingerprintErr := c.blockFingerprint(ctx, accountID, block, time.Time{})
 	if fingerprintErr != nil {
 		return true, fingerprintErr
 	}
@@ -198,8 +199,8 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	}
 	// 手动执行是用户明确发起的单次操作，视为用户已确认风控解除；若平台仍要求验证，本次执行会重新登记阻断。
 	c.riskBlocked.Delete(accountID)
-	// loginBefore 是执行前的登录态指纹；延期任务的暂停要等本次执行证明平台可用后才解除。
-	loginBefore := c.loginCredentialFingerprint(ctx, accountID)
+	// startedAt 是执行开始时间；延期任务的暂停要等本次执行证明平台可用后才解除。
+	startedAt := time.Now()
 	// settings、err 用于本次流程后续判断的settings、err
 	settings, err := c.repository.Get(ctx, accountID)
 	if err != nil {
@@ -207,7 +208,7 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	}
 	// summary、runErr 是本次手动执行结果。
 	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType)
-	c.settleDeferredHoldAfterManualRun(ctx, accountID, loginBefore, runErr)
+	c.settleDeferredHoldAfterManualRun(ctx, accountID, startedAt, runErr)
 	return summary, runErr
 }
 
@@ -225,6 +226,8 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 		summary AccountTaskSummary
 		err     error
 	)
+	// startedAt 是任务开始时间，用于识别执行期间完成的登录或续期。
+	startedAt := time.Now()
 	switch taskType {
 	case TaskAutoRate:
 		summary, err = c.runAutoRate(ctx, settings)
@@ -235,7 +238,7 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 	default:
 		return AccountTaskSummary{TaskType: taskType}, fmt.Errorf("不支持的账号任务: %s", taskType)
 	}
-	c.noteAccountTaskRisk(ctx, settings.CookieID, err)
+	c.noteAccountTaskRisk(ctx, settings.CookieID, startedAt, err)
 	if err != nil && mtop.IsSessionExpiredErr(err) {
 		err = c.recoverAccountTaskCredential(ctx, settings.CookieID, err)
 	}
@@ -329,9 +332,11 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
 				continue
 			}
+			// startedAt 是擦亮开始时间，用于识别执行期间完成的登录或续期。
+			startedAt := time.Now()
 			// polishSummary、taskErr 保存本轮擦亮结果及其错误；成功结果必须落一条可检索日志。
 			polishSummary, taskErr := c.runAutoPolish(ctx, setting, now, false)
-			c.noteAccountTaskRisk(ctx, setting.CookieID, taskErr)
+			c.noteAccountTaskRisk(ctx, setting.CookieID, startedAt, taskErr)
 			if taskErr != nil && mtop.IsSessionExpiredErr(taskErr) {
 				taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
 			}

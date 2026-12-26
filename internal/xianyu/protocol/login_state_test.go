@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/xianyu/cookierefresh"
 )
@@ -79,5 +80,22 @@ func TestEvidenceTimes(t *testing.T) {
 	}
 	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(saved)) || !EvidenceUpdated(RiskEvidence(base), RiskEvidence(saved)) {
 		t.Fatal("用户重新登录应解除登录失效与风控阻断")
+	}
+}
+
+// TestLoginConfirmedAndAsOf 验证平台确认登录有效只解除登录失效，且请求开始后的记录不进入阻断基准。
+func TestLoginConfirmedAndAsOf(t *testing.T) {
+	// started 是请求开始时间；current 含请求前的续期与请求期间的登录、确认。
+	started := time.Unix(0, 10)
+	// current 是请求失败时读到的状态。
+	current := CredentialState{SessionRenewedAt: 9, ManualUpdatedAt: 10, LoginConfirmedAt: 12}
+	// want 是请求开始时的状态。
+	if want := (CredentialState{SessionRenewedAt: 9}); current.AsOf(started) != want {
+		t.Fatalf("基准应只保留请求开始前的记录: %+v", current.AsOf(started))
+	}
+	// confirmed 是只新增登录确认的状态。
+	confirmed := CredentialState{LoginConfirmedAt: 12}
+	if !EvidenceUpdated(LoginEvidence(CredentialState{}), LoginEvidence(confirmed)) || EvidenceUpdated(RiskEvidence(CredentialState{}), RiskEvidence(confirmed)) {
+		t.Fatal("平台确认登录有效应只解除登录失效阻断")
 	}
 }

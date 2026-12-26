@@ -547,7 +547,7 @@ func TestSecurityHoldIgnoresSigningTokenRotation(t *testing.T) {
 	// risk 是平台风控错误。
 	risk := errors.New("mtop 错误: RGV587_ERROR::SM")
 	security.Note(credential, risk)
-	chat.Note(ctx, "cid", risk)
+	chat.Note(ctx, "cid", time.Now(), risk)
 	now = now.Add(time.Hour)
 	saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t2")
 	if !security.Paused(ctx, "cid") || !chat.Paused(ctx, "cid") {
@@ -574,12 +574,12 @@ func TestPlatformHoldKeepsConcurrentBlock(t *testing.T) {
 	// credential 是登记使用的凭证。
 	credential := db.CookiePlatformRuntimeData{ID: "cid", Value: "unb=1"}
 	security.Note(credential, risk)
-	chat.Note(ctx, "cid", risk)
+	chat.Note(ctx, "cid", time.Now(), risk)
 	// oldSecurity、oldChat 是并发判断先读到的旧登记。
 	oldSecurity, oldChat := security.blocks["cid"], chat.blocks["cid"]
 	now = now.Add(time.Hour)
 	security.Note(credential, latest)
-	chat.Note(ctx, "cid", latest)
+	chat.Note(ctx, "cid", time.Now(), latest)
 	// cause 是旧判断得到的阻断原因，必须来自最新登记。
 	if cause := security.settle("cid", oldSecurity, "已更新"); !errors.Is(cause, latest) || security.blocks["cid"] == nil {
 		t.Fatalf("新登记的安全中心阻断被旧判断删除: %v", cause)
@@ -987,5 +987,32 @@ func TestSecurityRiskReleasesAfterRenewal(t *testing.T) {
 	now = now.Add(time.Hour)
 	if !hold.Paused(ctx, "cid") {
 		t.Fatal("失败续期换发的登录 Cookie 不得解除风控阻断")
+	}
+}
+
+// TestSecurityMonitorTimelessSeenDoesNotProveHistory 验证旧基线下只有没有时间的已见编号时，仍补记历史，不误报旧违规。
+func TestSecurityMonitorTimelessSeenDoesNotProveHistory(t *testing.T) {
+	// ctx、now 是测试上下文与旧基线时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// client 返回已通知过的无时间违规与两条未登记的历史违规。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{Items: []mtop.Violation{
+		violation("notified", 0, 0), violation("recent-old", now.UnixMilli()-3_600_000, 0), violation("old", now.Add(-72*time.Hour).UnixMilli(), 0),
+	}}}
+	// repo 记录通知入队次数。
+	repo := &fakeNotifyRepository{}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, repo, now.Add(time.Hour))
+	defer cleanup()
+	// insertErr 是写入旧版本基线行的错误。
+	if _, insertErr := store.DB.ExecContext(ctx, `INSERT INTO security_violation_watch (cookie_id, baseline_time_ms) VALUES ('cid', ?)`, now.UnixMilli()); insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	// markErr 是登记已通知编号的错误。
+	if markErr := store.SecurityViolationWatch.MarkPunishIDSeen(ctx, "cid", "notified"); markErr != nil {
+		t.Fatal(markErr)
+	}
+	monitor.scan(ctx)
+	if repo.enqueued != 0 {
+		t.Fatalf("历史违规不应通知，实际 %d 次", repo.enqueued)
 	}
 }

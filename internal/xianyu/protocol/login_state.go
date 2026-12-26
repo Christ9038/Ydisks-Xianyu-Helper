@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"xianyu-go/internal/xianyu/cookierefresh"
 )
@@ -19,11 +20,22 @@ type CredentialState struct {
 	Value string
 	// MetadataJSON 是可能含完整 Cookie 快照的元数据。
 	MetadataJSON string
-	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户重新登录（扫码或手动保存 Cookie）的时间，0 表示没有记录。
-	SessionRenewedAt, ManualUpdatedAt int64
+	// SessionRenewedAt、ManualUpdatedAt、LoginConfirmedAt 是最近一次续期成功、用户重新登录（扫码或手动保存 Cookie）与平台确认登录有效的 Unix 纳秒时间，0 表示没有记录。
+	SessionRenewedAt, ManualUpdatedAt, LoginConfirmedAt int64
 }
 
-// RiskEvidence 返回能证明风控可以重试的凭证指纹：登录恢复证据（见 LoginEvidence），以及安全验证放行票据（含 metadata 快照中的各域）。
+// AsOf 返回去掉 at 及之后各时间记录的状态（部分系统时钟只精确到微秒，相等时按之后处理），作为阻断基准：请求开始后才完成的登录或续期不会被基准吸收，之后仍算更新。
+func (s CredentialState) AsOf(at time.Time) CredentialState {
+	// recorded 逐个指向时间记录。
+	for _, recorded := range []*int64{&s.SessionRenewedAt, &s.ManualUpdatedAt, &s.LoginConfirmedAt} {
+		if *recorded >= at.UnixNano() {
+			*recorded = 0
+		}
+	}
+	return s
+}
+
+// RiskEvidence 返回能证明风控可以重试的凭证指纹：用户重新登录与续期成功时间，以及安全验证放行票据（含 metadata 快照中的各域）。
 // 自动续期成功也算，使账号无需人工处理即可恢复；最短保持时长由各阻断登记负责。结果供 EvidenceUpdated 比较，不含明文。
 func RiskEvidence(state CredentialState) string {
 	// items 是登录恢复时间与各处放行票据的摘要。
@@ -37,10 +49,11 @@ func RiskEvidence(state CredentialState) string {
 	return joinEvidence(items)
 }
 
-// LoginEvidence 返回能证明登录已恢复的凭证指纹：用户重新登录时间与续期成功时间。
+// LoginEvidence 返回能证明登录已恢复的凭证指纹：用户重新登录、续期成功，以及平台确认登录有效的时间。
+// 平台确认登录有效不能证明风控已过，因此不进入 RiskEvidence。
 // Cookie 变化本身（包括 cookie2 等登录 Cookie）不算：平台会自行换发，失败的续期也会写回。
 func LoginEvidence(state CredentialState) string {
-	return joinEvidence(loginEvidenceItems(state))
+	return joinEvidence(appendEvidence(loginEvidenceItems(state), "login_confirmed_at", evidenceTime(state.LoginConfirmedAt)))
 }
 
 // loginEvidenceItems 返回用户重新登录时间与续期成功时间的摘要。

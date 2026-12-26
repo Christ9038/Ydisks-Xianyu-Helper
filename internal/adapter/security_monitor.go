@@ -266,9 +266,9 @@ func (m *SecurityMonitor) seedBaseline(ctx context.Context, cookieID string, bas
 	registered, history := false, hasMore
 	// v 是本页的违规记录。
 	for _, v := range page.Items {
-		// known 表示该编号已登记；基线之后的已见编号只说明通知过，不能证明历史已登记。
+		// known 表示该编号已登记；基线之后或没有时间的已见编号可能只是通知过，不能证明历史已登记。
 		_, known := seen[v.PunishID]
-		registered = registered || !firstRead && known && v.PunishTime <= baseline.TimeMs
+		registered = registered || !firstRead && known && v.PunishTime > 0 && v.PunishTime <= baseline.TimeMs
 		history = history || v.PunishTime > 0 && v.PunishTime <= baseline.HistoryBeforeMs
 	}
 	// backfill 表示需要把本页历史记录登记为已见。

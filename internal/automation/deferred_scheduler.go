@@ -113,13 +113,13 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			task.Raw = map[string]any{}
 		}
 		task.Raw["automation_deferred_replay"] = true
-		// loginBefore 是执行前的登录态指纹，用于识别执行中已完成的续期。
-		loginBefore := s.center.taskRunner.loginCredentialFingerprint(ctx, pending.CookieID)
+		// startedAt 是执行开始时间，平台阻断时用于识别执行期间完成的登录或续期。
+		startedAt := time.Now()
 		// deferredAgain、runErr 用于本次流程后续判断的deferredAgain、runErr
 		deferredAgain, runErr := s.center.handleTask(ctx, task)
 		if isPlatformBlockErr(runErr) {
 			blockedAccounts[pending.CookieID] = struct{}{}
-			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, loginBefore, runErr)
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, startedAt, runErr)
 		}
 		if deferredAgain {
 			// handleTask 已按新的 paused_until 重置同一任务；当前 claim 不再删除。

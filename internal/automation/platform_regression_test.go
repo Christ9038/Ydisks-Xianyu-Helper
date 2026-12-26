@@ -329,11 +329,11 @@ func TestPlatformRegressionRiskBlockLifecycle(t *testing.T) {
 		coordinator.riskBlocked.Store(platformAccountID, block)
 	}
 
-	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, errors.New("普通业务失败"))
+	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, time.Now(), errors.New("普通业务失败"))
 	if blocked() {
 		t.Fatal("非风控错误不得登记阻断")
 	}
-	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, riskErr)
+	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, time.Now(), riskErr)
 	if !blocked() {
 		t.Fatal("风控错误应登记阻断")
 	}
@@ -444,7 +444,7 @@ func TestPlatformRegressionRiskBlockWithoutReadableCredential(t *testing.T) {
 	flow.gateway.SetRiskControl(platformSellerID, true)
 	// riskErr 是平台风控验证错误。
 	_, riskErr := flow.gateway.Client().FetchAllItems(flow.scopedCtx(), flow.gateway.Cookie(platformSellerID), 20, 1)
-	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, riskErr)
+	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, time.Now(), riskErr)
 	// stored 是登记的阻断事实；把阻断时间拨回到最短保持时长之前，使判断必须读取当前凭证指纹。
 	stored, _ := coordinator.riskBlocked.Load(platformAccountID)
 	// block 是待改写阻断时间的事实副本。
@@ -462,7 +462,7 @@ func TestPlatformRegressionRiskBlockWithoutReadableCredential(t *testing.T) {
 	}
 
 	coordinator.riskBlocked.Delete(platformAccountID)
-	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, riskErr)
+	coordinator.noteAccountTaskRisk(flow.ctx, platformAccountID, time.Now(), riskErr)
 	// unreadable 是凭证不可读时登记的阻断事实，指纹必须为空。
 	unreadable, found := coordinator.riskBlocked.Load(platformAccountID)
 	if !found || unreadable.(accountTaskRiskBlock).fingerprint != "" {

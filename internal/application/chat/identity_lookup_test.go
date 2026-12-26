@@ -123,7 +123,7 @@ func (h *fakeHold) Paused(context.Context, string) bool {
 }
 
 // Note 把 errRisk 视为账号级阻断。
-func (h *fakeHold) Note(_ context.Context, _ string, err error) bool {
+func (h *fakeHold) Note(_ context.Context, _ string, _ time.Time, err error) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.paused = errors.Is(err, errRisk)

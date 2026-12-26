@@ -12,9 +12,9 @@ import (
 )
 
 // noteDeferredPlatformBlock 在延期任务返回平台阻断错误时登记跨扫描的账号级阻断；其他错误不处理。
-// loginBefore 是执行前的登录态指纹：会话失效以它为准，执行中已成功续期的账号下一轮即可恢复；
-// Token 失效以执行后的完整指纹为准，风控以执行后忽略签名令牌的指纹为准，且另须保持至少 accountTaskRiskMinHold，避免响应自带的 Cookie 轮换被当成用户已处理。
-func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, accountID, loginBefore string, taskErr error) {
+// startedAt 是任务开始时间，之后完成的登录或续期不计入基准：会话失效时下一轮即可恢复，风控另须保持至少 accountTaskRiskMinHold。
+// Token 失效以执行后的完整指纹为准，避免响应自带的 Cookie 轮换被当成用户已处理。
+func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, accountID string, startedAt time.Time, taskErr error) {
 	if !isPlatformBlockErr(taskErr) {
 		return
 	}
@@ -25,21 +25,17 @@ func (c *accountTaskCoordinator) noteDeferredPlatformBlock(ctx context.Context, 
 	if risk {
 		block.minHold = accountTaskRiskMinHold
 	}
-	if !risk && mtop.IsSessionExpiredErr(taskErr) {
-		block.loginOnly, block.fingerprint = true, loginBefore
-	} else {
-		// after、afterErr 是执行后与解除判断同口径的凭证指纹及读取错误；读取失败时留空等待补记。
-		after, afterErr := c.blockFingerprint(ctx, accountID, block)
-		if afterErr == nil {
-			block.fingerprint = after
-		}
+	block.loginOnly = !risk && mtop.IsSessionExpiredErr(taskErr)
+	// baseline、baselineErr 是与解除判断同口径的基准指纹及读取错误；读取失败时留空等待补记。
+	if baseline, baselineErr := c.blockFingerprint(ctx, accountID, block, startedAt); baselineErr == nil {
+		block.fingerprint = baseline
 	}
 	c.deferredBlocked.Store(accountID, block)
 }
 
 // settleDeferredHoldAfterManualRun 按手动执行结果处理延期任务的暂停：平台仍阻断时按新错误续记并沿用已通知标记，
 // 本地已知会话失效时原样保留，其余情况视为用户确认恢复而解除。账号原本没有暂停时不新增登记。
-func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Context, accountID, loginBefore string, runErr error) {
+func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Context, accountID string, startedAt time.Time, runErr error) {
 	// stored、found 是执行前登记的阻断。
 	stored, found := c.deferredBlocked.Load(accountID)
 	if !found || errors.Is(runErr, errAccountTaskSessionInvalid) {
@@ -49,7 +45,7 @@ func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Co
 		c.deferredBlocked.Delete(accountID)
 		return
 	}
-	c.noteDeferredPlatformBlock(ctx, accountID, loginBefore, runErr)
+	c.noteDeferredPlatformBlock(ctx, accountID, startedAt, runErr)
 	if stored.(accountTaskRiskBlock).notified {
 		c.markDeferredHoldNotified(accountID)
 	}
@@ -68,9 +64,10 @@ func (c *accountTaskCoordinator) markDeferredHoldNotified(accountID string) {
 	c.deferredBlocked.CompareAndSwap(accountID, stored, block)
 }
 
-// holdFingerprint 返回与阻断登记口径一致的当前凭证指纹；loginOnly 为 true 时只覆盖登录态 Cookie。
-func (c *accountTaskCoordinator) holdFingerprint(ctx context.Context, accountID string, loginOnly bool) (string, error) {
-	if !loginOnly {
+// blockFingerprint 返回与 block 登记口径一致的凭证指纹；带最短保持时长的阻断是平台风控，loginOnly 只覆盖登录恢复证据，其余使用完整指纹。
+// asOf 非零时去掉该时间之后的登录与续期记录，用于登记基准；判断解除时传零值。
+func (c *accountTaskCoordinator) blockFingerprint(ctx context.Context, accountID string, block accountTaskRiskBlock, asOf time.Time) (string, error) {
+	if block.minHold == 0 && !block.loginOnly {
 		return c.accountCredentialFingerprint(ctx, accountID)
 	}
 	// data、err 是最小凭证视图及读取错误。
@@ -78,40 +75,20 @@ func (c *accountTaskCoordinator) holdFingerprint(ctx context.Context, accountID 
 	if err != nil {
 		return "", err
 	}
-	return protocol.LoginEvidence(credentialState(data)), nil
-}
-
-// blockFingerprint 返回与 block 登记口径一致的当前凭证指纹；带最短保持时长的阻断是平台风控，使用忽略签名令牌的指纹。
-func (c *accountTaskCoordinator) blockFingerprint(ctx context.Context, accountID string, block accountTaskRiskBlock) (string, error) {
+	// state 是参与比较的凭证状态。
+	state := credentialState(data)
+	if !asOf.IsZero() {
+		state = state.AsOf(asOf)
+	}
 	if block.minHold > 0 {
-		return c.riskCredentialFingerprint(ctx, accountID)
+		return protocol.RiskEvidence(state), nil
 	}
-	return c.holdFingerprint(ctx, accountID, block.loginOnly)
-}
-
-// riskCredentialFingerprint 返回风控阻断使用的凭证指纹：违规扫描、订单查询等请求带来的签名令牌轮换不算凭证已更新。
-func (c *accountTaskCoordinator) riskCredentialFingerprint(ctx context.Context, accountID string) (string, error) {
-	// data、err 是最小凭证视图及读取错误。
-	data, err := c.repository.GetCookieRuntimeData(ctx, accountID)
-	if err != nil {
-		return "", err
-	}
-	return protocol.RiskEvidence(credentialState(data)), nil
+	return protocol.LoginEvidence(state), nil
 }
 
 // credentialState 将数据库凭证视图转换为有效凭证比较使用的状态。
 func credentialState(data db.CookieRuntimeData) protocol.CredentialState {
-	return protocol.CredentialState{Value: data.Value, MetadataJSON: data.MetadataJSON, SessionRenewedAt: data.SessionRenewedAt, ManualUpdatedAt: data.ManualUpdatedAt}
-}
-
-// loginCredentialFingerprint 返回当前登录态指纹；读取失败返回空串，表示无法判断凭证变化。
-func (c *accountTaskCoordinator) loginCredentialFingerprint(ctx context.Context, accountID string) string {
-	// fingerprint、err 是当前指纹及读取错误。
-	fingerprint, err := c.holdFingerprint(ctx, accountID, true)
-	if err != nil {
-		return ""
-	}
-	return fingerprint
+	return protocol.CredentialState{Value: data.Value, MetadataJSON: data.MetadataJSON, SessionRenewedAt: data.SessionRenewedAt, ManualUpdatedAt: data.ManualUpdatedAt, LoginConfirmedAt: data.LoginConfirmedAt}
 }
 
 // ensureDeferredHoldBaseline 为登记时未能读到凭证指纹的阻断补记基准；读取仍失败则保持为空。
@@ -128,7 +105,7 @@ func (c *accountTaskCoordinator) ensureDeferredHoldBaseline(ctx context.Context,
 		return
 	}
 	// current、err 是当前指纹及读取错误。
-	current, err := c.blockFingerprint(ctx, accountID, block)
+	current, err := c.blockFingerprint(ctx, accountID, block, time.Time{})
 	if err != nil {
 		return
 	}
