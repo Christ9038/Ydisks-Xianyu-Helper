@@ -109,3 +109,62 @@ func TestViolationStatusText(t *testing.T) {
 		}
 	}
 }
+
+// TestParseViolationDetail 用真实详情响应片段验证商品类、订单类和空关联对象三种解析结果。
+func TestParseViolationDetail(t *testing.T) {
+	// itemPayload 是违规关联商品（contentType=ITEM）的真实响应片段，itemId 为数字。
+	itemPayload := `{
+	  "punishId": 1206345041129,
+	  "violationContent": {
+	    "contentType": "ITEM",
+	    "itemId": 1108876813178,
+	    "title": "其它-猫将军《测试商品》",
+	    "pictureUrl": "https://img.alicdn.example/item.png"
+	  }
+	}`
+	// orderPayload 是违规关联订单（ORDER）的响应片段，只有 itemTitle 没有商品标题字段。
+	orderPayload := `{
+	  "punishId": "1206345041130",
+	  "violationContent": {
+	    "contentType": "ORDER",
+	    "itemTitle": "订单关联商品名称",
+	    "pcJumpLink": "https://example.invalid/order"
+	  }
+	}`
+	// emptyPayload 是无关联对象的详情响应，违规编号回退请求编号。
+	emptyPayload := `{
+	  "punishId": null,
+	  "violationContent": null
+	}`
+	// cases 是详情响应片段、请求违规编号与期望解析结果。
+	cases := []struct {
+		// name 是当前子用例名称。
+		name string
+		// payload 是平台详情响应的 data.data 片段。
+		payload string
+		// requestedID 是请求时携带的违规编号。
+		requestedID int64
+		// want 是期望解析出的违规编号与关联商品字段。
+		want ViolationDetail
+	}{
+		{name: "商品类违规", payload: itemPayload, requestedID: 1206345041129, want: ViolationDetail{PunishID: "1206345041129", ItemID: "1108876813178", ItemTitle: "其它-猫将军《测试商品》"}},
+		{name: "订单类违规", payload: orderPayload, requestedID: 1206345041130, want: ViolationDetail{PunishID: "1206345041130", ItemID: "", ItemTitle: "订单关联商品名称"}},
+		{name: "无关联对象", payload: emptyPayload, requestedID: 1206345041131, want: ViolationDetail{PunishID: "1206345041131", ItemID: "", ItemTitle: ""}},
+	}
+	// testCase 是当前遍历的详情解析用例。
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			// raw 是解码后的 data.data 对象。
+			raw := map[string]any{}
+			// err 保存测试片段的 JSON 解码错误。
+			if err := json.Unmarshal([]byte(testCase.payload), &raw); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			// got 是解析器返回的详情结果。
+			got := parseViolationDetail(testCase.requestedID, raw)
+			if got != testCase.want {
+				t.Errorf("parseViolationDetail() = %+v, want %+v", got, testCase.want)
+			}
+		})
+	}
+}

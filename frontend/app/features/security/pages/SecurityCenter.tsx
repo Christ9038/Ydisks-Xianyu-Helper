@@ -1,6 +1,81 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { fetchSecurityViolations, fetchAccounts, isAccountBlockedError, VIOLATION_STATUS_TABS, type AccountOption, type SecurityViolationList } from '../api';
-import { toViolationRow, type ViolationRow } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchSecurityViolationDetail, fetchSecurityViolations, fetchAccounts, isAccountBlockedError, VIOLATION_STATUS_TABS, type AccountOption, type SecurityViolationList } from '../api';
+import { SECURITY_PAUSED_HINT, toViolationRow, type ViolationItemDetailState, type ViolationRow } from '../types';
+
+/** ViolationItemCellProps 是违规商品名称列与手机卡片共用的属性。 */
+interface ViolationItemCellProps {
+  /** punishId 是平台违规编号。 */
+  punishId: string;
+  /** state 是该行违规商品详情的加载状态。 */
+  state?: ViolationItemDetailState;
+  /** onLoad 在用户点击查看或重试时读取该行关联商品。 */
+  onLoad: (punishId: string) => void;
+}
+
+/** ViolationItemIDCellProps 是违规商品 ID 列的属性。 */
+interface ViolationItemIDCellProps {
+  /** state 是该行违规商品详情的加载状态。 */
+  state?: ViolationItemDetailState;
+}
+
+/** ViolationItemTitleCell 渲染违规商品名称列，未查看时提供按需读取按钮。 */
+const ViolationItemTitleCell: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad }) => {
+  if (!state) {
+    return <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} className="text-xs font-bold text-brand underline">查看商品</button>;
+  }
+  if (state.loading) {
+    return <span className="text-xs text-slate-400">加载中…</span>;
+  }
+  if (state.error) {
+    return (
+      <div className="space-y-1 text-xs text-red-600">
+        <div className="break-words">{state.error}{state.blocked && `。${SECURITY_PAUSED_HINT}`}</div>
+        {!state.blocked && (
+          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} className="underline">重试</button>
+        )}
+      </div>
+    );
+  }
+  // hasItem 表示该违规是否关联到具体商品。
+  const hasItem = Boolean(state.detail && (state.detail.item_id || state.detail.item_title));
+  return <div className="break-words text-slate-700">{hasItem ? (state.detail?.item_title || '—') : '无关联商品'}</div>;
+};
+
+/** ViolationItemIDCell 渲染违规商品 ID 列，未读取或没有关联商品时显示占位符。 */
+const ViolationItemIDCell: React.FC<ViolationItemIDCellProps> = ({ state }) => (
+  <span className="font-mono text-xs text-slate-600">{state?.detail?.item_id || '—'}</span>
+);
+
+/** ViolationItemMobileBlock 渲染手机卡片中的违规商品名称、商品 ID 与按需读取状态。 */
+const ViolationItemMobileBlock: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad }) => (
+  <div className="mt-3">
+    <div className="text-xs font-bold text-slate-400">违规商品</div>
+    {!state && (
+      <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} className="mt-1 text-xs font-bold text-brand underline">查看商品</button>
+    )}
+    {state?.loading && <div className="mt-1 text-xs text-slate-400">加载中…</div>}
+    {state?.error && (
+      <div className="mt-1 space-y-1 text-xs text-red-600">
+        <div className="break-words">{state.error}{state.blocked && `。${SECURITY_PAUSED_HINT}`}</div>
+        {!state.blocked && (
+          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} className="underline">重试</button>
+        )}
+      </div>
+    )}
+    {state?.detail && (
+      <div className="mt-1 space-y-1">
+        <div className="break-words text-sm text-slate-700">
+          <span className="text-xs font-bold text-slate-400">商品名称：</span>
+          {state.detail.item_id || state.detail.item_title ? (state.detail.item_title || '—') : '无关联商品'}
+        </div>
+        <div className="text-sm text-slate-600">
+          <span className="text-xs font-bold text-slate-400">商品 ID：</span>
+          <span className="font-mono">{state.detail.item_id || '—'}</span>
+        </div>
+      </div>
+    )}
+  </div>
+);
 
 // SecurityCenter 展示当前选中账号的闲气值与违规记录。
 const SecurityCenter: React.FC = () => {
@@ -19,6 +94,10 @@ const SecurityCenter: React.FC = () => {
   const [error, setError] = useState<string>('');
   // blocked 表示账号因风控或登录失效被暂停查询，此时不提供重试。
   const [blocked, setBlocked] = useState<boolean>(false);
+  // itemDetails 保存按违规编号索引的商品详情加载状态，仅在用户点击查看时填充。
+  const [itemDetails, setItemDetails] = useState<Record<string, ViolationItemDetailState>>({});
+  // detailControllers 保存每条违规在途详情请求的取消控制器。
+  const detailControllers = useRef<Record<string, AbortController>>({});
 
   // retryCount 在用户点击重试时递增，用于以相同条件重新查询。
   const [retryCount, setRetryCount] = useState<number>(0);
@@ -50,6 +129,7 @@ const SecurityCenter: React.FC = () => {
     setLoading(true);
     setError('');
     setBlocked(false);
+    setItemDetails({});
     fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, { signal: controller.signal })
       .then(/* 保存查询结果；已取消的旧请求不得覆盖新结果。 */ (data) => {
         if (!controller.signal.aborted) setResult(data);
@@ -65,11 +145,57 @@ const SecurityCenter: React.FC = () => {
       .finally(/* 结束加载态（被取消的旧请求不覆盖新请求的加载态）。 */ () => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    return /* 清理在途查询。 */ () => controller.abort();
+    return /* 清理在途查询与详情请求。 */ () => {
+      controller.abort();
+      // pendingDetails 是切换条件时需要取消的在途详情请求控制器列表。
+      const pendingDetails = Object.values(detailControllers.current);
+      detailControllers.current = {};
+      pendingDetails.forEach(/* pending 是当前待取消的详情请求控制器。 */ (pending) => pending.abort());
+    };
   }, [cookieId, page, status, retryCount]);
 
   /** rows 保存当前结果转换后的表格行。 */
   const rows: ViolationRow[] = useMemo(/* 转换表格行。 */ () => (result ? result.data.map(toViolationRow) : []), [result]);
+
+  /** handleLoadItemDetail 按需读取一条违规关联的商品名称与商品 ID，不自动为列表逐行发起请求。 */
+  const handleLoadItemDetail = (punishId: string): void => {
+    if (!cookieId) return;
+    // numericId 是详情接口要求的正整数违规编号。
+    const numericId = Number(punishId);
+    if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+      setItemDetails(/* previous 是当前详情状态映射。 */ (previous) => ({
+        ...previous,
+        [punishId]: { loading: false, error: '违规编号无效，无法查询商品' },
+      }));
+      return;
+    }
+    // previousController 是同一行上一次尚未完成的详情请求，先取消避免旧结果覆盖。
+    const previousController = detailControllers.current[punishId];
+    previousController?.abort();
+    // controller 取消本次详情请求在页面切换或卸载后的状态写入。
+    const controller = new AbortController();
+    detailControllers.current[punishId] = controller;
+    setItemDetails(/* previous 是当前详情状态映射。 */ (previous) => ({
+      ...previous,
+      [punishId]: { loading: true },
+    }));
+    fetchSecurityViolationDetail({ cookie_id: cookieId, punish_id: numericId }, { signal: controller.signal })
+      .then(/* 保存详情读取结果；已取消的旧请求不得覆盖新状态。 */ (detail) => {
+        if (controller.signal.aborted) return;
+        setItemDetails(/* previous 是当前详情状态映射。 */ (previous) => ({ ...previous, [punishId]: { loading: false, detail } }));
+      })
+      .catch(/* 处理详情读取失败；阻断类错误不提供重试。 */ (err: unknown) => {
+        if (controller.signal.aborted) return;
+        setItemDetails(/* previous 是当前详情状态映射。 */ (previous) => ({
+          ...previous,
+          [punishId]: {
+            loading: false,
+            error: err instanceof Error ? err.message : '违规商品查询失败',
+            blocked: isAccountBlockedError(err),
+          },
+        }));
+      });
+  };
 
   /** handleAccountChange 切换账号并重置页码，同时清掉上一账号的查询结果，避免新结果返回前展示旧数据。 */
   const handleAccountChange = (value: string): void => {
@@ -140,7 +266,7 @@ const SecurityCenter: React.FC = () => {
       {/* 状态提示 */}
       {error && (
         <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
-          <span>{error}{blocked && '。该账号的安全中心查询已暂停：处理完成后请更新 Cookie 或重新登录，且至少 30 分钟后才会恢复。'}</span>
+          <span>{error}{blocked && `。${SECURITY_PAUSED_HINT}`}</span>
           {cookieId && !blocked && (
             <button type="button" onClick={/* 以当前条件重新查询。 */ () => setRetryCount(/* count 是已重试次数。 */ (count) => count + 1)} className="shrink-0 underline">重试</button>
           )}
@@ -158,6 +284,8 @@ const SecurityCenter: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3">违规名称</th>
                   <th className="px-4 py-3">违规编号</th>
+                  <th className="px-4 py-3">商品名称</th>
+                  <th className="px-4 py-3">商品ID</th>
                   <th className="px-4 py-3">违规原因</th>
                   <th className="px-4 py-3">违规影响</th>
                   <th className="px-4 py-3">闲气值扣分</th>
@@ -168,12 +296,18 @@ const SecurityCenter: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-slate-400">暂无违规记录</td>
+                    <td colSpan={9} className="px-4 py-12 text-center text-slate-400">暂无违规记录</td>
                   </tr>
                 ) : rows.map(/* 渲染桌面违规行。 */ (row) => (
                   <tr key={row.punish_id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-semibold text-slate-800">{row.title}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{row.punish_id}</td>
+                    <td className="max-w-[12rem] px-4 py-3 align-top">
+                      <ViolationItemTitleCell punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} />
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <ViolationItemIDCell state={itemDetails[row.punish_id]} />
+                    </td>
                     <td className="max-w-xs px-4 py-3 text-slate-600">
                       <div className="line-clamp-3 break-words" title={row.reason}>{row.reason}</div>
                     </td>
@@ -206,6 +340,7 @@ const SecurityCenter: React.FC = () => {
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xs text-slate-500">编号 {row.punish_id}</div>
+                <ViolationItemMobileBlock punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} />
                 <div className="mt-3">
                   <div className="text-xs font-bold text-slate-400">违规原因</div>
                   <div className="mt-0.5 break-words text-sm leading-relaxed text-slate-600">{row.reason}</div>

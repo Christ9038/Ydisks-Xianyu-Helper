@@ -12,6 +12,8 @@ var (
 	ErrInvalidUser = errors.New("安全中心用户无效")
 	// ErrInvalidCookie 表示请求缺少有效的账号标识。
 	ErrInvalidCookie = errors.New("安全中心账号无效")
+	// ErrInvalidPunishID 表示请求缺少有效的违规编号。
+	ErrInvalidPunishID = errors.New("安全中心违规编号无效")
 	// ErrNotOwned 表示当前用户无权访问指定账号。
 	ErrNotOwned = errors.New("无权限操作该账号")
 	// ErrPlatform 表示平台接口调用失败（含 Session 失效、风控与业务错误）。
@@ -72,12 +74,34 @@ type Page struct {
 	HasNext bool `json:"has_next"`
 }
 
+// DetailQuery 描述一次违规详情查询的业务参数。
+type DetailQuery struct {
+	// UserID 是当前认证用户的本地标识。
+	UserID int64
+	// CookieID 是平台账号的稳定标识。
+	CookieID string
+	// PunishID 是平台违规编号，必须为正整数。
+	PunishID int64
+}
+
+// ViolationDetail 是违规详情中的应用层视图，只暴露定位违规商品所需的字段。
+type ViolationDetail struct {
+	// PunishID 是违规编号。
+	PunishID string `json:"punish_id"`
+	// ItemID 是违规关联的商品 ID；无关联商品时为空串。
+	ItemID string `json:"item_id"`
+	// ItemTitle 是违规关联的商品名称；无关联对象时为空串。
+	ItemTitle string `json:"item_title"`
+}
+
 // Repository 是安全中心用例所需的最小基础设施 Port。
 type Repository interface {
 	// OwnsAccount 判断当前用户是否拥有指定平台账号，不读取或解密凭证。
 	OwnsAccount(context.Context, int64, string) (bool, error)
 	// FetchViolations 从平台读取指定账号的一页违规记录并附带闲气值。
 	FetchViolations(context.Context, Query) (Page, error)
+	// FetchViolationDetail 从平台读取指定账号某条违规的关联商品名称与商品 ID。
+	FetchViolationDetail(context.Context, DetailQuery) (ViolationDetail, error)
 }
 
 // Service 编排安全中心只读查询用例，不依赖 HTTP、数据库或平台 SDK。
@@ -131,4 +155,29 @@ func (s *Service) FetchViolations(ctx context.Context, query Query) (Page, error
 		return Page{}, ErrNotOwned
 	}
 	return s.repository.FetchViolations(ctx, boundQuery(query))
+}
+
+// FetchViolationDetail 校验用户输入后执行违规详情查询，返回关联商品名称与商品 ID。
+func (s *Service) FetchViolationDetail(ctx context.Context, query DetailQuery) (ViolationDetail, error) {
+	if query.UserID <= 0 {
+		return ViolationDetail{}, ErrInvalidUser
+	}
+	if strings.TrimSpace(query.CookieID) == "" {
+		return ViolationDetail{}, ErrInvalidCookie
+	}
+	if query.PunishID <= 0 {
+		return ViolationDetail{}, ErrInvalidPunishID
+	}
+	if s == nil || s.repository == nil {
+		return ViolationDetail{}, errors.New("安全中心 repository 未初始化")
+	}
+	// owned、ownershipErr 保存当前用户的非敏感账号归属判断结果。
+	owned, ownershipErr := s.repository.OwnsAccount(ctx, query.UserID, query.CookieID)
+	if ownershipErr != nil {
+		return ViolationDetail{}, ownershipErr
+	}
+	if !owned {
+		return ViolationDetail{}, ErrNotOwned
+	}
+	return s.repository.FetchViolationDetail(ctx, query)
 }
