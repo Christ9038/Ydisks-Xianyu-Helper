@@ -123,9 +123,9 @@ func (d *ItemDependencies) NewSecurityRepository(client func() MTOPClient, logge
 }
 
 // NewSecurityMonitor 创建安全中心违规轮询 worker。
-func (d *ItemDependencies) NewSecurityMonitor(client func() MTOPClient, notifier *notify.Notifier, logger *slog.Logger, interval time.Duration) *SecurityMonitor {
+func (d *ItemDependencies) NewSecurityMonitor(client func() MTOPClient, notifier *notify.Notifier, logger *slog.Logger, update func(context.Context, string, string), interval time.Duration) *SecurityMonitor {
 	if d == nil {
 		return nil
 	}
-	return NewSecurityMonitor(d.store, client, notifier, logger, interval)
+	return NewSecurityMonitor(d.store, client, notifier, logger, update, interval)
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AccountOption, SecurityViolationList } from '../api';
 
@@ -69,5 +69,55 @@ describe('SecurityCenter', () => {
     await waitFor(/* 等待旧结果被清空。 */ () => {
       expect(screen.queryByText('95')).toBeNull();
     });
+  });
+
+  test('切换账号时忽略被取消的旧请求', /* 断言旧请求的取消错误和过期结果都不影响新结果。 */ async () => {
+    // rejectOld 用于在新请求完成后让旧请求按共享请求层的真实行为失败。
+    let rejectOld: (reason: Error) => void = () => {};
+    securityMocks.fetchSecurityViolations.mockReturnValueOnce(new Promise(/* reject 是旧请求的失败回调。 */ (_resolve, reject) => { rejectOld = reject; }));
+    securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(88));
+    render(<SecurityCenter />);
+    await waitFor(/* 等待首个账号的请求发出。 */ () => expect(securityMocks.fetchSecurityViolations).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'account-2' } });
+    await screen.findByText('88');
+    await act(/* 触发旧请求的取消错误。 */ async () => rejectOld(new Error('请求已取消')));
+    expect(screen.queryByText('请求已取消')).toBeNull();
+    expect(screen.getByText('88')).toBeTruthy();
+  });
+
+  test('切换账号后忽略迟到的旧结果', /* 断言旧账号的过期响应不覆盖新账号。 */ async () => {
+    // resolveOld 用于在新请求完成后返回旧账号结果。
+    let resolveOld: (value: SecurityViolationList) => void = () => {};
+    securityMocks.fetchSecurityViolations.mockReturnValueOnce(new Promise(/* resolve 是旧请求的成功回调。 */ resolve => { resolveOld = resolve; }));
+    securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(88));
+    render(<SecurityCenter />);
+    await waitFor(/* 等待首个账号的请求发出。 */ () => expect(securityMocks.fetchSecurityViolations).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'account-2' } });
+    await screen.findByText('88');
+    await act(/* 返回旧账号的过期结果。 */ async () => resolveOld(emptyViolations(11)));
+    expect(screen.queryByText('11')).toBeNull();
+    expect(screen.getByText('88')).toBeTruthy();
+  });
+
+  test('翻页失败时清空旧结果并可重试', /* 断言失败后不保留上一页内容，重试沿用当前页码。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(95), has_next: true });
+    securityMocks.fetchSecurityViolations.mockRejectedValueOnce(new Error('安全中心平台请求失败'));
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(77), page: 2 });
+    render(<SecurityCenter />);
+    await screen.findByText('95');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('安全中心平台请求失败');
+    expect(screen.queryByText('95')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText('77');
+    expect(screen.queryByText('安全中心平台请求失败')).toBeNull();
+    expect(securityMocks.fetchSecurityViolations.mock.lastCall?.[0]).toMatchObject({ page: 2 });
+  });
+
+  test('账号列表加载失败时提示错误', /* 断言账号读取失败不发起违规查询。 */ async () => {
+    securityMocks.fetchAccounts.mockRejectedValue(new Error('network'));
+    render(<SecurityCenter />);
+    await screen.findByText('账号列表加载失败');
+    expect(securityMocks.fetchSecurityViolations).not.toHaveBeenCalled();
   });
 });

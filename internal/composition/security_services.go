@@ -16,6 +16,6 @@ func buildSecurityServices(dependencies Dependencies, sessionRecovery adapter.Se
 		}
 	}))
 	// securityMonitor 是安全中心违规轮询 worker。
-	securityMonitor := dependencies.ItemDependencies.NewSecurityMonitor(dependencies.MTopClient, dependencies.Notifier, dependencies.Logger, 0)
+	securityMonitor := dependencies.ItemDependencies.NewSecurityMonitor(dependencies.MTopClient, dependencies.Notifier, dependencies.Logger, dependencies.UpdateRunningCookie, 0)
 	return securityService, securityMonitor
 }

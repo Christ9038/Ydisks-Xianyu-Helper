@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/notify"
+	"xianyu-go/internal/xianyu/cookierefresh"
+	"xianyu-go/internal/xianyu/egress"
 	"xianyu-go/internal/xianyu/mtop"
 )
 
@@ -22,6 +25,8 @@ type fakeSecurityClient struct {
 	score *mtop.SecurityScore
 	// scoreErr 是 FetchSecurityScore 返回的错误。
 	scoreErr error
+	// onFetch 在返回违规页前执行，用于模拟请求期间的 Cookie 轮换或并发登录。
+	onFetch func(context.Context)
 	// calls 记录 FetchViolationListPage 的调用次数。
 	calls int
 }
@@ -62,8 +67,11 @@ func (f *fakeSecurityClient) RefreshTokenWithDeviceIDContext(context.Context, st
 }
 
 // FetchViolationListPage 返回注入的违规页并累计调用次数。
-func (f *fakeSecurityClient) FetchViolationListPage(context.Context, string, int, int, string) (*mtop.ViolationPage, error) {
+func (f *fakeSecurityClient) FetchViolationListPage(ctx context.Context, _ string, _, _ int, _ string) (*mtop.ViolationPage, error) {
 	f.calls++
+	if f.onFetch != nil {
+		f.onFetch(ctx)
+	}
 	return f.page, f.pageErr
 }
 
@@ -76,13 +84,15 @@ func (f *fakeSecurityClient) FetchSecurityScore(context.Context, string) (*mtop.
 type fakeNotifyRepository struct {
 	// enqueueErr 是 EnqueueOutbox 返回的错误。
 	enqueueErr error
+	// eventTypes 是渠道的事件订阅配置，空串表示订阅全部事件。
+	eventTypes string
 	// enqueued 累计成功入队次数。
 	enqueued int
 }
 
 // AccountChannels 返回一个订阅全部事件的渠道，覆盖 violation_detected。
 func (r *fakeNotifyRepository) AccountChannels(context.Context, string) ([]db.NotificationChannel, error) {
-	return []db.NotificationChannel{{ID: 1, Type: "webhook", EventTypes: ""}}, nil
+	return []db.NotificationChannel{{ID: 1, Type: "webhook", EventTypes: r.eventTypes}}, nil
 }
 
 // EnqueueOutbox 记录成功入队次数或返回注入的失败。
@@ -137,7 +147,7 @@ func newTestMonitor(t *testing.T, client *fakeSecurityClient, repo *fakeNotifyRe
 	// notifier 是使用假仓储构造的通知器。
 	notifier := notify.NewWithRepository("", repo, slog.New(slog.NewTextHandler(nilWriter{}, nil)))
 	// monitor 是待测的安全中心轮询 worker。
-	monitor := NewSecurityMonitor(store, func() mtop.Client { return client }, notifier, slog.Default(), time.Minute)
+	monitor := NewSecurityMonitor(store, func() mtop.Client { return client }, notifier, slog.Default(), nil, time.Minute)
 	monitor.now = func() time.Time { return now }
 	return monitor, store, cleanup
 }
@@ -241,15 +251,171 @@ func TestSecurityHoldBlocksAfterRisk(t *testing.T) {
 	// ctx 是测试上下文。
 	ctx := context.Background()
 	// 普通网络错误不阻断。
-	if hold.Note(ctx, "cid", errors.New("connection reset")) || hold.Paused(ctx, "cid") {
+	if hold.Note(db.CookiePlatformRuntimeData{ID: "cid"}, errors.New("connection reset")) || hold.Paused(ctx, "cid") {
 		t.Fatal("普通网络错误不应阻断账号")
 	}
 	// risk 是平台风控错误。
 	risk := errors.New("mtop 错误: RGV587_ERROR::SM")
-	if !hold.Note(ctx, "cid", risk) || !hold.Paused(ctx, "cid") {
+	if !hold.Note(db.CookiePlatformRuntimeData{ID: "cid"}, risk) || !hold.Paused(ctx, "cid") {
 		t.Fatal("风控应阻断账号")
 	}
 	if hold.Paused(ctx, "other") {
 		t.Fatal("风控只应阻断当前账号")
+	}
+}
+
+// rotateSecurityCookie 模拟平台响应轮换签名令牌 Cookie。
+func rotateSecurityCookie(ctx context.Context) {
+	mtop.CookieSessionFromContext(ctx).ReplaceSnapshot([]cookierefresh.BrowserCookie{
+		{Name: "unb", Value: "1", Domain: ".goofish.com", Path: "/"},
+		{Name: "_m_h5_tk", Value: "rotated", Domain: ".goofish.com", Path: "/"},
+	})
+}
+
+// securityCookieValue 读取测试账号当前保存的扁平 Cookie。
+func securityCookieValue(t *testing.T, store *db.Store) string {
+	t.Helper()
+	// detail、err 是账号凭证视图及读取错误。
+	detail, err := store.Cookies.GetCookiePlatformRuntimeData(context.Background(), "cid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return detail.Value
+}
+
+// saveSecurityCookie 模拟登录流程保存新的账号凭证。
+func saveSecurityCookie(t *testing.T, store *db.Store, value string) {
+	t.Helper()
+	// ctx 是夹具写入上下文。
+	ctx := context.Background()
+	// admin、err 是账号所属用户及读取错误。
+	admin, err := store.Users.GetByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// saveErr 是凭证写入错误。
+	if saveErr := store.Cookies.Save(ctx, "cid", value, admin.ID); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+}
+
+// TestSecurityMonitorPersistsRotatedCookie 验证请求成功和失败时都写回轮换的 Cookie，并在释放账号锁后同步运行时。
+func TestSecurityMonitorPersistsRotatedCookie(t *testing.T) {
+	// pageErr 是当前用例注入的列表请求错误，nil 表示请求成功。
+	for _, pageErr := range []error{nil, errors.New("connection reset")} {
+		// client 在请求期间轮换 Cookie。
+		client := &fakeSecurityClient{page: &mtop.ViolationPage{}, pageErr: pageErr, onFetch: rotateSecurityCookie}
+		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Unix(1_800_000_000, 0))
+		// notified 保存同步给运行时的 Cookie。
+		var notified []string
+		monitor.updateRunningCookie = func(_ context.Context, id, value string) {
+			// 能再次取得账号锁，证明通知发生在释放锁之后。
+			store.LockAccountCredentials(id)()
+			notified = append(notified, value)
+		}
+		monitor.scanAccount(context.Background(), "cid")
+		// saved 是写回后的扁平 Cookie。
+		saved := securityCookieValue(t, store)
+		if !strings.Contains(saved, "_m_h5_tk=rotated") || len(notified) != 1 || notified[0] != saved {
+			t.Errorf("pageErr=%v：Cookie 未写回或未同步运行时，同步次数=%d", pageErr, len(notified))
+		}
+		cleanup()
+	}
+}
+
+// TestSecurityMonitorKeepsConcurrentLogin 验证请求期间重新登录时不覆盖新凭证，且新凭证满最短时长后即可恢复轮询。
+func TestSecurityMonitorKeepsConcurrentLogin(t *testing.T) {
+	// now 是可推进的测试时间。
+	now := time.Unix(1_800_000_000, 0)
+	// client 返回风控错误，同时轮换旧会话的 Cookie。
+	client := &fakeSecurityClient{pageErr: errors.New("mtop 错误: RGV587_ERROR::SM")}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, now)
+	defer cleanup()
+	monitor.hold.now = func() time.Time { return now }
+	monitor.updateRunningCookie = func(context.Context, string, string) { t.Error("凭证已变化时不应同步旧会话") }
+	client.onFetch = func(ctx context.Context) {
+		rotateSecurityCookie(ctx)
+		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
+	}
+	monitor.scanAccount(context.Background(), "cid")
+	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
+		t.Fatal("轮询覆盖了请求期间更新的登录凭证")
+	}
+	if !monitor.hold.Paused(context.Background(), "cid") {
+		t.Fatal("写回被放弃时仍应登记风控阻断")
+	}
+	now = now.Add(securityHoldMinimum)
+	if monitor.hold.Paused(context.Background(), "cid") {
+		t.Fatal("请求期间已重新登录，满最短时长后应解除")
+	}
+}
+
+// TestSecurityMonitorStopsAfterRisk 验证风控后停止请求，凭证变化且满 30 分钟才恢复。
+func TestSecurityMonitorStopsAfterRisk(t *testing.T) {
+	// ctx、now 是测试上下文与可推进的时间。
+	ctx, now := context.Background(), time.Unix(1_800_000_000, 0)
+	// client 在风控响应中同时轮换 Cookie，该轮换不得解除阻断。
+	client := &fakeSecurityClient{pageErr: errors.New("mtop 错误: RGV587_ERROR::SM"), onFetch: rotateSecurityCookie}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, now)
+	defer cleanup()
+	monitor.hold.now = func() time.Time { return now }
+	monitor.scan(ctx)
+	now = now.Add(time.Hour)
+	monitor.scan(ctx)
+	if client.calls != 1 {
+		t.Fatalf("凭证未变化时不得继续请求，calls=%d", client.calls)
+	}
+	saveSecurityCookie(t, store, "unb=1; cookie2=new; _m_h5_tk=new")
+	monitor.scan(ctx)
+	if client.calls != 2 {
+		t.Fatalf("凭证变化且满最短时长后应恢复，calls=%d", client.calls)
+	}
+	saveSecurityCookie(t, store, "unb=1; cookie2=newer; _m_h5_tk=newer")
+	now = now.Add(securityHoldMinimum - time.Second)
+	monitor.scan(ctx)
+	if client.calls != 2 {
+		t.Fatalf("未满 30 分钟不得恢复，calls=%d", client.calls)
+	}
+}
+
+// TestSecurityMonitorSkipsIneligibleAccounts 验证已暂停账号和没有违规订阅渠道的账号不发起平台请求。
+func TestSecurityMonitorSkipsIneligibleAccounts(t *testing.T) {
+	// ctx 是测试上下文；client 记录平台请求次数。
+	ctx, client := context.Background(), &fakeSecurityClient{page: &mtop.ViolationPage{}}
+	// repo 只订阅掉线事件。
+	repo := &fakeNotifyRepository{eventTypes: `["` + notify.EventAccountOffline + `"]`}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, repo, time.Now())
+	defer cleanup()
+	monitor.scan(ctx)
+	if client.calls != 0 {
+		t.Fatal("没有违规订阅渠道时不应请求平台")
+	}
+	repo.eventTypes = ""
+	// err 是暂停账号的写入错误。
+	if _, err := store.Cookies.SetPause(ctx, "cid", 10); err != nil {
+		t.Fatal(err)
+	}
+	monitor.scan(ctx)
+	if client.calls != 0 {
+		t.Fatal("已暂停账号不应请求平台")
+	}
+}
+
+// TestSecurityMonitorDeclaresAccountScope 验证轮询请求声明账号作用域，存在代理绑定时才能按账号出站。
+func TestSecurityMonitorDeclaresAccountScope(t *testing.T) {
+	// scope 保存平台请求上下文中的出站账号。
+	scope := ""
+	// client 在请求时读取出站账号。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{}, onFetch: func(ctx context.Context) { scope = egress.AccountFrom(ctx) }}
+	// monitor、cleanup 是待测 worker 及释放函数。
+	monitor, _, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	monitor.scan(context.Background())
+	if scope != "cid" {
+		t.Fatalf("账号作用域=%q，期望 cid", scope)
 	}
 }

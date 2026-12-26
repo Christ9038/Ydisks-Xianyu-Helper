@@ -9,7 +9,6 @@ import (
 
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/notify"
-	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
 )
 
@@ -28,6 +27,8 @@ type SecurityMonitor struct {
 	client func() mtop.Client
 	// notifier 推送新增违规通知；为空时只更新水位、不推送。
 	notifier *notify.Notifier
+	// updateRunningCookie 将平台轮换的 Cookie 同步到运行中的账号实例，可为空。
+	updateRunningCookie func(context.Context, string, string)
 	// logger 记录不含凭证的轮询诊断。
 	logger *slog.Logger
 	// interval 是两轮扫描之间的间隔。
@@ -43,7 +44,7 @@ type SecurityMonitor struct {
 }
 
 // NewSecurityMonitor 构造安全中心轮询 worker；interval 非正值时使用默认值。
-func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, interval time.Duration) *SecurityMonitor {
+func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *notify.Notifier, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), interval time.Duration) *SecurityMonitor {
 	if interval <= 0 {
 		interval = defaultSecurityWatchInterval
 	}
@@ -51,13 +52,14 @@ func NewSecurityMonitor(store *db.Store, client func() mtop.Client, notifier *no
 		logger = slog.Default()
 	}
 	return &SecurityMonitor{
-		store:    store,
-		client:   client,
-		notifier: notifier,
-		logger:   logger,
-		interval: interval,
-		hold:     newSecurityHold(store),
-		now:      time.Now,
+		store:               store,
+		client:              client,
+		notifier:            notifier,
+		updateRunningCookie: updateRunningCookie,
+		logger:              logger,
+		interval:            interval,
+		hold:                newSecurityHold(store),
+		now:                 time.Now,
 	}
 }
 
@@ -164,18 +166,18 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 	}
 	// page、err 保存账号第 1 页违规列表与错误。
 	page, err := fetcher.FetchViolationListPage(requestCtx, detail.Value, 1, 20, "")
+	// committed、persistErr 保存请求后的凭证与写回错误；请求失败时平台也可能已换发 Cookie，因此先写回再判断请求错误。
+	committed, persistErr := commitSecuritySession(ctx, m.store, detail, session, m.updateRunningCookie)
+	if persistErr != nil {
+		m.logger.Warn("安全中心写回 Cookie 失败", "account_id", cookieID, "err", persistErr)
+	}
 	if err != nil {
-		// 登记账号级阻断；网络错误等只影响单个会话的失败不阻断。
-		m.hold.Note(ctx, cookieID, err)
+		// 登记账号级阻断；写回失败不影响登记，网络错误等只影响单个会话的失败不阻断。
+		m.hold.Note(committed, err)
 		m.logger.Debug("安全中心违规列表读取失败", "account_id", cookieID, "err", err)
 		return
 	}
-	// 写回平台轮换的 Cookie，避免下一轮重复“过期、换发、重试”。
-	if persistErr := m.persistSession(ctx, detail, session); persistErr != nil {
-		m.logger.Warn("安全中心写回 Cookie 失败", "account_id", cookieID, "err", persistErr)
-		return
-	}
-	if page == nil {
+	if persistErr != nil || page == nil {
 		return
 	}
 	// 首次成功读取：只建立基线不通知历史违规；即使列表为空也写基线，避免把第一条违规当成基线吞掉。
@@ -220,26 +222,6 @@ func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
 			m.logger.Warn("安全中心记录已通知编号失败", "account_id", cookieID, "punish_id", v.PunishID, "err", err)
 		}
 	}
-}
-
-// persistSession 将平台请求期间轮换的 Cookie 写回账号。
-func (m *SecurityMonitor) persistSession(ctx context.Context, detail db.CookiePlatformRuntimeData, session *mtop.CookieSession) error {
-	if session == nil {
-		return nil
-	}
-	// value、snapshot、changed 保存平台会话当前状态。
-	value, snapshot, changed := session.State()
-	if !changed {
-		return nil
-	}
-	// metadata 保存移除旧快照后待写入的新 metadata。
-	metadata := cookierefresh.MetadataWithoutSnapshot(detail.MetadataJSON)
-	if snapshot != nil {
-		metadata = cookierefresh.MetadataWithSnapshot(detail.MetadataJSON, snapshot)
-	}
-	// err 保存 Cookie 会话持久化错误。
-	err := m.store.Cookies.UpdateRenewalCookie(ctx, detail.ID, value, metadata, time.Now().Unix())
-	return err
 }
 
 // securityHold 记录因风控、会话过期或 Token 耗尽而停止安全中心轮询的账号。
@@ -300,16 +282,17 @@ func (h *securityHold) Paused(ctx context.Context, accountID string) bool {
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。
-func (h *securityHold) Note(ctx context.Context, accountID string, err error) bool {
+// credential 是失败请求对应的凭证（含响应写回）：响应自带的轮换不会解除阻断，请求期间的重新登录则算作凭证已变化。
+func (h *securityHold) Note(credential db.CookiePlatformRuntimeData, err error) bool {
 	// expired 表示登录会话已失效。
 	expired := mtop.IsSessionExpiredErr(err)
 	if errors.Is(err, context.Canceled) || !expired && !mtop.IsRiskVerificationErr(err) && !mtop.IsMTopTokenExpiredErr(err) {
 		return false
 	}
-	// block 以响应写回后的凭证为基准，避免响应自带的 Cookie 轮换直接解除阻断。
-	block := identityBlock{fingerprint: h.fingerprint(ctx, accountID, expired), loginOnly: expired, heldUntil: h.now().Add(securityHoldMinimum)}
+	// block 是以 credential 为比较基准的阻断事实。
+	block := identityBlock{fingerprint: uploadCredentialFingerprint(credential, expired), loginOnly: expired, heldUntil: h.now().Add(securityHoldMinimum)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.blocks[accountID] = block
+	h.blocks[credential.ID] = block
 	return true
 }

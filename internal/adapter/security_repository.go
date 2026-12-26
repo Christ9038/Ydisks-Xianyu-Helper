@@ -12,6 +12,9 @@ import (
 	"xianyu-go/internal/xianyu/mtop"
 )
 
+// errSecurityCredentialChanged 表示平台请求期间账号凭证已被登录或续期流程更新，本次会话不得写回。
+var errSecurityCredentialChanged = errors.New("账号凭证已变化，请重试")
+
 // SecurityRepository 将安全中心只读查询适配到数据库、MTOP 与账号运行时。
 type SecurityRepository struct {
 	// store 提供账号凭证与归属读取能力。
@@ -160,64 +163,57 @@ func (r *SecurityRepository) begin(ctx context.Context, query securityapp.Query)
 
 // finishRemote 在远端调用后复核账号并写回 Cookie 会话变化。
 func (r *SecurityRepository) finishRemote(ctx context.Context, query securityapp.Query, detail *db.CookiePlatformRuntimeData, session *mtop.CookieSession) error {
-	// unlock 保护远端调用完成后的凭证复核和写回。
-	unlock := r.store.LockAccountCredentials(query.CookieID)
+	// err 保存凭证复核或写回错误；提交后的凭证视图只有轮询需要。
+	_, err := commitSecuritySession(ctx, r.store, *detail, session, r.updateRunningCookie)
+	return err
+}
+
+// commitSecuritySession 在平台请求结束后加账号锁复核凭证，仅当凭证仍是请求前的 before 时写回会话轮换的 Cookie，
+// 并在释放账号锁后把新值同步给运行中的账号实例。手动查询与后台轮询共用，防止旧会话覆盖请求期间更新的登录凭证。
+// 返回值是本次请求最终对应的凭证：写回成功时为写回后的凭证，未写回时为 before。
+func commitSecuritySession(ctx context.Context, store *db.Store, before db.CookiePlatformRuntimeData, session *mtop.CookieSession, updateRunningCookie func(context.Context, string, string)) (db.CookiePlatformRuntimeData, error) {
+	// unlock 保护凭证复核和写回，锁内不执行平台 I/O。
+	unlock := store.LockAccountCredentials(before.ID)
 	// notifyValue 保存提交成功后需要同步给运行时的最新 Cookie；通知必须在释放账号锁后执行。
 	notifyValue := ""
 	defer func() {
 		unlock()
-		if notifyValue != "" {
-			r.notifyRunningCookie(ctx, query.CookieID, notifyValue)
+		if notifyValue != "" && updateRunningCookie != nil {
+			updateRunningCookie(ctx, before.ID, notifyValue)
 		}
 	}()
 	// latest、loadErr 保存远端调用后的最新账号凭证视图。
-	latest, loadErr := r.store.Cookies.GetCookiePlatformRuntimeData(ctx, query.CookieID)
+	latest, loadErr := store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID)
 	if loadErr != nil {
-		return loadErr
+		return before, loadErr
 	}
-	if latest.UserID != query.UserID {
-		return errors.New("账号凭证已变化，请重试")
+	if latest.UserID != before.UserID || latest.Value != before.Value || latest.MetadataJSON != before.MetadataJSON {
+		return before, errSecurityCredentialChanged
 	}
-	// changed 表示远端调用期间凭证是否被其他流程更新。
-	if latest.Value != detail.Value || latest.MetadataJSON != detail.MetadataJSON {
-		return errors.New("账号凭证已变化，请重试")
-	}
-	// value、valueChanged、handled、persistErr 保存 Cookie 会话提交结果。
-	value, valueChanged, handled, persistErr := r.persistSession(ctx, latest, session)
-	if persistErr != nil {
-		return persistErr
-	}
-	if handled && valueChanged {
-		notifyValue = value
-	}
-	return nil
-}
-
-// persistSession 保存完整 Cookie Jar 或平面 Cookie 的会话变化。
-func (r *SecurityRepository) persistSession(ctx context.Context, detail db.CookiePlatformRuntimeData, session *mtop.CookieSession) (string, bool, bool, error) {
 	if session == nil {
-		return "", false, false, nil
+		return before, nil
 	}
 	// value、snapshot、changed 保存平台会话当前状态。
 	value, snapshot, changed := session.State()
 	if !changed {
-		return detail.Value, false, snapshot != nil, nil
+		return before, nil
 	}
 	// metadata 保存移除旧快照后待写入的新 metadata。
-	metadata := cookierefresh.MetadataWithoutSnapshot(detail.MetadataJSON)
+	metadata := cookierefresh.MetadataWithoutSnapshot(latest.MetadataJSON)
 	if snapshot != nil {
-		metadata = cookierefresh.MetadataWithSnapshot(detail.MetadataJSON, snapshot)
+		metadata = cookierefresh.MetadataWithSnapshot(latest.MetadataJSON, snapshot)
 	}
-	// err 保存 Cookie 会话持久化错误。
-	err := r.store.Cookies.UpdateRenewalCookie(ctx, detail.ID, value, metadata, time.Now().Unix())
-	return value, value != detail.Value, true, err
-}
-
-// notifyRunningCookie 将平台返回的 Cookie 更新到运行中的账号实例。
-func (r *SecurityRepository) notifyRunningCookie(ctx context.Context, cookieID, value string) {
-	if r.updateRunningCookie != nil && value != "" {
-		r.updateRunningCookie(ctx, cookieID, value)
+	// persistErr 保存 Cookie 会话持久化错误。
+	if persistErr := store.Cookies.UpdateRenewalCookie(ctx, before.ID, value, metadata, time.Now().Unix()); persistErr != nil {
+		return before, persistErr
 	}
+	if value != before.Value {
+		notifyValue = value
+	}
+	// committed 是写回后的凭证视图，供阻断登记作为比较基准。
+	committed := latest
+	committed.Value, committed.MetadataJSON = value, metadata
+	return committed, nil
 }
 
 // recoverExpired 在平台会话过期时通知账号恢复协调器。

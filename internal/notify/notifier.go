@@ -466,15 +466,19 @@ func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempo
 		return nil
 	}
 	// 未启动 worker 的独立使用场景保持同步行为，便于 CLI 和单元测试显式使用。
+	// sendErrs 汇总各渠道的发送错误；单个渠道失败不影响其余渠道。
+	var sendErrs []error
+	// ch 是当前同步发送的渠道。
 	for _, ch := range eligible {
 		if // err 用于本次流程后续判断的err
 		err := n.send(ch, channelBody(ch, ev, full, idempotencyKey)); err != nil {
 			n.logger.Error("发送通知失败", "channel", ch.Type, "event_type", ev.Type, "err", logsafe.ExternalError(err))
-			return err
+			sendErrs = append(sendErrs, err)
+			continue
 		}
 		n.logger.Info("通知已发送", "channel", ch.Type, "channel_id", ch.ID, "event_type", ev.Type)
 	}
-	return nil
+	return errors.Join(sendErrs...)
 }
 
 // eligibleChannels 查询账号已启用渠道并按事件订阅过滤；无渠道或无匹配订阅返回空切片，仅渠道查询失败返回错误。

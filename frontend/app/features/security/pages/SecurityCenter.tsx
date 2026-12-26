@@ -18,24 +18,29 @@ const SecurityCenter: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
 
+  // retryCount 在用户点击重试时递增，用于以相同条件重新查询。
+  const [retryCount, setRetryCount] = useState<number>(0);
+
   /** effect 在挂载时加载账号列表，并默认选中第一个账号。 */
   useEffect(/* 加载账号列表的回调。 */ () => {
     // controller 取消页面卸载后仍在途的账号读取。
     const controller = new AbortController();
     fetchAccounts({ signal: controller.signal })
       .then(/* 保存账号列表并默认选中第一个账号。 */ (list) => {
+        if (controller.signal.aborted) return;
         setAccounts(list);
         if (list.length > 0 && !cookieId) setCookieId(list[0].id);
       })
-      .catch(/* 处理账号读取失败。 */ (err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+      .catch(/* 处理账号读取失败。 */ () => {
+        // 共享请求层取消时抛出普通 Error，只能以本次请求自己的信号判断是否已取消。
+        if (controller.signal.aborted) return;
         setError('账号列表加载失败');
       });
     return /* 清理在途账号读取。 */ () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** effect 在账号或筛选变化时重新查询违规列表。 */
+  /** effect 在账号、筛选、页码变化或用户重试时重新查询违规列表。 */
   useEffect(/* 查询违规列表的回调。 */ () => {
     if (!cookieId) return;
     // controller 取消上一轮尚未完成的查询。
@@ -43,16 +48,21 @@ const SecurityCenter: React.FC = () => {
     setLoading(true);
     setError('');
     fetchSecurityViolations({ cookie_id: cookieId, page, page_size: 20, status }, { signal: controller.signal })
-      .then(/* 保存查询结果。 */ (data) => setResult(data))
+      .then(/* 保存查询结果；已取消的旧请求不得覆盖新结果。 */ (data) => {
+        if (!controller.signal.aborted) setResult(data);
+      })
       .catch(/* 处理查询失败。 */ (err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // 共享请求层取消时抛出普通 Error，只能以本次请求自己的信号判断是否已取消。
+        if (controller.signal.aborted) return;
+        // 清空上一页结果，避免页码与列表内容不一致。
+        setResult(null);
         setError(err instanceof Error ? err.message : '违规记录查询失败');
       })
       .finally(/* 结束加载态（被取消的旧请求不覆盖新请求的加载态）。 */ () => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return /* 清理在途查询。 */ () => controller.abort();
-  }, [cookieId, page, status]);
+  }, [cookieId, page, status, retryCount]);
 
   /** rows 保存当前结果转换后的表格行。 */
   const rows: ViolationRow[] = useMemo(/* 转换表格行。 */ () => (result ? result.data.map(toViolationRow) : []), [result]);
@@ -124,7 +134,14 @@ const SecurityCenter: React.FC = () => {
       </div>
 
       {/* 状态提示 */}
-      {error && <div className="rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div>}
+      {error && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
+          <span>{error}</span>
+          {cookieId && (
+            <button type="button" onClick={/* 以当前条件重新查询。 */ () => setRetryCount(/* count 是已重试次数。 */ (count) => count + 1)} className="shrink-0 underline">重试</button>
+          )}
+        </div>
+      )}
       {loading && !result && <div className="py-12 text-center text-sm text-slate-400">加载中…</div>}
 
       {/* 违规列表：桌面表格 + 手机卡片两套独立布局，长文本允许换行避免溢出。 */}
@@ -207,7 +224,7 @@ const SecurityCenter: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={page <= 1}
+                disabled={loading || page <= 1}
                 onClick={/* 上一页。 */ () => setPage(Math.max(1, page - 1))}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -216,7 +233,7 @@ const SecurityCenter: React.FC = () => {
               <span className="font-semibold text-slate-700">{page}</span>
               <button
                 type="button"
-                disabled={!result.has_next}
+                disabled={loading || !result.has_next}
                 onClick={/* 下一页。 */ () => setPage(page + 1)}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
