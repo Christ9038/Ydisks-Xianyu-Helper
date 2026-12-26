@@ -428,7 +428,17 @@ func (m *Manager) StopAll() {
 	_ = m.StopAllContext(stopCtx)
 }
 
-// StopAllContext 在同一个关闭上下文内取消并等待在途请求续期、停止所有账号，遇到超时立即返回并保留未完成实例。
+// recoveryGrace 返回停止时等待在途续期自然结束的时长：剩余关闭预算的一半，其余留给取消后的收束和后续组件。
+func recoveryGrace(ctx context.Context) time.Duration {
+	// deadline、limited 是关闭预算的截止时间及其是否存在。
+	deadline, limited := ctx.Deadline()
+	if !limited {
+		return legacyManagerShutdownTimeout / 2
+	}
+	return time.Until(deadline) / 2
+}
+
+// StopAllContext 在同一个关闭上下文内停止所有账号并收束在途请求续期：先留出宽限期接收平台已换发的 Cookie，再取消并等待；遇到超时立即返回并保留未完成实例。
 func (m *Manager) StopAllContext(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("停止全部账号需要关闭 Context")
@@ -441,10 +451,6 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 	// id 表示当前遍历过程中的标识
 	for id := range m.accounts {
 		ids = append(ids, id)
-	}
-	// cancelRecovery 是单个在途续期的取消函数。
-	for _, cancelRecovery := range m.recoveries {
-		cancelRecovery()
 	}
 	m.mu.Unlock()
 	// id 表示当前遍历过程中的标识
@@ -462,8 +468,19 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 	}()
 	select {
 	case <-recovered:
-	case <-ctx.Done():
-		return fmt.Errorf("等待账号续期退出失败: %w", ctx.Err())
+	case <-time.After(recoveryGrace(ctx)):
+		// 宽限期内仍未返回的平台响应只能放弃。
+		m.mu.Lock()
+		// cancelRecovery 是单个在途续期的取消函数。
+		for _, cancelRecovery := range m.recoveries {
+			cancelRecovery()
+		}
+		m.mu.Unlock()
+		select {
+		case <-recovered:
+		case <-ctx.Done():
+			return fmt.Errorf("等待账号续期退出失败: %w", ctx.Err())
+		}
 	}
 	m.mu.Lock()
 	// stoppingAll 仅在所有已登记实例收束后解除；超时返回时保留 fencing，供下一次 StopAllContext 重试。

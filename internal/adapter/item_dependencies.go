@@ -115,11 +115,11 @@ func (d *ItemDependencies) NewItemSyncRepository(client func() MTOPClient, logge
 }
 
 // NewSecurityRecovery 创建由安全中心查询与违规轮询共用的后台续期执行器；recoverSession 可能阻塞到续期结束。
-func (d *ItemDependencies) NewSecurityRecovery(hold *SecurityHold, recoverSession func(context.Context, string, error) bool) *SecurityRecovery {
+func (d *ItemDependencies) NewSecurityRecovery(recoverSession func(context.Context, string, error)) *SecurityRecovery {
 	if d == nil {
 		return nil
 	}
-	return NewSecurityRecovery(d.store, hold, recoverSession)
+	return NewSecurityRecovery(d.store, recoverSession)
 }
 
 // NewSecurityHold 创建由安全中心查询与违规轮询共用的账号阻断记录。

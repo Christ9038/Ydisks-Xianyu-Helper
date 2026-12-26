@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -644,4 +645,32 @@ func MetadataWithoutSnapshot(metadata string) string {
 	// b 保存移除 Cookie 快照后的 metadata JSON；m 只包含 JSON 可表达的值。
 	b, _ := json.Marshal(m)
 	return string(b)
+}
+
+// metadataRenewedAt 是最近一次登录失效后成功续期时间的 metadata 键。
+const metadataRenewedAt = "session_renewed_at"
+
+// MetadataWithRenewedAt 在 metadata 中记录成功续期时间，保留其他键；metadata 不是 JSON 对象时原样返回。
+func MetadataWithRenewedAt(metadata string, at time.Time) string {
+	// fields 是 metadata 的全部键值；RawMessage 保证其他字段原样保留。
+	fields := make(map[string]json.RawMessage)
+	if strings.TrimSpace(metadata) != "" {
+		if json.Unmarshal([]byte(metadata), &fields) != nil || fields == nil {
+			return metadata
+		}
+	}
+	fields[metadataRenewedAt] = json.RawMessage(strconv.FormatInt(at.UnixNano(), 10))
+	// encoded 是写入标记后的 metadata；字段均来自合法 JSON，编码不会失败。
+	encoded, _ := json.Marshal(fields)
+	return string(encoded)
+}
+
+// RenewedAtFromMetadata 返回 metadata 中成功续期时间的原始文本；没有记录时返回空串。
+func RenewedAtFromMetadata(metadata string) string {
+	// fields 是 metadata 的全部键值。
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(metadata), &fields) != nil {
+		return ""
+	}
+	return string(fields[metadataRenewedAt])
 }

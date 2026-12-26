@@ -20,10 +20,8 @@ const securityRecoveryCloseWait = 3 * time.Second
 type SecurityRecovery struct {
 	// store 读取最新凭证，用于识别请求期间用户已重新登录。
 	store *db.Store
-	// hold 是续期成功后需要标记的阻断记录，可为空。
-	hold *SecurityHold
-	// recover 请求账号运行时续期并返回是否成功，可能阻塞到续期结束；为空时不续期。
-	recover func(context.Context, string, error) bool
+	// recover 请求账号运行时续期，可能阻塞到续期结束；为空时不续期。
+	recover func(context.Context, string, error)
 	// mu 保护 closed，并保证 wg.Add 不与 Close 的等待并发。
 	mu sync.Mutex
 	// closed 表示已开始停机，不再接受新的续期。
@@ -35,8 +33,8 @@ type SecurityRecovery struct {
 }
 
 // NewSecurityRecovery 创建由页面查询与违规扫描共用的后台续期执行器。
-func NewSecurityRecovery(store *db.Store, hold *SecurityHold, recoverSession func(context.Context, string, error) bool) *SecurityRecovery {
-	return &SecurityRecovery{store: store, hold: hold, recover: recoverSession, closeWait: securityRecoveryCloseWait}
+func NewSecurityRecovery(store *db.Store, recoverSession func(context.Context, string, error)) *SecurityRecovery {
+	return &SecurityRecovery{store: store, recover: recoverSession, closeWait: securityRecoveryCloseWait}
 }
 
 // Request 在平台报告登录失效时后台发起一次续期并立即返回；其他错误忽略。
@@ -63,9 +61,7 @@ func (r *SecurityRecovery) Request(ctx context.Context, used db.CookiePlatformRu
 		if loadErr == nil && protocol.EvidenceUpdated(uploadCredentialFingerprint(used, credentialScopeLogin), uploadCredentialFingerprint(latest, credentialScopeLogin)) {
 			return
 		}
-		if r.recover(recoverCtx, used.ID, err) && r.hold != nil {
-			r.hold.noteRenewed(used.ID)
-		}
+		r.recover(recoverCtx, used.ID, err)
 	}()
 }
 

@@ -939,7 +939,7 @@ func (handler blockingRefreshHandler) OnPasswordLoginRefresh(ctx context.Context
 	return false
 }
 
-// TestStopAllCancelsRecovery 验证调用方取消不影响续期，全量停止会取消并等待在途续期。
+// TestStopAllCancelsRecovery 验证调用方取消不影响续期，全量停止在宽限期后取消并等待在途续期。
 func TestStopAllCancelsRecovery(t *testing.T) {
 	// handler 是阻塞续期的账号回调。
 	handler := blockingRefreshHandler{started: make(chan struct{})}
@@ -961,11 +961,68 @@ func TestStopAllCancelsRecovery(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	// stopCtx、cancelStop 是停止等待上限，远小于续期自身的一分钟时限。
-	stopCtx, cancelStop := context.WithTimeout(context.Background(), 5*time.Second)
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), time.Second)
 	defer cancelStop()
 	// err 是全量停止错误。
 	if err := manager.StopAllContext(stopCtx); err != nil {
 		t.Fatal(err)
 	}
 	<-finished
+}
+
+// graceRefreshHandler 的续期在 release 关闭后成功，提前取消则失败。
+type graceRefreshHandler struct {
+	noopHandler
+	// started 在续期开始时关闭；release 控制平台响应何时返回。
+	started, release chan struct{}
+}
+
+// OnPasswordLoginRefresh 等待平台响应或取消，返回是否收到响应。
+func (handler graceRefreshHandler) OnPasswordLoginRefresh(ctx context.Context, _ string) bool {
+	close(handler.started)
+	select {
+	case <-handler.release:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// TestStopAllLetsRecoveryFinish 验证停止时宽限期内返回的续期响应不会被取消丢弃。
+func TestStopAllLetsRecoveryFinish(t *testing.T) {
+	// handler 是可控的账号续期回调。
+	handler := graceRefreshHandler{started: make(chan struct{}), release: make(chan struct{})}
+	// manager 是没有运行账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	// renewed 接收续期结果。
+	renewed := make(chan bool, 1)
+	go func() { renewed <- manager.RecoverExpiredCredential(context.Background(), "account") }()
+	<-handler.started
+	// stopped 接收全量停止结果。
+	stopped := make(chan error, 1)
+	go func() {
+		// stopCtx、cancel 是停止预算。
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopped <- manager.StopAllContext(stopCtx)
+	}()
+	// 等停止流程开始后再返回平台响应。
+	for {
+		manager.mu.Lock()
+		// stopping 表示停止流程已开始。
+		stopping := manager.stoppingAll
+		manager.mu.Unlock()
+		if stopping {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(handler.release)
+	if !<-renewed {
+		t.Fatal("宽限期内的续期响应不应被取消")
+	}
+	// err 是全量停止错误。
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
 }

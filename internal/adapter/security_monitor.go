@@ -305,8 +305,6 @@ type securityBlock struct {
 	identityBlock
 	// cause 是触发阻断的平台错误，手动查询据此返回同样的停止类错误码。
 	cause error
-	// renewed 表示登记后账号已成功续期。
-	renewed bool
 }
 
 // SecurityHold 记录因风控、会话过期或 Token 耗尽而停止安全中心请求的账号，由后台轮询与页面查询共用。
@@ -370,26 +368,11 @@ func (h *SecurityHold) settle(accountID string, block *securityBlock, current st
 		}
 		return latest.cause
 	}
-	if !block.renewed && !protocol.EvidenceUpdated(block.fingerprint, current) || h.now().Before(block.heldUntil) {
+	if !protocol.EvidenceUpdated(block.fingerprint, current) || h.now().Before(block.heldUntil) {
 		return block.cause
 	}
 	delete(h.blocks, accountID)
 	return nil
-}
-
-// noteRenewed 记录账号的登录失效阻断已由一次成功续期处理：即使续期没有换发可识别的登录凭证，满最短时长后也可解除。
-func (h *SecurityHold) noteRenewed(accountID string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	// block 是当前登记；风控与 Token 耗尽不因续期成功而解除。
-	block := h.blocks[accountID]
-	if block == nil || block.scope != credentialScopeLogin {
-		return
-	}
-	// renewed 是带续期标记的登记；替换指针使并发判断能识别变化。
-	renewed := *block
-	renewed.renewed = true
-	h.blocks[accountID] = &renewed
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。

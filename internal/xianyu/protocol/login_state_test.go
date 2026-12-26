@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/xianyu/cookierefresh"
 )
@@ -43,6 +44,8 @@ func TestEvidenceUpdated(t *testing.T) {
 	}{
 		{"签名令牌轮换", "cookie2=a; _m_h5_tk=t1", "", "_m_h5_tk=t2; cookie2=a", "", false, false},
 		{"失败续期写回 CSRF", "cookie2=a", "", "cookie2=a; XSRF-TOKEN=n", "", false, false},
+		{"失败续期写回疲劳时间", "cookie2=a", "", "cookie2=a; sdkSilent=9; isg=n; x5secdata=p", "", false, false},
+		{"仅记录续期成功", "cookie2=a", evidenceSnapshot(full...), "cookie2=a", cookierefresh.MetadataWithRenewedAt(evidenceSnapshot(full...), time.Unix(1, 0)), false, true},
 		{"登录 Cookie 被清除", "cookie2=a; unb=1", evidenceSnapshot(full...), "unb=1", evidenceSnapshot(full...), false, false},
 		{"快照被移除", "cookie2=a", evidenceSnapshot(full...), "cookie2=a", "", false, false},
 		{"快照重排", "", evidenceSnapshot(full...), "", evidenceSnapshot(reversed...), false, false},
