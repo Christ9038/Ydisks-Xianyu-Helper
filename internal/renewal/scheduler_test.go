@@ -222,6 +222,11 @@ func TestPendingAPIRenewPreservesFailureAndLateCookie(t *testing.T) {
 	if !strings.Contains(detail.Value, "sdkSilent=") {
 		t.Fatalf("迟到 Cookie 未保存: %q", detail.Value)
 	}
+	// data、dataErr 是迟到响应写回后的凭证视图及读取错误；超时终态不算续期成功，不得据此解除登录失效阻断。
+	data, dataErr := store.Cookies.GetCookieRuntimeData(context.Background(), account.ID)
+	if dataErr != nil || data.SessionRenewedAt != 0 {
+		t.Fatalf("迟到响应不应记录续期成功: 时间=%d err=%v", data.SessionRenewedAt, dataErr)
+	}
 	// log 保存完成后的日志；业务响应成功不能覆盖 Promise 的超时终态。
 	if log := lastAPIRenewLog(t, store, account.ID); log.status != "failed" || !strings.Contains(log.errorMessage, "超时") {
 		t.Fatalf("迟到响应最终状态异常: %+v", log)

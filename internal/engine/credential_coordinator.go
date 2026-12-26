@@ -567,15 +567,19 @@ func (c *credentialCoordinator) persistPendingRenewCookies(ctx context.Context, 
 	// 下面的 UpdateRenewalCookie、运行时状态和通知顺序保持原有行为。
 	// newCookies、metadata、changed 用于本次流程后续判断的newCookies、metadata、changed
 	newCookies, metadata, changed := renew.RebaseResponseCookies(runtimeData.Value, runtimeData.MetadataJSON, result)
-	if result.Success {
-		c.markSessionRenewed(ctx)
-	}
 	if !changed {
+		if result.Success {
+			c.markSessionRenewed(ctx)
+		}
 		return nil
 	}
 	if // err 用于本次流程后续判断的err
 	err := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, newCookies, metadata, time.Now().Unix()); err != nil {
 		return err
+	}
+	// 新凭证落库后才算续期成功，否则会带着失效凭证解除阻断。
+	if result.Success {
+		c.markSessionRenewed(ctx)
 	}
 	a.replaceCredentialState(newCookies, credentialStateFingerprint(newCookies, metadata))
 	a.clearTokenCache(ctx)

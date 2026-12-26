@@ -47,6 +47,10 @@ func TestSessionHoldIgnoresRotatedTokens(t *testing.T) {
 		t.Fatal("失败响应轮换令牌不应解除暂停")
 	}
 	save("unb=123; cookie2=new; _m_h5_tk=b_2;")
+	// markErr 是记录用户重新登录时间的错误。
+	if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
+		t.Fatal(markErr)
+	}
 	if scheduler.deferredAccountHeld(ctx, "cid") {
 		t.Fatal("重新登录后应解除暂停")
 	}

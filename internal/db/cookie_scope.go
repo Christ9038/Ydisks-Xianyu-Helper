@@ -339,7 +339,7 @@ type CookieRuntimeData struct {
 	MetadataJSON string
 	// LastRefreshAt 是凭证最近一次写回的修订时间戳，用于拒绝旧请求覆盖新登录。
 	LastRefreshAt int64
-	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户手动保存 Cookie 的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
+	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户重新登录（扫码或手动保存 Cookie）的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
 	SessionRenewedAt, ManualUpdatedAt int64
 }
 
@@ -357,7 +357,7 @@ type CookiePlatformRuntimeData struct {
 	LastRefreshAt int64
 	// ShowBrowser 表示 token 风控恢复是否允许使用可视化浏览器。
 	ShowBrowser bool
-	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户手动保存 Cookie 的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
+	// SessionRenewedAt、ManualUpdatedAt 是最近一次续期成功与用户重新登录（扫码或手动保存 Cookie）的 Unix 纳秒时间，0 表示没有记录；只用于解除平台阻断。
 	SessionRenewedAt, ManualUpdatedAt int64
 }
 
@@ -427,7 +427,7 @@ func (c *Cookies) MarkSessionRenewed(ctx context.Context, cookieID string) error
 	return err
 }
 
-// MarkManualUpdated 记录用户手动保存 Cookie 的时间，约束同 MarkSessionRenewed。
+// MarkManualUpdated 记录用户重新登录（扫码或手动保存 Cookie）的时间，约束同 MarkSessionRenewed。
 func (c *Cookies) MarkManualUpdated(ctx context.Context, cookieID string) error {
 	// err 是更新错误；账号已删除时无需记录。
 	_, err := c.DB.ExecContext(ctx, `UPDATE cookies SET manual_updated_at=? WHERE id=?`, time.Now().UnixNano(), cookieID)

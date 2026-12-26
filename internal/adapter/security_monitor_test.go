@@ -285,7 +285,17 @@ func securityCookieValue(t *testing.T, store *db.Store) string {
 	return detail.Value
 }
 
-// saveSecurityCookie 模拟登录流程保存新的账号凭证。
+// loginSecurityCookie 模拟用户重新登录：保存新凭证并记录登录时间。
+func loginSecurityCookie(t *testing.T, store *db.Store, value string) {
+	t.Helper()
+	saveSecurityCookie(t, store, value)
+	// markErr 是登录时间写入错误。
+	if markErr := store.Cookies.MarkManualUpdated(context.Background(), "cid"); markErr != nil {
+		t.Fatal(markErr)
+	}
+}
+
+// saveSecurityCookie 模拟平台换发后写回账号凭证，不代表用户重新登录。
 func saveSecurityCookie(t *testing.T, store *db.Store, value string) {
 	t.Helper()
 	// ctx 是夹具写入上下文。
@@ -339,7 +349,7 @@ func TestSecurityMonitorKeepsConcurrentLogin(t *testing.T) {
 	monitor.updateRunningCookie = func(context.Context, string, string) { t.Error("凭证已变化时不应同步旧会话") }
 	client.onFetch = func(ctx context.Context) {
 		rotateSecurityCookie(ctx)
-		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
+		loginSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
 	}
 	monitor.scanAccount(context.Background(), "cid")
 	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
@@ -370,12 +380,12 @@ func TestSecurityMonitorStopsAfterRisk(t *testing.T) {
 	if client.calls != 1 {
 		t.Fatalf("凭证未变化时不得继续请求，calls=%d", client.calls)
 	}
-	saveSecurityCookie(t, store, "unb=1; cookie2=new; _m_h5_tk=new")
+	loginSecurityCookie(t, store, "unb=1; cookie2=new; _m_h5_tk=new")
 	monitor.scan(ctx)
 	if client.calls != 2 {
 		t.Fatalf("凭证变化且满最短时长后应恢复，calls=%d", client.calls)
 	}
-	saveSecurityCookie(t, store, "unb=1; cookie2=newer; _m_h5_tk=newer")
+	loginSecurityCookie(t, store, "unb=1; cookie2=newer; _m_h5_tk=newer")
 	now = now.Add(securityHoldMinimum - time.Second)
 	monitor.scan(ctx)
 	if client.calls != 2 {
@@ -762,15 +772,23 @@ func TestSecurityRecoverySkipsNewLogin(t *testing.T) {
 	for _, testCase := range []struct {
 		// cookie 是请求期间写入的新 Cookie。
 		cookie string
+		// login 表示写入来自用户重新登录。
+		login bool
 		// want 是预期续期次数。
 		want int
-	}{{"unb=1; cookie2=new; _m_h5_tk=t1", 0}, {"unb=1; cookie2=a; _m_h5_tk=t2", 1}, {"unb=1; cookie2=a; XSRF-TOKEN=new", 1}} {
+	}{{"unb=1; cookie2=new; _m_h5_tk=t1", true, 0}, {"unb=1; cookie2=new; _m_h5_tk=t1", false, 1}, {"unb=1; cookie2=a; _m_h5_tk=t2", false, 1}} {
 		// client 报告登录失效。
 		client := &fakeSecurityClient{pageErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
 		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
 		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
 		saveSecurityCookie(t, store, "unb=1; cookie2=a; _m_h5_tk=t1")
-		client.onFetch = func(context.Context) { saveSecurityCookie(t, store, testCase.cookie) }
+		client.onFetch = func(context.Context) {
+			if testCase.login {
+				loginSecurityCookie(t, store, testCase.cookie)
+				return
+			}
+			saveSecurityCookie(t, store, testCase.cookie)
+		}
 		// recovered 是续期次数。
 		recovered := 0
 		monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
@@ -851,7 +869,8 @@ func TestSecurityHoldAfterRenewal(t *testing.T) {
 	}{
 		{[]string{"XSRF-TOKEN=new; Path=/", "sdkSilent=9; Path=/"}, false, true},
 		{[]string{"cookie2=; Max-Age=0; Path=/"}, false, true},
-		{[]string{"cookie2=fresh; Path=/"}, false, false},
+		{[]string{"cookie2=fresh; Path=/"}, false, true},
+		{[]string{"cookie2=fresh; Path=/"}, true, false},
 		{[]string{"t=new; Path=/"}, true, false},
 		{nil, true, false},
 	} {
@@ -887,5 +906,32 @@ func TestSecurityHoldAfterRenewal(t *testing.T) {
 			t.Errorf("Set-Cookie=%q 成功=%v：阻断=%v，应为 %v", testCase.setCookies, testCase.renewed, paused, testCase.paused)
 		}
 		cleanup()
+	}
+}
+
+// TestSecurityMonitorCountsLoginDuringRequest 验证请求期间重新保存同一 Cookie 时，即使响应同时轮换令牌，也算作阻断后的更新。
+func TestSecurityMonitorCountsLoginDuringRequest(t *testing.T) {
+	// now 是可推进的测试时间。
+	now := time.Unix(1_800_000_000, 0)
+	// client 返回风控错误并轮换签名令牌。
+	client := &fakeSecurityClient{pageErr: errors.New("mtop 错误: RGV587_ERROR::SM")}
+	// monitor、store、cleanup 是待测 worker、数据库及释放函数。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, now)
+	defer cleanup()
+	monitor.hold.now = func() time.Time { return now }
+	client.onFetch = func(ctx context.Context) {
+		rotateSecurityCookie(ctx)
+		// markErr 是记录登录时间的错误；凭证内容不变。
+		if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
+			t.Error(markErr)
+		}
+	}
+	monitor.scanAccount(context.Background(), "cid")
+	if !strings.Contains(securityCookieValue(t, store), "_m_h5_tk=rotated") || !monitor.hold.Paused(context.Background(), "cid") {
+		t.Fatal("应写回轮换的令牌并登记阻断")
+	}
+	now = now.Add(securityHoldMinimum)
+	if monitor.hold.Paused(context.Background(), "cid") {
+		t.Fatal("请求期间已重新登录，满最短时长后应解除")
 	}
 }

@@ -347,6 +347,10 @@ func TestPlatformRegressionRiskBlockLifecycle(t *testing.T) {
 	if saveErr := flow.store.Cookies.Save(flow.ctx, platformAccountID, renewed, flow.adminID); saveErr != nil {
 		t.Fatal(saveErr)
 	}
+	// markErr 是记录用户重新登录时间的错误。
+	if markErr := flow.store.Cookies.MarkManualUpdated(flow.ctx, platformAccountID); markErr != nil {
+		t.Fatal(markErr)
+	}
 	rewind(accountTaskRiskMinHold / 2)
 	if !blocked() {
 		t.Fatal("凭证已变化但未超过最短保持时长时不得解除")

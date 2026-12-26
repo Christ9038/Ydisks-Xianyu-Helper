@@ -55,10 +55,10 @@ func (s *Scheduler) watchPendingAPIRenew(ctx context.Context, batchID, cookieID 
 			}
 			// newCookies、metadata、changed 用于本次流程后续判断的newCookies、metadata、changed
 			newCookies, metadata, changed := apirenew.RebaseResponseCookies(detail.Value, detail.MetadataJSON, late)
-			if late.Success {
-				s.markSessionRenewed(opCtx, cookieID)
-			}
 			if !changed {
+				if late.Success {
+					s.markSessionRenewed(opCtx, cookieID)
+				}
 				return false
 			}
 			if // saveErr 用于本次流程后续判断的saveErr
@@ -66,6 +66,10 @@ func (s *Scheduler) watchPendingAPIRenew(ctx context.Context, batchID, cookieID 
 				s.logger.Warn("保存定时静默续期迟到 Cookie 失败", "account", cookieID, "err", saveErr)
 				finalErr = saveErr
 				return false
+			}
+			// 新凭证落库后才算续期成功，否则会带着失效凭证解除阻断。
+			if late.Success {
+				s.markSessionRenewed(opCtx, cookieID)
 			}
 			if s.store.Tokens != nil {
 				_ = s.store.Tokens.Clear(opCtx, cookieID)

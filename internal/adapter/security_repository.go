@@ -260,8 +260,8 @@ func commitSecuritySession(ctx context.Context, store *db.Store, before db.Cooki
 	if value != before.Value {
 		notifyValue = value
 	}
-	// committed 是写回后的凭证视图，供阻断登记作为比较基准。
-	committed := latest
+	// committed 是写回后的凭证视图，供阻断登记作为比较基准；沿用 before 的登录与续期时间，请求期间完成的登录或续期才会被识别为更新。
+	committed := before
 	committed.Value, committed.MetadataJSON = value, metadata
 	return committed, nil
 }

@@ -49,10 +49,9 @@ func TestEvidenceUpdated(t *testing.T) {
 		{"快照重排", "", evidenceSnapshot(full...), "", evidenceSnapshot(reversed...), false, false},
 		{"通过验证", "cookie2=a; x5sec=old", "", "cookie2=a; x5sec=new", "", true, false},
 		{"其他域放行票据", "cookie2=a", evidenceSnapshot(full...), "cookie2=a", evidenceSnapshot("h5api.m.goofish.com x5sec=new"), true, false},
-		{"重新登录", "cookie2=a", "", "cookie2=b", "", true, true},
-		{"续期成功", "cookie2=a; havana_lgc2_77=x", "", "cookie2=a; havana_lgc2_77=y", "", true, true},
-		{"仅快照重新登录", "", evidenceSnapshot(full...), "", evidenceSnapshot(".goofish.com cookie2=b"), true, true},
-		{"凭证从无到有", "", "", "cookie2=a", "", true, true},
+		{"登录 Cookie 被平台换发", "cookie2=a; sgcookie=1", "", "cookie2=b; sgcookie=2", "", false, false},
+		{"长登录 Cookie 被平台换发", "cookie2=a; havana_lgc2_77=x", "", "cookie2=a; havana_lgc2_77=y", "", false, false},
+		{"放行票据从无到有", "", "", "x5sec=new", "", true, false},
 	} {
 		if // got 是风控口径结果。
 		got := EvidenceUpdated(RiskEvidence(CredentialState{Value: testCase.oldValue, MetadataJSON: testCase.oldMetadata}), RiskEvidence(CredentialState{Value: testCase.newValue, MetadataJSON: testCase.newMetadata})); got != testCase.risk {
@@ -65,20 +64,20 @@ func TestEvidenceUpdated(t *testing.T) {
 	}
 }
 
-// TestEvidenceTimes 验证续期成功只解除登录失效，手动保存同时算作风控与登录失效已处理。
+// TestEvidenceTimes 验证续期成功只解除登录失效，用户重新登录同时算作风控与登录失效已处理。
 func TestEvidenceTimes(t *testing.T) {
 	// base 是登记阻断时的状态；之后的状态 Cookie 均未变化。
 	base := CredentialState{Value: "cookie2=a", SessionRenewedAt: 1, ManualUpdatedAt: 1}
 	// renewed 是续期成功后的状态。
 	renewed := base
 	renewed.SessionRenewedAt = 2
-	// saved 是手动保存后的状态。
+	// saved 是用户重新登录后的状态。
 	saved := base
 	saved.ManualUpdatedAt = 2
 	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(renewed)) || EvidenceUpdated(RiskEvidence(base), RiskEvidence(renewed)) {
 		t.Fatal("续期成功应只解除登录失效阻断")
 	}
 	if !EvidenceUpdated(LoginEvidence(base), LoginEvidence(saved)) || !EvidenceUpdated(RiskEvidence(base), RiskEvidence(saved)) {
-		t.Fatal("手动保存应解除登录失效与风控阻断")
+		t.Fatal("用户重新登录应解除登录失效与风控阻断")
 	}
 }

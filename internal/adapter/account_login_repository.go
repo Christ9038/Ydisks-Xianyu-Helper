@@ -103,7 +103,7 @@ func (r *AccountLoginRepository) UpdateRenewalCookie(ctx context.Context, accoun
 	return r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, at)
 }
 
-// MarkManualUpdated 记录用户手动保存 Cookie 的时间，供平台阻断解除。
+// MarkManualUpdated 记录用户重新登录（扫码或手动保存 Cookie）的时间，供平台阻断解除。
 func (r *AccountLoginRepository) MarkManualUpdated(ctx context.Context, accountID string) error {
 	// validationErr 表示数据库或 Cookie 仓储未完成装配。
 	if validationErr := r.validateCookies(); validationErr != nil {
@@ -161,6 +161,15 @@ func (r *AccountLoginRepository) FindAccount(ctx context.Context, accountID stri
 	return accountapp.QRLoginAccount{ID: accountID, UserID: ownerID}, nil
 }
 
+// saveQRLoginCookie 保存扫码登录得到的凭证，并记录用户重新登录的时间，供平台阻断解除；调用方必须持有账号凭证锁。
+func (r *AccountLoginRepository) saveQRLoginCookie(ctx context.Context, accountID, cookies, metadata string) error {
+	// saveErr 是凭证写入错误。
+	if saveErr := r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, time.Now().Unix()); saveErr != nil {
+		return saveErr
+	}
+	return r.store.Cookies.MarkManualUpdated(ctx, accountID)
+}
+
 // UpdateFlatCookieOwnedForQR 更新扫码登录已有账号的扁平 Cookie并清除快照。
 func (r *AccountLoginRepository) UpdateFlatCookieOwnedForQR(ctx context.Context, accountID, cookies string) error {
 	// validationErr 表示数据库或 Cookie 仓储未完成装配。
@@ -175,7 +184,7 @@ func (r *AccountLoginRepository) UpdateFlatCookieOwnedForQR(ctx context.Context,
 	}
 	// metadata 保存剔除旧快照后的加密元数据。
 	metadata := cookierefresh.MetadataWithoutSnapshot(detail.MetadataJSON)
-	return r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, time.Now().Unix())
+	return r.saveQRLoginCookie(ctx, accountID, cookies, metadata)
 }
 
 // UpdateCookieSnapshotOwned 更新扫码 Cookie 并合并完整浏览器快照到加密 metadata。
@@ -202,7 +211,7 @@ func (r *AccountLoginRepository) UpdateCookieSnapshotOwned(ctx context.Context, 
 	}
 	// metadata 保存合并浏览器快照后的加密元数据文本。
 	metadata := cookierefresh.MetadataWithSnapshot(detail.MetadataJSON, browserSnapshot)
-	return r.store.Cookies.UpdateRenewalCookie(ctx, accountID, cookies, metadata, time.Now().Unix())
+	return r.saveQRLoginCookie(ctx, accountID, cookies, metadata)
 }
 
 // GetOwnedSummary 查询指定用户拥有的非敏感账号摘要。

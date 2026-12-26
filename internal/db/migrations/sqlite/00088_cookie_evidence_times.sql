@@ -1,5 +1,5 @@
 -- +goose Up
--- 最近一次登录续期成功与用户手动保存 Cookie 的时间（Unix 纳秒，0 表示没有记录）；只用于解除平台阻断，不属于凭证内容，也不影响凭证版本号。
+-- 最近一次登录续期成功与用户重新登录（扫码或手动保存 Cookie）的时间（Unix 纳秒，0 表示没有记录）；只用于解除平台阻断，不属于凭证内容，也不影响凭证版本号。
 ALTER TABLE cookies ADD COLUMN session_renewed_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cookies ADD COLUMN manual_updated_at INTEGER NOT NULL DEFAULT 0;
 

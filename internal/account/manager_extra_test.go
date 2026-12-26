@@ -1026,3 +1026,31 @@ func TestStopAllLetsRecoveryFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestStopAllCancelsRecoveryWhenAccountHangs 验证某个账号停止超时时，仍会取消在途续期并报告停止错误。
+func TestStopAllCancelsRecoveryWhenAccountHangs(t *testing.T) {
+	// handler 是阻塞到取消为止的续期回调。
+	handler := blockingRefreshHandler{started: make(chan struct{})}
+	// manager 是包含一个不会退出的账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	manager.accounts["hang"] = &managedAccount{cookieID: "hang", acc: engine.New(engine.Config{CookieID: "hang", CookieStr: "unb=1"}), cancel: func() {}, done: make(chan struct{})}
+	// finished 在续期返回后关闭。
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		manager.RecoverExpiredCredential(context.Background(), "account")
+	}()
+	<-handler.started
+	// stopCtx、cancel 是会被卡住账号耗尽的停止预算。
+	stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// err 是全量停止错误。
+	if err := manager.StopAllContext(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("应报告账号停止超时: %v", err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("账号停止失败时仍应取消在途续期")
+	}
+}

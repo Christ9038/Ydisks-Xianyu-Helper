@@ -75,6 +75,8 @@ func (p *ItemBatchPublishPort) blockUpload(ctx context.Context, before db.Cookie
 		// current、readErr 是响应写回后的凭证；读取失败时沿用请求前凭证，风控仍受最短时长约束。
 		if current, readErr := p.store.Cookies.GetCookiePlatformRuntimeData(ctx, before.ID); readErr == nil {
 			credential = current
+			// 沿用请求前的登录与续期时间，请求期间完成的登录才会被识别为更新。
+			credential.SessionRenewedAt, credential.ManualUpdatedAt = before.SessionRenewedAt, before.ManualUpdatedAt
 		}
 	}
 	if mtop.IsRiskVerificationErr(uploadErr) {

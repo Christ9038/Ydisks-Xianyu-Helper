@@ -56,11 +56,19 @@ func TestChatIdentityHoldReleaseRules(t *testing.T) {
 		t.Fatal("凭证未变化时不得到点放行")
 	}
 	save("unb=1; cookie2=b; _m_h5_tk=t2")
+	// markErr 是记录用户重新登录时间的错误。
+	if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
+		t.Fatal(markErr)
+	}
 	if hold.Paused(ctx, "cid") {
 		t.Fatal("凭证变化且满最短时长后应解除")
 	}
 	hold.Note(ctx, "cid", risk)
 	save("unb=1; cookie2=c; _m_h5_tk=t3")
+	// markErr 是记录用户重新登录时间的错误。
+	if markErr := store.Cookies.MarkManualUpdated(ctx, "cid"); markErr != nil {
+		t.Fatal(markErr)
+	}
 	if !hold.Paused(ctx, "cid") {
 		t.Fatal("未满 30 分钟不得解除")
 	}

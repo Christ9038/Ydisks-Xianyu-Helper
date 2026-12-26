@@ -438,7 +438,8 @@ func recoveryGrace(ctx context.Context) time.Duration {
 	return time.Until(deadline) / 2
 }
 
-// StopAllContext 在同一个关闭上下文内停止所有账号并收束在途请求续期：先留出宽限期接收平台已换发的 Cookie，再取消并等待；遇到超时立即返回并保留未完成实例。
+// StopAllContext 在同一个关闭上下文内停止所有账号并收束在途请求续期：先留出宽限期接收平台已换发的 Cookie，再取消并等待。
+// 单个账号停止失败不影响其余账号与续期的收束；超时返回时保留未完成实例，全部错误合并返回。
 func (m *Manager) StopAllContext(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("停止全部账号需要关闭 Context")
@@ -453,12 +454,11 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
+	// stopErr 累计各账号的停止错误；仍须继续取消续期，否则它会在存储关闭后继续请求平台或写库。
+	var stopErr error
 	// id 表示当前遍历过程中的标识
 	for _, id := range ids {
-		// err 表示当前账号停止失败或关闭上下文已到期。
-		if err := m.StopContext(ctx, id); err != nil {
-			return err
-		}
+		stopErr = errors.Join(stopErr, m.StopContext(ctx, id))
 	}
 	// recovered 在全部在途续期退出后关闭；stoppingAll 已阻止新的登记。
 	recovered := make(chan struct{})
@@ -479,8 +479,11 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 		select {
 		case <-recovered:
 		case <-ctx.Done():
-			return fmt.Errorf("等待账号续期退出失败: %w", ctx.Err())
+			return errors.Join(stopErr, fmt.Errorf("等待账号续期退出失败: %w", ctx.Err()))
 		}
+	}
+	if stopErr != nil {
+		return stopErr
 	}
 	m.mu.Lock()
 	// stoppingAll 仅在所有已登记实例收束后解除；超时返回时保留 fencing，供下一次 StopAllContext 重试。
