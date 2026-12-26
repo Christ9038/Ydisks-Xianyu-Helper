@@ -738,6 +738,12 @@ func TestSecurityRecoveryDoesNotBlock(t *testing.T) {
 	if closeErr := monitor.Close(ctx); !errors.Is(closeErr, context.Canceled) {
 		t.Fatalf("关闭应受 ctx 限制: %v", closeErr)
 	}
+	monitor.recovery.closeWait = time.Millisecond
+	// closeErr 是达到固定上限但关闭预算仍有效时的结果；剩余续期交给账号管理器，不算关闭失败。
+	if closeErr := monitor.Close(context.Background()); closeErr != nil {
+		t.Fatalf("达到续期等待上限不应报告关闭失败: %v", closeErr)
+	}
+	monitor.recovery.closeWait = time.Minute
 	close(release)
 	// closeErr 是续期结束后重复关闭的结果。
 	if closeErr := monitor.Close(context.Background()); closeErr != nil {
@@ -757,7 +763,7 @@ func TestSecurityRecoverySkipsNewLogin(t *testing.T) {
 		cookie string
 		// want 是预期续期次数。
 		want int
-	}{{"unb=1; cookie2=new; _m_h5_tk=t1", 0}, {"unb=1; cookie2=a; _m_h5_tk=t2", 1}} {
+	}{{"unb=1; cookie2=new; _m_h5_tk=t1", 0}, {"unb=1; cookie2=a; _m_h5_tk=t2", 1}, {"unb=1; cookie2=a; XSRF-TOKEN=new", 1}} {
 		// client 报告登录失效。
 		client := &fakeSecurityClient{pageErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
 		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
@@ -831,15 +837,17 @@ func TestSecurityMonitorNotifiesAfterEmptyLegacyBaseline(t *testing.T) {
 	}
 }
 
-// TestSecurityHoldAfterFailedRenewal 验证续期失败写回的 Cookie 不解除登录失效阻断，期间完成的重新登录则按时解除。
-func TestSecurityHoldAfterFailedRenewal(t *testing.T) {
-	// testCase 是续期失败期间写入的 Cookie 与 30 分钟后的预期阻断状态。
+// TestSecurityHoldAfterRenewal 验证续期失败写回的 Cookie 不解除登录失效阻断，续期成功或期间重新登录则按时解除。
+func TestSecurityHoldAfterRenewal(t *testing.T) {
+	// testCase 是续期期间写入的 Cookie、续期结果与 30 分钟后的预期阻断状态。
 	for _, testCase := range []struct {
 		// cookie 是续期期间写入的 Cookie。
 		cookie string
+		// renewed 是续期是否成功。
+		renewed bool
 		// paused 表示之后是否应继续阻断。
 		paused bool
-	}{{"unb=1; cookie2=a; XSRF-TOKEN=new", true}, {"unb=1; XSRF-TOKEN=new", true}, {"unb=1; cookie2=fresh", false}} {
+	}{{"unb=1; cookie2=a; XSRF-TOKEN=new", false, true}, {"unb=1; XSRF-TOKEN=new", false, true}, {"unb=1; cookie2=fresh", false, false}, {"unb=1; cookie2=a", true, false}} {
 		// client 报告登录失效；now 是可推进的时间。
 		client, now := &fakeSecurityClient{pageErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}, time.Unix(1_800_000_000, 0)
 		// monitor、store、cleanup 是待测 worker、数据库及释放函数。
@@ -848,7 +856,7 @@ func TestSecurityHoldAfterFailedRenewal(t *testing.T) {
 		saveSecurityCookie(t, store, "unb=1; cookie2=a")
 		monitor.recovery = NewSecurityRecovery(store, monitor.hold, func(context.Context, string, error) bool {
 			saveSecurityCookie(t, store, testCase.cookie)
-			return false
+			return testCase.renewed
 		})
 		monitor.scan(context.Background())
 		// closeErr 是等待后台续期结束的错误。

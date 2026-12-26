@@ -12,6 +12,7 @@ import (
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
+	"xianyu-go/internal/xianyu/protocol"
 )
 
 // TaskAutoRate 用于本次流程后续判断的任务AutoRate
@@ -156,7 +157,7 @@ func (c *accountTaskCoordinator) platformHoldActive(ctx context.Context, holds *
 	if fingerprintErr != nil {
 		return true, fingerprintErr
 	}
-	if current == block.fingerprint {
+	if !protocol.EvidenceUpdated(block.fingerprint, current) {
 		return true, nil
 	}
 	holds.Delete(accountID)

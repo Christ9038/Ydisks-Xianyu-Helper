@@ -8,6 +8,7 @@ import (
 
 	chatapp "xianyu-go/internal/application/chat"
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/xianyu/protocol"
 )
 
 // identityHoldMinimum 是平台阻断后停止会话资料查询的最短时长，与账号任务的风控阻断一致，不得缩短。
@@ -80,7 +81,7 @@ func (h *chatIdentityHold) settle(accountID string, block identityBlock, current
 		h.blocks[accountID] = block
 		return true
 	}
-	if current == block.fingerprint || h.now().Before(block.heldUntil) {
+	if !protocol.EvidenceUpdated(block.fingerprint, current) || h.now().Before(block.heldUntil) {
 		return true
 	}
 	delete(h.blocks, accountID)

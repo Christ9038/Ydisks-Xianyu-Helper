@@ -10,6 +10,7 @@ import (
 	"xianyu-go/internal/db"
 	"xianyu-go/internal/notify"
 	"xianyu-go/internal/xianyu/mtop"
+	"xianyu-go/internal/xianyu/protocol"
 )
 
 const (
@@ -304,6 +305,8 @@ type securityBlock struct {
 	identityBlock
 	// cause 是触发阻断的平台错误，手动查询据此返回同样的停止类错误码。
 	cause error
+	// renewed 表示登记后账号已成功续期。
+	renewed bool
 }
 
 // SecurityHold 记录因风控、会话过期或 Token 耗尽而停止安全中心请求的账号，由后台轮询与页面查询共用。
@@ -367,31 +370,26 @@ func (h *SecurityHold) settle(accountID string, block *securityBlock, current st
 		}
 		return latest.cause
 	}
-	if current == block.fingerprint || h.now().Before(block.heldUntil) {
+	if !block.renewed && !protocol.EvidenceUpdated(block.fingerprint, current) || h.now().Before(block.heldUntil) {
 		return block.cause
 	}
 	delete(h.blocks, accountID)
 	return nil
 }
 
-// rebaseLogin 在续期失败后把登录失效阻断的比较基准从 used 更新为 latest：失败响应也会写回 Cookie，不能当成已重新登录。
-// 会话 Cookie 已换成新值说明用户同时完成了登录，保留原基准以便按时解除。
-func (h *SecurityHold) rebaseLogin(used, latest db.CookiePlatformRuntimeData) {
-	// session 是最新的登录会话 Cookie；失败响应可能清除它。
-	if session := credentialCookie(latest, loginSessionCookie); session != "" && session != credentialCookie(used, loginSessionCookie) {
-		return
-	}
+// noteRenewed 记录账号的登录失效阻断已由一次成功续期处理：即使续期没有换发可识别的登录凭证，满最短时长后也可解除。
+func (h *SecurityHold) noteRenewed(accountID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// block 是当前登记；不是由 used 登记的登录失效阻断时不改动。
-	block := h.blocks[used.ID]
-	if block == nil || block.scope != credentialScopeLogin || block.fingerprint != uploadCredentialFingerprint(used, credentialScopeLogin) {
+	// block 是当前登记；风控与 Token 耗尽不因续期成功而解除。
+	block := h.blocks[accountID]
+	if block == nil || block.scope != credentialScopeLogin {
 		return
 	}
-	// rebased 是更新基准后的登记；替换指针使并发判断能识别变化。
-	rebased := *block
-	rebased.fingerprint = uploadCredentialFingerprint(latest, credentialScopeLogin)
-	h.blocks[used.ID] = &rebased
+	// renewed 是带续期标记的登记；替换指针使并发判断能识别变化。
+	renewed := *block
+	renewed.renewed = true
+	h.blocks[accountID] = &renewed
 }
 
 // Note 登记账号级平台错误；网络错误等只影响单个会话的失败返回 false。

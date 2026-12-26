@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"xianyu-go/internal/db"
-	"xianyu-go/internal/xianyu/cookierefresh"
 	"xianyu-go/internal/xianyu/mtop"
 	"xianyu-go/internal/xianyu/protocol"
 )
@@ -21,7 +20,7 @@ const securityRecoveryCloseWait = 3 * time.Second
 type SecurityRecovery struct {
 	// store 读取最新凭证，用于识别请求期间用户已重新登录。
 	store *db.Store
-	// hold 是续期失败时需要更新比较基准的阻断记录，可为空。
+	// hold 是续期成功后需要标记的阻断记录，可为空。
 	hold *SecurityHold
 	// recover 请求账号运行时续期并返回是否成功，可能阻塞到续期结束；为空时不续期。
 	recover func(context.Context, string, error) bool
@@ -31,11 +30,13 @@ type SecurityRecovery struct {
 	closed bool
 	// wg 等待在途续期结束。
 	wg sync.WaitGroup
+	// closeWait 是停机时等待在途续期的上限，测试可缩短。
+	closeWait time.Duration
 }
 
 // NewSecurityRecovery 创建由页面查询与违规扫描共用的后台续期执行器。
 func NewSecurityRecovery(store *db.Store, hold *SecurityHold, recoverSession func(context.Context, string, error) bool) *SecurityRecovery {
-	return &SecurityRecovery{store: store, hold: hold, recover: recoverSession}
+	return &SecurityRecovery{store: store, hold: hold, recover: recoverSession, closeWait: securityRecoveryCloseWait}
 }
 
 // Request 在平台报告登录失效时后台发起一次续期并立即返回；其他错误忽略。
@@ -59,20 +60,17 @@ func (r *SecurityRecovery) Request(ctx context.Context, used db.CookiePlatformRu
 		if errors.Is(loadErr, db.ErrNotFound) {
 			return
 		}
-		if loadErr == nil && uploadCredentialFingerprint(latest, credentialScopeLogin) != uploadCredentialFingerprint(used, credentialScopeLogin) {
+		if loadErr == nil && protocol.EvidenceUpdated(uploadCredentialFingerprint(used, credentialScopeLogin), uploadCredentialFingerprint(latest, credentialScopeLogin)) {
 			return
 		}
-		if r.recover(recoverCtx, used.ID, err) || r.hold == nil {
-			return
-		}
-		// after、afterErr 是续期失败后的凭证及读取错误；读取失败时保留原基准。
-		if after, afterErr := r.store.Cookies.GetCookiePlatformRuntimeData(recoverCtx, used.ID); afterErr == nil {
-			r.hold.rebaseLogin(used, after)
+		if r.recover(recoverCtx, used.ID, err) && r.hold != nil {
+			r.hold.noteRenewed(used.ID)
 		}
 	}()
 }
 
-// Close 拒绝新的续期，并在 ctx 与固定上限内等待在途续期结束；超时返回错误，可重复调用。
+// Close 拒绝新的续期，并在 ctx 与固定上限内等待在途续期结束，可重复调用。
+// 达到固定上限不算失败：剩余续期由随后关闭的账号管理器取消并等待；只有 ctx 自身到期才返回错误。
 func (r *SecurityRecovery) Close(ctx context.Context) error {
 	if r == nil {
 		return nil
@@ -81,9 +79,12 @@ func (r *SecurityRecovery) Close(ctx context.Context) error {
 	r.closed = true
 	r.mu.Unlock()
 	// waitCtx、cancel 是本次等待的时限。
-	waitCtx, cancel := context.WithTimeout(ctx, securityRecoveryCloseWait)
+	waitCtx, cancel := context.WithTimeout(ctx, r.closeWait)
 	defer cancel()
-	return waitGroupContext(waitCtx, &r.wg)
+	if waitGroupContext(waitCtx, &r.wg) != nil {
+		return ctx.Err()
+	}
+	return nil
 }
 
 // waitGroupContext 等待 group 归零，ctx 先结束时返回其错误；等待 goroutine 随 group 归零退出。
@@ -100,22 +101,4 @@ func waitGroupContext(ctx context.Context, group *sync.WaitGroup) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-// loginSessionCookie 是平台登录会话 Cookie，重新登录后必定换成新值。
-const loginSessionCookie = "cookie2"
-
-// credentialCookie 返回 credential 中名为 name 的 Cookie 值；Cookie 头没有时从快照查找，都没有时返回空串。
-func credentialCookie(credential db.CookiePlatformRuntimeData, name string) string {
-	// value 是 Cookie 头中的值。
-	if value := protocol.TransCookies(credential.Value)[name]; value != "" {
-		return value
-	}
-	// cookie 是快照中的单个 Cookie。
-	for _, cookie := range cookierefresh.SnapshotFromMetadata(credential.MetadataJSON) {
-		if cookie.Name == name && cookie.Value != "" {
-			return cookie.Value
-		}
-	}
-	return ""
 }

@@ -51,13 +51,13 @@ func blockCredentialScope(err error) credentialScope {
 	}
 }
 
-// uploadCredentialFingerprint 返回 credential 在 scope 范围内的摘要，不含凭证明文。
+// uploadCredentialFingerprint 返回 credential 在 scope 范围内的指纹，不含凭证明文；是否更新用 protocol.EvidenceUpdated 判断。
 func uploadCredentialFingerprint(credential db.CookiePlatformRuntimeData, scope credentialScope) string {
 	switch scope {
 	case credentialScopeLogin:
-		return protocol.LoginCredentialDigest(credential.Value, credential.MetadataJSON)
+		return protocol.LoginEvidence(credential.Value, credential.MetadataJSON)
 	case credentialScopeRisk:
-		return protocol.RiskCredentialDigest(credential.Value, credential.MetadataJSON)
+		return protocol.RiskEvidence(credential.Value, credential.MetadataJSON)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(credential.Value+"\x00"+credential.MetadataJSON)))
 }
@@ -91,7 +91,7 @@ func (p *ItemBatchPublishPort) blockedUpload(accountID string, credential db.Coo
 	}
 	// block 是阻断时的凭证摘要、最短时长和原因。
 	block := entry.(publishUploadBlock)
-	if time.Now().Before(block.heldUntil) || uploadCredentialFingerprint(credential, block.scope) == block.fingerprint {
+	if time.Now().Before(block.heldUntil) || !protocol.EvidenceUpdated(block.fingerprint, uploadCredentialFingerprint(credential, block.scope)) {
 		// condition 告诉用户何时可以重试。
 		condition := "重新登录或续期成功后再重试"
 		if !block.heldUntil.IsZero() {
