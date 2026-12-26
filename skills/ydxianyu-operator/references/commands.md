@@ -487,6 +487,7 @@ echo '{"name":"资源名称","type":"text","text_content":"新链接","descripti
 | --- | --- | --- |
 | GET | `/api/v1/accounts` | `accounts:read` |
 | GET | `/api/v1/security/violations` | `violations:read` |
+| GET | `/api/v1/security/violations/detail` | `violations:read` |
 | GET | `/api/v1/items/cookie/{cookie_id}` | `items:read` |
 | GET | `/api/v1/cards/{card_id}/details` | `cards:read` |
 | GET | `/api/v1/default-replies/list` | `replies:manage` |

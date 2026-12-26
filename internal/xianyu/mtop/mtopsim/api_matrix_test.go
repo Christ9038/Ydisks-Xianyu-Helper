@@ -47,6 +47,13 @@ func allOperations() []operation {
 				return err
 			}
 		}},
+		{name: "违规详情", api: mtopsim.APIViolationDetail, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			return func(ctx context.Context) error {
+				// err 是调用错误。
+				_, err := client.FetchViolationDetail(ctx, cookie, 1206345041129)
+				return err
+			}
+		}},
 		{name: "闲气值", api: mtopsim.APISecurityScore, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			return func(ctx context.Context) error { _, err := client.FetchSecurityScore(ctx, cookie); return err } // err 是调用错误。
 		}},

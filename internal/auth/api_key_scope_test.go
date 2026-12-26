@@ -105,6 +105,10 @@ func TestRequiredAPIKeyScopeUsesExactMethodAndPathAllowlist(t *testing.T) {
 		{name: "library-image-delete-denied", method: http.MethodDelete, path: "/api/v1/library/images/7", wantAllow: false},
 		{name: "library-import-denied", method: http.MethodPost, path: "/api/v1/library/product-template-imports", wantAllow: false},
 		{name: "library-import-commit-denied", method: http.MethodPost, path: "/api/v1/library/product-template-imports/abc/commit", wantAllow: false},
+		{name: "security-violations-read", method: http.MethodGet, path: "/api/v1/security/violations", wantScope: apikey.ScopeViolationsRead, wantAllow: true},
+		{name: "security-violation-detail-read", method: http.MethodGet, path: "/api/v1/security/violations/detail", wantScope: apikey.ScopeViolationsRead, wantAllow: true},
+		{name: "security-violations-write-denied", method: http.MethodPost, path: "/api/v1/security/violations", wantAllow: false},
+		{name: "security-violation-detail-post-denied", method: http.MethodPost, path: "/api/v1/security/violations/detail", wantAllow: false},
 	}
 	// testCase 是当前需要验证的 HTTP 方法、路径和预期最小权限组合。
 	for _, testCase := range cases {

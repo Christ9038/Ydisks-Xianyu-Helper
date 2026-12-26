@@ -2,6 +2,7 @@ package mtopsim_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -103,6 +104,35 @@ func TestReadAPIsRoundTripThroughStrictGateway(t *testing.T) {
 	// 每个只读操作只对应一次平台请求，没有隐藏的额外调用。
 	if total := gateway.CallCount(); total != 8 { // total 是平台实际收到的请求数。
 		t.Fatalf("只读接口共应请求 8 次，实际 %d 次：%v", total, gateway.CallSequence())
+	}
+}
+
+// TestViolationDetailRoundTripThroughStrictGateway 验证违规详情请求携带数字 punishId，并解析出关联商品名称与商品 ID。
+func TestViolationDetailRoundTripThroughStrictGateway(t *testing.T) {
+	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+	gateway, client, cookie := newSellerGateway(t)
+	// ctx 是全部请求共用的上下文。
+	ctx := context.Background()
+	// detail、detailErr 是违规详情接口结果。
+	detail, detailErr := client.FetchViolationDetail(ctx, cookie, 1206345041129)
+	if detailErr != nil || detail == nil || detail.PunishID != "1206345041129" || detail.ItemID != "9001" || detail.ItemTitle != "模拟违规商品" {
+		t.Fatalf("违规详情解析错误: %+v err=%v", detail, detailErr)
+	}
+	// calls 是平台收到的请求记录，应只有一次违规详情请求。
+	calls := gateway.Calls()
+	if len(calls) != 1 || calls[0].API != mtopsim.APIViolationDetail {
+		t.Fatalf("应只请求一次违规详情，实际 %v", gateway.CallSequence())
+	}
+	// punishID、isNumber 是请求体中的违规编号及其是否保持 JSON 数字类型。
+	punishID, isNumber := calls[0].Data["punishId"].(json.Number)
+	if !isNumber || punishID.String() != "1206345041129" {
+		t.Fatalf("punishId 必须以数字提交，实际 %#v", calls[0].Data["punishId"])
+	}
+	// 缺少有效违规编号时客户端应在本地拒绝，不向平台发请求。
+	gateway.ResetCalls()
+	// err 是无效违规编号的本地校验错误。
+	if _, err := client.FetchViolationDetail(ctx, cookie, 0); err == nil || gateway.CallCount() != 0 {
+		t.Fatalf("无效 punishId 应在本地拒绝: err=%v calls=%v", err, gateway.CallSequence())
 	}
 }
 

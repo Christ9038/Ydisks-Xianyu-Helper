@@ -40,6 +40,7 @@ func (g *Gateway) handlers() map[string]handlerFunc {
 		APIItemEditDetail:     g.handleItemEditDetail,
 		APIItemEdit:           g.handleItemEdit,
 		APIViolationList:      g.handleViolationList,
+		APIViolationDetail:    g.handleViolationDetail,
 		APISecurityScore:      g.handleSecurityScore,
 	}
 }
@@ -48,6 +49,25 @@ func (g *Gateway) handlers() map[string]handlerFunc {
 func (g *Gateway) handleViolationList(acct *account, _ map[string]any) ([]string, any) {
 	// payload 是违规列表响应 data 结构。
 	payload := map[string]any{"data": []any{}, "totalCount": 0, "hasNext": false}
+	return success(payload)
+}
+
+// handleViolationDetail 返回违规详情中的关联商品：请求必须携带数字违规编号，响应回显编号并给出固定商品名称与商品 ID。
+func (g *Gateway) handleViolationDetail(_ *account, data map[string]any) ([]string, any) {
+	// punishID 是请求中的违规编号，缺失或非法时按参数错误拒绝。
+	punishID := dataString(data, "punishId")
+	if punishID == "" {
+		return failure(RetBadRequest)
+	}
+	// payload 是违规详情响应 data 结构，与真实接口保持 data.data 包裹和数字商品 ID。
+	payload := map[string]any{"data": map[string]any{
+		"punishId": data["punishId"],
+		"violationContent": map[string]any{
+			"contentType": "ITEM",
+			"itemId":      int64(9001),
+			"title":       "模拟违规商品",
+		},
+	}}
 	return success(payload)
 }
 

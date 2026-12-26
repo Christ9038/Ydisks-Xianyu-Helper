@@ -21,6 +21,9 @@ const securityCenterReferer = "https://seller.goofish.com/?site=COMMONPRO#/selle
 // ViolationListAPI 是安全中心「违规列表」端点。
 const ViolationListAPI = "https://h5api.m.goofish.com/h5/mtop.idle.pc.security.violation.list/1.0/"
 
+// ViolationDetailAPI 是安全中心「违规详情」端点，用于读取违规关联的商品名称与商品 ID。
+const ViolationDetailAPI = "https://h5api.m.goofish.com/h5/mtop.idle.pc.security.violation.detail/1.0/"
+
 // SecurityScoreAPI 是安全中心「闲气值」端点。
 const SecurityScoreAPI = "https://h5api.m.goofish.com/h5/mtop.idle.pc.security.score.get/1.0/"
 
@@ -74,9 +77,20 @@ type SecurityScore struct {
 	Score int
 }
 
+// ViolationDetail 是违规详情里的关联对象信息，只保留定位违规商品所需的字段。
+type ViolationDetail struct {
+	// PunishID 是违规编号。
+	PunishID string
+	// ItemID 是违规关联的商品 ID；订单类或无关联商品的违规为空串。
+	ItemID string
+	// ItemTitle 是违规关联的商品名称；无关联对象时为空串。
+	ItemTitle string
+}
+
 // SecurityCenterFetcher 是安全中心只读查询能力，不扩展基础 Client 接口，避免影响其他调用方的 mock。
 type SecurityCenterFetcher interface {
 	FetchViolationListPage(ctx context.Context, cookies string, pageNumber, pageSize int, statusList string) (*ViolationPage, error)
+	FetchViolationDetail(ctx context.Context, cookies string, punishID int64) (*ViolationDetail, error)
 	FetchSecurityScore(ctx context.Context, cookies string) (*SecurityScore, error)
 }
 
@@ -227,6 +241,151 @@ func (c *ClientImpl) fetchViolationListPageOnce(ctx context.Context, cookies str
 		NextPage:   decoded.Data.HasNext,
 		TotalCount: decoded.Data.TotalCount,
 	}, nil
+}
+
+// FetchViolationDetail 读取指定违规编号的详情，解析出关联商品名称与商品 ID。
+// punishID 必须是平台违规编号对应的正整数；仅签名 Token 过期会刷新后重试，Session、风控与业务错误立即返回。
+func (c *ClientImpl) FetchViolationDetail(ctx context.Context, cookies string, punishID int64) (*ViolationDetail, error) {
+	// currentCookies 保存本轮请求实际使用的 Cookie，不向日志或错误输出。
+	currentCookies := cookies
+	// session 若存在则用上下文里的最新 Cookie 覆盖入参。
+	if session := cookieSessionFromContext(ctx); session != nil {
+		currentCookies, _, _ = session.State()
+	} else {
+		ctx, _ = WithFlatCookieSession(ctx, currentCookies)
+	}
+	// lastFailure 保存 Token 重试耗尽时最后一次平台失败。
+	var lastFailure error
+	// attempt 表示含首次请求在内的重试序号。
+	for attempt := 0; attempt < 4; attempt++ {
+		// detail, err 保存一次违规详情请求的结果与错误。
+		detail, err := c.fetchViolationDetailOnce(ctx, currentCookies, punishID)
+		if err == nil {
+			return detail, nil
+		}
+		if !IsMTopTokenExpiredErr(err) {
+			return nil, err
+		}
+		lastFailure = err
+		if attempt == 3 {
+			break
+		}
+		// previousCookies 保存刷新前的 Cookie，用于判断是否已经换发新令牌。
+		previousCookies := currentCookies
+		// session 若存在则读取响应刚吸收的最新 Cookie。
+		if session := cookieSessionFromContext(ctx); session != nil {
+			currentCookies, _, _ = session.State()
+		}
+		if !mtopTokenCookieChanged(previousCookies, currentCookies) {
+			// refreshed, refreshErr 保存主动刷新 Token 的结果与错误。
+			refreshed, refreshErr := c.RefreshTokenContext(ctx, currentCookies)
+			if refreshErr != nil {
+				return nil, fmt.Errorf("违规详情 Token 过期且刷新失败: %w", refreshErr)
+			}
+			currentCookies = refreshed.UpdatedCookies
+		}
+		// sleepErr 保存两次请求之间等待的取消错误。
+		if sleepErr := sleepCtx(ctx, MTopRetryGap); sleepErr != nil {
+			return nil, sleepErr
+		}
+	}
+	return nil, fmt.Errorf("违规详情接口 Token 重试失败: %w", lastFailure)
+}
+
+// fetchViolationDetailOnce 执行一次违规详情请求；调用方负责 Token 过期后的恢复重试。
+func (c *ClientImpl) fetchViolationDetailOnce(ctx context.Context, cookies string, punishID int64) (*ViolationDetail, error) {
+	if punishID <= 0 {
+		return nil, errors.New("违规详情缺少有效的违规编号")
+	}
+	// signingCookies, requestCookies 分别提供签名输入与请求作用域 Cookie。
+	signingCookies, requestCookies := mtopRequestCookies(ctx, cookies, securityCenterReferer, ViolationDetailAPI)
+	// token 是仅在当前请求内参与签名的明文令牌，禁止记录。
+	token := protocol.SignToken(signingCookies)
+	if token == "" {
+		return nil, &MTopResponseError{Kind: MTopErrorTokenExpired, API: "违规详情接口", Detail: "cookie 缺少 _m_h5_tk，无法获取违规详情"}
+	}
+	// payload 是违规详情唯一请求格式；punishId 必须保持为数字，平台按数值校验。
+	payload := map[string]any{
+		"biz":      "FM",
+		"punishId": punishID,
+	}
+	// rawPayload, err 是详情参数序列化结果及错误。
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	// dataVal 是参与签名并提交的平台查询参数文本。
+	dataVal := string(rawPayload)
+	// timestamp 是当前请求签名使用的 Unix 毫秒时间。
+	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	// sign 是请求签名，禁止在错误中回显请求 URL。
+	sign := protocol.GenerateSign(timestamp, token, dataVal)
+
+	// req, err 是带取消上下文的请求及构造错误。
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ViolationDetailAPI+"?"+buildSecurityQuery(timestamp, sign, "mtop.idle.pc.security.violation.detail", "a21107h.42826273.0.0"), strings.NewReader("data="+url.QueryEscape(dataVal)))
+	if err != nil {
+		return nil, errors.New("违规详情请求地址无效")
+	}
+	setCommonHeaders(req, requestCookies)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Origin", "https://seller.goofish.com")
+	req.Header.Set("Referer", securityCenterReferer)
+	req.Header.Set("idle_site_biz_code", "COMMONPRO")
+
+	// hc 复用客户端已配置的超时与传输行为。
+	hc := c.httpClient()
+	// resp, err 保存平台 HTTP 响应及传输错误。
+	resp, err := hc.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("违规详情请求失败")
+	}
+	defer resp.Body.Close()
+	absorbMTopResponseCookies(ctx, cookies, resp)
+	// raw, err 保存受大小上限保护的响应体和读取错误。
+	raw, err := readMTopBody(resp)
+	if err != nil {
+		return nil, c.mtopResponseFailureWithCause("违规详情接口", resp.StatusCode, nil, "读取响应失败", err)
+	}
+	// decoded 仅接收违规详情返回的 data 容器与平台标记。
+	var decoded struct {
+		Ret  []string `json:"ret"`
+		Data struct {
+			Data map[string]any `json:"data"`
+		} `json:"data"`
+	}
+	// decodeErr 保存 JSON 语法或结构错误。
+	if decodeErr := json.Unmarshal(raw, &decoded); decodeErr != nil {
+		return nil, c.mtopResponseFailureWithCause("违规详情接口", resp.StatusCode, nil, "JSON 解析失败", decodeErr)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, decoded.Ret, "HTTP 状态异常")
+	}
+	if !hasMTopSuccess(decoded.Ret) {
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, decoded.Ret, "平台 ret 未包含 SUCCESS")
+	}
+	// detail 是解析出的违规编号与关联商品信息。
+	detail := parseViolationDetail(punishID, decoded.Data.Data)
+	return &detail, nil
+}
+
+// parseViolationDetail 从详情响应的 data.data 中提取违规编号与关联商品信息。
+// violationContent 为 null 或字段缺失时商品字段返回空串；商品名优先取 title，订单类违规回退 itemTitle。
+func parseViolationDetail(punishID int64, raw map[string]any) ViolationDetail {
+	// detail 保存解析结果；PunishID 优先使用平台回显值，缺失时回退请求编号。
+	detail := ViolationDetail{PunishID: strings.TrimSpace(mtopString(raw["punishId"]))}
+	if detail.PunishID == "" {
+		detail.PunishID = strconv.FormatInt(punishID, 10)
+	}
+	// violationContent 是违规关联的商品或订单节点，平台在无关联对象时返回 null。
+	violationContent, _ := raw["violationContent"].(map[string]any)
+	// ItemID 兼容平台以数字或字符串返回商品 ID。
+	detail.ItemID = strings.TrimSpace(mtopString(violationContent["itemId"]))
+	// ItemTitle 对商品类违规取 title，对订单类或自定义类违规回退 itemTitle。
+	detail.ItemTitle = firstMTopString(violationContent, "title", "itemTitle")
+	return detail
 }
 
 // FetchSecurityScore 读取当前账号闲气值。
