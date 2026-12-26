@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// idleConnsPerHost 是单个主机（含平台网关与图片上传域名）保留的空闲长连接数。
+// 默认值 2 在多账号并发发布时会让多余连接建好即被关闭，下一张图片又要重新做 TCP+TLS 握手，因此放宽到 8。
+const idleConnsPerHost = 8
+
 // Pool 按端点指纹缓存经代理隧道拨号的 http.Transport。
 //
 // 并发：mu 保护 transports；返回的 Transport 本身并发安全。
@@ -43,12 +47,16 @@ func (p *Pool) Transport(ep Endpoint) *http.Transport {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+			// 拨号覆盖只用于同一域名的多 IP 重试；代理端点、账号选择和出口地址都保持不变。
+			if dialAddr := DialAddress(ctx, addr); dialAddr != "" {
+				addr = dialAddr
+			}
 			return dialer.dial(ctx, addr)
 		},
 		TLSHandshakeTimeout:   15 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConns:          32,
-		MaxIdleConnsPerHost:   4,
+		MaxIdleConnsPerHost:   idleConnsPerHost,
 		ResponseHeaderTimeout: 0,
 		ForceAttemptHTTP2:     false,
 	}
