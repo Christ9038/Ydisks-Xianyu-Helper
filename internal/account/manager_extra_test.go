@@ -924,3 +924,156 @@ func (m *Manager) getInstanceInternal(cookieID string) (*managedAccount, bool) {
 	ma, ok := m.accounts[cookieID]
 	return ma, ok
 }
+
+// blockingRefreshHandler 的续期一直等待到 Context 取消。
+type blockingRefreshHandler struct {
+	noopHandler
+	// started 在续期开始时关闭。
+	started chan struct{}
+}
+
+// OnPasswordLoginRefresh 通知续期已开始并等待取消。
+func (handler blockingRefreshHandler) OnPasswordLoginRefresh(ctx context.Context, _ string) bool {
+	close(handler.started)
+	<-ctx.Done()
+	return false
+}
+
+// TestStopAllCancelsRecovery 验证调用方取消不影响续期，全量停止在宽限期后取消并等待在途续期。
+func TestStopAllCancelsRecovery(t *testing.T) {
+	// handler 是阻塞续期的账号回调。
+	handler := blockingRefreshHandler{started: make(chan struct{})}
+	// manager 是没有运行账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	// callerCtx、cancelCaller 是触发续期的调用方上下文。
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	// finished 在续期返回后关闭。
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		manager.RecoverExpiredCredential(callerCtx, "account")
+	}()
+	<-handler.started
+	cancelCaller()
+	select {
+	case <-finished:
+		t.Fatal("调用方取消不应中断续期")
+	case <-time.After(20 * time.Millisecond):
+	}
+	// stopCtx、cancelStop 是停止等待上限，远小于续期自身的一分钟时限。
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), time.Second)
+	defer cancelStop()
+	// err 是全量停止错误。
+	if err := manager.StopAllContext(stopCtx); err != nil {
+		t.Fatal(err)
+	}
+	<-finished
+}
+
+// graceRefreshHandler 的续期在 release 关闭后成功，提前取消则失败。
+type graceRefreshHandler struct {
+	noopHandler
+	// started 在续期开始时关闭；release 控制平台响应何时返回。
+	started, release chan struct{}
+}
+
+// OnPasswordLoginRefresh 等待平台响应或取消，返回是否收到响应。
+func (handler graceRefreshHandler) OnPasswordLoginRefresh(ctx context.Context, _ string) bool {
+	close(handler.started)
+	select {
+	case <-handler.release:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// TestStopAllLetsRecoveryFinish 验证停止时宽限期内返回的续期响应不会被取消丢弃。
+func TestStopAllLetsRecoveryFinish(t *testing.T) {
+	// handler 是可控的账号续期回调。
+	handler := graceRefreshHandler{started: make(chan struct{}), release: make(chan struct{})}
+	// manager 是没有运行账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	// renewed 接收续期结果。
+	renewed := make(chan bool, 1)
+	go func() { renewed <- manager.RecoverExpiredCredential(context.Background(), "account") }()
+	<-handler.started
+	// stopped 接收全量停止结果。
+	stopped := make(chan error, 1)
+	go func() {
+		// stopCtx、cancel 是停止预算。
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stopped <- manager.StopAllContext(stopCtx)
+	}()
+	// 等停止流程开始后再返回平台响应。
+	for {
+		manager.mu.Lock()
+		// stopping 表示停止流程已开始。
+		stopping := manager.stoppingAll
+		manager.mu.Unlock()
+		if stopping {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(handler.release)
+	if !<-renewed {
+		t.Fatal("宽限期内的续期响应不应被取消")
+	}
+	// err 是全量停止错误。
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStopAllCancelsRecoveryWhenAccountHangs 验证某个账号停止超时时，仍会取消在途续期并报告停止错误。
+func TestStopAllCancelsRecoveryWhenAccountHangs(t *testing.T) {
+	// handler 是阻塞到取消为止的续期回调。
+	handler := blockingRefreshHandler{started: make(chan struct{})}
+	// manager 是包含一个不会退出的账号的管理器。
+	manager := NewManager(nil, handler, nil)
+	manager.accounts["hang"] = &managedAccount{cookieID: "hang", acc: engine.New(engine.Config{CookieID: "hang", CookieStr: "unb=1"}), cancel: func() {}, done: make(chan struct{})}
+	// finished 在续期返回后关闭。
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		manager.RecoverExpiredCredential(context.Background(), "account")
+	}()
+	<-handler.started
+	// stopCtx、cancel 是会被卡住账号耗尽的停止预算。
+	stopCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// err 是全量停止错误。
+	if err := manager.StopAllContext(stopCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("应报告账号停止超时: %v", err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("账号停止失败时仍应取消在途续期")
+	}
+}
+
+// TestStopAllKeepsRejectingRecovery 验证全量停止成功后仍拒绝请求续期，重新 StartAll 后恢复。
+func TestStopAllKeepsRejectingRecovery(t *testing.T) {
+	// store、cleanup 是隔离数据库及释放函数。
+	store, cleanup := newTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文；manager 的续期回调始终成功。
+	ctx, manager := context.Background(), NewManager(store, refreshHandler{}, nil)
+	// stopErr 是全量停止错误。
+	if stopErr := manager.StopAllContext(ctx); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	if manager.RecoverExpiredCredential(ctx, "account") {
+		t.Fatal("停止完成后不得再发起续期")
+	}
+	// startErr 是重新启动错误。
+	if startErr := manager.StartAll(ctx); startErr != nil {
+		t.Fatal(startErr)
+	}
+	if !manager.RecoverExpiredCredential(ctx, "account") {
+		t.Fatal("重新启动后应接受续期")
+	}
+}

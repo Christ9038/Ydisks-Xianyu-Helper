@@ -137,7 +137,7 @@ func TestNewAssemblesServicesAndExposesTransportPorts(t *testing.T) {
 	for _, component := range components {
 		names = append(names, component.Name)
 	}
-	if strings.Join(names, ",") != "order-refresh-recovery,publish-batch-workers,order-reconciliation-recovery" {
+	if strings.Join(names, ",") != "order-refresh-recovery,publish-batch-workers,order-reconciliation-recovery,security-violation-watch" {
 		t.Fatalf("names=%v", names)
 	}
 	// withoutChat 覆盖组合根现场创建聊天应用的兼容分支。

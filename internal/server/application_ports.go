@@ -529,6 +529,8 @@ type ApplicationPorts struct {
 	runtimeLogs RuntimeLogsPort
 	// apiAccessTokens 是当前用户管理外部 API 访问令牌的用例。
 	apiAccessTokens APIAccessTokensPort
+	// security 是安全中心只读查询用例。
+	security SecurityPort
 }
 
 // ApplicationPortsInput 是组合根向 HTTP transport 交付的完整应用 Port 快照。
@@ -577,6 +579,7 @@ type ApplicationPortsInput struct {
 	RuntimeLogs RuntimeLogsPort
 	// APIAccessTokens 是当前用户管理外部 API 访问令牌的用例。
 	APIAccessTokens        APIAccessTokensPort
+	Security               SecurityPort
 	APIRequestTester       APIRequestTesterPort
 	PublishAutomationRules PublishAutomationRulesPort
 	DefaultReplies         DefaultRepliesPort
@@ -609,7 +612,7 @@ func NewApplicationPorts(input ApplicationPortsInput) *ApplicationPorts {
 		uncertainNotifications: input.UncertainNotifications, notificationChannels: input.NotificationChannels,
 		analytics: input.Analytics, automationIssues: input.AutomationIssues, automationAudit: input.AutomationAudit, automationRules: input.AutomationRules,
 		cards: input.Cards, deliveryTemplates: input.DeliveryTemplates, apiRequestTester: input.APIRequestTester, publishAutomationRules: input.PublishAutomationRules, defaultReplies: input.DefaultReplies, itemGreetings: input.ItemGreetings, agentReplies: input.AgentReplies, itemGroups: input.ItemGroups, library: input.Library,
-		keywords: input.Keywords, settings: input.Settings, networkAccess: input.NetworkAccess, admin: input.Admin, runtimeLogs: input.RuntimeLogs, apiAccessTokens: input.APIAccessTokens,
+		keywords: input.Keywords, settings: input.Settings, networkAccess: input.NetworkAccess, admin: input.Admin, runtimeLogs: input.RuntimeLogs, apiAccessTokens: input.APIAccessTokens, security: input.Security,
 	}
 }
 
@@ -637,7 +640,7 @@ func (ports *ApplicationPorts) validate() error {
 		{"notification_channels", ports.notificationChannels}, {"analytics", ports.analytics}, {"automation_issues", ports.automationIssues}, {"automation_audit", ports.automationAudit},
 		{"automation_rules", ports.automationRules}, {"cards", ports.cards}, {"publish_automation_rules", ports.publishAutomationRules},
 		{"default_replies", ports.defaultReplies}, {"item_greetings", ports.itemGreetings}, {"agent_replies", ports.agentReplies}, {"library", ports.library}, {"keywords", ports.keywords}, {"settings", ports.settings}, {"network_access", ports.networkAccess}, {"admin", ports.admin},
-		{"runtime_logs", ports.runtimeLogs}, {"api_access_tokens", ports.apiAccessTokens},
+		{"runtime_logs", ports.runtimeLogs}, {"api_access_tokens", ports.apiAccessTokens}, {"security", ports.security},
 	}
 	// requiredPort 是当前必须在 Server 构造前绑定的应用 Port 名称。
 	for _, requiredPort := range required {

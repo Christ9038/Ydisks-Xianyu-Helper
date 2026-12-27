@@ -51,7 +51,7 @@ func (e *apiError) Error() string { return fmt.Sprintf("HTTP %d %s: %s", e.Statu
 // requiresStop 判断错误是否意味着风控或会话失效；出现后 Agent 必须停止本批次。
 func (e *apiError) requiresStop() bool {
 	// auth_expired 是发布接口对登录失效或签名 Token 耗尽的分类，同样必须终止本批次。
-	if e.Code == "platform_risk_verification" || e.Code == "platform_session_expired" || e.Code == "auth_expired" {
+	if e.Code == "platform_risk_verification" || e.Code == "platform_session_expired" || e.Code == "platform_query_paused" || e.Code == "auth_expired" {
 		return true
 	}
 	// marker 是旧接口只在文案中体现的风控或会话失效特征。

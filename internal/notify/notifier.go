@@ -47,6 +47,8 @@ const (
 	EventChatManualRequested = "chat_manual_requested"
 	// EventChatMessageReceived 表示买家发来新消息；它只用于消息提醒，不参与自动回复或交易门控。
 	EventChatMessageReceived = "chat_message_received"
+	// EventViolationDetected 表示安全中心轮询发现账号新增违规记录。
+	EventViolationDetected = "violation_detected"
 	// legacyNotifierOperationTimeout 是兼容无 Context 通知与等待入口的最长数据库或网络预算。
 	legacyNotifierOperationTimeout = 10 * time.Second
 )
@@ -224,7 +226,7 @@ func (n *Notifier) NotifyChatMessage(ctx context.Context, accountID, accountName
 	if key := strings.TrimSpace(messageKey); key != "" {
 		idempotencyKey = "chat-message:" + key
 	}
-	n.notifyEvent(ctx, NotificationEvent{
+	_ = n.notifyEvent(ctx, NotificationEvent{
 		AccountID: accountID,
 		Type:      EventChatMessageReceived,
 		Level:     "info",
@@ -255,7 +257,7 @@ func (n *Notifier) notifyAutomationRun(ctx context.Context, eventType string, ru
 	if !ok {
 		return
 	}
-	n.notifyEvent(ctx, event, idempotencyKey)
+	_ = n.notifyEvent(ctx, event, idempotencyKey)
 }
 
 // PrepareAutomationRunOutbox 只计算自动化运行终态通知应写入的 outbox 记录，不执行任何写入。
@@ -324,7 +326,7 @@ func (n *Notifier) NotifyManualIntervention(ctx context.Context, triggerType, ac
 	message := fmt.Sprintf("%s（订单 %s）需要人工处理：%s", fallback(action, "自动化任务"), fallback(orderID, "未知"), fallback(reason, "执行结果无法确认"))
 	// sourceEventType 保存该人工处理事件原本所属的自动化类别，兼容用户已有的细分类别订阅。
 	sourceEventType := automationEventType(triggerType)
-	n.notifyEvent(ctx, NotificationEvent{
+	_ = n.notifyEvent(ctx, NotificationEvent{
 		AccountID: accountID,
 		Type:      EventManualInterventionRequired,
 		Level:     "critical",
@@ -380,22 +382,62 @@ func (n *Notifier) NotifyAccountEvent(accountID, eventType, level, title, body s
 	})
 }
 
+// NotifyViolation 发送账号新增违规通知；以 punishID 作为稳定幂等键，同一违规只投递一次。
+// accountName 为空时回退 accountID；level 取 "warn"（提醒/完结）或 "critical"（处罚中）。
+// 返回错误表示通知未成功入队，调用方应保留水位以便下轮重试。
+func (n *Notifier) NotifyViolation(ctx context.Context, accountID, accountName, punishID, title, reason, impact, statusText, level string, point int) error {
+	if n == nil || strings.TrimSpace(accountID) == "" || strings.TrimSpace(punishID) == "" {
+		return nil
+	}
+	// fields 汇总违规展示所需的非敏感字段。
+	fields := map[string]string{
+		"账号名称":  fallback(strings.TrimSpace(accountName), accountID),
+		"违规编号":  strings.TrimSpace(punishID),
+		"违规影响":  strings.TrimSpace(impact),
+		"闲气值扣分": fmt.Sprintf("%d 分", point),
+		"处罚状态":  fallback(strings.TrimSpace(statusText), "未知"),
+	}
+	return n.notifyEvent(ctx, NotificationEvent{
+		AccountID: accountID,
+		Type:      EventViolationDetected,
+		Level:     fallback(strings.TrimSpace(level), "warn"),
+		Title:     fallback(strings.TrimSpace(title), "账号违规"),
+		Body:      fallback(strings.TrimSpace(reason), "账号新增违规记录，请登录管理后台查看。"),
+		Fields:    fields,
+		Ref:       map[string]string{"punish_id": strings.TrimSpace(punishID)},
+	}, "violation:"+accountID+":"+strings.TrimSpace(punishID))
+}
+
 // NotifyEvent 根据事件类型筛选渠道并发送通知。
 func (n *Notifier) NotifyEvent(ctx context.Context, ev NotificationEvent) {
-	n.notifyEvent(ctx, ev, "")
+	_ = n.notifyEvent(ctx, ev, "")
+}
+
+// HasChannelFor 返回账号是否有渠道订阅指定事件类型，用于后台轮询在发起平台请求前跳过无订阅账号。
+func (n *Notifier) HasChannelFor(ctx context.Context, accountID, eventType string) (bool, error) {
+	if n == nil || n.repository == nil {
+		return false, nil
+	}
+	// eligible、err 保存订阅匹配的渠道及渠道查询错误。
+	eligible, err := n.eligibleChannels(ctx, NotificationEvent{AccountID: accountID, Type: eventType})
+	if err != nil {
+		return false, err
+	}
+	return len(eligible) > 0, nil
 }
 
 // notifyEvent 根据事件类型筛选渠道并发送通知；idempotencyKey 只用于 outbox 持久化去重，不能为空时必须来自稳定业务事实。
-func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempotencyKey string) {
+// 返回错误仅表示持久化/发送失败需要调用方重试，无匹配渠道返回 nil。
+func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempotencyKey string) error {
 	if n == nil || n.repository == nil {
 		if n != nil && n.logger != nil {
 			n.logger.Warn("通知入队跳过：通知仓储未初始化", "event_type", ev.Type, "account_id", ev.AccountID)
 		}
-		return
+		return nil
 	}
 	if ctx == nil {
 		n.logger.Warn("忽略缺少生命周期 Context 的通知入队请求")
-		return
+		return nil
 	}
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
@@ -404,8 +446,11 @@ func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempo
 	full := formatEvent(ev)
 	// eligible、err 保存订阅匹配的渠道及渠道查询错误。
 	eligible, err := n.eligibleChannels(ctx, ev)
-	if err != nil || len(eligible) == 0 {
-		return
+	if err != nil {
+		return err
+	}
+	if len(eligible) == 0 {
+		return nil
 	}
 	// 自动化运行终态必须先进入 outbox：即使 worker 尚未随应用生命周期启动，也不能回退到
 	// 同步网络发送，否则会绕过业务幂等键和发送成功后的 uncertain 隔离。
@@ -415,20 +460,25 @@ func (n *Notifier) notifyEvent(ctx context.Context, ev NotificationEvent, idempo
 		if // err 用于本次流程后续判断的err
 		err := n.repository.EnqueueOutbox(ctx, messages); err != nil {
 			n.logger.Error("持久化通知失败", "event_type", ev.Type, "account_id", ev.AccountID, "channel_count", len(eligible), "err", logsafe.Error(err))
-		} else {
-			n.logger.Info("自动化通知已写入 outbox", "event_type", ev.Type, "account_id", ev.AccountID, "channel_count", len(eligible), "idempotency_key", idempotencyKey)
+			return err
 		}
-		return
+		n.logger.Info("自动化通知已写入 outbox", "event_type", ev.Type, "account_id", ev.AccountID, "channel_count", len(eligible), "idempotency_key", idempotencyKey)
+		return nil
 	}
 	// 未启动 worker 的独立使用场景保持同步行为，便于 CLI 和单元测试显式使用。
+	// sendErrs 汇总各渠道的发送错误；单个渠道失败不影响其余渠道。
+	var sendErrs []error
+	// ch 是当前同步发送的渠道。
 	for _, ch := range eligible {
 		if // err 用于本次流程后续判断的err
 		err := n.send(ch, channelBody(ch, ev, full, idempotencyKey)); err != nil {
 			n.logger.Error("发送通知失败", "channel", ch.Type, "event_type", ev.Type, "err", logsafe.ExternalError(err))
-		} else {
-			n.logger.Info("通知已发送", "channel", ch.Type, "channel_id", ch.ID, "event_type", ev.Type)
+			sendErrs = append(sendErrs, err)
+			continue
 		}
+		n.logger.Info("通知已发送", "channel", ch.Type, "channel_id", ch.ID, "event_type", ev.Type)
 	}
+	return errors.Join(sendErrs...)
 }
 
 // eligibleChannels 查询账号已启用渠道并按事件订阅过滤；无渠道或无匹配订阅返回空切片，仅渠道查询失败返回错误。

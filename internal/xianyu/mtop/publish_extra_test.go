@@ -675,6 +675,12 @@ func TestPublishItemImagePageStopsBeforeSubmit(t *testing.T) {
 		{"普通 HTML", "", "unexpected_html", ""},
 		{"登录跳转", "https://login.taobao.com/member/login.jhtml?api=upload-page&secret=sample-query", "login_required", MTopErrorSessionExpired},
 		{"安全验证", "https://acs.goofish.com/captcha?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"通行证登录页", "https://passport.goofish.com/mini_login.htm?api=upload-page&secret=sample-query", "login_required", MTopErrorSessionExpired},
+		{"通行证安全验证", "https://passport.goofish.com/punish?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"通行证身份验证", "https://passport.goofish.com/iv/mini/normal_validate.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"通行证验证等待页", "https://passport.goofish.com/mini_login_check.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"登录域名验证码文件", "https://login.taobao.com/member/login_captcha.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"登录域名上的验证页", "https://login.taobao.com/punish?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
 	}
 	// testCase 指定本轮上传网页类型及期望的账号状态。
 	for _, testCase := range cases {
@@ -687,7 +693,12 @@ func TestPublishItemImagePageStopsBeforeSubmit(t *testing.T) {
 			servePage := func(writer http.ResponseWriter, _ *http.Request) {
 				writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 				writer.Header().Set("X-Request-ID", "upload-request-1")
-				fmt.Fprint(writer, "<!doctype html><html>sample-private-body</html>")
+				fmt.Fprint(writer, "<!doctype html><html>sample-private-body")
+				if testCase.target != "" {
+					// 登录页与验证页都可能内嵌验证码脚本，不得据此把登录页当成风控。
+					fmt.Fprint(writer, `<script src="/captcha.js"></script>`)
+				}
+				fmt.Fprint(writer, "</html>")
 			}
 			// transport 使用本地响应模拟上传状态和平台跳转。
 			transport := &dispatchTransport{handlers: map[string]http.HandlerFunc{

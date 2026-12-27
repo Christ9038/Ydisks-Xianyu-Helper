@@ -58,6 +58,7 @@ export type NotificationEventType =
   | 'chat_message_received'
   | 'chat_unanswered'
   | 'publish_batch_finished'
+  | 'violation_detected'
   | 'system_error';
 
 /** FeishuAppBindingStartResult 是开始飞书扫码绑定时返回的 UI 模型；二维码地址由后端直接生成。 */

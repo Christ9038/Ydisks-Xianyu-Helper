@@ -108,6 +108,7 @@ const ItemGroupPanel = lazy(/* 分组 Agent 配置随规则页签按需加载。
 const DeliveryTemplates = lazy(/* DeliveryTemplates 页面按路由激活时加载。 */ () => import('../features/delivery-templates/pages/DeliveryTemplates'));
 // Notifications 是按需加载的通知页面，避免首屏载入通知配置代码。
 const Notifications = lazy(/* Notifications 页面按路由激活时加载。 */ () => import('../features/notifications/pages/Notifications'));
+const SecurityCenter = lazy(/* SecurityCenter 页面按路由激活时加载。 */ () => import('../features/security/pages/SecurityCenter'));
 // FeishuBindingPanel 是新建渠道弹窗里“飞书 → 扫码授权”的交互，仅在用户选择该连接方式后才下载，避免撑大通知页分片。
 const FeishuBindingPanel = lazy(/* FeishuBindingPanel 在用户选择扫码授权连接方式时加载。 */ () => import('../features/notifications/components/FeishuBindingPanel').then(/* module 提供扫码绑定面板的具名导出。 */ module => ({ default: module.FeishuBindingPanel })));
 // Chat 是按需加载的聊天页面，避免未访问时载入聊天历史和 WebSocket 视图。
@@ -186,6 +187,7 @@ export const AppContent: React.FC<AppContentProps> = ({
       case 'delivery-templates': return <DeliveryTemplates libraryImageChooser={LibraryImageChooser} />;
       case 'library': return <ResourceLibrary onBatchStarted={onNavigateToItems} locationField={PublishLocationField} categoryField={PublishCategoryField} cardCreateDialog={CardCreateDialog} libraryImageChooser={LibraryImageChooser} />;
       case 'notifications': return <Notifications isAdmin={isAdmin} feishuBindingPanel={FeishuBindingPanel} />;
+      case 'security': return <SecurityCenter />;
       case 'logs': return isAdmin ? <RuntimeLogs /> : <Dashboard />;
       case 'settings': return isAdmin ? <Settings globalAgentPanel={<AgentReplyPanel accountID="" personal />} /> : <Dashboard />;
       case 'api-access': return <APIAccessTokensPage />;

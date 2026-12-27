@@ -59,7 +59,11 @@ export async function runContractRequest<T>(
   } catch (error /* error 是底层 fetch、响应解析或 ApiError 抛出的原始失败原因。 */) {
 	// error 是底层 fetch、响应解析或 ApiError 抛出的原始失败原因。
     if (control.signal.aborted) {
-      throw new Error(options.signal?.aborted ? '请求已取消' : '请求超时，请稍后重试');
+      // 外部取消抛 AbortError，让页面能识别为“请求已取消”而不是业务错误；超时抛普通 Error 展示超时提示。
+      if (options.signal?.aborted) {
+        throw new DOMException('请求已取消', 'AbortError');
+      }
+      throw new Error('请求超时，请稍后重试');
     }
     throw error;
   } finally {

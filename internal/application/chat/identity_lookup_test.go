@@ -122,8 +122,11 @@ func (h *fakeHold) Paused(context.Context, string) bool {
 	return h.paused
 }
 
+// Baseline 返回固定摘要，本包测试不关心其内容。
+func (h *fakeHold) Baseline(context.Context, string) string { return "v1" }
+
 // Note 把 errRisk 视为账号级阻断。
-func (h *fakeHold) Note(_ context.Context, _ string, err error) bool {
+func (h *fakeHold) Note(_ context.Context, _, _ string, err error) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.paused = errors.Is(err, errRisk)
