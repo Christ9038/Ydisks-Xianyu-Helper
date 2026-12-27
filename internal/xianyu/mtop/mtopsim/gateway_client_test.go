@@ -716,27 +716,76 @@ func TestPolishSkipsBackupWhenTokenRetryExhausted(t *testing.T) {
 	}
 }
 
-// TestViolationDetailBusinessRejectionIsNotRisk 验证违规详情的普通业务拒绝即使提到 punishId 也不算风控，真正的风控标记仍按风控处理。
-func TestViolationDetailBusinessRejectionIsNotRisk(t *testing.T) {
-	// ret、risk 是平台返回标记及其是否应识别为风控。
-	for ret, risk := range map[string]bool{
-		"FAIL_BIZ_PARAM_ERROR::punishId无效":                         false,
-		"FAIL_BIZ_PUNISH_NOT_EXIST::违规不存在":                         false,
-		"FAIL_BIZ_X::https://h5.example.invalid/punish?x5secdata=": true,
-		"FAIL_BIZ_X::RGV587_ERROR":                                 true,
-		mtopsim.RetRiskControl:                                     true,
+// TestViolationDetailRejectionIsNotRisk 验证违规详情的普通拒绝即使提到 punishId 也不算风控，各种写法的验证页地址与风控标记仍按风控处理。
+func TestViolationDetailRejectionIsNotRisk(t *testing.T) {
+	// ret、want 是平台返回标记及期望的错误分类。
+	for ret, want := range map[string]mtop.MTopErrorKind{
+		"FAIL_BIZ_PARAM_ERROR::punishId无效":                                  mtop.MTopErrorBusiness,
+		"FAIL_BIZ_PUNISH_NOT_EXIST::违规不存在":                                  mtop.MTopErrorBusiness,
+		"FAIL_SYS_ILLEGAL_PARAM::punishId invalid":                          mtop.MTopErrorSystem,
+		"FAIL_BIZ_NOT_EXIST::punish record not found":                       mtop.MTopErrorBusiness,
+		"FAIL_BIZ_PARAM_ERROR::punishIds invalid":                           mtop.MTopErrorBusiness,
+		"FAIL_BIZ_X::https://passport.example.invalid/iv/check?punishId=1":  mtop.MTopErrorRiskVerification,
+		"FAIL_SYS_X::passport.example.invalid?punishId=1":                   mtop.MTopErrorRiskVerification,
+		"FAIL_BIZ_X::punish?action=verify":                                  mtop.MTopErrorRiskVerification,
+		"FAIL_BIZ_PARAM_ERROR::punishId为空/无效":                               mtop.MTopErrorBusiness,
+		"FAIL_BIZ_PARAM_ERROR::itemId/punishId invalid":                     mtop.MTopErrorBusiness,
+		"FAIL_BIZ_PARAM_ERROR::data.punishId invalid":                       mtop.MTopErrorBusiness,
+		"FAIL_BIZ_X::com.taobao.idle.PunishException":                       mtop.MTopErrorBusiness,
+		"FAIL_SYS_ILLEGAL_PARAM::data.punishId为空/无效":                        mtop.MTopErrorSystem,
+		"FAIL_BIZ_X::h5.example.invalid%2Fiv%3FpunishId=1":                  mtop.MTopErrorRiskVerification,
+		"FAIL_SYS_X::punish":                                                mtop.MTopErrorRiskVerification,
+		"PARAM_ERROR::punish_id":                                            mtop.MTopErrorSystem,
+		"FAIL_BIZ_X::https://h5.example.invalid/punish?x=1":                 mtop.MTopErrorRiskVerification,
+		"FAIL_BIZ_X::h5.example.invalid/punish":                             mtop.MTopErrorRiskVerification,
+		"FAIL_BIZ_X::https%3A%2F%2Fh5.example.invalid%2Fpunish%3Faction%3D": mtop.MTopErrorRiskVerification,
+		"FAIL_BIZ_X::RGV587_ERROR":                                          mtop.MTopErrorRiskVerification,
+		mtopsim.RetRiskControl:                                              mtop.MTopErrorRiskVerification,
 	} {
 		// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
 		gateway, client, cookie := newSellerGateway(t)
 		gateway.InjectFault(mtopsim.APIViolationDetail, mtopsim.Fault{Ret: []string{ret}})
 		// err 是违规详情查询错误。
 		_, err := client.FetchViolationDetail(context.Background(), cookie, 1206345041129)
-		if err == nil || mtop.IsRiskVerificationErr(err) != risk {
-			t.Errorf("%s：err=%v，应识别为风控=%v", ret, err, risk)
+		// kind 是结构化错误分类；风控识别还会检查错误文本，两者必须一致。
+		if kind, _ := mtop.MTopErrorKindOf(err); kind != want || mtop.IsRiskVerificationErr(err) != (want == mtop.MTopErrorRiskVerification) {
+			t.Errorf("%s：分类=%v，应为 %v，err=%v", ret, kind, want, err)
 		}
-		// kind 是结构化错误分类。
-		if kind, _ := mtop.MTopErrorKindOf(err); !risk && kind != mtop.MTopErrorBusiness {
-			t.Errorf("%s：分类=%v，应为业务错误", ret, kind)
+	}
+}
+
+// TestSecurityUnparsableBlockIsRecognized 验证安全中心三个接口的响应结构不符时仍识别风控与登录失效，正常数据被截断不误判为风控。
+func TestSecurityUnparsableBlockIsRecognized(t *testing.T) {
+	// body、want 是平台原始正文及期望的错误分类。
+	for body, want := range map[string]mtop.MTopErrorKind{
+		`{"ret":["RGV587_ERROR::SM"],"data":[]}`:                                  mtop.MTopErrorRiskVerification,
+		`{"ret":["FAIL_SYS_USER_VALIDATE::x"],"data":""}`:                         mtop.MTopErrorRiskVerification,
+		`{"ret":["FAIL_SYS_SESSION_EXPIRED::x"],"data":[]}`:                       mtop.MTopErrorSessionExpired,
+		`<html><script src="/captcha.js"></script></html>`:                        mtop.MTopErrorRiskVerification,
+		`<html>502 Bad Gateway</html>`:                                            mtop.MTopErrorDecode,
+		`{"ret":["SUCCESS::调用成功"],"data":[]}`:                                     mtop.MTopErrorDecode,
+		`{"ret":["SUCCESS::调用成功"],"data":{"data":{"punishId":1,"punishTitle":"截断`: mtop.MTopErrorDecode,
+	} {
+		// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+		gateway, client, cookie := newSellerGateway(t)
+		// ctx 是请求上下文。
+		ctx := context.Background()
+		// request 依次请求详情、列表与闲气值接口。
+		for api, request := range map[string]func() error{
+			mtopsim.APIViolationDetail: func() error { _, err := client.FetchViolationDetail(ctx, cookie, 1); return err }, // err 是详情查询错误。
+			mtopsim.APIViolationList: func() error {
+				_, err := client.FetchViolationListPage(ctx, cookie, 1, 20, "") // err 是列表查询错误。
+				return err
+			},
+			mtopsim.APISecurityScore: func() error { _, err := client.FetchSecurityScore(ctx, cookie); return err }, // err 是闲气值查询错误。
+		} {
+			gateway.InjectFault(api, mtopsim.Fault{Body: body})
+			// err 是查询错误。
+			err := request()
+			// kind 是结构化错误分类。
+			if kind, _ := mtop.MTopErrorKindOf(err); kind != want {
+				t.Errorf("%s 返回 %s：分类=%v，应为 %v，err=%v", api, body, kind, want, err)
+			}
 		}
 	}
 }
