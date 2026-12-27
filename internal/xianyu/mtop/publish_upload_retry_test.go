@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -178,6 +180,12 @@ func TestIsRetryableUploadTransportError(t *testing.T) {
 	}{
 		{"拨号超时", newDialTimeoutError("203.119.175.213"), true},
 		{"连接被重置", fmt.Errorf("read: %w", io.ErrUnexpectedEOF), true},
+		{"环境代理建连超时", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: realDialTimeout(t)}, true},
+		{"系统连接重置", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, true},
+		{"Windows 连接中止", &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("wsasend", syscall.Errno(10053))}, true},
+		{"Windows 连接重置", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("wsarecv", syscall.Errno(10054))}, true},
+		{"Windows 连接拒绝", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connectex", syscall.Errno(10061))}, true},
+		{"Windows 无路由", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connectex", syscall.Errno(10051))}, false},
 		{"上下文取消", context.Canceled, false},
 		{"上下文超时", context.DeadlineExceeded, false},
 		{"普通业务错误", errors.New("上传商品图片失败: http=500"), false},

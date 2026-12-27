@@ -33,6 +33,16 @@ const (
 	uploadRoundTripTimeout = 60 * time.Second
 )
 
+// Winsock 错误码，仅在 Windows 上出现：连接被本机中止、被对端重置、被拒绝。
+const (
+	// wsaConnectionAborted 对应 WSAECONNABORTED。
+	wsaConnectionAborted = syscall.Errno(10053)
+	// wsaConnectionReset 对应 WSAECONNRESET。
+	wsaConnectionReset = syscall.Errno(10054)
+	// wsaConnectionRefused 对应 WSAECONNREFUSED。
+	wsaConnectionRefused = syscall.Errno(10061)
+)
+
 // uploadRetryBackoffs 依次给出第 1 次、第 2 次失败后的退避时长。
 // 账号级节流还会在每轮真正发送前追加 2 秒以上的间隔，因此实际间隔不低于这里的值；测试可整体替换以缩短等待。
 var uploadRetryBackoffs = []time.Duration{time.Second, 3 * time.Second}
@@ -248,9 +258,9 @@ func isRetryableUploadTransportError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	// dialErr 是建连阶段的网络错误。
+	// dialErr 是建连阶段的网络错误；经 HTTPS_PROXY 环境代理出站时，标准库把拨号错误包成 proxyconnect。
 	var dialErr *net.OpError
-	if errors.As(err, &dialErr) && dialErr.Op == "dial" && dialErr.Timeout() {
+	if errors.As(err, &dialErr) && (dialErr.Op == "dial" || dialErr.Op == "proxyconnect") && dialErr.Timeout() {
 		return true
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -260,6 +270,11 @@ func isRetryableUploadTransportError(err error) bool {
 		return true
 	}
 	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	// errno 是系统错误码。Windows 套接字返回 Winsock 错误码，syscall 的同名常量在 Windows 上不等于这些值；其他系统不使用这些数值。
+	var errno syscall.Errno
+	if errors.As(err, &errno) && (errno == wsaConnectionAborted || errno == wsaConnectionReset || errno == wsaConnectionRefused) {
 		return true
 	}
 	// netErr 是被并发的网络超时标记，例如拨号阶段的 i/o timeout；连接被拒绝等非超时错误已在上方按 errno 单独放行。
