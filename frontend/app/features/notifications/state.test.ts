@@ -51,13 +51,14 @@ test('旧版统一交易开关归一为自动化与人工处理开关',
   const normalized = normalizeNotificationForm(legacyChannel, {});
   expect(normalized.event_types).toEqual(expect.arrayContaining([
     'automation_order_created', 'automation_order_paid', 'automation_buyer_reviewed', 'automation_review_missing_timeout',
-    'manual_delivery_result', 'manual_intervention_required',
+    'manual_delivery_result', 'manual_intervention_required', 'order_refund',
   ]));
   expect(notificationEvents.filter(
     // event 是当前通知事件定义，用于统计自动化任务类别数量。
     event => event.value.startsWith('automation_'),
   )).toHaveLength(4);
   expect(notificationEventSummary(['manual_intervention_required'])).toBe('需要人工处理');
+  expect(notificationEventSummary(['order_refund'])).toBe('退款通知');
   // 买家请求人工客服是独立类别，不属于自动化任务，也不被旧版统一交易开关展开。
   expect(notificationEventSummary(['chat_manual_requested'])).toBe('人工客服');
   expect(normalized.event_types).not.toContain('chat_manual_requested');

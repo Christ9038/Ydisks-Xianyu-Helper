@@ -13,6 +13,8 @@ func (a *Adapter) HandleSystemEvent(ctx context.Context, task automation.Task) e
 		a.logger.Info("收到买家退款申请系统事件", "account", task.AccountID, "order_id", task.OrderID)
 		// 先把退款卡片写进聊天记录并推送，聊天页立即出现醒目提示，再执行可能耗时的退款回调。
 		a.recordRefundNotice(ctx, task)
+		// 通知在独立协程中准备，先于退款回调触发，避免用户接口缓慢时拖延提醒。
+		a.orderRefunds.ObserveRequest(task)
 		a.refundChecker.Handle(ctx, task)
 		return nil
 	}

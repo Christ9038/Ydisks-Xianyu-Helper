@@ -21,7 +21,8 @@ A channel with no event selected under "Notification content" receives every eve
 | Review gift | `automation_buyer_reviewed` | The "review gift" automation task reaches a success or failure end state. |
 | Review request | `automation_review_missing_timeout` | The "review request" automation task reaches a success or failure end state. |
 | Manual delivery result | `manual_delivery_result` | Result of a manual full delivery or manual confirm-shipment on the order page; the title reads "[Manual delivery] success/failure". |
-| Manual handling required | `manual_intervention_required` | An automation stopped because the outcome is uncertain, state is missing, or it cannot safely continue, and you must check the order, or an existing order transitioned into `refunding` / `cancelled` (deduplicated by `refund:<orderID>:<status>`); critical level. |
+| Manual handling required | `manual_intervention_required` | An automation stopped because the outcome is uncertain, state is missing, or it cannot safely continue, and you must check the order, or an unpaid order became `cancelled`; critical level. |
+| Refund (退款通知) | `order_refund` | Sent as soon as the buyer's refund request message arrives; also sent when order sync finds that an order entered `refunding`, or that a paid order became `cancelled`. One refund is notified once, and a new request after the buyer withdraws is notified again; a restart between the two reports may cause one duplicate. Critical level. |
 | Human agent requested (人工客服) | `chat_manual_requested` | A buyer message matched a keyword rule with "命中后通知人工" (notify a human on match) checked, or the AI judged that a human is needed (account AI setting “AI 判断需要人工时通知我”, title “AI 判断需要人工客服”); the body includes the buyer nickname, conversation, product, and the buyer's words. At most one notification per conversation every 10 minutes; warning level. |
 | New message (新消息) | `chat_message_received` | A buyer message is first stored successfully; messages from the same conversation within the one-second debounce window are merged. When `XIANYU_PUBLIC_URL` is configured, the notification includes a link to that account and conversation. |
 | Unanswered message (未回复消息) | `chat_unanswered` | A buyer message got no automatic reply (including when a send-once default reply has already been used). Not sent when the message just received the item first reply, matched a reply rule configured with empty content, the conversation is in a manual takeover pause, or the Agent took it over. Delivered only to agent event channels (`chat.unanswered`). |
@@ -31,7 +32,8 @@ A channel with no event selected under "Notification content" receives every eve
 Notes:
 
 - When an automation run reaches the "needs manual review" state, the notification sent is "Manual handling required"; for backward compatibility, channels that subscribed only to the matching automation category (for example "Paid delivery") receive it too.
-- The legacy combined "trade" subscription (`delivery_result`) still works: it lets through the four automation events, "Manual delivery result" and "Manual handling required", and editing that channel in the UI expands it into those six. "Human agent requested" is not a trade category and must be ticked separately (a channel with no category ticked receives everything).
+- So that no refund alert is missed, channels subscribed to "Manual handling required" or the legacy "trade" category also receive "Refund" notifications.
+- The legacy combined "trade" subscription (`delivery_result`) still works: it lets through the four automation events, "Manual delivery result", "Manual handling required" and "Refund", and editing that channel in the UI expands it into those seven. "Human agent requested" is not a trade category and must be ticked separately (a channel with no category ticked receives everything).
 - The first line of every notification is "[Type] success/failure" (no suffix for events without a success/failure meaning), so a phone push preview shows the event at a glance; it is followed by the level (info/warning/critical), account, time and event details.
 
 ## Agent event types
@@ -41,6 +43,7 @@ Agent event channels subscribe to the same categories as above; the `type` field
 | Category code | Event type |
 | --- | --- |
 | `manual_intervention_required` | `automation.needs_review` |
+| `order_refund` | `order.refund` |
 | `automation_order_created` | `order.created_processed` |
 | `automation_order_paid` | `order.paid_processed` |
 | `automation_buyer_reviewed` | `order.reviewed_processed` |

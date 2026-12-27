@@ -77,6 +77,7 @@ var types = map[string]string{
 	"account_recovered":                 "account.recovered",
 	"account_disabled":                  "account.disabled",
 	"violation_detected":                "account.violation_detected",
+	"order_refund":                      "order.refund",
 	"publish_batch_finished":            "publish_batch.finished",
 	"system_error":                      "system.error",
 }
