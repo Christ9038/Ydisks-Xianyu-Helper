@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/application/accountproxy"
 	"xianyu-go/internal/db"
@@ -402,6 +403,30 @@ func TestEgressConnectivityCheckerFallbackAfterProxyReply(t *testing.T) {
 				t.Fatalf("结果=%+v，CONNECT %d 次；期望成功=%v、%d 次", result, calls.Load(), testCase.wantOK, testCase.wantCalls)
 			}
 		})
+	}
+}
+
+// TestEgressConnectivityCheckerAllowsSlowProxy 验证响应慢于普通时限但可用的代理，能在末位地址的较长时限内检测成功。
+func TestEgressConnectivityCheckerAllowsSlowProxy(t *testing.T) {
+	// target 每次都在普通时限之后、末位时限之内应答。
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = io.WriteString(w, "203.0.113.7")
+	}))
+	defer target.Close()
+	// oldURLs、oldTimeout、oldFinal 保存原探测配置，测试结束恢复。
+	oldURLs, oldTimeout, oldFinal := accountProxyProbeURLs, accountProxyProbeTimeout, accountProxyFinalProbeTimeout
+	accountProxyProbeURLs, accountProxyProbeTimeout, accountProxyFinalProbeTimeout = []string{target.URL, target.URL, target.URL}, 50*time.Millisecond, 10*time.Second
+	defer func() {
+		accountProxyProbeURLs, accountProxyProbeTimeout, accountProxyFinalProbeTimeout = oldURLs, oldTimeout, oldFinal
+	}()
+	// registry 是被测检测器使用的路由表。
+	registry := egress.NewRegistry()
+	defer registry.Close()
+	// result 是连通性测试结果。
+	result := NewEgressConnectivityChecker(registry).Check(context.Background(), accountproxy.Endpoint{Scheme: "http", Host: "127.0.0.1", Port: startTestConnectProxy(t)})
+	if !result.OK || result.IP != "203.0.113.7" {
+		t.Fatalf("较慢但可用的代理应检测成功: %+v", result)
 	}
 }
 

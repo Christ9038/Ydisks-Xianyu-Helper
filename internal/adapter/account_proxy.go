@@ -23,8 +23,9 @@ var accountProxyProbeURLs = []string{
 	"https://www.pubyun.com/dyndns/getip",
 }
 
-// accountProxyProbeTimeout 是单个候选探测地址的超时；超时即换下一个地址。
-const accountProxyProbeTimeout = 5 * time.Second
+// accountProxyProbeTimeout 是非末位探测地址的超时，超时即换下一个地址；accountProxyFinalProbeTimeout 是末位地址的超时，
+// 留足时间让建立隧道较慢但可用的代理完成检测。三个地址合计最多 25 秒，低于页面 40 秒的等待上限。测试可替换。
+var accountProxyProbeTimeout, accountProxyFinalProbeTimeout = 5 * time.Second, 15 * time.Second
 
 // AccountProxyRepository 把数据库代理仓储转换为应用层 Port。
 type AccountProxyRepository struct {
@@ -215,15 +216,20 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 		return accountproxy.CheckResult{Error: "代理参数无效"}
 	}
 	// probeClient 是经 endpoint 出站的探测客户端，复用于所有候选地址。
-	probeClient := c.registry.ClientForEndpoint(ep, accountProxyProbeTimeout)
+	probeClient := c.registry.ClientForEndpoint(ep, accountProxyFinalProbeTimeout)
 	// 一次性客户端用完立即释放空闲连接，不残留到下一次路由刷新。
 	defer probeClient.CloseIdleConnections()
 	// lastErr 保存最后一个候选地址的失败原因，全部失败时返回。
 	var lastErr string
-	// probeURL 是当前尝试的候选探测地址。
-	for _, probeURL := range accountProxyProbeURLs {
+	// index、probeURL 是当前候选探测地址的次序与地址。
+	for index, probeURL := range accountProxyProbeURLs {
+		// timeout 是当前地址的超时，末位地址使用更长的时限。
+		timeout := accountProxyProbeTimeout
+		if index == len(accountProxyProbeURLs)-1 {
+			timeout = accountProxyFinalProbeTimeout
+		}
 		// result 是当前地址的探测结果。
-		result := c.probeOne(ctx, probeClient, probeURL)
+		result := c.probeOne(ctx, probeClient, probeURL, timeout)
 		if result.OK {
 			return result
 		}
@@ -236,10 +242,10 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 	return accountproxy.CheckResult{Error: lastErr}
 }
 
-// probeOne 通过 probeClient 探测单个地址并解析出口 IP。
-func (c *EgressConnectivityChecker) probeOne(ctx context.Context, probeClient *http.Client, probeURL string) accountproxy.CheckResult {
+// probeOne 通过 probeClient 在 timeout 内探测单个地址并解析出口 IP。
+func (c *EgressConnectivityChecker) probeOne(ctx context.Context, probeClient *http.Client, probeURL string, timeout time.Duration) accountproxy.CheckResult {
 	// probeCtx、cancel 保存单个地址的探测超时上下文。
-	probeCtx, cancel := context.WithTimeout(ctx, accountProxyProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// req 保存构造出的探测请求；err 保存其失败原因，非空表示构造请求失败。
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
