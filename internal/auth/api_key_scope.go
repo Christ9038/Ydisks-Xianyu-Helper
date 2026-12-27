@@ -182,9 +182,9 @@ func notificationScope(method, path string) (string, bool) {
 	return "", false
 }
 
-// violationScope 只开放安全中心的只读查询（闲气值与违规记录）；申诉、整改等写操作一律不对令牌开放。
+// violationScope 只开放安全中心的只读查询（闲气值、违规记录与违规详情）；申诉、整改等写操作一律不对令牌开放。
 func violationScope(method, path string) (string, bool) {
-	if method == http.MethodGet && path == "/api/v1/security/violations" {
+	if method == http.MethodGet && (path == "/api/v1/security/violations" || path == "/api/v1/security/violations/detail") {
 		return apikey.ScopeViolationsRead, true
 	}
 	return "", false

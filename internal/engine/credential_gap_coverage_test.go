@@ -416,3 +416,56 @@ func TestPersistAndAdoptCookieErrorBranches(t *testing.T) {
 		}
 	})
 }
+
+// TestPendingRenewMarksOnlyAfterSave 验证迟到的成功续期只有在新 Cookie 落库后才记录续期成功。
+func TestPendingRenewMarksOnlyAfterSave(t *testing.T) {
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// acc、store 是待测账号运行时及其隔离数据库。
+	acc, store := gapCredentialAccount(t, &fakeRunMtop{token: "t"})
+	// result 是换发 Cookie 的成功续期响应。
+	result := &renew.Result{Success: true, SetCookies: []string{"late=1; Path=/"}}
+	// triggerErr 是创建只拦截 Cookie 写入的触发器的错误。
+	if _, triggerErr := store.DB.ExecContext(ctx, `CREATE TRIGGER block_cookie_value BEFORE UPDATE OF value ON cookies BEGIN SELECT RAISE(ABORT, '保存失败'); END`); triggerErr != nil {
+		t.Fatal(triggerErr)
+	}
+	// persistErr 是写回失败时的返回错误。
+	persistErr := acc.persistPendingRenewCookies(ctx, result)
+	// failed、failedErr 是写回失败后的凭证视图及读取错误。
+	failed, failedErr := store.Cookies.GetCookieRuntimeData(ctx, "cid")
+	if persistErr == nil || failedErr != nil || failed.SessionRenewedAt != 0 {
+		t.Fatalf("写回失败不得记录续期成功: 时间=%d persist=%v read=%v", failed.SessionRenewedAt, persistErr, failedErr)
+	}
+	// dropErr 是移除触发器的错误。
+	if _, dropErr := store.DB.ExecContext(ctx, `DROP TRIGGER block_cookie_value`); dropErr != nil {
+		t.Fatal(dropErr)
+	}
+	// retryErr 是写回恢复后的返回错误。
+	retryErr := acc.persistPendingRenewCookies(ctx, result)
+	// saved、savedErr 是写回成功后的凭证视图及读取错误。
+	saved, savedErr := store.Cookies.GetCookieRuntimeData(ctx, "cid")
+	if retryErr != nil || savedErr != nil || saved.SessionRenewedAt == 0 {
+		t.Fatalf("写回成功应记录续期时间: retry=%v read=%v", retryErr, savedErr)
+	}
+}
+
+// TestLoginStatusCheckRecordsConfirmation 验证登录检查仅在平台确认登录有效时记录时间，失效与请求失败都不记录。
+func TestLoginStatusCheckRecordsConfirmation(t *testing.T) {
+	// ctx 是测试共用上下文。
+	ctx := context.Background()
+	// status 是平台返回的登录状态；want 表示是否应记录。
+	for status, want := range map[string]bool{
+		mtop.LoginStatusSuccess: true, mtop.LoginStatusTokenRefreshed: true,
+		mtop.LoginStatusSessionExpired: false, mtop.LoginStatusRiskRequired: false,
+	} {
+		// acc、store 是待测账号运行时及其隔离数据库。
+		acc, store := gapCredentialAccount(t, &fakeRunMtop{token: "t"})
+		acc.mtop = &statusMtop{result: &mtop.LoginStatusResult{Status: status}}
+		acc.credentials.tryLoginStatusCheck(ctx)
+		// data、err 是检查后的凭证视图及读取错误。
+		data, err := store.Cookies.GetCookieRuntimeData(ctx, "cid")
+		if err != nil || (data.LoginConfirmedAt != 0) != want {
+			t.Errorf("状态 %s：确认时间=%d，应记录=%v err=%v", status, data.LoginConfirmedAt, want, err)
+		}
+	}
+}

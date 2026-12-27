@@ -43,7 +43,15 @@ type Manager struct {
 	stopping map[string]struct{}
 	// stoppingAll 表示管理器正在执行全量关闭；关闭期间禁止新账号进入运行实例表。
 	stoppingAll bool
-	runCtx      context.Context
+	// recoveryClosed 表示已开始全量关闭，不再接受请求续期；关闭完成后仍保持，只由 StartAll 解除，由 mu 保护。
+	recoveryClosed bool
+	runCtx         context.Context
+	// recoveries 按登记序号保存在途请求续期的取消函数，由 mu 保护；全量停止时统一取消。
+	recoveries map[uint64]context.CancelFunc
+	// recoverySeq 是下一个续期登记序号，由 mu 保护。
+	recoverySeq uint64
+	// recoveryGroup 等待在途请求续期结束；Add 只在持有 mu 且未全量停止时执行。
+	recoveryGroup sync.WaitGroup
 }
 
 // managedAccount 用于本次流程后续判断的managed账号
@@ -75,6 +83,7 @@ func NewManagerWithReplyDelivery(store *db.Store, handler engine.Handler, logger
 		replyDeliveryProvider: provider,
 		accounts:              make(map[string]*managedAccount),
 		stopping:              make(map[string]struct{}),
+		recoveries:            make(map[uint64]context.CancelFunc),
 	}
 }
 
@@ -96,6 +105,7 @@ func (m *Manager) StartAll(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	m.runCtx = ctx
+	m.recoveryClosed = false
 	m.mu.Unlock()
 	// credentials 是系统启动视角下已过滤启用状态、仅含 Cookie 的最小凭证集合。
 	credentials, err := m.store.Cookies.ListEnabledRuntimeCredentials(ctx)
@@ -288,6 +298,7 @@ func (m *Manager) Sender(cookieID string) (automation.MessageSender, bool) {
 
 // RecoverExpiredCredential 把上层 MTOP API 确认的 Session 失效
 // 统一转交给账号 Handler 的协议续期流程。调用方必须先释放账号凭证锁。
+// 续期不随调用方取消，只在 StopAllContext 时取消；开始停止后不接受新续期，直到再次 StartAll。
 // RecoverExpiredCredential 封装RecoverExpiredCredential业务协调。
 func (m *Manager) RecoverExpiredCredential(ctx context.Context, cookieID string) bool {
 	if m == nil || m.handler == nil {
@@ -296,6 +307,23 @@ func (m *Manager) RecoverExpiredCredential(ctx context.Context, cookieID string)
 	// renewCtx 脱离单个 HTTP 请求的取消：续期结果由所有等待者共享，某个页面关闭不能让运行中的账号被判定为续期失败。
 	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), credentialRecoveryTimeout)
 	defer cancel()
+	m.mu.Lock()
+	if m.stoppingAll || m.recoveryClosed {
+		m.mu.Unlock()
+		return false
+	}
+	// seq 是本次续期的登记序号。
+	seq := m.recoverySeq
+	m.recoverySeq++
+	m.recoveries[seq] = cancel
+	m.recoveryGroup.Add(1)
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.recoveries, seq)
+		m.mu.Unlock()
+		m.recoveryGroup.Done()
+	}()
 	return m.handler.OnPasswordLoginRefresh(renewCtx, cookieID)
 }
 
@@ -403,7 +431,18 @@ func (m *Manager) StopAll() {
 	_ = m.StopAllContext(stopCtx)
 }
 
-// StopAllContext 在同一个关闭上下文内停止所有账号，遇到超时立即返回并保留未完成实例。
+// recoveryGrace 返回停止时等待在途续期自然结束的时长：剩余关闭预算的一半，其余留给取消后的收束和后续组件。
+func recoveryGrace(ctx context.Context) time.Duration {
+	// deadline、limited 是关闭预算的截止时间及其是否存在。
+	deadline, limited := ctx.Deadline()
+	if !limited {
+		return legacyManagerShutdownTimeout / 2
+	}
+	return time.Until(deadline) / 2
+}
+
+// StopAllContext 在同一个关闭上下文内停止所有账号并收束在途请求续期：先留出宽限期接收平台已换发的 Cookie，再取消并等待。
+// 单个账号停止失败不影响其余账号与续期的收束；超时返回时保留未完成实例，全部错误合并返回。
 func (m *Manager) StopAllContext(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("停止全部账号需要关闭 Context")
@@ -411,6 +450,7 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 	m.mu.Lock()
 	// stoppingAll 在收集账号前建立全局 fencing，防止并发 Start 把新实例遗漏在本次关闭之外。
 	m.stoppingAll = true
+	m.recoveryClosed = true
 	// ids 用于本次流程后续判断的ids
 	ids := make([]string, 0, len(m.accounts))
 	// id 表示当前遍历过程中的标识
@@ -418,12 +458,36 @@ func (m *Manager) StopAllContext(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
+	// stopErr 累计各账号的停止错误；仍须继续取消续期，否则它会在存储关闭后继续请求平台或写库。
+	var stopErr error
 	// id 表示当前遍历过程中的标识
 	for _, id := range ids {
-		// err 表示当前账号停止失败或关闭上下文已到期。
-		if err := m.StopContext(ctx, id); err != nil {
-			return err
+		stopErr = errors.Join(stopErr, m.StopContext(ctx, id))
+	}
+	// recovered 在全部在途续期退出后关闭；recoveryClosed 已阻止新的登记。
+	recovered := make(chan struct{})
+	go func() {
+		m.recoveryGroup.Wait()
+		close(recovered)
+	}()
+	select {
+	case <-recovered:
+	case <-time.After(recoveryGrace(ctx)):
+		// 宽限期内仍未返回的平台响应只能放弃。
+		m.mu.Lock()
+		// cancelRecovery 是单个在途续期的取消函数。
+		for _, cancelRecovery := range m.recoveries {
+			cancelRecovery()
 		}
+		m.mu.Unlock()
+		select {
+		case <-recovered:
+		case <-ctx.Done():
+			return errors.Join(stopErr, fmt.Errorf("等待账号续期退出失败: %w", ctx.Err()))
+		}
+	}
+	if stopErr != nil {
+		return stopErr
 	}
 	m.mu.Lock()
 	// stoppingAll 仅在所有已登记实例收束后解除；超时返回时保留 fencing，供下一次 StopAllContext 重试。

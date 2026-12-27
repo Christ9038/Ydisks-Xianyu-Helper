@@ -6,8 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	accountapp "xianyu-go/internal/application/account"
+	"xianyu-go/internal/db"
 )
 
 // TestAccountCookieWriterRejectsMissingPorts 验证请求范围凭证 writer 缺少仓储时不会伪装成功。
@@ -43,12 +45,25 @@ func TestAccountCookieWriterUpdatesOwnedCookie(t *testing.T) {
 	if detailErr != nil {
 		t.Fatalf("读取测试凭证失败: %v", detailErr)
 	}
+	// hold 是更新前登记的风控阻断；手动保存后满最短时长即可解除，即使新 Cookie 没有可识别的登录凭证或验证票据。
+	hold := NewSecurityHold(store)
+	// now 是可推进的时间。
+	now := time.Now()
+	hold.now = func() time.Time { return now }
+	hold.Note(db.CookiePlatformRuntimeData{ID: detail.ID, Value: detail.Value, MetadataJSON: detail.MetadataJSON}, errors.New("RGV587_ERROR::SM"))
 	// writer 是只在本次更新请求中持有明文 Cookie 的适配器。
 	writer := NewAccountCookieWriter(repository, platformCredentials, "sid=updated", nil)
 	// updateErr 保存归属正确且版本匹配时的更新结果。
 	updateErr := writer.UpdateOwnedCookie(context.Background(), "cid", detail.UserID, detail.LastRefreshAt)
 	if updateErr != nil {
 		t.Fatalf("更新账号 Cookie 失败: %v", updateErr)
+	}
+	if !hold.Paused(context.Background(), "cid") {
+		t.Fatal("手动保存后仍须满 30 分钟才能解除风控阻断")
+	}
+	now = now.Add(time.Hour)
+	if hold.Paused(context.Background(), "cid") {
+		t.Fatal("手动保存并满最短时长后应解除风控阻断")
 	}
 	// updated、updatedErr 保存数据库中更新后的平台凭证视图。
 	updated, updatedErr := repository.LoadPlatformDetail(context.Background(), "cid")
@@ -136,6 +151,9 @@ func (f *cookieWriterRepositoryFake) UpdateFlatCookieOwned(_ context.Context, _ 
 func (f *cookieWriterRepositoryFake) UpdateRenewalCookie(context.Context, string, string, string, int64) error {
 	return nil
 }
+
+// MarkManualUpdated 接受手动保存标记；本替身不验证阻断解除。
+func (*cookieWriterRepositoryFake) MarkManualUpdated(context.Context, string) error { return nil }
 
 // ClearTokens 记录清理次数并返回注入的清理结果。
 func (f *cookieWriterRepositoryFake) ClearTokens(context.Context, string) error {

@@ -10649,6 +10649,57 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/security/violations/detail":
+    get:
+      operationId: getApiV1SecurityViolationsDetail
+      summary: 查询某条违规关联的商品名称与商品 ID（安全中心违规详情）
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      parameters:
+        - name: cookie_id
+          in: query
+          required: true
+          schema: {type: string}
+        - name: punish_id
+          in: query
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecurityViolationDetailResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   securitySchemes:
     cookieAuth:
@@ -12869,6 +12920,19 @@ components:
         page: {type: integer}
         page_size: {type: integer}
         has_next: {type: boolean}
+    SecurityViolationDetailDTO:
+      type: object
+      required: [punish_id, item_id, item_title]
+      properties:
+        punish_id: {type: string, description: 违规编号}
+        item_id: {type: string, description: 违规关联的商品 ID；无关联商品或订单类违规时为空串}
+        item_title: {type: string, description: 违规关联的商品名称；无关联对象时为空串}
+    SecurityViolationDetailResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: {type: boolean}
+        data: {$ref: '#/components/schemas/SecurityViolationDetailDTO'}
     OrderDetailResponse:
       allOf:
         - {$ref: '#/components/schemas/OrderDTO'}

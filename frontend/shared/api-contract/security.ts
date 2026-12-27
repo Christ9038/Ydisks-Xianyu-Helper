@@ -5,3 +5,5 @@ import type { components } from './generated/schema';
 export type SecurityViolationTransport = components['schemas']['SecurityViolationDTO'];
 /** SecurityViolationListTransport 表示生成的违规列表响应。 */
 export type SecurityViolationListTransport = components['schemas']['SecurityViolationListResponse'];
+/** SecurityViolationDetailTransport 表示生成的违规详情传输类型。 */
+export type SecurityViolationDetailTransport = components['schemas']['SecurityViolationDetailDTO'];

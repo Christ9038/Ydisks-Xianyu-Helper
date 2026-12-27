@@ -56,7 +56,7 @@ ydxianyu-cli auth status
 | 3 | 需要 `--yes`，未发出请求 |
 | 4 | 平台风控或登录失效，必须停止并通知人工 |
 
-退出码 4 对应错误码 `platform_risk_verification`、`platform_session_expired` 和 `auth_expired`。前两个由管理 API 直接返回，因此网页端看到的也是同样的固定提示，而不是平台原始错误。
+退出码 4 对应错误码 `platform_risk_verification`、`platform_session_expired`、`platform_query_paused`（签名令牌无法刷新，该账号的安全中心查询已暂停）和 `auth_expired`。前三个由管理 API 直接返回，因此网页端看到的也是同样的固定提示，而不是平台原始错误。
 
 ## 逐个创建网盘资源商品
 

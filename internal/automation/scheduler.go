@@ -614,8 +614,8 @@ func (s *Scheduler) runRecoveryTasks(ctx context.Context) error {
 		task.Raw["automation_run_id"] = run.ID
 		task.Raw["automation_rule_id"] = run.RuleID
 		// executeErr 保存恢复运行本轮执行的最终结果，用于区分成功、延期和失败。
-		// loginBefore 是执行前的登录态指纹，平台阻断时用于判断账号后来是否重新登录。
-		loginBefore := s.center.taskRunner.loginCredentialFingerprint(ctx, run.CookieID)
+		// startedAt 是执行开始时间，平台阻断时用于识别执行期间完成的登录或续期。
+		startedAt := time.Now()
 		// executeErr 保存恢复运行本轮执行的最终结果。
 		executeErr := s.center.executeRule(ctx, task, *rule)
 		if isPlatformBlockErr(executeErr) {
@@ -625,7 +625,7 @@ func (s *Scheduler) runRecoveryTasks(ctx context.Context) error {
 		var prepErr *preparationError
 		if errors.As(executeErr, &prepErr) {
 			// 前置准备只读取平台数据，被阻断后登记账号级暂停，直到凭证变化才继续请求。
-			s.center.taskRunner.noteDeferredPlatformBlock(ctx, run.CookieID, loginBefore, executeErr)
+			s.center.taskRunner.noteDeferredPlatformBlock(ctx, run.CookieID, startedAt, executeErr)
 			resultErr = errors.Join(resultErr, s.settleRecoveryPreparationFailure(ctx, run.ID, executeErr))
 			continue
 		}
