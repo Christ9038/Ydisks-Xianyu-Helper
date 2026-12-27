@@ -49,6 +49,8 @@ const (
 	EventChatMessageReceived = "chat_message_received"
 	// EventViolationDetected 表示安全中心轮询发现账号新增违规记录。
 	EventViolationDetected = "violation_detected"
+	// EventOrderRefund 表示买家申请退款、订单进入退款中，或已付款订单被取消。
+	EventOrderRefund = "order_refund"
 	// legacyNotifierOperationTimeout 是兼容无 Context 通知与等待入口的最长数据库或网络预算。
 	legacyNotifierOperationTimeout = 10 * time.Second
 )
@@ -406,6 +408,58 @@ func (n *Notifier) NotifyViolation(ctx context.Context, accountID, accountName, 
 		Fields:    fields,
 		Ref:       map[string]string{"punish_id": strings.TrimSpace(punishID)},
 	}, "violation:"+accountID+":"+strings.TrimSpace(punishID))
+}
+
+// OrderRefundNotice 是一条退款通知所需的非敏感订单事实；除 AccountID 与 IdempotencyKey 外均可为空。
+type OrderRefundNotice struct {
+	// AccountID 是订单归属的卖家账号标识。
+	AccountID string
+	// OrderID 是退款涉及的订单号。
+	OrderID string
+	// ItemID、ItemTitle 分别是商品标识与本地商品标题。
+	ItemID, ItemTitle string
+	// BuyerID、BuyerName 分别是买家平台标识与昵称。
+	BuyerID, BuyerName string
+	// Amount 是订单金额文本，单位元。
+	Amount string
+	// ChatID 是订单关联的会话标识。
+	ChatID string
+	// Title 说明具体情形，例如“买家申请退款”；进入通知首行。
+	Title string
+	// Body 是给卖家的处理提示。
+	Body string
+	// IdempotencyKey 由订单和退款事件等稳定事实构成，用于 outbox 去重。
+	IdempotencyKey string
+}
+
+// NotifyOrderRefund 将退款通知写入 outbox；只订阅“需要人工处理”或旧版统一交易类别的渠道继续接收。
+// 返回错误表示未成功入队，调用方应允许后续事件再次提醒。
+func (n *Notifier) NotifyOrderRefund(ctx context.Context, notice OrderRefundNotice) error {
+	if n == nil || strings.TrimSpace(notice.AccountID) == "" || strings.TrimSpace(notice.IdempotencyKey) == "" {
+		return nil
+	}
+	// amount 是带货币符号的展示金额；金额缺失时不展示该行。
+	amount := strings.TrimSpace(notice.Amount)
+	if amount != "" {
+		amount = "¥" + amount
+	}
+	return n.notifyEvent(ctx, NotificationEvent{
+		AccountID: notice.AccountID,
+		Type:      EventOrderRefund,
+		Level:     "critical",
+		Title:     notice.Title,
+		Body:      notice.Body,
+		Fields: map[string]string{
+			"订单ID": notice.OrderID,
+			"商品":   notice.ItemTitle,
+			"商品ID": notice.ItemID,
+			"买家":   chatPeerLabel(notice.BuyerName, notice.BuyerID),
+			"金额":   amount,
+			"聊天ID": notice.ChatID,
+		},
+		SubscriptionFallbackTypes: []string{EventManualInterventionRequired},
+		Ref:                       map[string]string{"order_id": notice.OrderID, "item_id": notice.ItemID, "buyer_id": notice.BuyerID, "chat_id": notice.ChatID},
+	}, strings.TrimSpace(notice.IdempotencyKey))
 }
 
 // NotifyEvent 根据事件类型筛选渠道并发送通知。

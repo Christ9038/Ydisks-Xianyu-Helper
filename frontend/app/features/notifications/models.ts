@@ -54,6 +54,7 @@ export type NotificationEventType =
   | 'automation_review_missing_timeout'
   | 'manual_delivery_result'
   | 'manual_intervention_required'
+  | 'order_refund'
   | 'chat_manual_requested'
   | 'chat_message_received'
   | 'chat_unanswered'
@@ -97,7 +98,7 @@ export const normalizeNotificationEventTypes = (events: NotificationEventType[])
     // event 是当前事件集合中的编码；旧版统一交易编码需要替换成细分集合。
     event => event !== 'delivery_result',
   );
-  return Array.from(new Set([...normalizedEvents, ...automationNotificationEventTypes, 'manual_delivery_result', 'manual_intervention_required']));
+  return Array.from(new Set([...normalizedEvents, ...automationNotificationEventTypes, 'manual_delivery_result', 'manual_intervention_required', 'order_refund']));
 };
 
 /** 由当前 feature adapter 归一后的 NotificationChannel UI 模型；不直接暴露 HTTP DTO。 */

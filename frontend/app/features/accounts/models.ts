@@ -184,6 +184,7 @@ export type NotificationEventType =
   | 'token_renewal'
   | 'delivery_result'
   | 'manual_intervention_required'
+  | 'order_refund'
   | 'chat_manual_requested'
   | 'chat_message_received'
   | 'chat_unanswered'

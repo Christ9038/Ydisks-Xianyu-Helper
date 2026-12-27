@@ -49,6 +49,10 @@ func TestTypeFor(t *testing.T) {
 	if got := TypeFor(" chat_unanswered "); got != "chat.unanswered" {
 		t.Fatalf("got %s", got)
 	}
+	// got 是退款通知类别映射出的事件类型。
+	if got := TypeFor("order_refund"); got != "order.refund" {
+		t.Fatalf("got %s", got)
+	}
 	// got 是本次调用的实际结果。
 	if got := TypeFor("nope"); got != "system.other" {
 		t.Fatalf("got %s", got)
