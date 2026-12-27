@@ -87,6 +87,8 @@ type AccountTaskSummary struct {
 	Failed   int    `json:"failed"`
 	Skipped  int    `json:"skipped"`
 	Message  string `json:"message,omitempty"`
+	// InProgress 表示任务仍在后台执行，统计尚不是最终结果。
+	InProgress bool `json:"in_progress,omitempty"`
 }
 
 // accountTaskCoordinator 负责账号自动评价、商品擦亮和凭证阻断状态。
@@ -115,6 +117,8 @@ type accountTaskCoordinator struct {
 	// deferredBlocked 保存延期任务重放时遇到平台阻断的账号，登记与解除方式同 riskBlocked；
 	// 两者分开登记，避免擦亮等后台任务触发风控时连带暂停付款发货的续跑。
 	deferredBlocked sync.Map
+	// manualRuns 管理手动账号任务的后台协程与最近结果，由调度器打开、关闭并等待。
+	manualRuns manualTaskGroup
 }
 
 // taskRiskBaseline 返回账号任务开始前的风控证据摘要；读取失败返回空串。
@@ -267,6 +271,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 	now := beijingNow()
 	// setting 表示当前遍历过程中的设置
 	for _, setting := range settings {
+		if ctx.Err() != nil {
+			return
+		}
 		// allowed、err 用于本次流程后续判断的allowed、err
 		allowed, err := c.accountAutomationAllowed(ctx, setting.CookieID)
 		if err != nil {
@@ -298,7 +305,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			// summary、err 保存本轮自动评价扫描结果及其错误；成功结果必须落一条可检索日志。
 			summary, err := c.runConfiguredAccountTask(ctx, setting, TaskAutoRate)
 			if err != nil {
-				if errors.Is(err, errAccountTaskCredentialRenewed) {
+				if errors.Is(err, errAccountTaskInterrupted) {
+					c.logger.Info("自动评价扫描因服务停止中断", "account", setting.CookieID)
+				} else if errors.Is(err, errAccountTaskCredentialRenewed) {
 					c.logger.Info("自动评价扫描因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", err)
 				} else {
 					c.logger.Warn("自动评价扫描失败", "account", setting.CookieID, "err", err)
@@ -320,7 +329,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 			// flowerSummary、flowerErr 保存本轮自动求花结果及其错误；风控与 Session 失效由 runConfiguredAccountTask 统一登记。
 			flowerSummary, flowerErr := c.runConfiguredAccountTask(ctx, setting, TaskAutoFlower)
 			if flowerErr != nil {
-				if errors.Is(flowerErr, errAccountTaskCredentialRenewed) {
+				if errors.Is(flowerErr, errAccountTaskInterrupted) {
+					c.logger.Info("自动求小红花因服务停止中断", "account", setting.CookieID)
+				} else if errors.Is(flowerErr, errAccountTaskCredentialRenewed) {
 					c.logger.Info("自动求小红花因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", flowerErr)
 				} else {
 					c.logger.Warn("自动求小红花失败", "account", setting.CookieID, "err", flowerErr)
@@ -348,7 +359,9 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 				taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
 			}
 			if taskErr != nil {
-				if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
+				if errors.Is(taskErr, errAccountTaskInterrupted) {
+					c.logger.Info("每日擦亮因服务停止中断，重启后自动继续", "account", setting.CookieID, "success", polishSummary.Success, "found", polishSummary.Found)
+				} else if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
 					c.logger.Info("每日擦亮因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", taskErr)
 				} else {
 					c.logger.Warn("每日擦亮失败", "account", setting.CookieID, "err", taskErr)
@@ -446,8 +459,11 @@ func (c *accountTaskCoordinator) openAccountTaskCredentialSession(ctx context.Co
 // finishAccountTaskRun 保存账号任务的最终状态；首次写入失败时立即隔离运行记录，避免外部动作已经成功却被下一轮重复执行。
 // 返回值会同时保留首次写入和隔离写入的错误，调用方可据此告警并阻止自动重放。
 func (c *accountTaskCoordinator) finishAccountTaskRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error {
+	// saveCtx、saveCancel 保证平台动作已有结果时，终态写入不受服务停止影响。
+	saveCtx, saveCancel := newAccountTaskCompensationContext(ctx)
+	defer saveCancel()
 	// finishErr 表示尝试写入预期运行状态时的数据库错误。
-	finishErr := c.repository.FinishRun(ctx, runKey, status, success, failed, message, nextRetryAt)
+	finishErr := c.repository.FinishRun(saveCtx, runKey, status, success, failed, message, nextRetryAt)
 	if finishErr == nil {
 		return nil
 	}
@@ -491,145 +507,6 @@ func (c *accountTaskCoordinator) quarantineAccountTaskRun(ctx context.Context, r
 // newAccountTaskCompensationContext 基于调用方值域创建不受其取消影响的短时补偿上下文；返回的取消函数由调用方负责释放计时器。
 func newAccountTaskCompensationContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
-}
-
-// runAutoPolish 封装运行AutoPolish业务协调。
-func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.AccountTaskSettings, now time.Time, manual bool) (AccountTaskSummary, error) {
-	// summary 用于本次流程后续判断的summary
-	summary := AccountTaskSummary{TaskType: TaskAutoPolish}
-	if c.client() == nil {
-		return summary, fmt.Errorf("擦亮客户端未初始化")
-	}
-	// date 用于本次流程后续判断的日期
-	date := now.Format("2006-01-02")
-	// runKey 用于本次流程后续判断的运行Key
-	runKey := "polish:" + settings.CookieID + ":" + date
-	// run 用于本次流程后续判断的运行
-	run := db.AccountTaskRun{RunKey: runKey, CookieID: settings.CookieID, TaskType: TaskAutoPolish, RunDate: date}
-	// claimed 用于本次流程后续判断的claimed
-	var claimed bool
-	// err 用于本次流程后续判断的err
-	var err error
-	if manual {
-		claimed, err = c.repository.ClaimRunImmediately(ctx, run, time.Now().UTC().Unix())
-	} else {
-		claimed, err = c.repository.ClaimRun(ctx, run, time.Now().UTC().Unix())
-	}
-	if err != nil || !claimed {
-		if !claimed && err == nil {
-			summary.Skipped = 1
-			summary.Message = "今天已经执行过擦亮"
-		}
-		return summary, err
-	}
-	// credential、err 保存本轮擦亮使用的 Cookie 会话及其读取错误。
-	credential, err := c.openAccountTaskCredentialSession(ctx, settings.CookieID)
-	if err != nil {
-		return summary, errors.Join(err, c.finishAccountTaskRun(ctx, runKey, "failed", 0, 1, err.Error(), time.Now().UTC().Add(10*time.Minute).Unix()))
-	}
-	// items、err 保存每日擦亮使用的商品全集和平台查询错误；通用商品查询已统一识别成功但无 cardList 的空商品响应。
-	items, err := c.client().FetchAllItems(credential.requestContext, credential.cookieValue, polishItemPageSize, polishItemMaxPages)
-	if err != nil {
-		// persistErr 保存商品列表请求失败前已吸收的响应 Cookie 写回错误。
-		_, persistErr := c.persistTaskCookieSession(ctx, settings.CookieID, credential.cookieValue, "", &credential)
-		return summary, errors.Join(err, persistErr, c.finishAccountTaskRun(ctx, runKey, "failed", 0, 1, err.Error(), time.Now().UTC().Add(10*time.Minute).Unix()))
-	}
-	// current 用于本次流程后续判断的current
-	// current 保存擦亮接口返回前可继续使用的最新 Cookie。
-	current, cookieErr := c.persistTaskCookieSession(ctx, settings.CookieID, credential.cookieValue, items.UpdatedCookies, &credential)
-	if cookieErr != nil {
-		return summary, errors.Join(cookieErr, c.quarantineAccountTaskRun(ctx, runKey, 0, 0, cookieErr))
-	}
-	summary.Found = len(items.Items)
-	if summary.Found == 0 {
-		// emptyMessage 说明商品列表查询成功但当前没有在售商品；这属于当日任务成功，不应重复请求平台。
-		const emptyMessage = "商品列表查询成功，未发现在售商品，今日擦亮任务已完成"
-		// completedAt 保存本次空列表成功结果对应的 UTC Unix 时间，供每日去重判断使用。
-		completedAt := time.Now().UTC().Unix()
-		// markErr 表示空列表成功态的当日完成标记写入失败；没有完成持久化时需要人工核对数据库状态。
-		markErr := c.repository.MarkPolished(ctx, settings.CookieID, date, completedAt)
-		if markErr != nil {
-			// persistenceErr 为日期索引失败补充业务上下文，避免把内部落库失败伪装成平台空列表成功。
-			persistenceErr := fmt.Errorf("保存商品擦亮日期: %w", markErr)
-			return summary, errors.Join(persistenceErr, c.quarantineAccountTaskRun(ctx, runKey, 0, 0, persistenceErr))
-		}
-		c.logger.Info("每日擦亮完成，未发现在售商品", "account", settings.CookieID)
-		// finishErr 是保存空列表成功运行状态时产生的数据库错误。
-		finishErr := c.finishAccountTaskRun(ctx, runKey, "success", 0, 0, emptyMessage, 0)
-		if finishErr != nil {
-			return summary, finishErr
-		}
-		summary.Message = emptyMessage
-		return summary, nil
-	}
-	// lastError 用于本次流程后续判断的last错误
-	var lastError string
-	// item 表示当前遍历过程中的商品
-	for _, item := range items.Items {
-		// allowed、allowedErr 是当前账号是否仍可执行自动化及读取错误；整批擦亮可能持续很久，停用或暂停必须立即生效。
-		allowed, allowedErr := c.accountAutomationAllowed(ctx, settings.CookieID)
-		if allowedErr != nil || !allowed {
-			// stopErr 说明批次提前结束的原因。
-			stopErr := allowedErr
-			if stopErr == nil {
-				stopErr = errors.New("账号已暂停或停用，擦亮已停止")
-			}
-			return summary, errors.Join(stopErr, c.finishAccountTaskRun(ctx, runKey, "failed", summary.Success, summary.Failed, stopErr.Error(), time.Now().UTC().Add(10*time.Minute).Unix()))
-		}
-		// result、polishErr 用于本次流程后续判断的result、polishErr
-		result, polishErr := c.client().PolishItem(credential.requestContext, current, item.ID)
-		if polishErr != nil || result == nil || !result.Success {
-			// persistErr 保存擦亮失败前已收到的响应 Cookie，避免错误路径丢弃平台轮换的凭证。
-			_, persistErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, "", &credential)
-			summary.Failed++
-			lastError = errorString(polishErr)
-			if result != nil && result.Message != "" {
-				lastError = result.Message
-			}
-			// Token 内部刷新耗尽或平台要求风控验证后立即停止当前批次，不再向平台发送后续请求。
-			if mtop.IsSessionExpiredErr(polishErr) || mtop.IsMTopTokenExpiredErr(polishErr) || mtop.IsRiskVerificationErr(polishErr) {
-				// abortRetryAt 是中止批次的最早重试时间。领取条件是“重试时间 <= 当前时间”，写 0 等于立即可重领，
-				// 下一轮扫描就会重新拉取商品列表并从头擦亮；这里与其他失败路径一致延后 10 分钟，风控另由账号级阻断拦截。
-				abortRetryAt := time.Now().UTC().Add(10 * time.Minute).Unix()
-				return summary, errors.Join(polishErr, persistErr, c.finishAccountTaskRun(ctx, runKey, "failed", summary.Success, summary.Failed, lastError, abortRetryAt))
-			}
-			if persistErr != nil {
-				// isolateErr 将平台失败与凭证落库失败后的运行记录收口到人工核对，避免运行永久停留在 running。
-				isolateErr := c.quarantineAccountTaskRun(ctx, runKey, summary.Success, summary.Failed, persistErr)
-				return summary, errors.Join(polishErr, persistErr, isolateErr)
-			}
-			continue
-		}
-		// updatedCookies 保存擦亮接口返回的最新 Cookie；cookieErr 表示外部动作成功后同步 Cookie 的落库错误。
-		updatedCookies, cookieErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, result.UpdatedCookies, &credential)
-		if cookieErr != nil {
-			return summary, c.quarantineAccountTaskRun(ctx, runKey, summary.Success+1, summary.Failed, cookieErr)
-		}
-		current = updatedCookies
-		summary.Success++
-	}
-	// status、retryAt 用于本次流程后续判断的status、retryAt
-	status, retryAt := "success", int64(0)
-	if summary.Failed > 0 {
-		status, retryAt = "failed", time.Now().UTC().Add(10*time.Minute).Unix()
-	} else {
-		// markErr 表示所有商品已擦亮但日期索引写入失败；返回错误以便运维补偿而不伪装成成功。
-		markErr := c.repository.MarkPolished(ctx, settings.CookieID, date, time.Now().UTC().Unix())
-		if markErr != nil {
-			// persistenceErr 为日期索引失败补充业务上下文，便于人工核对具体失败边界。
-			persistenceErr := fmt.Errorf("保存商品擦亮日期: %w", markErr)
-			return summary, errors.Join(persistenceErr, c.quarantineAccountTaskRun(ctx, runKey, summary.Success, summary.Failed, persistenceErr))
-		}
-	}
-	// finishErr 保存擦亮任务汇总结果的落库错误；失败时将运行记录隔离，避免下一次重放已完成商品。
-	finishErr := c.finishAccountTaskRun(ctx, runKey, status, summary.Success, summary.Failed, lastError, retryAt)
-	if finishErr != nil {
-		return summary, finishErr
-	}
-	if summary.Failed > 0 {
-		return summary, fmt.Errorf("%d 个商品擦亮失败: %s", summary.Failed, lastError)
-	}
-	return summary, nil
 }
 
 // persistTaskCookieSession 保存 credential 收到的响应；ctx 控制存储，账号和旧新值用于兼容客户端。

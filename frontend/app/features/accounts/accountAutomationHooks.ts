@@ -1,8 +1,11 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import type { AccountTaskSettings,AccountTaskSummary } from './api';
-import { getAccountTaskSettings,runAccountTask,updateAccountTaskSettings } from './accountAutomationApi';
-import { accountTaskErrorMessage,buildAccountTaskDefaults,canStartAccountTask,isAccountTaskAbortError,isCurrentAccountTaskRequest } from './accountAutomationState';
-import type { AccountAutomationOptions,AccountAutomationState,AccountTaskType } from './accountAutomationTypes';
+import { getAccountTaskSettings,listAccountTaskRuns,runAccountTask,updateAccountTaskSettings } from './accountAutomationApi';
+import { accountTaskErrorMessage,accountTaskLabels,accountTaskState,accountTaskTypes,buildAccountTaskDefaults,canStartAccountTask,isAccountTaskAbortError,isCurrentAccountTaskRequest } from './accountAutomationState';
+import type { AccountAutomationOptions,AccountAutomationState,AccountTaskType,BackgroundTasks } from './accountAutomationTypes';
+
+// taskPollIntervalMs 是后台任务进度的刷新间隔；只读取本地运行记录。
+const taskPollIntervalMs = 3_000;
 
 /** AccountAutomation Hook 的完整返回值。 */
 export type UseAccountAutomationResult = AccountAutomationState & {
@@ -34,6 +37,15 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   // saved 表示最近一次手动保存已成功且之后草稿未再改动。
   const [saved, setSaved] = useState(false);
+  // background 保存正在后台执行的任务及其进度。
+  const [background, setBackground] = useState<BackgroundTasks>({});
+  // taskWatch 在每次任务转入后台时生成新对象，用于重新开始跟踪。
+  const [taskWatch, setTaskWatch] = useState<object | null>(null);
+  // following 保存需要展示最终结果的任务：由本次点击触发，或曾观察到正在执行；切换账号时清空。
+  const following = useRef<{ /** accountId 是跟踪所属账号。 */ accountId: string; /** types 是正在跟踪的任务类型。 */ types: Set<AccountTaskType> }>({ accountId: account.id, types: new Set() });
+  // onSavedRef 保存最新的页面同步回调，避免父组件重渲染时重启进度跟踪。
+  const onSavedRef = useRef(onSaved);
+  useEffect(/* 当前回调在渲染提交后同步最新回调。 */ () => { onSavedRef.current = onSaved; }, [onSaved]);
   // requestSequence 隔离账号切换后的旧响应。
   const requestSequence = useRef(0);
   // requestController 保存当前账号任务请求控制器。
@@ -66,6 +78,64 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
   }, [account.id]);
 
   useEffect(/* 当前回调同步 React 副作用和资源生命周期。 */ () => /* 当前回调同步 React 副作用和资源生命周期。 */ () => requestController.current?.abort(), []);
+
+  // 跟踪后台任务：打开弹窗时检查一次，有任务执行则定时刷新到全部结束；切换账号或卸载时取消请求和定时器。
+  useEffect(/* 当前回调读取本地任务状态并安排下一次刷新。 */ () => {
+    // controller 取消进度请求。
+    const controller = new AbortController();
+    // timer 是下一次刷新的定时器。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (following.current.accountId !== account.id) following.current = { accountId: account.id, types: new Set() };
+    // types 是当前账号正在跟踪的任务类型。
+    const types = following.current.types;
+    setBackground(Object.fromEntries([...types].map(/* type 是刚转入后台的任务类型。 */ type => [type, { total: 0, success: 0, failed: 0 }])));
+    /** 读取一次状态；读取失败时，正在跟踪的任务会在下个周期重试。 */
+    const poll = async (): Promise<void> => {
+      try {
+        // response 是本地运行记录与手动任务状态。
+        const response = await listAccountTaskRuns(account.id, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        // next 收集仍在执行的任务进度。
+        const next: BackgroundTasks = {};
+        // finished 表示本次读取发现有跟踪中的任务结束。
+        let finished = false;
+        for (const taskType /* taskType 是当前检查的任务类型。 */ of accountTaskTypes) {
+          // state 是该任务的后台状态。
+          const state = accountTaskState(response, taskType);
+          if (state.kind === 'running') {
+            types.add(taskType);
+            next[taskType] = state.progress;
+            continue;
+          }
+          if (!types.delete(taskType)) continue;
+          finished = true;
+          if (state.kind === 'unknown') {
+            setError(`${accountTaskLabels[taskType]}任务状态已丢失，服务可能已重启，请重新执行`);
+            continue;
+          }
+          setSummary(state.summary);
+          if (state.error) setError(state.error);
+        }
+        setBackground(next);
+        if (finished) {
+          // stored 是包含最新执行时间的任务设置。
+          const stored = await getAccountTaskSettings(account.id, { signal: controller.signal });
+          if (controller.signal.aborted) return;
+          // 只合并执行时间，保留用户尚未保存的草稿。
+          setFormState(/* current 是当前草稿。 */ current => ({ ...current, last_rate_scan_at: stored.last_rate_scan_at, last_polish_date: stored.last_polish_date, last_polish_at: stored.last_polish_at }));
+          onSavedRef.current(stored);
+        }
+      } catch {
+        // 进度读取失败不影响后台任务，下个周期重试。
+      }
+      if (types.size > 0 && !controller.signal.aborted) timer = setTimeout(/* 当前回调启动下一次刷新。 */ () => void poll(), taskPollIntervalMs);
+    };
+    void poll();
+    return /* 当前回调取消进度跟踪。 */ () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [account.id, taskWatch]);
 
   /** 更新草稿；旧的成功提示、错误和绑定旧草稿的重试动作随之失效。 */
   const setForm = useCallback(/* 当前回调写入草稿并清除过期提示。 */ (next: React.SetStateAction<AccountTaskSettings>): void => {
@@ -127,7 +197,10 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
       // stored 已保存数据。
       const stored = await getAccountTaskSettings(account.id, { signal: controller.signal });
       if (!isCurrentAccountTaskRequest(requestSequence.current, sequence, controller.signal)) return;
-      setSummary(result.summary);
+      if (result.summary.in_progress) {
+        following.current.types.add(taskType);
+        setTaskWatch({});
+      } else setSummary(result.summary);
       setFormState(stored);
       onSaved(stored);
     } catch (/* runError 表示执行错误。 */ runError) {
@@ -145,5 +218,5 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
     if (retryAction) await retryAction();
   }, [retryAction]);
 
-  return { form, loading, saving, saved, running, summary, error, retryAvailable: retryAction !== null, setForm, save, run, retry };
+  return { form, loading, saving, saved, running, summary, background, error, retryAvailable: retryAction !== null, setForm, save, run, retry };
 };

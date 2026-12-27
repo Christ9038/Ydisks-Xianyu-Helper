@@ -135,6 +135,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 		}
 		// loops 汇合本调度器启动的全部循环 goroutine；它们都以 ctx 为取消源，退出后才关闭 done。
 		var loops sync.WaitGroup
+		// 手动账号任务的后台协程同样以 ctx 为取消源；循环退出后关闭入口并等待其保存进度。
+		s.center.taskRunner.manualRuns.open(ctx)
+		defer s.center.taskRunner.manualRuns.closeAndWait()
 		// 延迟动作（评价赠品、延时发卡等）独立成循环：账号任务（自动评价/擦亮/求花）可能因 MTOP 节流持续数分钟，
 		// 不得让已持久化的秒级动作排在其后。延迟动作靠数据库领取租约去重，可与其他扫描并发。
 		loops.Add(1)

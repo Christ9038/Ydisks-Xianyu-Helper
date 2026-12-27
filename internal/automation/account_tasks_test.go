@@ -399,8 +399,8 @@ func TestAccountTaskRateFinishAndQuarantineFailureJoinsErrors(t *testing.T) {
 	}
 }
 
-// TestAccountTaskRateCancellationQuarantinesAndBlocksRetry 验证外部评价成功后请求取消仍能隔离运行并阻止重复重试。
-func TestAccountTaskRateCancellationQuarantinesAndBlocksRetry(t *testing.T) {
+// TestAccountTaskRateCancellationKeepsSuccessAndBlocksRetry 验证外部评价成功后请求取消仍如实保存成功结果，并阻止重复评价。
+func TestAccountTaskRateCancellationKeepsSuccessAndBlocksRetry(t *testing.T) {
 	// store 是当前测试使用的 SQLite 自动化存储。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
@@ -422,10 +422,10 @@ func TestAccountTaskRateCancellationQuarantinesAndBlocksRetry(t *testing.T) {
 	}
 	// center 是待验证取消后补偿收口逻辑的自动化中心。
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
-	// runErr 保存外部评价已完成但调用方取消后的人工核对错误。
+	// runErr 保存外部评价已完成但调用方取消后的执行错误，结果应正常落库。
 	_, runErr := center.RunAccountTask(requestCtx, "cid", TaskAutoRate)
-	if !errors.Is(runErr, errAutomationNeedsReview) || !strings.Contains(runErr.Error(), "保存账号任务运行结果失败") {
-		t.Fatalf("取消后的外部成功应隔离运行，err=%v", runErr)
+	if runErr != nil {
+		t.Fatalf("取消后仍应保存外部成功结果，err=%v", runErr)
 	}
 	if client.rateCalls != 1 {
 		t.Fatalf("首次外部评价调用次数=%d want 1", client.rateCalls)
@@ -440,14 +440,14 @@ func TestAccountTaskRateCancellationQuarantinesAndBlocksRetry(t *testing.T) {
 	if queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	if status != "needs_review" || successCount != 1 {
+	if status != "success" || successCount != 1 {
 		t.Fatalf("取消后任务状态错误: status=%q success=%d", status, successCount)
 	}
-	// retrySummary、retryErr 保存新请求尝试重跑时的结果，确认人工核对状态不会被自动重放。
+	// retrySummary、retryErr 保存新请求尝试重跑时的结果，确认已成功的评价不会被自动重放。
 	retrySummary, retryErr := center.RunAccountTask(context.Background(), "cid", TaskAutoRate)
-	// 人工核对订单不再是候选，不会被自动重放。
+	// 已评价订单不再是候选，不会被自动重放。
 	if retryErr != nil || retrySummary.Found != 0 || retrySummary.Skipped != 0 || client.rateCalls != 1 {
-		t.Fatalf("人工核对任务不应自动重试: summary=%+v calls=%d err=%v", retrySummary, client.rateCalls, retryErr)
+		t.Fatalf("已成功的评价不应自动重试: summary=%+v calls=%d err=%v", retrySummary, client.rateCalls, retryErr)
 	}
 }
 

@@ -267,7 +267,9 @@ func (c *Center) RunAccountTask(ctx context.Context, accountID, taskType string)
 		return summary, err
 	}
 	if err != nil {
-		if errors.Is(err, errAccountTaskCredentialRenewed) {
+		if errors.Is(err, errAccountTaskInterrupted) {
+			c.logger.Info("手动账号任务因服务停止中断", "account", accountID, "task", taskType, "success", summary.Success, "found", summary.Found)
+		} else if errors.Is(err, errAccountTaskCredentialRenewed) {
 			c.logger.Info("手动账号任务因凭证续期暂停，等待下一次执行", "account", accountID, "task", taskType, "err", err)
 		} else {
 			c.logger.Warn("手动账号任务执行失败", "account", accountID, "task", taskType, "err", err)
@@ -282,6 +284,7 @@ func (c *Center) RunAccountTask(ctx context.Context, accountID, taskType string)
 // scanAccountTasks 扫描启用的账号任务，并委托给账号任务协调器。
 func (c *Center) scanAccountTasks(ctx context.Context) {
 	c.taskRunner.scanAccountTasks(ctx)
+	c.taskRunner.resumeInterruptedPolish(ctx)
 }
 
 // HandleTask 处理一条自动化任务。无匹配规则时安全忽略。

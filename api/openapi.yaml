@@ -336,6 +336,13 @@ paths:
             required: true
             schema:
               type: string
+          - name: limit
+            in: query
+            description: 返回的最近记录数，默认 20
+            schema:
+              type: integer
+              minimum: 1
+              maximum: 100
       security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
         '200':
@@ -11089,6 +11096,7 @@ components:
         target_id: {type: string}
         run_date: {type: string}
         status: {type: string}
+        total_count: {type: integer, description: 本次运行发现的目标总数，未记录时为 0}
         success_count: {type: integer}
         failed_count: {type: integer}
         error_message: {type: string}
@@ -11097,11 +11105,21 @@ components:
         finished_at: {type: integer}
     AccountTaskRunsResponse:
       type: object
-      required: [runs]
+      required: [runs, manual_tasks]
       properties:
         runs:
           type: array
           items: {$ref: '#/components/schemas/AccountTaskRunResponse'}
+        manual_tasks:
+          type: array
+          description: 各类任务最近一次手动执行的状态，服务重启后清空
+          items: {$ref: '#/components/schemas/AccountManualTaskResponse'}
+    AccountManualTaskResponse:
+      type: object
+      required: [summary, error]
+      properties:
+        summary: {$ref: '#/components/schemas/AccountTaskSummaryResponse'}
+        error: {type: string, description: 执行失败原因，成功或执行中为空}
     AccountTaskSummaryResponse:
       type: object
       required: [task_type, found, success, failed, skipped]
@@ -11114,6 +11132,7 @@ components:
         failed: {type: integer}
         skipped: {type: integer}
         message: {type: string}
+        in_progress: {type: boolean, description: 任务仍在后台执行，应通过运行记录查询进度}
     AccountTaskRunResponseEnvelope:
       type: object
       required: [success, summary]

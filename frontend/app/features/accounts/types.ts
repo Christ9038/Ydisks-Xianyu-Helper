@@ -1,10 +1,12 @@
 import type { ComponentType,Dispatch,SetStateAction } from 'react';
-import type { AccountDetail,AIReplySettings,ConsignProofMode,ManualTakeoverScope,NotificationChannel } from './api';
+import type { AccountDetail,AccountTaskSettings,AIReplySettings,ConsignProofMode,ManualTakeoverScope,NotificationChannel } from './api';
 
 // AccountListProps 描述账号页面从应用壳接收的按需加载组件和账号→聊天跳转回调。
 export interface AccountListProps {
   // accountEditModal 是应用壳按需注入的账号编辑弹窗；只在首次打开编辑时下载，保持账号页分片在预算内。
   accountEditModal: ComponentType<AccountEditModalProps>;
+  // accountAutomationModal 是应用壳按需注入的账号自动任务弹窗；只在首次打开时下载。
+  accountAutomationModal: ComponentType<AccountAutomationModalProps>;
   // onOpenChat 请求应用壳切换到在线聊天并优先选中指定账号；未注入时聊天入口仍展示但不会产生跳转。
   onOpenChat?: (accountID: string) => void;
 }
@@ -81,6 +83,13 @@ export interface AccountRuntimePresentation {
   badge: string;
   // dot 是头像旁状态点使用的 Tailwind 样式。
   dot: string;
+}
+
+// AccountAutomationModalProps 描述账号自动任务弹窗需要的账号与回调。
+export interface AccountAutomationModalProps {
+  /** account 是当前设置的账号。 */ account: AccountDetail;
+  /** onClose 关闭弹窗。 */ onClose: () => void;
+  /** onSaved 在保存或任务完成后同步账号列表。 */ onSaved: (settings: AccountTaskSettings) => void;
 }
 
 // AccountEditModalProps 描述账号编辑组件需要的状态和交互回调。

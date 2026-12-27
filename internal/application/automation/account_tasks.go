@@ -67,6 +67,8 @@ type AccountTaskRun struct {
 	RunDate string `json:"run_date"`
 	// Status 是运行当前状态。
 	Status string `json:"status"`
+	// TotalCount 是本次运行发现的目标总数，未记录时为 0。
+	TotalCount int `json:"total_count"`
 	// SuccessCount 是外部动作成功数量。
 	SuccessCount int `json:"success_count"`
 	// FailedCount 是外部动作失败数量。
@@ -95,6 +97,16 @@ type TaskSummary struct {
 	Skipped int `json:"skipped"`
 	// Message 是面向操作人员的非敏感执行说明。
 	Message string `json:"message,omitempty"`
+	// InProgress 表示任务仍在后台执行，统计尚不是最终结果。
+	InProgress bool `json:"in_progress,omitempty"`
+}
+
+// ManualTask 是账号某类任务最近一次手动执行的状态，服务重启后清空。
+type ManualTask struct {
+	// Summary 是执行统计；InProgress 为 true 时尚未结束。
+	Summary TaskSummary
+	// Error 是执行失败的非敏感原因，成功或执行中为空。
+	Error string
 }
 
 // Repository 定义账号任务设置和历史记录所需的最小持久化能力。
@@ -111,6 +123,8 @@ type Repository interface {
 type Runner interface {
 	// RunAccountTask 执行指定账号的一个自动化任务。
 	RunAccountTask(ctx context.Context, accountID, taskType string) (TaskSummary, error)
+	// ManualTasks 返回账号各类任务最近一次手动执行的状态。
+	ManualTasks(accountID string) []ManualTask
 }
 
 // Service 编排账号任务的设置、历史和手动执行用例。
@@ -184,6 +198,14 @@ func (s *Service) Run(ctx context.Context, accountID, taskType string) (TaskSumm
 		return TaskSummary{}, ErrInvalidTaskType
 	}
 	return s.runner.RunAccountTask(ctx, strings.TrimSpace(accountID), taskType)
+}
+
+// ManualTasks 返回指定账号各类任务最近一次手动执行的状态；自动化中心未装配时返回空。
+func (s *Service) ManualTasks(accountID string) []ManualTask {
+	if s == nil || s.runner == nil {
+		return nil
+	}
+	return s.runner.ManualTasks(strings.TrimSpace(accountID))
 }
 
 // IsAccountTaskType 判断 taskType 是否是可手动执行的账号任务类型（自动评价、商品擦亮、自动求小红花）。

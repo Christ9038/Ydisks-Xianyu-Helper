@@ -56,6 +56,12 @@ type accountTaskRunnerFake struct {
 	err error
 }
 
+// ManualTasks 记录账号并返回一条固定状态。
+func (r *accountTaskRunnerFake) ManualTasks(accountID string) []ManualTask {
+	r.accountID = accountID
+	return []ManualTask{{Error: "失败"}}
+}
+
 // RunAccountTask 记录并返回测试任务结果。
 func (r *accountTaskRunnerFake) RunAccountTask(_ context.Context, accountID, taskType string) (TaskSummary, error) {
 	r.accountID = accountID
@@ -261,4 +267,17 @@ func serviceRunInvalid(service *Service) error {
 	// err 表示应用服务拒绝未知任务类型的契约错误。
 	_, err := service.Run(context.Background(), "account-1", "unknown")
 	return err
+}
+
+// TestManualTasksDelegatesToRunner 验证手动任务状态按规范化账号读取，未装配时为空。
+func TestManualTasksDelegatesToRunner(t *testing.T) {
+	// runner 是记录账号的执行替身。
+	runner := &accountTaskRunnerFake{}
+	// tasks 是读取到的状态。
+	if tasks := NewService(nil, runner).ManualTasks(" a "); len(tasks) != 1 || runner.accountID != "a" {
+		t.Fatalf("tasks=%+v account=%q", tasks, runner.accountID)
+	}
+	if NewService(nil, nil).ManualTasks("a") != nil {
+		t.Fatal("未装配时应为空")
+	}
 }

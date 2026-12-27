@@ -65,6 +65,9 @@ func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.
 	current := credential.cookieValue
 	// orderID 表示当前由买家确认收货 WebSocket 确认、可执行求花动作的订单。
 	for _, orderID := range orderIDs {
+		if ctx.Err() != nil {
+			return summary, fmt.Errorf("%w: %w", errAccountTaskInterrupted, ctx.Err())
+		}
 		// runKey 是该订单求花运行记录的幂等键，保证同一订单只会成功求花一次。
 		runKey := "flower:" + settings.CookieID + ":" + orderID
 		// claimed、err 保存运行记录抢占结果及其错误。
@@ -81,7 +84,11 @@ func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.
 		result, flowerErr := c.client().RequireFlower(credential.requestContext, current, orderID)
 		if flowerErr != nil || result == nil || !result.Success {
 			// persistErr 保存动作失败前已收到的响应 Cookie，避免平台已轮换凭证却被错误路径丢弃。
-			_, persistErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, "", &credential)
+			_, persistErr := c.persistResponseCookie(ctx, settings.CookieID, current, "", &credential)
+			// 服务停止时仍在节流排队的请求确定没有发出，可以安全重领；已发出的请求结果不确定，仍按下方规则不再重试。
+			if errors.Is(flowerErr, mtop.ErrRequestNotSent) {
+				return summary, errors.Join(c.interruptOrderTask(ctx, runKey), persistErr)
+			}
 			// message 是写入运行记录的非敏感失败原因。
 			message := errorString(flowerErr)
 			if result != nil && result.Message != "" {
@@ -105,7 +112,7 @@ func (c *accountTaskCoordinator) runAutoFlower(ctx context.Context, settings db.
 			continue
 		}
 		// updatedCookies、cookieErr 分别保存合并求花响应后的最新 Cookie 及其落库错误。
-		updatedCookies, cookieErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, result.UpdatedCookies, &credential)
+		updatedCookies, cookieErr := c.persistResponseCookie(ctx, settings.CookieID, current, result.UpdatedCookies, &credential)
 		if cookieErr != nil {
 			return summary, c.quarantineAccountTaskRun(ctx, runKey, summary.Success+1, summary.Failed, cookieErr)
 		}

@@ -2,6 +2,8 @@ package mtop
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -22,6 +24,9 @@ const (
 	// pacerIdleRetention 是账号节拍记录的保留时长；超过该时长的记录必然已过期，可以安全清理。
 	pacerIdleRetention = 10 * time.Minute
 )
+
+// ErrRequestNotSent 表示请求在节流排队期间被取消，确定没有发往平台；调用方可据此安全重试非幂等动作。
+var ErrRequestNotSent = errors.New("请求尚未发出")
 
 // pacingContextKey 是上下文中标记“后台批量请求”的私有键，避免与其他包的键冲突。
 type pacingContextKey struct{}
@@ -211,7 +216,7 @@ func (t pacingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	waitStarted := time.Now()
 	// waitErr 是等待账号时隙时的取消错误，非空时请求不会发出。
 	if waitErr := t.pacer.Wait(req.Context(), pacerAccountKey(req.Header), gap); waitErr != nil {
-		return nil, waitErr
+		return nil, fmt.Errorf("%w: %w", ErrRequestNotSent, waitErr)
 	}
 	// waited 是实际排队时长；记录进请求上下文后由日志传输层输出，避免在两层传输之间新增共享状态。
 	waited := time.Since(waitStarted)

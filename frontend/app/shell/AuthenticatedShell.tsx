@@ -48,6 +48,8 @@ export interface AuthenticatedShellProps {
 const Dashboard = lazy(/* Dashboard 页面按路由激活时加载。 */ () => import('../features/dashboard/pages/Dashboard'));
 // AccountList 是按需加载的账号管理页面，避免未访问时载入账号弹窗和二维码代码。
 const AccountList = lazy(/* AccountList 页面按路由激活时加载。 */ () => import('../features/accounts/pages/AccountList'));
+// AccountAutomationModal 在首次打开账号自动任务时按需加载，保持账号页主分片在预算内。
+const AccountAutomationModal = lazy(/* 账号自动任务弹窗随账号页面按需加载。 */ () => import('../features/accounts/components/AccountAutomationModal'));
 // AccountEditModal 在账号页面首次打开编辑时按需加载，保持账号页主分片在预算内。
 const AccountEditModal = lazy(/* 账号编辑弹窗随账号页面按需加载。 */ () => import('../features/accounts/components/AccountEditModal').then(/* module 提供账号编辑弹窗的具名导出。 */ module => ({ default: module.AccountEditModal })));
 // OrderList 是按需加载的订单页面，避免首屏载入订单导入与刷新代码。
@@ -170,7 +172,7 @@ export const AppContent: React.FC<AppContentProps> = ({
   const renderPage = () => {
     switch (activeTab) {
       case 'dashboard': return <Dashboard />;
-      case 'accounts': return <AccountList accountEditModal={AccountEditModal} onOpenChat={onOpenChat} />;
+      case 'accounts': return <AccountList accountEditModal={AccountEditModal} accountAutomationModal={AccountAutomationModal} onOpenChat={onOpenChat} />;
       case 'chat': return <Chat libraryImageChooser={LibraryImageChooser} initialChatLink={chatDeepLink} />;
       case 'orders': return <OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />;
       case 'sales': return <SalesStats />;

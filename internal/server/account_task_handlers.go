@@ -78,7 +78,7 @@ func (s *Server) listAccountTaskRuns(w http.ResponseWriter, r *http.Request) {
 		writeInternalErr(w, r, http.StatusInternalServerError, "读取任务记录失败", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, accountTaskRunsResponse{Runs: newApplicationAccountTaskRunResponses(runs)})
+	writeJSON(w, http.StatusOK, accountTaskRunsResponse{Runs: newApplicationAccountTaskRunResponses(runs), ManualTasks: newManualTaskResponses(s.accountTaskApplication().ManualTasks(cid))})
 }
 
 // runAccountTask 封装运行账号任务业务协调。

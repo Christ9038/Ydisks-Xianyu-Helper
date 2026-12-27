@@ -218,6 +218,7 @@ type AccountTasksPort interface {
 	UpdateSettings(context.Context, automationapp.AccountTaskSettings) (automationapp.AccountTaskSettings, error)
 	ListRuns(context.Context, string, int) ([]automationapp.AccountTaskRun, error)
 	Run(context.Context, string, string) (automationapp.TaskSummary, error)
+	ManualTasks(string) []automationapp.ManualTask
 }
 
 // ChatPort 定义聊天 HTTP 端点消费的会话、消息和平台投递能力。

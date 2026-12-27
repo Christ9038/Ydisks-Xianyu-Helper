@@ -1,5 +1,5 @@
-import type { AccountDetail,AccountTaskSettings } from './api';
-import type { AccountTaskType } from './accountAutomationTypes';
+import type { AccountDetail,AccountTaskRunsResponse,AccountTaskSettings,AccountTaskSummary } from './api';
+import type { AccountTaskType,TaskProgress } from './accountAutomationTypes';
 
 /** 根据账号详情创建任务设置初始草稿。 */
 export const buildAccountTaskDefaults = (account: AccountDetail): AccountTaskSettings => ({
@@ -33,3 +33,37 @@ export const isAccountTaskAbortError = (error: unknown): boolean => error instan
 
 /** 判断账号任务动作是否允许重复提交。 */
 export const canStartAccountTask = (saving: boolean, running: '' | AccountTaskType): boolean => !saving && running === '';
+
+/** 可手动执行的全部账号任务类型。 */
+export const accountTaskTypes: AccountTaskType[] = ['auto_rate', 'auto_polish', 'auto_flower'];
+
+/** 账号任务类型的展示名称。 */
+export const accountTaskLabels: Record<AccountTaskType, string> = { auto_rate: '评价', auto_polish: '擦亮', auto_flower: '求小红花' };
+
+/** 一类任务的后台状态：正在执行、已结束，或没有可用记录。 */
+export type AccountTaskState =
+  | { /** 任务正在执行。 */ kind: 'running'; /** 当前进度。 */ progress: TaskProgress }
+  | { /** 任务已结束。 */ kind: 'finished'; /** 最终统计。 */ summary: AccountTaskSummary; /** 失败原因，成功时为空。 */ error: string }
+  | { /** 没有记录，例如服务已重启。 */ kind: 'unknown' };
+
+/**
+ * 从运行记录响应中解析 taskType 的后台状态。
+ * 擦亮每天只有一条批次记录，且可能由定时任务或重启续跑执行，因此以持久化记录为准；评价和求花以手动任务状态为准。
+ */
+export const accountTaskState = (response: AccountTaskRunsResponse, taskType: AccountTaskType): AccountTaskState => {
+  // manual 是该类任务最近一次手动执行的状态。
+  const manual = response.manual_tasks.find(/* task 是当前检查的手动任务。 */ task => task.summary.task_type === taskType);
+  // run 是最近一次擦亮批次；其他任务按订单记录，不代表整批状态。
+  const run = taskType === 'auto_polish' ? response.runs.find(/* item 是当前检查的运行记录。 */ item => item.task_type === taskType) : undefined;
+  if (manual?.summary.in_progress || run?.status === 'running') {
+    return { kind: 'running', progress: { total: run?.total_count ?? 0, success: run?.success_count ?? 0, failed: run?.failed_count ?? 0 } };
+  }
+  if (run) {
+    return {
+      kind: 'finished',
+      summary: { task_type: 'auto_polish', found: run.total_count ?? 0, success: run.success_count, failed: run.failed_count, skipped: 0, message: run.status === 'success' ? '擦亮已完成。' : undefined },
+      error: run.status === 'success' ? '' : `擦亮未全部完成：${run.error_message || '请查看运行日志'}`,
+    };
+  }
+  return manual ? { kind: 'finished', summary: manual.summary, error: manual.error } : { kind: 'unknown' };
+};

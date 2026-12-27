@@ -131,6 +131,8 @@ export interface AccountTaskSummary {
 	skipped: number;
 	/** 批量处理结果说明。 */
 	message?: string;
+	/** 任务仍在后台执行，统计尚不是最终结果。 */
+	in_progress?: boolean;
 }
 
 /** 由当前 feature adapter 归一后的 AIReplySettings UI 模型；不直接暴露 HTTP DTO。 */
@@ -432,6 +434,8 @@ export interface AccountTaskRunResponse {
   run_date: string;
   /** 任务执行状态。 */
   status: string;
+  /** 本次运行发现的目标总数；旧服务端不返回。 */
+  total_count?: number;
   /** 任务成功数量。 */
   success_count: number;
   /** 任务失败数量。 */
@@ -451,6 +455,16 @@ export interface AccountTaskRunResponse {
 export interface AccountTaskRunsResponse {
   /** 当前账号的任务执行记录。 */
   runs: AccountTaskRunResponse[];
+  /** 各类任务最近一次手动执行的状态，服务重启后清空。 */
+  manual_tasks: AccountManualTaskResponse[];
+}
+
+/** 一类账号任务最近一次手动执行的状态。 */
+export interface AccountManualTaskResponse {
+  /** 执行统计，in_progress 为 true 时尚未结束。 */
+  summary: AccountTaskSummary;
+  /** 执行失败原因，成功或执行中为空。 */
+  error: string;
 }
 
 /** 手动执行账号任务的统计响应。 */

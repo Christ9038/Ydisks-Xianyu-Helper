@@ -35,6 +35,14 @@ type AccountTaskRepository interface {
 	ClaimRunImmediately(ctx context.Context, run db.AccountTaskRun, now int64) (bool, error)
 	// FinishRun 写入任务运行结果。
 	FinishRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error
+	// RunProgress 返回运行状态与已完成目标，供重领后跳过。
+	RunProgress(ctx context.Context, runKey string) (db.AccountTaskProgress, error)
+	// SaveRunProgress 保存执行中运行的目标总数、失败数与已完成目标。
+	SaveRunProgress(ctx context.Context, runKey string, total, failed int, completed []string) error
+	// InterruptRun 把被服务停止中断的运行记为可立即重领；resume 表示登记自动续跑。
+	InterruptRun(ctx context.Context, runKey string, success, failed int, message string, resume bool) error
+	// ResumableRunAccounts 返回指定业务日期内等待自动续跑的账号标识。
+	ResumableRunAccounts(ctx context.Context, taskType, runDate string) ([]string, error)
 	// MarkRateScan 记录自动评价扫描时间。
 	MarkRateScan(ctx context.Context, cookieID string, at int64) error
 	// MarkPolished 记录商品擦亮日期和时间。
@@ -137,6 +145,26 @@ func (r storeAccountTaskRepository) ClaimRunImmediately(ctx context.Context, run
 // FinishRun 委托任务运行结果写入。
 func (r storeAccountTaskRepository) FinishRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error {
 	return r.store.AccountTasks.FinishRun(ctx, runKey, status, success, failed, message, nextRetryAt)
+}
+
+// RunProgress 委托读取任务续跑进度。
+func (r storeAccountTaskRepository) RunProgress(ctx context.Context, runKey string) (db.AccountTaskProgress, error) {
+	return r.store.AccountTasks.RunProgress(ctx, runKey)
+}
+
+// SaveRunProgress 委托保存任务执行进度。
+func (r storeAccountTaskRepository) SaveRunProgress(ctx context.Context, runKey string, total, failed int, completed []string) error {
+	return r.store.AccountTasks.SaveRunProgress(ctx, runKey, total, failed, completed)
+}
+
+// InterruptRun 委托写入任务中断状态。
+func (r storeAccountTaskRepository) InterruptRun(ctx context.Context, runKey string, success, failed int, message string, resume bool) error {
+	return r.store.AccountTasks.InterruptRun(ctx, runKey, success, failed, message, resume)
+}
+
+// ResumableRunAccounts 委托查询等待自动续跑的账号。
+func (r storeAccountTaskRepository) ResumableRunAccounts(ctx context.Context, taskType, runDate string) ([]string, error) {
+	return r.store.AccountTasks.ResumableRunAccounts(ctx, taskType, runDate)
 }
 
 // MarkRateScan 委托自动评价扫描时间写入。

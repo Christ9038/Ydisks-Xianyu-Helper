@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 import { act,renderHook,waitFor } from '@testing-library/react';
 import { beforeEach,describe,expect,test,vi } from 'vitest';
-import type { AccountDetail,AccountTaskSettingsResponse } from './api';
-import { getAccountTaskSettings,runAccountTask,updateAccountTaskSettings } from './accountAutomationApi';
+import type { AccountDetail,AccountTaskRunResponse,AccountTaskSettingsResponse } from './api';
+import { getAccountTaskSettings,listAccountTaskRuns,runAccountTask,updateAccountTaskSettings } from './accountAutomationApi';
 import { useAccountAutomation } from './accountAutomationHooks';
 
 vi.mock('./accountAutomationApi', /* apiMockFactory 提供账号任务 Hook 的确定性 API 替身。 */ () => ({
   getAccountTaskSettings: vi.fn(),
+  listAccountTaskRuns: vi.fn(),
   runAccountTask: vi.fn(),
   updateAccountTaskSettings: vi.fn(),
 }));
 
 // getSettingsMock 是读取账号任务设置的可控请求替身。
 const getSettingsMock = vi.mocked(getAccountTaskSettings);
+// listRunsMock 是读取运行记录的可控请求替身。
+const listRunsMock = vi.mocked(listAccountTaskRuns);
+// polishRunFixture 构造指定状态与进度的擦亮运行记录。
+const polishRunFixture = (status: string, success: number, errorMessage = ''): AccountTaskRunResponse => ({ id: 1, run_key: 'polish', account_id: 'account-1', task_type: 'auto_polish', target_id: '', run_date: '2026-12-27', status, total_count: 3, success_count: success, failed_count: 0, error_message: errorMessage, next_retry_at: 0, started_at: 1, finished_at: 0 });
 // runTaskMock 是立即执行账号任务的可控请求替身。
 const runTaskMock = vi.mocked(runAccountTask);
 // updateSettingsMock 是保存账号任务设置的可控请求替身。
@@ -34,6 +39,7 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
   beforeEach(/* 当前回调重置所有 API 替身和页面回调。 */ () => {
     vi.clearAllMocks();
     getSettingsMock.mockResolvedValue(settingsFixture);
+    listRunsMock.mockReset().mockResolvedValue({ runs: [], manual_tasks: [] });
     updateSettingsMock.mockResolvedValue(settingsFixture);
     runTaskMock.mockResolvedValue({ success: true, summary: { task_type: 'auto_rate', found: 1, success: 1, failed: 0, skipped: 0 } });
   });
@@ -196,5 +202,98 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
       async () => firstSave,
     );
     hook.unmount();
+  });
+
+  test('擦亮转入后台后跟踪进度直到完成，且不覆盖草稿', /* 当前回调验证后台擦亮的进度跟踪。 */ async () => {
+    vi.useFakeTimers();
+    try {
+      runTaskMock.mockResolvedValue({ success: true, summary: { task_type: 'auto_polish', found: 0, success: 0, failed: 0, skipped: 0, in_progress: true } });
+      // hook 是账号任务 Hook 的渲染结果。
+      const hook = renderHook(renderAutomationHook);
+      await act(/* 等待初始读取。 */ async () => { await vi.advanceTimersByTimeAsync(0); });
+      listRunsMock.mockResolvedValueOnce({ runs: [polishRunFixture('running', 1)], manual_tasks: [] }).mockRejectedValueOnce(new Error('网络中断')).mockResolvedValue({ runs: [polishRunFixture('success', 3)], manual_tasks: [] });
+      await act(/* 触发擦亮。 */ async () => { await hook.result.current.run('auto_polish'); });
+      expect(hook.result.current.running).toBe('');
+      expect(hook.result.current.summary).toBeNull();
+      expect(hook.result.current.background.auto_polish).toEqual({ total: 3, success: 1, failed: 0 });
+      act(/* 擦亮期间修改草稿。 */ () => hook.result.current.setForm(/* 改文案。 */ current => ({ ...current, rate_content: '草稿' })));
+      getSettingsMock.mockResolvedValue({ ...settingsFixture, last_polish_at: 99 });
+      await act(/* 首次刷新失败，保持进度。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(hook.result.current.background.auto_polish).toBeDefined();
+      await act(/* 再次刷新得到终态。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(hook.result.current.background).toEqual({});
+      expect(hook.result.current.summary).toMatchObject({ found: 3, success: 3, message: '擦亮已完成。' });
+      expect(hook.result.current.form).toMatchObject({ rate_content: '草稿', last_polish_at: 99 });
+      // calls 是终态时的读取次数，之后不得继续轮询。
+      const calls = listRunsMock.mock.calls.length;
+      await act(/* 越过多个刷新周期。 */ async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(listRunsMock).toHaveBeenCalledTimes(calls);
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('重新打开弹窗时恢复进度，未完成时说明原因，关闭后停止刷新', /* 当前回调验证恢复跟踪与取消。 */ async () => {
+    vi.useFakeTimers();
+    try {
+      listRunsMock.mockResolvedValueOnce({ runs: [polishRunFixture('running', 2)], manual_tasks: [] }).mockResolvedValue({ runs: [polishRunFixture('failed', 2, '服务停止')], manual_tasks: [] });
+      // hook 是重新打开弹窗后的 Hook。
+      const hook = renderHook(renderAutomationHook);
+      await act(/* 等待首次检查。 */ async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(hook.result.current.background.auto_polish).toMatchObject({ success: 2 });
+      await act(/* 刷新到失败终态。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(hook.result.current.error).toContain('服务停止');
+      hook.unmount();
+      listRunsMock.mockClear().mockResolvedValue({ runs: [polishRunFixture('running', 0)], manual_tasks: [] });
+      // closing 是执行期间被关闭的弹窗。
+      const closing = renderHook(renderAutomationHook);
+      await act(/* 等待首次检查。 */ async () => { await vi.advanceTimersByTimeAsync(0); });
+      closing.unmount();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(listRunsMock).toHaveBeenCalledTimes(1);
+      expect(listRunsMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('打开弹窗时已结束的擦亮不重复提示', /* 当前回调验证历史结果不被当成本次结果。 */ async () => {
+    listRunsMock.mockResolvedValue({ runs: [polishRunFixture('success', 3)], manual_tasks: [] });
+    // hook 是账号任务 Hook 的渲染结果。
+    const hook = renderHook(renderAutomationHook);
+    await waitFor(/* 等待读取完成。 */ () => expect(hook.result.current.loading).toBe(false));
+    expect(hook.result.current.summary).toBeNull();
+    expect(hook.result.current.background).toEqual({});
+    hook.unmount();
+  });
+
+  test('评价与求花转入后台后分别展示结果、失败与状态丢失', /* 当前回调验证非擦亮任务的后台跟踪。 */ async () => {
+    vi.useFakeTimers();
+    try {
+      // manualTask 构造一类任务的后台状态。
+      const manualTask = (taskType: 'auto_rate' | 'auto_flower', inProgress: boolean, success = 0, error = '') => ({ summary: { task_type: taskType, found: success, success, failed: 0, skipped: 0, in_progress: inProgress }, error });
+      // hook 是账号任务 Hook 的渲染结果。
+      const hook = renderHook(renderAutomationHook);
+      await act(/* 等待初始读取。 */ async () => { await vi.advanceTimersByTimeAsync(0); });
+      runTaskMock.mockResolvedValue({ success: true, summary: { task_type: 'auto_rate', found: 0, success: 0, failed: 0, skipped: 0, in_progress: true } });
+      listRunsMock.mockResolvedValue({ runs: [], manual_tasks: [manualTask('auto_rate', true), manualTask('auto_flower', true)] });
+      await act(/* 触发评价。 */ async () => { await hook.result.current.run('auto_rate'); });
+      expect(Object.keys(hook.result.current.background)).toEqual(['auto_rate', 'auto_flower']);
+      listRunsMock.mockResolvedValue({ runs: [], manual_tasks: [manualTask('auto_rate', false, 4), manualTask('auto_flower', true)] });
+      await act(/* 评价先完成。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(hook.result.current.summary).toMatchObject({ task_type: 'auto_rate', success: 4 });
+      expect(Object.keys(hook.result.current.background)).toEqual(['auto_flower']);
+      listRunsMock.mockResolvedValue({ runs: [], manual_tasks: [manualTask('auto_flower', false, 0, '触发安全验证')] });
+      await act(/* 求花失败。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(hook.result.current.error).toBe('触发安全验证');
+      expect(hook.result.current.background).toEqual({});
+      listRunsMock.mockResolvedValue({ runs: [], manual_tasks: [] });
+      await act(/* 再次触发评价，但服务已重启。 */ async () => { await hook.result.current.run('auto_rate'); });
+      expect(hook.result.current.error).toContain('服务可能已重启');
+      hook.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

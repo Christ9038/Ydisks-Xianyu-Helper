@@ -1,13 +1,8 @@
 import { CalendarClock,Flower2,Loader2,MessageSquareQuote,Play,Save,Sparkles,X } from 'lucide-react';
 import React from 'react';
-import { AccountDetail,AccountTaskSettings } from '../api';
 import { useAccountAutomation } from '../accountAutomationHooks';
-
-interface Props {
-  /** account 表示账号。 */ account: AccountDetail;
-  /** onClose 表示关闭弹窗的回调。 */ onClose: () => void;
-  /** onSaved 表示保存完成后的回调。 */ onSaved: (settings: AccountTaskSettings) => void;
-}
+import { accountTaskLabels,accountTaskTypes } from '../accountAutomationState';
+import type { AccountAutomationModalProps } from '../types';
 
 // Toggle 渲染可复用的开关控件。
 const Toggle: React.FC<{/** checked 表示开关当前是否选中。 */ checked: boolean; /** onChange 表示开关状态变化的回调。 */ onChange: () => void; /** label 表示控件的无障碍名称。 */ label: string}> = ({ checked, onChange, label }) => (
@@ -18,9 +13,9 @@ const Toggle: React.FC<{/** checked 表示开关当前是否选中。 */ checked
 );
 
 // AccountAutomationModal 渲染账号自动化设置弹窗。
-const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) => {
+const AccountAutomationModal: React.FC<AccountAutomationModalProps> = ({ account, onClose, onSaved }) => {
   // automationState 是账号任务 feature Hook 提供的表单和动作状态。
-  const { form, loading, saving, saved, running, error, summary, retryAvailable, setForm, save, run, retry } = useAccountAutomation({ account, onSaved });
+  const { form, loading, saving, saved, running, error, summary, background, retryAvailable, setForm, save, run, retry } = useAccountAutomation({ account, onSaved });
 
   return (
     <div className="modal-overlay-centered">
@@ -53,9 +48,9 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                   className="mt-2 h-24 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm leading-6 text-slate-800 placeholder:text-slate-400 outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-100" />
                 <div className="mt-3 flex items-center justify-between gap-3">
                   <span className="text-xs text-slate-400">最近扫描：{form.last_rate_scan_at ? new Date(form.last_rate_scan_at * 1000).toLocaleString('zh-CN') : '尚未执行'}</span>
-                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_rate')}
+                  <button type="button" disabled={loading || running !== '' || background.auto_rate !== undefined || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_rate')}
                     className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-extrabold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
-                    {running === 'auto_rate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即评价
+                    {running === 'auto_rate' || background.auto_rate ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即评价
                   </button>
                 </div>
               </div>
@@ -79,9 +74,9 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                     <input type="time" value={form.polish_time} onChange={/* 当前回调处理用户交互或异步状态变化。 */ event => setForm(/* 当前回调处理用户交互或异步状态变化。 */ current => ({ ...current, polish_time: event.target.value }))}
                       className="mt-2 block rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 outline-none focus:border-sky-400" />
                   </label>
-                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_polish')}
+                  <button type="button" disabled={loading || running !== '' || background.auto_polish !== undefined || !account.enabled} onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void run('auto_polish')}
                     className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-extrabold text-amber-700 hover:bg-amber-100 disabled:opacity-50">
-                    {running === 'auto_polish' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />}立即擦亮
+                    {running === 'auto_polish' || background.auto_polish ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />}立即擦亮
                   </button>
                 </div>
                 <div className="mt-3 text-xs text-slate-400">上次完成：{form.last_polish_at ? new Date(form.last_polish_at * 1000).toLocaleString('zh-CN') : '尚未执行'}</div>
@@ -101,9 +96,9 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
                   <Toggle checked={form.auto_flower_enabled} onChange={/* 当前回调切换自动求小红花开关。 */ () => setForm(/* 当前回调基于上一状态翻转求花开关。 */ current => ({ ...current, auto_flower_enabled: !current.auto_flower_enabled }))} label="自动求小红花" />
                 </div>
                 <div className="mt-3 flex justify-end">
-                  <button type="button" disabled={loading || running !== '' || !account.enabled} onClick={/* 当前回调立即执行一次求小红花任务。 */ () => void run('auto_flower')}
+                  <button type="button" disabled={loading || running !== '' || background.auto_flower !== undefined || !account.enabled} onClick={/* 当前回调立即执行一次求小红花任务。 */ () => void run('auto_flower')}
                     className="flex items-center gap-2 rounded-xl bg-rose-50 px-3 py-2 text-xs font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50">
-                    {running === 'auto_flower' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即求花
+                    {running === 'auto_flower' || background.auto_flower ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}立即求花
                   </button>
                 </div>
               </div>
@@ -114,6 +109,15 @@ const AccountAutomationModal: React.FC<Props> = ({ account, onClose, onSaved }) 
         <div className="modal-footer">
           {/* 保存与执行结果固定在按钮上方，避免落在可滚动区域之外。 */}
           <div className="mb-3 max-h-32 space-y-2 overflow-y-auto empty:hidden">
+          {accountTaskTypes.map(/* taskType 是当前检查的任务类型，仅展示执行中的任务。 */ taskType => {
+            // progress 是该任务的后台进度，未执行时为空。
+            const progress = background[taskType];
+            return progress && (
+              <div key={taskType} role="status" className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                正在后台执行{accountTaskLabels[taskType]}{progress.total > 0 ? `：已完成 ${progress.success} / ${progress.total}${progress.failed > 0 ? `，失败 ${progress.failed}` : ''}` : ''}。可以关闭此窗口，不影响执行。
+              </div>
+            );
+          })}
           {summary && (
             <div role="status" className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">
               本次发现 {summary.found} 项，成功 {summary.success}，失败 {summary.failed}，跳过 {summary.skipped}。{summary.message || ''}

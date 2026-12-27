@@ -436,6 +436,8 @@ type accountTaskRunResponse struct {
 	RunDate string `json:"run_date"`
 	// Status 是任务执行状态。
 	Status string `json:"status"`
+	// TotalCount 是本次运行发现的目标总数，未记录时为 0。
+	TotalCount int `json:"total_count"`
 	// SuccessCount 是任务成功数量。
 	SuccessCount int `json:"success_count"`
 	// FailedCount 是任务失败数量。
@@ -464,6 +466,8 @@ type accountTaskSummaryResponse struct {
 	Skipped int `json:"skipped"`
 	// Message 是任务结果说明。
 	Message string `json:"message,omitempty"`
+	// InProgress 表示任务仍在后台执行，应通过运行记录查询进度。
+	InProgress bool `json:"in_progress,omitempty"`
 }
 
 // accountTaskRunResponseEnvelope 是手动执行账号任务的具名响应 DTO。
@@ -478,6 +482,8 @@ type accountTaskRunResponseEnvelope struct {
 type accountTaskRunsResponse struct {
 	// Runs 是当前账号最近的任务执行记录。
 	Runs []accountTaskRunResponse `json:"runs"`
+	// ManualTasks 是各类任务最近一次手动执行的状态，服务重启后清空。
+	ManualTasks []manualTaskResponse `json:"manual_tasks"`
 }
 
 // adminUserResponse 是管理员用户列表项的具名响应 DTO。

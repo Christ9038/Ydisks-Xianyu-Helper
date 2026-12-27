@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -340,5 +341,27 @@ func TestIsRequireFlowerRejectedErrOnlyMatchesBusinessErrors(t *testing.T) {
 		if got := IsRequireFlowerRejectedErr(tc.err); got != tc.want { // got 是实际判断结果。
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestPolishItemCanceledSkipsBackup 验证调用方取消后不再尝试备用接口，且错误可识别为取消。
+func TestPolishItemCanceledSkipsBackup(t *testing.T) {
+	// ctx、cancel 在主接口收到请求后取消。
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// server 是主接口替身，取消调用方后保持请求直到断开。
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// 读完请求体后服务端才能感知客户端断开。
+		_, _ = io.Copy(io.Discard, r.Body)
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	// client 的主备接口都指向本地替身。
+	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL, PolishItemBackupURL: server.URL}
+	// err 是取消后的返回错误。
+	_, err := client.PolishItem(ctx, "_m_h5_tk=token_1; unb=1", "item")
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "备用接口") {
+		t.Fatalf("err=%v", err)
 	}
 }

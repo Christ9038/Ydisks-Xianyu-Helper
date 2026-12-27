@@ -8,7 +8,6 @@ refreshAccountProfile,
 updateAccountStatus,
 } from '../api';
 import { AccountAISettingsModal } from '../components/AccountAISettingsModal';
-import AccountAutomationModal from '../components/AccountAutomationModal';
 import { AccountCard } from '../components/AccountCard';
 import { AccountDeleteDialog } from '../components/AccountDeleteDialog';
 import { AccountQRCodeModal } from '../components/AccountQRCodeModal';
@@ -32,7 +31,7 @@ const EditModalLoading: React.FC = () => (
 );
 
 // AccountList 渲染账号列表组件，并把应用壳注入的编辑弹窗和账号→聊天跳转回调转交给账号卡片。
-const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEditModal, onOpenChat }) => {
+const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEditModal, accountAutomationModal: AccountAutomationModal, onOpenChat }) => {
   // accountData 保存账号列表及其加载控制器。
   const { accounts, setAccounts, loading, loadAccounts } = useAccountsData();
   // accountSearch 保存列表过滤关键词。
@@ -433,6 +432,7 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
       )}
 
       {taskAccount && createPortal(
+        <Suspense fallback={<EditModalLoading />}>
         <AccountAutomationModal
           account={taskAccount}
           onClose={/* 当前回调处理用户交互或异步状态变化。 */ () => setTaskAccount(null)}
@@ -449,7 +449,8 @@ const AccountList: React.FC<AccountListProps> = ({ accountEditModal: AccountEdit
               last_polish_at: settings.last_polish_at,
             } : account));
           }}
-        />,
+        />
+        </Suspense>,
         document.body
       )}
 

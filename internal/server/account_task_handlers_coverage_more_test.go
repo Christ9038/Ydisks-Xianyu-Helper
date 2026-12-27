@@ -41,6 +41,9 @@ func (port accountTaskHandlerErrorPort) ListRuns(context.Context, string, int) (
 	return nil, port.listErr
 }
 
+// ManualTasks 返回空的手动任务状态。
+func (port accountTaskHandlerErrorPort) ManualTasks(string) []automationapp.ManualTask { return nil }
+
 // Run 返回预置的任务执行结果或错误。
 func (port accountTaskHandlerErrorPort) Run(context.Context, string, string) (automationapp.TaskSummary, error) {
 	return automationapp.TaskSummary{}, port.runErr
