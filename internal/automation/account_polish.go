@@ -15,7 +15,7 @@ import (
 // polishRetryDelay 是擦亮失败后允许定时扫描重新领取的最短间隔。
 const polishRetryDelay = 10 * time.Minute
 
-// polishMaxCandidates 是单次擦亮最多尝试的商品数；平台按账号生效，仅在前一个商品失败时才尝试下一个。
+// polishMaxCandidates 是本地商品擦亮失败后，最多从平台列表尝试的商品数；平台按账号生效，仅在前一个商品失败时才尝试下一个。
 const polishMaxCandidates = 3
 
 // polishDoneMessage 是擦亮成功后展示给用户的说明。
@@ -154,10 +154,11 @@ func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.
 	return run.summary, err
 }
 
-// executePolish 读取商品列表第 1 页并擦亮其中一个商品，结束时写入运行终态。
-// 平台按账号生效：任一在售商品擦亮成功即擦亮账号全部商品，因此首个成功后立即收口，失败才换下一个商品。
-// 单次请求量固定：1 页列表加最多 polishMaxCandidates 个商品（每个商品失败时另有一次备用接口请求），全部标记后台节流；
-// 遇风控、会话失效或 Token 耗尽立即终止。平台已经返回的结果使用补偿上下文落库，不受 ctx 取消影响。
+// executePolish 先擦亮一个本地已同步的商品，失败时再读取商品列表第 1 页换其他商品，结束时写入运行终态。
+// 平台按账号生效：任一在售商品擦亮成功即擦亮账号全部商品，因此首个成功后立即收口。本地没有商品时直接读取列表。
+// 单次请求量固定：1 个本地商品、1 页列表和最多 polishMaxCandidates 个列表商品（每个商品失败时另有一次备用接口请求），
+// 全部标记后台节流；遇风控、会话失效或 Token 耗尽立即终止，不再读取列表。
+// 平台已经返回的结果使用补偿上下文落库，不受 ctx 取消影响。
 func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishRun) error {
 	// ctx 附带账号标识并要求记录平台响应内容，便于区分接口问题与账号问题（如账号类型不支持擦亮）。
 	ctx = mtop.WithResponseLogging(logging.With(ctx, slog.String("account", run.accountID)))
@@ -166,15 +167,40 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 	if err != nil {
 		return c.failPolish(ctx, run, err)
 	}
+	// localID、localErr 是本地最近同步的在售商品及读取错误；读取失败不影响改用平台列表。
+	localID, localErr := c.repository.LatestActiveItemID(ctx, run.accountID)
+	if localErr != nil {
+		c.logger.Warn("读取本地商品失败，改用平台商品列表擦亮", "account", run.accountID, "err", localErr)
+		localID = ""
+	}
+	// localFailure 是本地商品的失败原因，未尝试时为空。
+	var localFailure string
+	if localID != "" {
+		// finished 表示运行已经收口，err 是收口结果。
+		finished, failure, err := c.tryPolishItem(ctx, run, &credential, credential.cookieValue, localID)
+		if finished {
+			return err
+		}
+		localFailure = failure
+		c.logger.Info("本地商品擦亮失败，改用平台商品列表", "account", run.accountID, "item_id", localID, "reason", failure)
+	}
+	return c.polishFromList(ctx, run, &credential, localID, localFailure)
+}
+
+// polishFromList 读取商品列表第 1 页并依次尝试擦亮，直到成功或用完候选；triedID、triedFailure 是已失败的本地商品及原因，未尝试时为空。
+func (c *accountTaskCoordinator) polishFromList(ctx context.Context, run *polishRun, credential *accountTaskCredentialSession, triedID, triedFailure string) error {
 	// page、err 保存第 1 页在售商品和平台查询错误；成功但无 cardList 的响应已统一识别为空列表。
 	page, err := c.client().FetchItemsPage(credential.requestContext, credential.cookieValue, 1, polishItemPageSize)
 	if err != nil {
+		if triedFailure != "" {
+			err = fmt.Errorf("本地商品擦亮失败（%s），获取商品列表也失败: %w", triedFailure, err)
+		}
 		// persistErr 保存商品列表请求失败前已吸收的响应 Cookie 写回错误。
-		_, persistErr := c.persistResponseCookie(ctx, run.accountID, credential.cookieValue, "", &credential)
+		_, persistErr := c.persistResponseCookie(ctx, run.accountID, credential.cookieValue, "", credential)
 		return errors.Join(c.failPolish(ctx, run, err), persistErr)
 	}
 	// current、err 保存后续请求使用的最新 Cookie 及其落库错误。
-	current, err := c.persistResponseCookie(ctx, run.accountID, credential.cookieValue, page.UpdatedCookies, &credential)
+	current, err := c.persistResponseCookie(ctx, run.accountID, credential.cookieValue, page.UpdatedCookies, credential)
 	if err != nil {
 		return c.failPolishCredential(ctx, run, err)
 	}
@@ -183,57 +209,77 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 			// 平台明确还有商品但第 1 页没有返回，不能当作空账号记为当日完成。
 			return c.failPolish(ctx, run, errors.New("商品列表第 1 页没有返回可擦亮的商品，请稍后重试"))
 		}
-		// 商品列表查询成功但没有在售商品，属于当日任务成功，不应重复请求平台。
+		// 商品列表查询成功但没有在售商品（本地记录已过时），属于当日任务成功，不应重复请求平台。
+		run.summary.Found = 0
 		run.summary.Message = "商品列表查询成功，未发现在售商品，今日擦亮任务已完成"
 		c.logger.Info("每日擦亮完成，未发现在售商品", "account", run.accountID)
 		return c.completePolish(ctx, run)
 	}
-	run.summary.Found = 1
-	// candidates 是本次最多尝试的商品，保持平台返回顺序。
-	candidates := page.Items[:min(len(page.Items), polishMaxCandidates)]
-	c.logger.Info("擦亮读取商品列表完成", "account", run.accountID, "page_items", len(page.Items), "candidates", len(candidates))
-	// lastError 是最近一个商品的失败原因。
-	var lastError string
-	// item 是当前尝试擦亮的商品。
-	for _, item := range candidates {
-		// allowed、allowedErr 是账号是否仍可执行自动化及读取错误；请求之间有节流等待，停用或暂停必须立即生效。
-		allowed, allowedErr := c.accountAutomationAllowed(ctx, run.accountID)
-		if allowedErr == nil && !allowed {
-			allowedErr = errors.New("账号已暂停或停用，擦亮已停止")
+	c.logger.Info("擦亮读取商品列表完成", "account", run.accountID, "page_items", len(page.Items))
+	// tried、lastFailure 是列表中已尝试的商品数和最近一次失败原因。
+	tried, lastFailure := 0, triedFailure
+	// item 是当前在售商品，保持平台返回顺序。
+	for _, item := range page.Items {
+		if item.ID == triedID {
+			continue
 		}
-		if allowedErr != nil {
-			return c.failPolish(ctx, run, allowedErr)
+		if tried == polishMaxCandidates {
+			break
 		}
-		// result、polishErr 是平台擦亮结果及错误。
-		result, polishErr := c.client().PolishItem(credential.requestContext, current, item.ID)
-		c.logPolishResult(run, item.ID, result, polishErr)
-		if polishErr == nil && result != nil && result.Success {
-			run.summary.Success = 1
-			run.summary.Message = polishDoneMessage
-			// cookieErr 表示外部动作成功后同步 Cookie 的落库错误。
-			if _, cookieErr := c.persistResponseCookie(ctx, run.accountID, current, result.UpdatedCookies, &credential); cookieErr != nil {
-				if !errors.Is(cookieErr, errAccountTaskCredentialChanged) {
-					return c.failPolishCredential(ctx, run, cookieErr)
-				}
-				// 登录或续期已写入更新的凭证，本次响应 Cookie 作废即可；账号已经擦亮，不需要重试。
-				c.logger.Info("擦亮期间凭证已更新，忽略本次响应 Cookie", "account", run.accountID)
-			}
-			return c.completePolish(ctx, run)
+		tried++
+		// finished 表示运行已经收口，err 是收口结果。
+		finished, failure, err := c.tryPolishItem(ctx, run, credential, current, item.ID)
+		if finished {
+			return err
 		}
-		// persistErr 保存擦亮失败前已收到的响应 Cookie，避免错误路径丢弃平台轮换的凭证。
-		_, persistErr := c.persistResponseCookie(ctx, run.accountID, current, "", &credential)
-		if stopsTaskBatch(polishErr) || ctx.Err() != nil {
-			return errors.Join(c.failPolish(ctx, run, polishErr), persistErr)
-		}
-		if persistErr != nil {
-			return errors.Join(polishErr, c.failPolishCredential(ctx, run, persistErr))
-		}
-		lastError = errorString(polishErr)
-		if result != nil && result.Message != "" {
-			lastError = result.Message
-		}
+		lastFailure = failure
 	}
-	return c.failPolish(ctx, run, fmt.Errorf("已尝试 %d 个商品，均擦亮失败: %s", len(candidates), lastError))
+	if triedID != "" {
+		tried++
+	}
+	return c.failPolish(ctx, run, fmt.Errorf("已尝试 %d 个商品，均擦亮失败: %s", tried, lastFailure))
+}
+
+// tryPolishItem 使用 cookies 擦亮商品 itemID。finished 为 true 表示运行已写入终态（成功、中断或必须停止），err 是最终结果；
+// finished 为 false 表示仅该商品失败，failure 是原因，可以换下一个商品。
+func (c *accountTaskCoordinator) tryPolishItem(ctx context.Context, run *polishRun, credential *accountTaskCredentialSession, cookies, itemID string) (finished bool, failure string, err error) {
+	run.summary.Found = 1
+	// allowed、allowedErr 是账号是否仍可执行自动化及读取错误；请求之间有节流等待，停用或暂停必须立即生效。
+	allowed, allowedErr := c.accountAutomationAllowed(ctx, run.accountID)
+	if allowedErr == nil && !allowed {
+		allowedErr = errors.New("账号已暂停或停用，擦亮已停止")
+	}
+	if allowedErr != nil {
+		return true, "", c.failPolish(ctx, run, allowedErr)
+	}
+	// result、polishErr 是平台擦亮结果及错误。
+	result, polishErr := c.client().PolishItem(credential.requestContext, cookies, itemID)
+	c.logPolishResult(run, itemID, result, polishErr)
+	if polishErr == nil && result != nil && result.Success {
+		run.summary.Success = 1
+		run.summary.Message = polishDoneMessage
+		// cookieErr 表示外部动作成功后同步 Cookie 的落库错误。
+		if _, cookieErr := c.persistResponseCookie(ctx, run.accountID, cookies, result.UpdatedCookies, credential); cookieErr != nil {
+			if !errors.Is(cookieErr, errAccountTaskCredentialChanged) {
+				return true, "", c.failPolishCredential(ctx, run, cookieErr)
+			}
+			// 登录或续期已写入更新的凭证，本次响应 Cookie 作废即可；账号已经擦亮，不需要重试。
+			c.logger.Info("擦亮期间凭证已更新，忽略本次响应 Cookie", "account", run.accountID)
+		}
+		return true, "", c.completePolish(ctx, run)
+	}
+	// persistErr 保存擦亮失败前已收到的响应 Cookie，避免错误路径丢弃平台轮换的凭证。
+	_, persistErr := c.persistResponseCookie(ctx, run.accountID, cookies, "", credential)
+	if stopsTaskBatch(polishErr) || ctx.Err() != nil {
+		return true, "", errors.Join(c.failPolish(ctx, run, polishErr), persistErr)
+	}
+	if persistErr != nil {
+		return true, "", errors.Join(polishErr, c.failPolishCredential(ctx, run, persistErr))
+	}
+	if result != nil && result.Message != "" {
+		return false, result.Message, nil
+	}
+	return false, errorString(polishErr), nil
 }
 
 // logPolishResult 记录单个商品 itemID 的擦亮判定：本次擦亮、今天已擦亮或失败。

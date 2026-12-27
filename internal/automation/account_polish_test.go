@@ -211,6 +211,67 @@ func TestPolishLimitsCandidates(t *testing.T) {
 	}
 }
 
+// TestPolishPrefersLocalItem 验证先擦亮本地商品，失败后才读取列表换其他商品，且阻断性错误不再读取列表。
+func TestPolishPrefersLocalItem(t *testing.T) {
+	// failure 是普通失败原因。
+	failure := errors.New("商品已下架")
+	// riskErr 是平台风控错误。
+	riskErr := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
+	if !mtop.IsRiskVerificationErr(riskErr) {
+		t.Fatal("风控夹具无效")
+	}
+	// scenario 是一种本地与平台状态组合。
+	for _, scenario := range []struct {
+		// name 是场景名称；local 是本地商品。
+		name, local string
+		// localErr 是本地读取错误；fetchErr 是列表读取错误。
+		localErr, fetchErr error
+		// errs 是各商品的预置失败。
+		errs map[string]error
+		// emptyList 表示平台没有在售商品。
+		emptyList bool
+		// calls 是期望的擦亮顺序；fetches 是期望的列表请求数。
+		calls   []string
+		fetches int
+		// want 是期望错误包含的文本，空表示应成功；found 是期望的统计。
+		want  string
+		found int
+	}{
+		{name: "本地成功不读列表", local: "x", calls: []string{"x"}, found: 1},
+		{name: "本地失败改用列表并跳过已试商品", local: "a", errs: map[string]error{"a": failure}, calls: []string{"a", "b"}, fetches: 1, found: 1},
+		{name: "本地读取失败改用列表", local: "x", localErr: failure, calls: []string{"a"}, fetches: 1, found: 1},
+		{name: "本地过时且平台无商品", local: "x", errs: map[string]error{"x": failure}, emptyList: true, calls: []string{"x"}, fetches: 1},
+		{name: "两者都失败时保留两个原因", local: "x", errs: map[string]error{"x": failure}, fetchErr: errors.New("upstream 502"), calls: []string{"x"}, fetches: 1, want: "商品已下架）", found: 1},
+		{name: "风控后不读列表", local: "x", errs: map[string]error{"x": riskErr}, calls: []string{"x"}, want: "RGV587", found: 1},
+		{name: "全部失败时限制次数", local: "x", errs: map[string]error{"x": failure, "a": failure, "b": failure, "c": failure}, calls: []string{"x", "a", "b", "c"}, fetches: 1, want: "已尝试 4 个商品", found: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// repository 提供本地商品。
+			repository := &accountTaskFlowRepository{value: "cookie", immediateClaimed: true, localItemID: scenario.local, localItemErr: scenario.localErr}
+			// client 按场景返回平台结果。
+			client := newScriptedPolishClient("")
+			client.fetchItemsErr = scenario.fetchErr
+			if scenario.errs != nil {
+				client.errs = scenario.errs
+			}
+			if scenario.emptyList {
+				client.items = nil
+			}
+			// summary、err 是执行结果。
+			summary, err := newAccountTaskFlowCoordinator(repository, client).runAutoPolish(context.Background(), db.AccountTaskSettings{CookieID: "account"}, beijingNow(), true)
+			if (err == nil) != (scenario.want == "") || err != nil && !strings.Contains(err.Error(), scenario.want) {
+				t.Fatalf("err=%v", err)
+			}
+			if !reflect.DeepEqual(client.calls(), scenario.calls) || client.fetchItemsCalls != scenario.fetches || summary.Found != scenario.found {
+				t.Fatalf("calls=%v fetch=%d summary=%+v", client.calls(), client.fetchItemsCalls, summary)
+			}
+			if (repository.markPolishCalls == 1) != (scenario.want == "") {
+				t.Fatalf("完成标记=%d", repository.markPolishCalls)
+			}
+		})
+	}
+}
+
 // TestPolishStopsWhenPausedOrListIncomplete 验证账号中途暂停后不再请求，且平台仍有商品但第 1 页为空时不误记为完成。
 func TestPolishStopsWhenPausedOrListIncomplete(t *testing.T) {
 	// settings 是账号任务设置。

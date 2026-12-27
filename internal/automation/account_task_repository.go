@@ -43,6 +43,8 @@ type AccountTaskRepository interface {
 	RecoverOrphanedRuns(ctx context.Context, taskType, message string, startedBefore int64) (int64, error)
 	// ResumableRunAccounts 返回指定业务日期内等待自动续跑且已到重试时间的账号标识。
 	ResumableRunAccounts(ctx context.Context, taskType, runDate string, now int64) ([]string, error)
+	// LatestActiveItemID 返回账号本地最近新增且未下架的商品标识，没有时返回空文本。
+	LatestActiveItemID(ctx context.Context, cookieID string) (string, error)
 	// MarkRateScan 记录自动评价扫描时间。
 	MarkRateScan(ctx context.Context, cookieID string, at int64) error
 	// MarkPolished 记录商品擦亮日期和时间。
@@ -150,6 +152,11 @@ func (r storeAccountTaskRepository) FinishRun(ctx context.Context, runKey, statu
 // RunStatus 委托读取运行状态。
 func (r storeAccountTaskRepository) RunStatus(ctx context.Context, runKey string) (string, error) {
 	return r.store.AccountTasks.RunStatus(ctx, runKey)
+}
+
+// LatestActiveItemID 委托查询本地在售商品。
+func (r storeAccountTaskRepository) LatestActiveItemID(ctx context.Context, cookieID string) (string, error) {
+	return r.store.Items.LatestActiveItemID(ctx, cookieID)
 }
 
 // InterruptRun 委托写入任务中断状态。

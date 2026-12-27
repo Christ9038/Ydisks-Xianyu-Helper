@@ -21,7 +21,7 @@ const (
 	TaskAutoPolish = "auto_polish"
 	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
 	TaskAutoFlower = "auto_flower"
-	// polishItemPageSize 是擦亮读取商品列表第 1 页的条数；平台按账号生效，不需要读取后续页。
+	// polishItemPageSize 是本地商品无法擦亮时读取商品列表第 1 页的条数；平台按账号生效，不需要读取后续页。
 	polishItemPageSize = 20
 )
 

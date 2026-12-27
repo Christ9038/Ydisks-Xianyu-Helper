@@ -50,6 +50,9 @@ type accountTaskFlowRepository struct {
 	runStatus    string
 	runStatusErr error
 	interruptErr error
+	// localItemID、localItemErr 是本地在售商品及读取错误。
+	localItemID  string
+	localItemErr error
 	// resumable、resumableErr 保存待续跑账号及查询错误。
 	resumable    []string
 	resumableErr error
@@ -115,6 +118,11 @@ func (repository *accountTaskFlowRepository) FinishRun(context.Context, string, 
 	finishErr := repository.finishErrors[0]
 	repository.finishErrors = repository.finishErrors[1:]
 	return finishErr
+}
+
+// LatestActiveItemID 返回测试预置的本地商品。
+func (repository *accountTaskFlowRepository) LatestActiveItemID(context.Context, string) (string, error) {
+	return repository.localItemID, repository.localItemErr
 }
 
 // RunStatus 返回测试预置的运行状态。

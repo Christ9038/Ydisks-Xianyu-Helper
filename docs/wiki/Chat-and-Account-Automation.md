@@ -85,9 +85,9 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - Execution time uses Beijing Time.
 - Each account runs at most once per day.
 - The default time is `03:00`; adjust it in `HH:mm` format.
-- Xianyu refreshes the whole account at once: refreshing any one listed product refreshes all of them. The backend therefore reads only the first page of the product list and refreshes one product; if that fails it tries the next, up to 3 products.
+- Xianyu refreshes the whole account at once: refreshing any one listed product refreshes all of them. The backend therefore refreshes one locally synced product directly. Only when there is no local product, or that product fails (for example it was sold or taken down), does it read the first page of the product list from Xianyu and try other products, up to 3 more.
 - Refresh Now triggers a manual run, but idempotency skips it when that account has already succeeded today.
-- Requests are 5–6 seconds apart, so a run usually finishes within 10 seconds. A platform security check or an expired login stops the run immediately.
+- A run usually needs one request and finishes within seconds; when more are needed they are 5–6 seconds apart. A platform security check or an expired login stops the run immediately, without reading the product list.
 - If the service stops, restarts or crashes during a run, the run is retried automatically the same day; a normal stop does not use up a retry. A manual run that fails for an ordinary reason is also retried automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
 - The page shows the last completion time. After a manual run it shows `已擦亮账号全部商品` (all products of the account refreshed), or the reason for the failure.
 
