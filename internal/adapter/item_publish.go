@@ -226,6 +226,22 @@ func publishTimeout(imageCount int) time.Duration {
 	return 2*time.Minute + time.Duration(imageCount)*20*time.Second
 }
 
+// publishSubmitReserve 是提交最终发布请求前必须剩余的时间。
+const publishSubmitReserve = 30 * time.Second
+
+// ensurePublishBudget 在图片上传完成后、最终发布请求发出前检查剩余时间。上传重试可能耗尽总时限，
+// 此时提交会在平台处理途中被取消，商品可能已上架而界面显示失败；提前停止可保证尚未提交，用户能放心重试。
+func ensurePublishBudget(ctx context.Context) error {
+	if err := ctx.Err(); err != nil { // err 是任务取消或到期原因。
+		return err
+	}
+	// deadline、limited 是任务截止时间及是否设置。
+	if deadline, limited := ctx.Deadline(); limited && time.Until(deadline) < publishSubmitReserve {
+		return &mtop.PublishImageUploadError{Err: errors.New("图片上传耗时过长，商品尚未提交发布，请稍后重试")}
+	}
+	return nil
+}
+
 // publish 执行一次商品发布；会话恢复成功时最多用新凭证重试一次。
 func (p *ItemPublishPort) publish(ctx context.Context, input itemapp.PublishInput, allowRetry bool) (itemapp.PublishOutcome, error) {
 	if p == nil || p.store == nil || p.store.Cookies == nil {
@@ -285,6 +301,7 @@ func (p *ItemPublishPort) publish(ctx context.Context, input itemapp.PublishInpu
 		OriginalPriceCents: input.OriginalPriceCents, Quantity: input.Quantity,
 		PostageMode: input.PostageMode, PostageCents: input.PostageCents, Virtual: true,
 		Location: location, PreferredCategory: preferredCategory, Images: images, Specs: specs, SKUs: skuRows, SpecImages: specImages,
+		BeforePublish: ensurePublishBudget,
 	})
 	// callErr 由适配器转换为应用层错误，保留原始错误链供基础设施恢复逻辑使用。
 	callErr = publishErrorToApplication(callErr)

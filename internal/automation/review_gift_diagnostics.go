@@ -80,3 +80,8 @@ func (r automationRunCoordinator) recordActionSucceeded(ctx context.Context, tas
 	r.audit.record(ctx, task, auditEvent{eventType: auditEventActionSucceeded, status: db.AuditStatusSuccess, ruleID: ruleID, runID: runID, actionType: action.ActionType, summary: summarizeAction(action, result)})
 	logReviewGift(ctx, r.logger, task, "评价赠品动作执行完成", "run_id", runID, "action_type", action.ActionType, "action_cursor", cursor, "sent_count", result.sent)
 }
+
+// recordActionSkipped 记录动作因账号级开关等前置条件被合法跳过，避免审计误报为动作执行成功。
+func (r automationRunCoordinator) recordActionSkipped(ctx context.Context, task Task, runID, ruleID int64, action db.AutomationAction, result actionExecutionResult) {
+	r.audit.record(ctx, task, auditEvent{eventType: auditEventSkipped, status: db.AuditStatusSkipped, ruleID: ruleID, runID: runID, actionType: action.ActionType, summary: summarizeAction(action, result), reason: result.skippedReason})
+}
