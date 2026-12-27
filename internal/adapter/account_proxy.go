@@ -228,7 +228,7 @@ func (c *EgressConnectivityChecker) Check(ctx context.Context, endpoint accountp
 			return result
 		}
 		lastErr = result.Error
-		// 代理本身不可用（认证/无法连接/握手/地址不允许）时换地址也无效，直接返回。
+		// 代理本身不可用（认证失败、无法连接、地址不允许）时换地址也无效，直接返回。
 		if isProxyFatal(result.Error) {
 			return result
 		}
@@ -276,10 +276,11 @@ func (c *EgressConnectivityChecker) probeOne(ctx context.Context, probeClient *h
 	return accountproxy.CheckResult{OK: true, IP: ip, LatencyMS: latency}
 }
 
-// isProxyFatal 判断探测错误是否来自代理本身；代理不可用时换地址也无效，应直接返回。
+// isProxyFatal 判断探测错误是否确定来自代理本身；此时换地址也无效，应直接返回。
+// “代理握手失败”不在其中：代理可用但连不上目标时，会以 502、504 或断开连接应答 CONNECT，同样归为握手失败，必须继续尝试其他地址。
 func isProxyFatal(errText string) bool {
 	switch errText {
-	case "代理地址不被允许", "代理认证失败", "无法连接代理", "代理握手失败":
+	case "代理地址不被允许", "代理认证失败", "无法连接代理":
 		return true
 	default:
 		return false

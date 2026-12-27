@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"xianyu-go/internal/application/accountproxy"
@@ -331,6 +332,76 @@ func TestEgressConnectivityCheckerFallback(t *testing.T) {
 	}
 	if hits["/fail"] != 1 || hits["/ok"] != 1 {
 		t.Fatalf("两个地址应各探测一次，实际 hits=%v", hits)
+	}
+}
+
+// TestEgressConnectivityCheckerFallbackAfterProxyReply 验证代理可用但连不上首个地址时继续尝试下一个地址，代理认证失败时立即停止。
+func TestEgressConnectivityCheckerFallbackAfterProxyReply(t *testing.T) {
+	// target 是代理能够连接的出口 IP 查询服务。
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "203.0.113.7")
+	}))
+	defer target.Close()
+	// targetHost 是可连接目标的主机与端口，其他目标按用例应答失败。
+	targetHost := strings.TrimPrefix(target.URL, "http://")
+	// old 保存原探测地址列表，测试结束恢复。
+	old := accountProxyProbeURLs
+	accountProxyProbeURLs = []string{"http://overseas.example.invalid/ip", target.URL}
+	defer func() { accountProxyProbeURLs = old }()
+	// testCase 是代理对首个地址的应答及期望结果。
+	for _, testCase := range []struct {
+		// name 是用例名称。
+		name string
+		// reply 是代理对首个地址 CONNECT 的应答，空串表示直接断开。
+		reply string
+		// wantOK 表示是否应回退成功。
+		wantOK bool
+		// wantCalls 是代理收到的 CONNECT 次数。
+		wantCalls int32
+	}{
+		{"网关错误", "HTTP/1.1 502 Bad Gateway\r\n\r\n", true, 2},
+		{"网关超时", "HTTP/1.1 504 Gateway Timeout\r\n\r\n", true, 2},
+		{"直接断开", "", true, 2},
+		{"认证失败", "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n", false, 1},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			// calls 是代理收到的 CONNECT 次数。
+			var calls atomic.Int32
+			// proxy 只为可连接目标建立隧道。
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				// conn、buffered 是接管后的客户端连接及其缓冲。
+				conn, buffered, hijackErr := w.(http.Hijacker).Hijack()
+				if hijackErr != nil {
+					return
+				}
+				defer conn.Close()
+				if r.Host != targetHost {
+					_, _ = io.WriteString(conn, testCase.reply)
+					return
+				}
+				// upstream 是到目标服务的连接。
+				upstream, dialErr := net.Dial("tcp", targetHost)
+				if dialErr != nil {
+					return
+				}
+				defer upstream.Close()
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\n\r\n")
+				go func() { _, _ = io.Copy(upstream, buffered) }()
+				_, _ = io.Copy(conn, upstream)
+			}))
+			defer proxy.Close()
+			// registry 是被测检测器使用的路由表。
+			registry := egress.NewRegistry()
+			defer registry.Close()
+			// port 是本地代理端口。
+			port := proxy.Listener.Addr().(*net.TCPAddr).Port
+			// result 是连通性测试结果。
+			result := NewEgressConnectivityChecker(registry).Check(context.Background(), accountproxy.Endpoint{Scheme: "http", Host: "127.0.0.1", Port: port})
+			if result.OK != testCase.wantOK || calls.Load() != testCase.wantCalls {
+				t.Fatalf("结果=%+v，CONNECT %d 次；期望成功=%v、%d 次", result, calls.Load(), testCase.wantOK, testCase.wantCalls)
+			}
+		})
 	}
 }
 
