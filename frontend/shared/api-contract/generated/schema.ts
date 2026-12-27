@@ -3034,6 +3034,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/security/violations/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询某条违规关联的商品名称与商品 ID（安全中心违规详情） */
+        get: operations["getApiV1SecurityViolationsDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4843,6 +4860,18 @@ export interface components {
             page: number;
             page_size: number;
             has_next: boolean;
+        };
+        SecurityViolationDetailDTO: {
+            /** @description 违规编号 */
+            punish_id: string;
+            /** @description 违规关联的商品 ID；无关联商品或订单类违规时为空串 */
+            item_id: string;
+            /** @description 违规关联的商品名称；无关联对象时为空串 */
+            item_title: string;
+        };
+        SecurityViolationDetailResponse: {
+            success: boolean;
+            data: components["schemas"]["SecurityViolationDetailDTO"];
         };
         OrderDetailResponse: components["schemas"]["OrderDTO"] & {
             success: boolean;
@@ -21218,6 +21247,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SecurityViolationListResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getApiV1SecurityViolationsDetail: {
+        parameters: {
+            query: {
+                cookie_id: string;
+                punish_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityViolationDetailResponse"];
                 };
             };
             /** @description 统一错误响应 */

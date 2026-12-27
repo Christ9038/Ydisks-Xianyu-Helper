@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,16 @@ type fakeSecurityClient struct {
 	onFetch func(context.Context)
 	// calls 记录 FetchViolationListPage 的调用次数。
 	calls int
+	// detail 是 FetchViolationDetail 返回的违规详情。
+	detail *mtop.ViolationDetail
+	// detailErr 是 FetchViolationDetail 返回的错误。
+	detailErr error
+	// onDetailFetch 在返回违规详情前执行，用于模拟详情请求期间的 Cookie 轮换或凭证更新。
+	onDetailFetch func(context.Context)
+	// detailCalls 记录 FetchViolationDetail 的调用次数。
+	detailCalls int
+	// lastPunishID 记录最近一次 FetchViolationDetail 收到的违规编号。
+	lastPunishID int64
 }
 
 // FetchUserProfile 是 mtop.Client 的空实现，安全中心轮询测试不调用。
@@ -82,6 +93,16 @@ func (f *fakeSecurityClient) FetchViolationListPage(ctx context.Context, _ strin
 // FetchSecurityScore 返回注入的闲气值。
 func (f *fakeSecurityClient) FetchSecurityScore(context.Context, string) (*mtop.SecurityScore, error) {
 	return f.score, f.scoreErr
+}
+
+// FetchViolationDetail 返回注入的违规详情并记录违规编号与调用次数。
+func (f *fakeSecurityClient) FetchViolationDetail(ctx context.Context, _ string, punishID int64) (*mtop.ViolationDetail, error) {
+	f.detailCalls++
+	f.lastPunishID = punishID
+	if f.onDetailFetch != nil {
+		f.onDetailFetch(ctx)
+	}
+	return f.detail, f.detailErr
 }
 
 // fakeNotifyRepository 满足 notify.Repository，记录入队并允许注入失败。
@@ -1171,5 +1192,319 @@ func TestUploadRiskCountsVerificationDuringRequest(t *testing.T) {
 	// err 是上传放行判断。
 	if err := port.blockedUpload("cid", current); err != nil {
 		t.Fatalf("上传期间已通过安全验证，应解除: %v", err)
+	}
+}
+
+// securityDetailQuery 返回测试账号的违规详情查询参数。
+func securityDetailQuery(t *testing.T, store *db.Store, punishID int64) securityapp.DetailQuery {
+	t.Helper()
+	// admin、err 是账号所属用户及读取错误。
+	admin, err := store.Users.GetByUsername(context.Background(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return securityapp.DetailQuery{UserID: admin.ID, CookieID: "cid", PunishID: punishID}
+}
+
+// TestSecurityFetchViolationDetail 验证违规详情返回商品名称与商品 ID，平台轮换的 Cookie 会写回账号。
+func TestSecurityFetchViolationDetail(t *testing.T) {
+	// client 返回注入的违规详情，并在请求期间轮换 Cookie。
+	client := &fakeSecurityClient{
+		detail:        &mtop.ViolationDetail{PunishID: "1206345041129", ItemID: "1108876813178", ItemTitle: "其它-猫将军《测试商品》"},
+		onDetailFetch: rotateSecurityCookie,
+	}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	// notified 保存同步给运行时的 Cookie。
+	var notified []string
+	monitor.updateRunningCookie = func(_ context.Context, _ string, value string) { notified = append(notified, value) }
+	// detail、err 是违规详情查询结果。
+	detail, err := NewSecurityRepository(store, monitor.client, nil, monitor.updateRunningCookie, nil, monitor.hold).FetchViolationDetail(context.Background(), securityDetailQuery(t, store, 1206345041129))
+	if err != nil || detail.ItemID != "1108876813178" || detail.ItemTitle != "其它-猫将军《测试商品》" || detail.PunishID != "1206345041129" {
+		t.Fatalf("违规详情映射错误: %+v err=%v", detail, err)
+	}
+	if client.detailCalls != 1 || client.lastPunishID != 1206345041129 {
+		t.Fatalf("应以正确违规编号请求一次: calls=%d punishID=%d", client.detailCalls, client.lastPunishID)
+	}
+	// saved 是写回后的扁平 Cookie。
+	saved := securityCookieValue(t, store)
+	if !strings.Contains(saved, "_m_h5_tk=rotated") || len(notified) != 1 || notified[0] != saved {
+		t.Fatalf("违规详情请求换发的 Cookie 未写回或未同步运行时")
+	}
+}
+
+// TestSecurityFetchViolationDetailPlatformBlock 验证违规详情遇到风控后登记账号阻断，后续请求不再到达平台。
+func TestSecurityFetchViolationDetailPlatformBlock(t *testing.T) {
+	// risk 是平台风控错误，携带停止类错误码。
+	risk := &mtop.MTopResponseError{Kind: mtop.MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}
+	// client 返回风控错误。
+	client := &fakeSecurityClient{detailErr: risk}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	// repository 与轮询共用阻断记录。
+	repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+	// query 是违规详情查询参数。
+	query := securityDetailQuery(t, store, 1206345041129)
+	_, _ = repository.FetchViolationDetail(context.Background(), query)
+	// err 是阻断期间再次查询的错误，必须保留原风控原因与停止类错误码。
+	_, err := repository.FetchViolationDetail(context.Background(), query)
+	// coded 是服务端用于返回停止类错误码的接口。
+	var coded interface{ PlatformBlockCode() string }
+	if client.detailCalls != 1 || !errors.Is(err, securityapp.ErrPlatform) || !errors.Is(err, risk) || !errors.As(err, &coded) || coded.PlatformBlockCode() != "platform_risk_verification" {
+		t.Fatalf("违规详情风控未阻断或原因丢失: calls=%d err=%v", client.detailCalls, err)
+	}
+}
+
+// TestSecurityFetchViolationDetailPausedCode 验证违规详情签名令牌耗尽时返回 platform_query_paused，且阻断后不再请求平台、不触发登录续期。
+func TestSecurityFetchViolationDetailPausedCode(t *testing.T) {
+	// tokenErr 是签名 Token 刷新耗尽后的平台错误。
+	tokenErr := &mtop.MTopResponseError{Kind: mtop.MTopErrorTokenExpired}
+	// client 返回令牌过期错误。
+	client := &fakeSecurityClient{detailErr: tokenErr}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	// recovered 记录后台续期次数，令牌过期不应触发登录续期。
+	recovered := 0
+	monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
+	// repository 与页面查询使用同一后台续期与阻断记录。
+	repository := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold)
+	// query 是违规详情查询参数。
+	query := securityDetailQuery(t, store, 1206345041129)
+	// err 是详情查询错误，必须携带查询暂停码。
+	_, err := repository.FetchViolationDetail(context.Background(), query)
+	// coded 是读取停止类错误码的接口。
+	var coded interface{ PlatformBlockCode() string }
+	if !errors.As(err, &coded) || coded.PlatformBlockCode() != "platform_query_paused" {
+		t.Fatalf("详情令牌耗尽应返回查询暂停码: err=%v", err)
+	}
+	// 阻断期间再次查询应直接返回暂停码且不再请求平台。
+	_, againErr := repository.FetchViolationDetail(context.Background(), query)
+	if client.detailCalls != 1 || !errors.As(againErr, &coded) || coded.PlatformBlockCode() != "platform_query_paused" {
+		t.Fatalf("阻断期间应复用暂停码且不再请求: calls=%d err=%v", client.detailCalls, againErr)
+	}
+	// closeErr 是收束后台续期的错误。
+	if closeErr := monitor.Close(context.Background()); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if recovered != 0 {
+		t.Fatalf("令牌耗尽不应触发登录续期，实际 %d 次", recovered)
+	}
+}
+
+// TestSecurityFetchViolationDetailTriggersRecovery 验证违规详情首先发现登录失效时返回会话错误码，并在后台触发一次续期。
+func TestSecurityFetchViolationDetailTriggersRecovery(t *testing.T) {
+	// client 返回登录失效错误。
+	client := &fakeSecurityClient{detailErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	// recovered 记录后台续期调用次数。
+	recovered := 0
+	monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
+	// err 是详情查询错误，必须携带会话失效码。
+	_, err := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold).FetchViolationDetail(context.Background(), securityDetailQuery(t, store, 1206345041129))
+	// coded 是读取停止类错误码的接口。
+	var coded interface{ PlatformBlockCode() string }
+	if !errors.As(err, &coded) || coded.PlatformBlockCode() != "platform_session_expired" {
+		t.Fatalf("详情登录失效应返回会话失效码: err=%v", err)
+	}
+	// closeErr 等待后台续期结束后退出。
+	if closeErr := monitor.Close(context.Background()); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if recovered != 1 {
+		t.Fatalf("登录失效的详情请求应触发一次后台续期，实际 %d 次", recovered)
+	}
+}
+
+// TestSecurityFetchViolationDetailBlockedRenewalRetry 验证详情发现登录失效被阻断后，到补发时间再次详情查询会触发重试而不请求平台。
+func TestSecurityFetchViolationDetailBlockedRenewalRetry(t *testing.T) {
+	// now 是可控的当前时间。
+	now := time.Unix(1_800_000_000, 0)
+	// client 返回登录失效错误。
+	client := &fakeSecurityClient{detailErr: &mtop.MTopResponseError{Kind: mtop.MTopErrorSessionExpired}}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, now)
+	defer cleanup()
+	monitor.hold.now = func() time.Time { return now }
+	// recovered 记录后台续期调用次数。
+	recovered := 0
+	monitor.recovery = NewSecurityRecovery(store, func(context.Context, string, error) { recovered++ })
+	// repository 与页面查询共用后台续期与阻断记录。
+	repository := NewSecurityRepository(store, monitor.client, nil, nil, monitor.recovery, monitor.hold)
+	// query 是违规详情查询参数。
+	query := securityDetailQuery(t, store, 1206345041129)
+	_, _ = repository.FetchViolationDetail(context.Background(), query)
+	monitor.recovery.wg.Wait()
+	now = now.Add(securityRenewalRetryDelays[0])
+	// err 是登录失效满补发间隔后的详情查询错误，必须复用会话失效码。
+	_, err := repository.FetchViolationDetail(context.Background(), query)
+	monitor.recovery.wg.Wait()
+	// coded 是读取停止类错误码的接口。
+	var coded interface{ PlatformBlockCode() string }
+	if client.detailCalls != 1 || !errors.As(err, &coded) || coded.PlatformBlockCode() != "platform_session_expired" {
+		t.Fatalf("阻断期间详情查询不应请求平台且应复用会话失效码: calls=%d err=%v", client.detailCalls, err)
+	}
+	if recovered != 2 {
+		t.Fatalf("首次失败与补发时点应各触发一次后台续期，实际 %d 次", recovered)
+	}
+	// closeErr 是收束监控与后台续期的错误。
+	if closeErr := monitor.Close(context.Background()); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
+// TestSecurityFetchViolationDetailKeepsConcurrentLogin 验证详情请求期间重新登录时不覆盖新凭证，仍返回已取得的详情。
+func TestSecurityFetchViolationDetailKeepsConcurrentLogin(t *testing.T) {
+	// client 返回详情，并在请求期间用旧会话轮换 Cookie 后模拟用户重新登录。
+	client := &fakeSecurityClient{detail: &mtop.ViolationDetail{PunishID: "1", ItemID: "9"}, onDetailFetch: rotateSecurityCookie}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	client.onDetailFetch = func(ctx context.Context) {
+		rotateSecurityCookie(ctx)
+		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
+	}
+	monitor.updateRunningCookie = func(context.Context, string, string) { t.Error("凭证已变化时不应同步旧会话") }
+	// detail、err 是并发登录时的详情查询结果。
+	detail, err := NewSecurityRepository(store, monitor.client, nil, monitor.updateRunningCookie, nil, nil).FetchViolationDetail(context.Background(), securityDetailQuery(t, store, 1206345041129))
+	if err != nil || detail.ItemID != "9" {
+		t.Fatalf("凭证冲突不应丢弃已取得的详情: %+v err=%v", detail, err)
+	}
+	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
+		t.Fatal("违规详情写回覆盖了请求期间更新的登录凭证")
+	}
+}
+
+// TestSecurityQueriesSerializedPerAccount 验证同账号并发的详情与列表查询逐个执行：风控后排队的查询不再请求平台，Cookie 轮换后排队的查询使用新凭证并成功。
+func TestSecurityQueriesSerializedPerAccount(t *testing.T) {
+	// risky 表示首个详情请求触发风控，否则首个请求轮换 Cookie。
+	for _, risky := range []bool{true, false} {
+		// started 在首个请求到达平台时关闭，proceed 放行首个请求。
+		started, proceed := make(chan struct{}), make(chan struct{})
+		// client 返回固定详情与空列表。
+		client := &fakeSecurityClient{detail: &mtop.ViolationDetail{ItemID: "1"}, page: &mtop.ViolationPage{}, score: &mtop.SecurityScore{}}
+		if risky {
+			client.detailErr = &mtop.MTopResponseError{Kind: mtop.MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}
+		}
+		client.onDetailFetch = func(ctx context.Context) {
+			if client.detailCalls > 1 {
+				return
+			}
+			close(started)
+			<-proceed
+			rotateSecurityCookie(ctx)
+		}
+		// monitor、store、cleanup 提供共用夹具。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+		// repository 是被测的页面查询适配器。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+		// detailQuery、listQuery 是同一账号的详情与列表查询参数。
+		detailQuery, listQuery := securityDetailQuery(t, store, 5), securityTestQuery(t, store)
+		// results 收集全部查询的错误。
+		results := make(chan error, 4)
+		// fetchDetail 执行一次详情查询。
+		fetchDetail := func() {
+			// err 是详情查询错误。
+			_, err := repository.FetchViolationDetail(context.Background(), detailQuery)
+			results <- err
+		}
+		go fetchDetail()
+		<-started
+		go fetchDetail()
+		go fetchDetail()
+		go func() {
+			// err 是列表查询错误。
+			_, err := repository.FetchViolations(context.Background(), listQuery)
+			results <- err
+		}()
+		// waitCtx、cancel 是排队查询被取消的上下文。
+		waitCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		// err 是排队期间取消的错误，不得等待首个请求结束。
+		if _, err := repository.FetchViolationDetail(waitCtx, detailQuery); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("排队查询应随调用方取消: %v", err)
+		}
+		cancel()
+		close(proceed)
+		for range 4 {
+			// err 是单个查询的结果；风控时全部失败，轮换时全部成功。
+			if err := <-results; (err != nil) != risky {
+				t.Errorf("风控=%v 时查询结果异常: %v", risky, err)
+			}
+		}
+		// wantDetail、wantList 是期望到达平台的详情与列表请求次数。
+		wantDetail, wantList := 3, 1
+		if risky {
+			wantDetail, wantList = 1, 0
+		}
+		if client.detailCalls != wantDetail || client.calls != wantList {
+			t.Errorf("风控=%v 时详情请求 %d 次、列表请求 %d 次，应为 %d 与 %d", risky, client.detailCalls, client.calls, wantDetail, wantList)
+		}
+		cleanup()
+	}
+}
+
+// TestSecurityListKeepsResultOnConcurrentLogin 验证列表查询期间重新登录时不覆盖新凭证，仍返回已取得的违规列表。
+func TestSecurityListKeepsResultOnConcurrentLogin(t *testing.T) {
+	// client 返回一条违规。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{Items: []mtop.Violation{violation("p1", 1, 0)}}}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	client.onFetch = func(ctx context.Context) {
+		rotateSecurityCookie(ctx)
+		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
+	}
+	// page、err 是并发登录时的列表查询结果。
+	page, err := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold).FetchViolations(context.Background(), securityTestQuery(t, store))
+	if err != nil || len(page.Violations) != 1 {
+		t.Fatalf("凭证冲突不应丢弃已取得的列表: %+v err=%v", page, err)
+	}
+	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
+		t.Fatal("列表写回覆盖了请求期间更新的登录凭证")
+	}
+}
+
+// TestSecurityScanAndPageShareGate 验证后台扫描与页面查询互相排队：任一方触发风控后，另一方排队中的请求不再发出。
+func TestSecurityScanAndPageShareGate(t *testing.T) {
+	// scanFirst 表示由后台扫描先请求平台并触发风控。
+	for _, scanFirst := range []bool{true, false} {
+		// started 在首个请求到达平台时关闭，proceed 放行首个请求。
+		started, proceed := make(chan struct{}), make(chan struct{})
+		// risk 是平台风控错误。
+		risk := &mtop.MTopResponseError{Kind: mtop.MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}
+		// block 使首个请求停在平台侧。
+		block := func(context.Context) { close(started); <-proceed }
+		// client 的列表与详情都返回风控。
+		client := &fakeSecurityClient{pageErr: risk, detailErr: risk, onFetch: block, onDetailFetch: block}
+		// monitor、store、cleanup 提供共用夹具。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+		// query 是详情查询参数。
+		query := securityDetailQuery(t, store, 5)
+		// repository 与扫描共用阻断记录。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+		// first、second 依次为先发起与排队的请求。
+		first, second := func() { monitor.scan(context.Background()) }, func() { _, _ = repository.FetchViolationDetail(context.Background(), query) }
+		if !scanFirst {
+			first, second = second, first
+		}
+		// done 等待两个请求结束。
+		var done sync.WaitGroup
+		done.Add(2)
+		go func() { defer done.Done(); first() }()
+		<-started
+		go func() { defer done.Done(); second() }()
+		// 留出时间让第二个请求进入排队；即使尚未排队，结论也不变。
+		time.Sleep(20 * time.Millisecond)
+		close(proceed)
+		done.Wait()
+		// total 是到达平台的请求总数。
+		if total := client.calls + client.detailCalls; total != 1 {
+			t.Errorf("扫描先发起=%v 时到达平台 %d 次，应为 1", scanFirst, total)
+		}
+		cleanup()
 	}
 }

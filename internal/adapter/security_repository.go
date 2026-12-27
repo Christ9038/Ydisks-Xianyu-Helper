@@ -98,8 +98,14 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	if r == nil || r.store == nil || r.store.Cookies == nil {
 		return securityapp.Page{}, errors.New("安全中心存储未初始化")
 	}
+	// release、acquireErr 是同账号查询的释放函数及等待被取消的错误。
+	release, acquireErr := r.hold.acquire(ctx, query.CookieID)
+	if acquireErr != nil {
+		return securityapp.Page{}, acquireErr
+	}
+	defer release()
 	// latest、requestContext、session、unlock 保存远端请求使用的凭证快照、Cookie 会话与账号锁。
-	latest, requestContext, session, unlock, err := r.begin(ctx, query)
+	latest, requestContext, session, unlock, err := r.begin(ctx, query.UserID, query.CookieID)
 	if err != nil {
 		return securityapp.Page{}, err
 	}
@@ -146,7 +152,10 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	if scoreErr != nil && !mtop.IsMTopTokenExpiredErr(scoreErr) && r.hold.Note(committed, scoreErr) {
 		r.recovery.Request(ctx, committed, scoreErr)
 	}
-	if persistErr != nil {
+	if errors.Is(persistErr, errSecurityCredentialChanged) {
+		// 其他流程已写入更新的凭证，只放弃本次会话的写回；查询结果仍有效，不让用户为已取得的数据再次请求平台。
+		r.logger.Info("安全中心查询期间账号凭证已更新，放弃写回本次会话", "account_id", query.CookieID)
+	} else if persistErr != nil {
 		return securityapp.Page{}, persistErr
 	}
 	if page == nil {
@@ -190,12 +199,74 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	}, nil
 }
 
+// FetchViolationDetail 读取指定账号某条违规的关联商品名称与商品 ID；平台响应中的 Cookie 轮换会写回账号。
+func (r *SecurityRepository) FetchViolationDetail(ctx context.Context, query securityapp.DetailQuery) (securityapp.ViolationDetail, error) {
+	if r == nil || r.store == nil || r.store.Cookies == nil {
+		return securityapp.ViolationDetail{}, errors.New("安全中心存储未初始化")
+	}
+	// release、acquireErr 是同账号查询的释放函数及等待被取消的错误。
+	release, acquireErr := r.hold.acquire(ctx, query.CookieID)
+	if acquireErr != nil {
+		return securityapp.ViolationDetail{}, acquireErr
+	}
+	defer release()
+	// latest、requestContext、session、unlock 保存远端请求使用的凭证快照、Cookie 会话与账号锁。
+	latest, requestContext, session, unlock, err := r.begin(ctx, query.UserID, query.CookieID)
+	if err != nil {
+		return securityapp.ViolationDetail{}, err
+	}
+	// unlock 在创建完整 Cookie 会话后立即释放，避免慢速平台 I/O 占用账号锁。
+	unlock()
+
+	// 账号仍处于阻断时直接返回原停止类错误，不向平台发请求；归属已由 begin 复核。
+	if cause := r.hold.Cause(ctx, query.CookieID); cause != nil {
+		if r.hold.RenewalDue(query.CookieID) {
+			r.recovery.Request(ctx, *latest, cause)
+		}
+		return securityapp.ViolationDetail{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, &securityPausedError{cause: cause})
+	}
+
+	// fetcher、ok 将基础 MTOP 客户端投影为安全中心只读能力。
+	fetcher, ok := r.mtopClient().(mtop.SecurityCenterFetcher)
+	if !ok {
+		return securityapp.ViolationDetail{}, errors.New("安全中心平台能力未注入")
+	}
+	// detail、detailErr 保存违规详情的平台结果。
+	detail, detailErr := fetcher.FetchViolationDetail(requestContext, latest.Value, query.PunishID)
+	// committed、persistErr 是请求后的凭证与写回错误；平台错误优先返回，写回失败不能掩盖风控或会话失效。
+	committed, persistErr := commitSecuritySession(ctx, r.store, *latest, session, r.updateRunningCookie)
+	if detailErr != nil {
+		if persistErr != nil {
+			r.logger.Warn("安全中心写回 Cookie 失败", "account_id", query.CookieID, "err", persistErr)
+		}
+		if r.hold.Note(committed, detailErr) {
+			r.recovery.Request(ctx, committed, detailErr)
+			detailErr = &securityPausedError{cause: detailErr}
+		}
+		return securityapp.ViolationDetail{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, detailErr)
+	}
+	if errors.Is(persistErr, errSecurityCredentialChanged) {
+		// 其他流程已写入更新的凭证，只放弃本次会话的写回；查询结果仍有效，不让用户为已取得的数据再次请求平台。
+		r.logger.Info("安全中心查询期间账号凭证已更新，放弃写回本次会话", "account_id", query.CookieID)
+	} else if persistErr != nil {
+		return securityapp.ViolationDetail{}, persistErr
+	}
+	if detail == nil {
+		return securityapp.ViolationDetail{}, securityapp.ErrPlatform
+	}
+	return securityapp.ViolationDetail{
+		PunishID:  detail.PunishID,
+		ItemID:    detail.ItemID,
+		ItemTitle: detail.ItemTitle,
+	}, nil
+}
+
 // begin 读取并校验账号平台视图，同时创建本次请求的 Cookie 会话。
-func (r *SecurityRepository) begin(ctx context.Context, query securityapp.Query) (*db.CookiePlatformRuntimeData, context.Context, *mtop.CookieSession, func(), error) {
+func (r *SecurityRepository) begin(ctx context.Context, userID int64, cookieID string) (*db.CookiePlatformRuntimeData, context.Context, *mtop.CookieSession, func(), error) {
 	// unlock 保护账号凭证快照的读取和提交。
-	unlock := r.store.LockAccountCredentials(query.CookieID)
+	unlock := r.store.LockAccountCredentials(cookieID)
 	// latest、loadErr 保存平台凭证视图及读取错误。
-	latest, loadErr := r.store.Cookies.GetCookiePlatformRuntimeData(ctx, query.CookieID)
+	latest, loadErr := r.store.Cookies.GetCookiePlatformRuntimeData(ctx, cookieID)
 	if errors.Is(loadErr, db.ErrNotFound) {
 		unlock()
 		return nil, nil, nil, func() {}, securityapp.ErrNotOwned
@@ -204,7 +275,7 @@ func (r *SecurityRepository) begin(ctx context.Context, query securityapp.Query)
 		unlock()
 		return nil, nil, nil, func() {}, loadErr
 	}
-	if latest.UserID != query.UserID {
+	if latest.UserID != userID {
 		unlock()
 		return nil, nil, nil, func() {}, securityapp.ErrNotOwned
 	}

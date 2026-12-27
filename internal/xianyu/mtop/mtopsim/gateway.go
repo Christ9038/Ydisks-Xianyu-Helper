@@ -122,6 +122,8 @@ const (
 	APIItemEdit = "mtop.idle.pc.idleitem.edit"
 	// APIViolationList 读取安全中心违规记录。
 	APIViolationList = "mtop.idle.pc.security.violation.list"
+	// APIViolationDetail 读取安全中心违规详情（关联商品名称与商品 ID）。
+	APIViolationDetail = "mtop.idle.pc.security.violation.detail"
 	// APISecurityScore 读取安全中心闲气值。
 	APISecurityScore = "mtop.idle.pc.security.score.get"
 	// APIUpload 是图片上传端点的记录名；它不是 MTOP 接口，没有签名校验。

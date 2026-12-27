@@ -11,11 +11,13 @@ const securityMocks = vi.hoisted(/* securityMockFactory 创建页面测试共享
   ] as AccountOption[],
   fetchAccounts: vi.fn(),
   fetchSecurityViolations: vi.fn(),
+  fetchSecurityViolationDetail: vi.fn(),
 }));
 
-vi.mock('../api', /* securityApiMockFactory 提供账号与违规列表读取替身。 */ () => ({
+vi.mock('../api', /* securityApiMockFactory 提供账号、违规列表与详情读取替身。 */ () => ({
   fetchAccounts: securityMocks.fetchAccounts,
   fetchSecurityViolations: securityMocks.fetchSecurityViolations,
+  fetchSecurityViolationDetail: securityMocks.fetchSecurityViolationDetail,
   isAccountBlockedError: /* error 是待判断的查询错误。 */ (error: { /* code 是服务端错误码。 */ code?: string }) => error.code === 'platform_risk_verification',
   VIOLATION_STATUS_TABS: [
     { value: '', label: '全部' },
@@ -36,6 +38,18 @@ const emptyViolations = (score: number | null): SecurityViolationList => ({
   page_size: 20,
   has_next: false,
 });
+
+/** sampleViolation 是页面测试使用的一条违规记录。 */
+const sampleViolation: SecurityViolationList['data'][number] = {
+  punish_id: '1206345041129',
+  title: '其它-假冒品牌',
+  reason: '商品信息违规',
+  impact: '扣分',
+  point: 2,
+  punish_time: 1735100000000,
+  status: 0,
+  status_text: '处罚中',
+};
 
 describe('SecurityCenter', () => {
   beforeEach(/* 重置 API 替身默认行为。 */ () => {
@@ -127,5 +141,102 @@ describe('SecurityCenter', () => {
     render(<SecurityCenter />);
     await screen.findByText(/闲鱼要求安全验证.*已暂停/);
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  });
+
+  test('违规商品默认不请求详情，点击查看商品后才展示名称与 ID', /* 断言按需读取不自动扇出且字段正确展示。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
+    securityMocks.fetchSecurityViolationDetail.mockResolvedValue({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '其它-猫将军《测试商品》' });
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    expect(securityMocks.fetchSecurityViolationDetail).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    await screen.findAllByText('其它-猫将军《测试商品》');
+    expect(screen.getAllByText('1108876813178').length).toBeGreaterThan(0);
+    expect(securityMocks.fetchSecurityViolationDetail).toHaveBeenCalledTimes(1);
+    expect(securityMocks.fetchSecurityViolationDetail).toHaveBeenCalledWith(
+      { cookie_id: 'account-1', punish_id: 1206345041129 },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
+  test('无关联商品时展示无关联商品占位', /* 断言空商品字段走占位文案。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
+    securityMocks.fetchSecurityViolationDetail.mockResolvedValue({ punish_id: '1206345041129', item_id: '', item_title: '' });
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    expect((await screen.findAllByText('无关联商品')).length).toBeGreaterThan(0);
+  });
+
+  test('查看商品失败后普通错误可重试', /* 断言详情读取失败展示错误且重试成功。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
+    securityMocks.fetchSecurityViolationDetail.mockRejectedValueOnce(new Error('违规商品查询失败'));
+    securityMocks.fetchSecurityViolationDetail.mockResolvedValue({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '其它-猫将军《测试商品》' });
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    await screen.findAllByText('违规商品查询失败');
+    fireEvent.click(screen.getAllByRole('button', { name: '重试' })[0]);
+    await screen.findAllByText('其它-猫将军《测试商品》');
+    expect(securityMocks.fetchSecurityViolationDetail).toHaveBeenCalledTimes(2);
+  });
+
+  test('查看商品遇到账号阻断时不提供重试', /* 断言详情阻断类错误同样不引导用户重试。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
+    securityMocks.fetchSecurityViolationDetail.mockRejectedValue(Object.assign(new Error('平台暂停'), { code: 'platform_risk_verification' }));
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    await screen.findAllByText(/平台暂停.*已暂停/);
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
+  });
+
+  test('一条违规商品读取完成前禁用其他行的查看按钮', /* 断言不会连续发起多条详情请求，完成后恢复可用。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation, { ...sampleViolation, punish_id: '1206345041130' }], total: 2 });
+    // finish 完成首条详情请求。
+    let finish: (detail: { /** punish_id 是违规编号。 */ punish_id: string; /** item_id 是商品 ID。 */ item_id: string; /** item_title 是商品名称。 */ item_title: string }) => void = /* 占位实现，由 Promise 替换。 */ () => undefined;
+    securityMocks.fetchSecurityViolationDetail.mockReturnValue(new Promise(/* resolve 是首条请求的完成函数。 */ (resolve) => { finish = resolve; }));
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    // others 是另一条违规的桌面与手机按钮。
+    const others = await screen.findAllByRole('button', { name: '查看商品' });
+    expect(others.length).toBeGreaterThan(0);
+    others.forEach(/* button 是另一条违规的查看按钮。 */ (button) => {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(button);
+    });
+    expect(securityMocks.fetchSecurityViolationDetail).toHaveBeenCalledTimes(1);
+    finish({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '测试商品' });
+    await screen.findAllByText('测试商品');
+    screen.getAllByRole('button', { name: '查看商品' }).forEach(/* button 是恢复可用的查看按钮。 */ (button) => expect((button as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  test('翻页加载期间禁用旧列表的查看按钮', /* 断言不为即将消失的行请求平台。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(96), data: [sampleViolation], total: 40, has_next: true });
+    securityMocks.fetchSecurityViolations.mockReturnValue(new Promise(/* 第二页始终未返回。 */ () => undefined));
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await waitFor(/* 等待旧行按钮被禁用。 */ () => {
+      screen.getAllByRole('button', { name: '查看商品' }).forEach(/* button 是旧列表的查看按钮。 */ (button) => expect((button as HTMLButtonElement).disabled).toBe(true));
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    expect(securityMocks.fetchSecurityViolationDetail).not.toHaveBeenCalled();
+  });
+
+  test('切换账号后清空已加载的违规商品详情', /* 断言详情缓存不会跨账号残留。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
+    securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(88));
+    securityMocks.fetchSecurityViolationDetail.mockResolvedValue({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '其它-猫将军《测试商品》' });
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    await screen.findAllByText('其它-猫将军《测试商品》');
+    fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'account-2' } });
+    await screen.findByText('88');
+    await waitFor(/* 等待旧账号商品详情被清空。 */ () => {
+      expect(screen.queryByText('其它-猫将军《测试商品》')).toBeNull();
+    });
   });
 });

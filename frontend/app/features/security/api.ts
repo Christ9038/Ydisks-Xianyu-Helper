@@ -1,7 +1,7 @@
 // 安全中心（闲气值 + 违规记录）只读查询。
 import { ApiError, type RequestControlOptions } from '../../../shared/http/client';
 import { contractClient, runContractRequest } from '../../../shared/api-contract/client';
-import type { SecurityViolationListTransport, SecurityViolationTransport } from '../../../shared/api-contract/security';
+import type { SecurityViolationDetailTransport, SecurityViolationListTransport, SecurityViolationTransport } from '../../../shared/api-contract/security';
 
 export type * from './types';
 
@@ -9,6 +9,8 @@ export type * from './types';
 export type SecurityViolation = SecurityViolationTransport;
 /** SecurityViolationList 是违规列表查询的稳定响应。 */
 export type SecurityViolationList = SecurityViolationListTransport;
+/** SecurityViolationDetail 表示某条违规关联的商品名称与商品 ID。 */
+export type SecurityViolationDetail = SecurityViolationDetailTransport;
 /** AccountOption 是账号选择器使用的账号摘要。 */
 export interface AccountOption {
   /** id 是账号标识。 */
@@ -37,6 +39,14 @@ export interface SecurityViolationQuery {
   status?: string;
 }
 
+/** SecurityViolationDetailQuery 是单条违规详情查询参数。 */
+export interface SecurityViolationDetailQuery {
+  /** cookie_id 是要查询的账号标识。 */
+  cookie_id: string;
+  /** punish_id 是平台违规编号（正整数）。 */
+  punish_id: number;
+}
+
 /** 违规状态筛选项。 */
 export const VIOLATION_STATUS_TABS: ReadonlyArray<ViolationStatusTab> = [
   { value: '', label: '全部' },
@@ -52,6 +62,16 @@ export const fetchSecurityViolations = async (query: SecurityViolationQuery, opt
     signal,
   }), options);
   return response;
+};
+
+/** fetchSecurityViolationDetail 按需读取单条违规关联的商品名称与商品 ID；只应在用户点击查看时调用。 */
+export const fetchSecurityViolationDetail = async (query: SecurityViolationDetailQuery, options?: RequestControlOptions): Promise<SecurityViolationDetail> => {
+  // response 是违规详情的传输响应。
+  const response = await runContractRequest(/* signal 是本次违规详情请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/security/violations/detail', {
+    params: { query: { cookie_id: query.cookie_id, punish_id: query.punish_id } },
+    signal,
+  }), options);
+  return response.data;
 };
 
 /** ACCOUNT_BLOCKED_CODES 是账号查询已暂停、重试无效的服务端错误码。 */

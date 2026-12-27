@@ -1,6 +1,33 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { ApiError } from '../../../shared/http/client';
-import { isAccountBlockedError } from './api';
+
+// getMock 记录违规详情请求路径与参数。
+const { getMock } = vi.hoisted(/* contractMocksFactory 创建契约 GET 替身。 */ () => ({ getMock: vi.fn() }));
+
+vi.mock('../../../shared/api-contract/client', /* contractModuleFactory 提供违规详情适配所需契约替身。 */ () => ({
+  // contractClient 暴露违规详情适配使用的 GET 方法。
+  contractClient: { GET: getMock },
+  // runContractRequest 执行适配器构造的 GET 动作并透传成功响应。
+  runContractRequest: /* executeMock 执行契约请求动作。 */ async (/* execute 是适配器构造的请求动作。 */ execute: (signal: AbortSignal) => Promise<{ /** data 是成功响应体。 */ data?: unknown; /** error 是失败响应体。 */ error?: unknown }>) => {
+    // result 是契约请求动作返回的原始响应。
+    const result = await execute(new AbortController().signal);
+    if (result.error) throw new Error('contract-error');
+    return result.data;
+  },
+}));
+
+import { fetchSecurityViolationDetail, isAccountBlockedError } from './api';
+
+describe('fetchSecurityViolationDetail', /* 违规详情请求适配用例集合。 */ () => {
+  test('携带账号与数字违规编号请求详情并返回 data', /* 验证详情路径、查询参数与响应解包。 */ async () => {
+    getMock.mockResolvedValue({ data: { success: true, data: { punish_id: '1206345041129', item_id: '1108876813178', item_title: '测试商品' } } });
+    await expect(fetchSecurityViolationDetail({ cookie_id: 'account-1', punish_id: 1206345041129 })).resolves.toEqual({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '测试商品' });
+    expect(getMock).toHaveBeenCalledWith('/api/v1/security/violations/detail', {
+      params: { query: { cookie_id: 'account-1', punish_id: 1206345041129 } },
+      signal: expect.any(AbortSignal),
+    });
+  });
+});
 
 describe('isAccountBlockedError', /* 账号阻断错误识别用例集合。 */ () => {
   test.each([

@@ -135,6 +135,12 @@ func (m *SecurityMonitor) scan(ctx context.Context) {
 // 项目所有者批准的例外：账号因消息 Token 风控停止重连（account_token_risk）时仍按间隔扫描，
 // 以便及时发现违规并下架其他账号的同款商品；扫描请求自身遇到风控仍由 hold 停止。
 func (m *SecurityMonitor) scanAccount(ctx context.Context, cookieID string) {
+	// release、acquireErr 是同账号请求的释放函数及停机时等待被取消的错误。
+	release, acquireErr := m.hold.acquire(ctx, cookieID)
+	if acquireErr != nil {
+		return
+	}
+	defer release()
 	// cause 是账号仍处于阻断时的触发错误。
 	cause := m.hold.Cause(ctx, cookieID)
 	// 跳过已暂停的账号，避免对用户主动暂停的账号发起平台请求。
@@ -332,6 +338,24 @@ type SecurityHold struct {
 	mu sync.Mutex
 	// blocks 按账号保存阻断事实。
 	blocks map[string]*securityBlock
+	// gates 按账号标识保存容量为 1 的信号量（chan struct{}），使同账号的后台扫描与页面查询逐个执行；只为本地已存在的账号创建。
+	gates sync.Map
+}
+
+// acquire 等待同账号前一个安全中心请求结束，返回释放函数；ctx 先结束时返回其错误。
+// 取得后才读取凭证并检查阻断：排队中的请求不会在前一个触发风控后继续发出，也不会用过期凭证覆盖已轮换的 Cookie。
+// 持有期间会执行平台请求，因此不得在持有 mu 或账号凭证锁时等待：先取本信号量，再短暂持有这些锁。
+func (h *SecurityHold) acquire(ctx context.Context, accountID string) (func(), error) {
+	// stored 是账号对应的信号量，首次使用时创建。
+	stored, _ := h.gates.LoadOrStore(accountID, make(chan struct{}, 1))
+	// gate 是类型还原后的信号量。
+	gate := stored.(chan struct{})
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // NewSecurityHold 创建安全中心轮询阻断记录。
