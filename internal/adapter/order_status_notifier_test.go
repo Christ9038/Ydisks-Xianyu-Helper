@@ -88,13 +88,14 @@ func TestOrderRefundObserverNotificationAndFallback(t *testing.T) {
 		CookieID:  "cid",
 		OldStatus: "shipped",
 		NewStatus: "refunding",
+		Version:   3,
 	})
 
 	// 等待异步通知到达。
 	select {
 	// alert 保存异步投递的通知参数快照。
 	case alert := <-recorder.refunds:
-		if alert.IdempotencyKey != "refund:202600001234:refunding" || alert.AccountID != "cid" || alert.OrderID != "202600001234" || alert.Title != "订单退款中" {
+		if alert.IdempotencyKey != "refund:202600001234:refunding:v3" || alert.AccountID != "cid" || alert.OrderID != "202600001234" || alert.Title != "订单退款中" {
 			t.Fatalf("退款通知标识错误：%+v", alert)
 		}
 		if alert.ItemID != "item-99" || alert.BuyerID != "buyer-77" || alert.Amount != "42.50" {

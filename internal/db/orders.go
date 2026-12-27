@@ -367,6 +367,7 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 				BuyerID:   current.BuyerID,
 				Amount:    current.Amount,
 				Quantity:  current.Quantity,
+				Version:   version + 1,
 			}, nil
 		}
 		if attempt+1 < maxOrderUpsertRetries {

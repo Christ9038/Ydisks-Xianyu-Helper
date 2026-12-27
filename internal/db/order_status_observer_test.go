@@ -25,7 +25,8 @@ func TestOrderEnteredRefundOrCancel(t *testing.T) {
 		{name: "已发货进入退款中触发", oldStatus: "shipped", newStatus: "refunding", want: true},
 		{name: "待发货进入已取消触发", oldStatus: "pending_ship", newStatus: "cancelled", want: true},
 		{name: "重复退款中不触发", oldStatus: "refunding", newStatus: "refunding", want: false},
-		{name: "退款中变已取消不重复触发", oldStatus: "refunding", newStatus: "cancelled", want: false},
+		{name: "退款中变已取消触发", oldStatus: "refunding", newStatus: "cancelled", want: true},
+		{name: "已取消变退款中不触发", oldStatus: "cancelled", newStatus: "refunding", want: false},
 		{name: "已完成不触发", oldStatus: "shipped", newStatus: "completed", want: false},
 	}
 	// tc 保存当前状态迁移用例。
@@ -59,13 +60,14 @@ func TestOrderStatusObserverTransactionSafety(t *testing.T) {
 		events = append(events, change)
 	})
 
-	// 首见直接写入 refunding（unknown -> refunding）不应触发。
+	// 首见直接写入 refunding（unknown -> refunding）以首次同步标记回调，由接收方决定是否提醒。
 	if err := store.Orders.Upsert(ctx, "ord-hist", OrderUpsertOpts{CookieID: "acc-1", OrderStatus: "refunding"}); err != nil {
 		t.Fatalf("写入历史订单失败: %v", err)
 	}
-	if len(events) != 0 {
-		t.Fatalf("首见未知订单进入退款不应触发，实际收到 %d 条", len(events))
+	if len(events) != 1 || !events[0].Imported {
+		t.Fatalf("首见退款订单应标记为首次同步，实际=%+v", events)
 	}
+	events = nil
 
 	// 已存在订单从 shipped 进入 refunding 应触发一次。
 	// err 保存订单初始化写入错误。
@@ -76,7 +78,7 @@ func TestOrderStatusObserverTransactionSafety(t *testing.T) {
 	if err := store.Orders.Upsert(ctx, "ord-live", OrderUpsertOpts{CookieID: "acc-1", OrderStatus: "refunding", Amount: "18.00"}); err != nil {
 		t.Fatalf("更新订单为退款中失败: %v", err)
 	}
-	if len(events) != 1 || events[0].OrderID != "ord-live" || events[0].NewStatus != "refunding" {
+	if len(events) != 1 || events[0].OrderID != "ord-live" || events[0].NewStatus != "refunding" || events[0].Imported || events[0].Version <= 1 {
 		t.Fatalf("预期 ord-live 触发退款中通知，实际=%+v", events)
 	}
 
@@ -173,7 +175,7 @@ func TestOrderStatusObserverFiresAfterUnitOfWorkCommit(t *testing.T) {
 	singleErr := store.OrderWrites.WithTransaction(ctx, func(transaction *OrderWriteTransaction) error {
 		return transaction.UpsertOrder(ctx, "ord-uow", OrderUpsertOpts{CookieID: "acc-1", OrderStatus: "cancelled"})
 	})
-	if singleErr != nil || len(events) != 1 {
-		t.Fatalf("退款中进入已取消不应重复触发：err=%v events=%d", singleErr, len(events))
+	if singleErr != nil || len(events) != 2 || events[1].OldStatus != "refunding" || events[1].Version <= events[0].Version {
+		t.Fatalf("退款中进入已取消应再触发一次：err=%v events=%d", singleErr, len(events))
 	}
 }
