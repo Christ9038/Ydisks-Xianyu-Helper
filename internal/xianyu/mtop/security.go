@@ -381,9 +381,11 @@ var punishParameter = regexp.MustCompile(`(?i)punish_?ids?\b`)
 // punishWord 匹配 punish 字样。
 var punishWord = regexp.MustCompile(`(?i)punish`)
 
-// linkLike 匹配链接的各种写法（含编码与 JSON 转义形式）：双斜杠、punish 路径、带查询串的 punish 地址，以及后接路径或查询串的常见域名。
-// 普通斜杠、点号字段名（req.data.punishId/biz）与 Java 类名不是链接，不得匹配，否则普通拒绝会暂停账号；因此域名只认平台使用的常见后缀。
-var linkLike = regexp.MustCompile(`(?i)(\\?/){2}|(%2f){2}|(/|%2f)punish\b|punish(\?|%3f)|[a-z0-9-]\.(com|cn|net)(:\d+)?(\\?/|\?|%2f|%3f)`)
+// linkLike 按结构特征识别链接，不依赖具体域名或页面名：双斜杠（含 JSON 转义）、百分号编码、查询参数、
+// 以斜杠开头的路径、名为 punish 的路径段、平台常见后缀的域名，以及多级域名后接参数名以外的 punish 页面（punishPage）。
+// 普通斜杠、点号字段名（req.data.punishId/biz）与 Java 类名不是链接，不得匹配，否则普通拒绝会暂停账号。
+var linkLike = regexp.MustCompile(`(?i)(\\?/){2}|%[0-9a-f]{2}|[?&][\w.-]+=|punish\?|/punish\b|(^|::|["'=(\s])\\?/\w|` +
+	`[a-z0-9-]\.(com|cn|net)(:\d+)?\\?/|([\w-]+\.){2,}[\w-]+(:\d+)?\\?/.*punish([^i_]|i[^d]|_[^i])`)
 
 // violationDetailFailureRet 返回用于失败分类的返回标记：统一风控识别会把任何含 punish 的文本当作安全验证，
 // 而本接口的参数名就是 punishId，编号无效等普通拒绝不得因此暂停账号。规则按顺序只有三条：
@@ -427,7 +429,7 @@ func (c *ClientImpl) classifiableDetailRet(ret []string) []string {
 
 // securityDecodeFailure 分类安全中心接口无法解析的响应 resp，避免漏掉平台拦截而继续请求。
 // ret 是解析失败前已取得的返回标记，data 类型不符时仍然有效；没有拦截标记且正文 raw 是网页时，按最终地址与正文识别登录页或验证页。
-// 识别顺序为登录页地址、网页中的拦截特征、HTTP 401：登录页常内嵌验证码脚本，先按地址识别才能触发自动续期；
+// 识别顺序为网页地址、网页中的拦截特征、HTTP 401：登录页常内嵌验证码脚本，先按地址识别才能触发自动续期；
 // 以 401 返回的验证页必须算风控，否则会在风控期间继续发起续期。
 // 日志只记录主机名，路径、查询参数与正文只在内存中匹配，不进入日志或错误文本；JSON 正文不参与匹配，因为正常违规数据本身含 punish 字样。
 func (c *ClientImpl) securityDecodeFailure(api string, resp *http.Response, ret []string, raw []byte, cause error) error {
@@ -443,10 +445,11 @@ func (c *ClientImpl) securityDecodeFailure(api string, resp *http.Response, ret 
 	}
 	// html 表示正文是网页。
 	html := bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<"))
-	if html && isPlatformLoginPage(host, path) {
-		kind = MTopErrorSessionExpired
-	} else if html {
-		kind = platformBlockKind([]string{path, string(raw)})
+	if html {
+		kind = platformPageKind(host, path)
+		if kind == "" {
+			kind = platformBlockKind([]string{path, string(raw)})
+		}
 	}
 	if kind == "" && resp.StatusCode == http.StatusUnauthorized {
 		kind = MTopErrorSessionExpired
