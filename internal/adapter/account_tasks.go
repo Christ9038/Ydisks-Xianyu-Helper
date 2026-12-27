@@ -62,7 +62,7 @@ func (r *AccountTaskRepository) ListRuns(ctx context.Context, accountID string, 
 	for _, run := range runs {
 		result = append(result, automationapp.AccountTaskRun{
 			ID: run.ID, RunKey: run.RunKey, CookieID: run.CookieID, TaskType: run.TaskType, TargetID: run.TargetID,
-			RunDate: run.RunDate, Status: run.Status, SuccessCount: run.SuccessCount, FailedCount: run.FailedCount,
+			RunDate: run.RunDate, Status: run.Status, TotalCount: run.TotalCount, SuccessCount: run.SuccessCount, FailedCount: run.FailedCount,
 			ErrorMessage: run.ErrorMessage, NextRetryAt: run.NextRetryAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		})
 	}
@@ -103,11 +103,30 @@ func (r *AccountTaskRunner) RunAccountTask(ctx context.Context, accountID, taskT
 		return automationapp.TaskSummary{}, automationapp.ErrUnavailable
 	}
 	// summary、err 保存自动化中心结果及执行错误。
-	summary, err := r.center.RunAccountTask(ctx, accountID, taskType)
+	summary, err := r.center.StartAccountTask(ctx, accountID, taskType)
+	return accountTaskSummaryModel(summary), err
+}
+
+// ManualTasks 返回账号各类任务最近一次手动执行的非敏感状态。
+func (r *AccountTaskRunner) ManualTasks(accountID string) []automationapp.ManualTask {
+	if r == nil {
+		return nil
+	}
+	// result 是转换后的应用层状态。
+	var result []automationapp.ManualTask
+	// status 是当前待转换的任务状态。
+	for _, status := range r.center.ManualTasks(accountID) {
+		result = append(result, automationapp.ManualTask{Summary: accountTaskSummaryModel(status.Summary), Error: status.Error})
+	}
+	return result
+}
+
+// accountTaskSummaryModel 将自动化中心的执行统计转换为应用模型。
+func accountTaskSummaryModel(summary automation.AccountTaskSummary) automationapp.TaskSummary {
 	return automationapp.TaskSummary{
 		TaskType: summary.TaskType, Found: summary.Found, Success: summary.Success,
-		Failed: summary.Failed, Skipped: summary.Skipped, Message: summary.Message,
-	}, err
+		Failed: summary.Failed, Skipped: summary.Skipped, Message: summary.Message, InProgress: summary.InProgress,
+	}
 }
 
 var _ automationapp.Repository = (*AccountTaskRepository)(nil)

@@ -46,6 +46,14 @@ type accountTaskFlowRepository struct {
 	// pausedAfter 大于 0 时，从第 pausedAfter+1 次状态检查起报告账号已暂停；statusChecks 统计检查次数。
 	pausedAfter  int
 	statusChecks int
+	// progress、progressErr 保存续跑进度及读取错误；saveProgressErr、interruptErr 是进度与中断写入错误。
+	progress        db.AccountTaskProgress
+	progressErr     error
+	saveProgressErr error
+	interruptErr    error
+	// resumable、resumableErr 保存待续跑账号及查询错误。
+	resumable    []string
+	resumableErr error
 }
 
 // IsPaused 按预置次数模拟任务执行期间账号被用户暂停。
@@ -108,6 +116,31 @@ func (repository *accountTaskFlowRepository) FinishRun(context.Context, string, 
 	finishErr := repository.finishErrors[0]
 	repository.finishErrors = repository.finishErrors[1:]
 	return finishErr
+}
+
+// RunProgress 返回测试预置的续跑进度。
+func (repository *accountTaskFlowRepository) RunProgress(context.Context, string) (db.AccountTaskProgress, error) {
+	return repository.progress, repository.progressErr
+}
+
+// SaveRunProgress 返回测试预置的进度写入错误。
+func (repository *accountTaskFlowRepository) SaveRunProgress(context.Context, string, int, int, []string) error {
+	return repository.saveProgressErr
+}
+
+// InterruptRun 返回测试预置的中断写入错误。
+func (repository *accountTaskFlowRepository) InterruptRun(context.Context, string, int, int, string) error {
+	return repository.interruptErr
+}
+
+// RecoverOrphanedRuns 返回测试预置的恢复错误，成功时报告恢复一条。
+func (repository *accountTaskFlowRepository) RecoverOrphanedRuns(context.Context, string, string, int64) (int64, error) {
+	return 1, repository.resumableErr
+}
+
+// ResumableRunAccounts 返回测试预置的待续跑账号及查询错误。
+func (repository *accountTaskFlowRepository) ResumableRunAccounts(context.Context, string, string, int64) ([]string, error) {
+	return repository.resumable, repository.resumableErr
 }
 
 // MarkRateScan 返回测试预置的自动评价扫描时间写入错误。
@@ -391,7 +424,7 @@ func TestAccountTaskCoordinatorCoversPropagationAndRecoveryBranches(t *testing.T
 	blockedCoordinator := newAccountTaskFlowCoordinator(&accountTaskFlowRepository{runtimeDataErr: fingerprintErr}, &accountTaskFlowClient{})
 	blockedCoordinator.sessionExpired.Store("account", "fingerprint")
 	// blockedResultErr 保存会话阻断复核错误。
-	if _, blockedResultErr := blockedCoordinator.runConfiguredAccountTask(context.Background(), db.AccountTaskSettings{CookieID: "account"}, TaskAutoRate); !errors.Is(blockedResultErr, fingerprintErr) {
+	if _, blockedResultErr := blockedCoordinator.runConfiguredAccountTask(context.Background(), db.AccountTaskSettings{CookieID: "account"}, TaskAutoRate, beijingNow()); !errors.Is(blockedResultErr, fingerprintErr) {
 		t.Fatalf("会话阻断复核错误=%v", blockedResultErr)
 	}
 	// finishError、quarantineError 保存两次任务终态写入错误。

@@ -196,6 +196,10 @@ func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) 
 	if IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
 		return nil, err
 	}
+	// 调用方已取消时备用接口同样无法发出，直接返回主接口的取消原因。
+	if ctx.Err() != nil {
+		return nil, err
+	}
 	// primaryErr 用于本次流程后续判断的primaryErr
 	primaryErr := err
 	if strings.TrimSpace(updated) == "" {

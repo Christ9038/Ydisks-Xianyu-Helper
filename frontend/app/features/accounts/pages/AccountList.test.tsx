@@ -144,17 +144,15 @@ vi.mock('../components/AccountAISettingsModal', /* aiModalMockFactory 提供 AI 
   AccountAISettingsModal: /* AccountAISettingsModalMock 表示 AI 设置弹窗替身。 */ () => null,
 }));
 
-vi.mock('../components/AccountAutomationModal', /* automationModalMockFactory 提供账号任务弹窗替身。 */ () => ({
-  default: /* AccountAutomationModalMock 表示账号自动化弹窗替身。 */ () => null,
-}));
-
 import AccountListPage from './AccountList';
 
 // InjectedEditModal 是应用壳注入的编辑弹窗替身，展示当前编辑账号以验证注入与 props 透传。
 const InjectedEditModal: React.FC<any> = (props /* props 表示编辑弹窗收到的账号与回调。 */) => <div data-testid="edit-modal">{props.account.nickname}</div>;
 
+// AutomationModalStub 是应用壳注入的账号自动任务弹窗替身。
+const AutomationModalStub: React.FC = () => null;
 // AccountList 是注入编辑弹窗替身后的被测页面，保持既有用例的渲染写法不变。
-const AccountList: React.FC = () => <AccountListPage accountEditModal={InjectedEditModal} />;
+const AccountList: React.FC = () => <AccountListPage accountAutomationModal={AutomationModalStub} accountEditModal={InjectedEditModal} />;
 
 describe('AccountList 页面组合行为', /* 当前回调验证账号列表页面的搜索、删除、资料和二维码流程。 */ () => {
   beforeEach(/* 当前回调重置账号页面 API、请求门禁和浏览器提示替身。 */ () => {
@@ -187,7 +185,7 @@ describe('AccountList 页面组合行为', /* 当前回调验证账号列表页�
   test('在线聊天入口向应用壳转发目标账号', /* 当前回调验证账号页面把聊天跳转目标传给应用壳。 */ () => {
     // onOpenChat 是应用壳聊天跳转回调的测试替身。
     const onOpenChat = vi.fn();
-    render(<AccountListPage accountEditModal={InjectedEditModal} onOpenChat={onOpenChat} />);
+    render(<AccountListPage accountAutomationModal={AutomationModalStub} accountEditModal={InjectedEditModal} onOpenChat={onOpenChat} />);
     fireEvent.click(screen.getAllByText('在线聊天')[0]);
     expect(onOpenChat).toHaveBeenCalledWith('account-1');
   });
@@ -207,7 +205,7 @@ describe('AccountList 页面组合行为', /* 当前回调验证账号列表页�
     };
     // PendingModal 是永不完成加载的懒加载组件，用于停留在 Suspense 占位状态。
     const PendingModal = React.lazy(/* 加载永不完成。 */ () => new Promise<PendingModalModule>(/* 不 resolve 以保持挂起。 */ () => undefined));
-    render(<AccountListPage accountEditModal={PendingModal} />);
+    render(<AccountListPage accountAutomationModal={AutomationModalStub} accountEditModal={PendingModal} />);
     fireEvent.click(screen.getAllByText('编辑')[0]);
     expect(await screen.findByRole('status', { name: '正在加载编辑弹窗' })).toBeTruthy();
   });

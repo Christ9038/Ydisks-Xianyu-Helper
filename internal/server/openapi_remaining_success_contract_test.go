@@ -953,6 +953,11 @@ func (contractAccountTasksPort) ListRuns(context.Context, string, int) ([]automa
 	return nil, nil
 }
 
+// ManualTasks 返回一个执行中与一个失败的手动任务，覆盖完整响应结构。
+func (contractAccountTasksPort) ManualTasks(string) []automationapp.ManualTask {
+	return []automationapp.ManualTask{{Summary: automationapp.TaskSummary{TaskType: automationapp.TaskAutoRate, InProgress: true}}, {Summary: automationapp.TaskSummary{TaskType: automationapp.TaskAutoFlower}, Error: "平台暂不可用"}}
+}
+
 // Run 返回包含一个成功动作的任务摘要。
 func (contractAccountTasksPort) Run(context.Context, string, string) (automationapp.TaskSummary, error) {
 	return automationapp.TaskSummary{TaskType: automationapp.TaskAutoRate, Success: 1}, nil

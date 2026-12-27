@@ -3364,6 +3364,8 @@ export interface components {
             target_id: string;
             run_date: string;
             status: string;
+            /** @description 本次运行发现的目标总数，未记录时为 0 */
+            total_count?: number;
             success_count: number;
             failed_count: number;
             error_message: string;
@@ -3373,6 +3375,13 @@ export interface components {
         };
         AccountTaskRunsResponse: {
             runs: components["schemas"]["AccountTaskRunResponse"][];
+            /** @description 各类任务最近一次手动执行的状态，服务重启后清空 */
+            manual_tasks: components["schemas"]["AccountManualTaskResponse"][];
+        };
+        AccountManualTaskResponse: {
+            summary: components["schemas"]["AccountTaskSummaryResponse"];
+            /** @description 执行失败原因，成功或执行中为空 */
+            error: string;
         };
         AccountTaskSummaryResponse: {
             /** @enum {string} */
@@ -3382,6 +3391,8 @@ export interface components {
             failed: number;
             skipped: number;
             message?: string;
+            /** @description 任务仍在后台执行，应通过运行记录查询进度 */
+            in_progress?: boolean;
         };
         AccountTaskRunResponseEnvelope: {
             success: boolean;
@@ -5998,7 +6009,10 @@ export interface operations {
     };
     getApiV1AccountTasksBycidRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 返回的最近记录数，默认 20 */
+                limit?: number;
+            };
             header?: never;
             path: {
                 cid: string;

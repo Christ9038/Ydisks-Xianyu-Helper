@@ -37,21 +37,25 @@ type AccountTaskSettings struct {
 
 // AccountTaskRun 用于本次流程后续判断的账号任务运行
 type AccountTaskRun struct {
-	ID           int64  `json:"id"`
-	RunKey       string `json:"run_key"`
-	CookieID     string `json:"account_id"`
-	TaskType     string `json:"task_type"`
-	TargetID     string `json:"target_id"`
-	RunDate      string `json:"run_date"`
-	Status       string `json:"status"`
+	ID       int64  `json:"id"`
+	RunKey   string `json:"run_key"`
+	CookieID string `json:"account_id"`
+	TaskType string `json:"task_type"`
+	TargetID string `json:"target_id"`
+	RunDate  string `json:"run_date"`
+	Status   string `json:"status"`
+	// TotalCount 是本次运行发现的目标总数；尚未取得目标列表或任务不记录时为 0。
+	TotalCount   int    `json:"total_count"`
 	SuccessCount int    `json:"success_count"`
 	FailedCount  int    `json:"failed_count"`
 	ErrorMessage string `json:"error_message"`
 	// AttemptCount 是包含首次执行在内的累计执行次数，用于限制自动和人工重试。
-	AttemptCount int   `json:"-"`
-	NextRetryAt  int64 `json:"next_retry_at"`
-	StartedAt    int64 `json:"started_at"`
-	FinishedAt   int64 `json:"finished_at"`
+	AttemptCount int `json:"-"`
+	// AutoResume 仅用于领取：为 true 时登记自动续跑，直到运行成功、转人工核对或重试次数用尽。
+	AutoResume  bool  `json:"-"`
+	NextRetryAt int64 `json:"next_retry_at"`
+	StartedAt   int64 `json:"started_at"`
+	FinishedAt  int64 `json:"finished_at"`
 }
 
 // AccountTaskStore 用于本次流程后续判断的账号任务Store
@@ -355,17 +359,17 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 	// retryCondition 限制累计执行次数、冷却时间，并排除已明确标记为永久失败的运行记录。
 	retryCondition := "attempt_count<? AND next_retry_at<=? AND error_message NOT LIKE ?"
 	// args 保存更新时间、运行键、最大执行次数、当前时间和永久失败前缀参数。
-	args := []any{now, run.RunKey, accountTaskMaxAttempts, now, NoRetryErrorPrefix + "%"}
+	args := []any{now, boolInt(run.AutoResume), run.RunKey, accountTaskMaxAttempts, now, NoRetryErrorPrefix + "%"}
 	if immediate {
 		retryCondition = "attempt_count<? AND error_message NOT LIKE ?"
-		args = []any{now, run.RunKey, accountTaskMaxAttempts, NoRetryErrorPrefix + "%"}
+		args = []any{now, boolInt(run.AutoResume), run.RunKey, accountTaskMaxAttempts, NoRetryErrorPrefix + "%"}
 	}
 	// res、err 用于本次流程后续判断的res、err
 	// staleBefore 是中断运行的判定时刻：进程在执行期间退出会把记录永久留在 running，超过该时长后允许重新领取。
 	staleBefore := now - accountTaskStaleRunningSeconds
 	args = append(args, accountTaskMaxAttempts, staleBefore)
 	// res、err 是重领更新结果及数据库错误。
-	res, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status='running',attempt_count=attempt_count+1,started_at=?,finished_at=0,error_message=''
+	res, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status='running',attempt_count=attempt_count+1,started_at=?,finished_at=0,error_message='',resume_pending=CASE WHEN ?=1 THEN 1 ELSE resume_pending END
 		WHERE run_key=? AND ((status='failed' AND `+retryCondition+`) OR (status='running' AND attempt_count<? AND started_at<?))`, args...)
 	if err != nil {
 		return false, err
@@ -376,9 +380,9 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 	}
 	// query 用于本次流程后续判断的查询
 	query := dialectInsertIgnorePrefix(s.Dialect) + ` INTO account_task_runs
-		(run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,error_message,attempt_count,next_retry_at,started_at,finished_at)
-		VALUES(?,?,?,?,?,'running',0,0,'',1,0,?,0)` + dialectInsertIgnore(s.Dialect, []string{"run_key"})
-	res, err = s.DB.ExecContext(ctx, query, run.RunKey, run.CookieID, run.TaskType, run.TargetID, run.RunDate, now)
+		(run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,error_message,attempt_count,next_retry_at,started_at,finished_at,resume_pending)
+		VALUES(?,?,?,?,?,'running',0,0,'',1,0,?,0,?)` + dialectInsertIgnore(s.Dialect, []string{"run_key"})
+	res, err = s.DB.ExecContext(ctx, query, run.RunKey, run.CookieID, run.TaskType, run.TargetID, run.RunDate, now, boolInt(run.AutoResume))
 	if err != nil {
 		return false, err
 	}
@@ -404,8 +408,9 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 // FinishRun 封装Finish运行业务协调。
 func (s *AccountTaskStore) FinishRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error {
 	// err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status=?,success_count=?,failed_count=?,error_message=?,next_retry_at=CASE WHEN ?='failed' AND attempt_count>=? THEN 0 ELSE ? END,finished_at=? WHERE run_key=?`,
-		status, success, failed, message, status, accountTaskMaxAttempts, nextRetryAt, time.Now().UTC().Unix(), runKey)
+	_, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status=?,success_count=?,failed_count=?,error_message=?,next_retry_at=CASE WHEN ?='failed' AND attempt_count>=? THEN 0 ELSE ? END,
+		resume_pending=CASE WHEN ?='failed' THEN resume_pending ELSE 0 END,finished_at=? WHERE run_key=?`,
+		status, success, failed, message, status, accountTaskMaxAttempts, nextRetryAt, status, time.Now().UTC().Unix(), runKey)
 	return err
 }
 
@@ -429,7 +434,7 @@ func (s *AccountTaskStore) RecentRuns(ctx context.Context, cookieID string, limi
 		limit = 20
 	}
 	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_key,cookie_id,task_type,target_id,run_date,status,total_count,success_count,failed_count,
 		error_message,attempt_count,next_retry_at,started_at,finished_at FROM account_task_runs WHERE cookie_id=? ORDER BY id DESC LIMIT ?`, cookieID, limit)
 	if err != nil {
 		return nil, err
@@ -442,7 +447,7 @@ func (s *AccountTaskStore) RecentRuns(ctx context.Context, cookieID string, limi
 		var row AccountTaskRun
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&row.ID, &row.RunKey, &row.CookieID, &row.TaskType, &row.TargetID, &row.RunDate,
-			&row.Status, &row.SuccessCount, &row.FailedCount, &row.ErrorMessage, &row.AttemptCount, &row.NextRetryAt,
+			&row.Status, &row.TotalCount, &row.SuccessCount, &row.FailedCount, &row.ErrorMessage, &row.AttemptCount, &row.NextRetryAt,
 			&row.StartedAt, &row.FinishedAt); err != nil {
 			return nil, err
 		}

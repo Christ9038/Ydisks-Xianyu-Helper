@@ -343,3 +343,22 @@ func TestPacingTransportRoundTripTimeout(t *testing.T) {
 		t.Fatal("响应体关闭后应释放往返 Context")
 	}
 }
+
+// TestPacingTransportCanceledWaitIsNotSent 验证排队期间取消的请求可识别为未发出，且不会到达下层传输。
+func TestPacingTransportCanceledWaitIsNotSent(t *testing.T) {
+	// ctx、cancel 是已取消的调用上下文。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// request、requestErr 是发往非回环地址的请求。
+	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://platform.example/", nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	// transport 的下层传输为空，若被调用会直接崩溃。
+	transport := pacingTransport{pacer: NewPacer()}
+	// response、err 是排队取消后的返回。
+	response, err := transport.RoundTrip(request)
+	if response != nil || !errors.Is(err, ErrRequestNotSent) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+}

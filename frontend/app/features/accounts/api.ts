@@ -5,6 +5,7 @@ AccountBindingsResponse,
 AccountDetail,AccountSummaryResponse,
 AccountTaskRunResponseEnvelope,
 AccountTaskSettings,
+AccountTaskRunsResponse,
 AccountTaskSettingsResponse,
 ConsignProofMode,
 ManualTakeoverScope,
@@ -109,6 +110,10 @@ export const getAccountTaskSettings = async (id: string, options?: RequestContro
 // updateAccountTaskSettings 更新账号计划任务设置。
 export const updateAccountTaskSettings = async (id: string, settings: AccountTaskSettings, options?: RequestControlOptions): Promise<AccountTaskSettingsResponse> =>
 	runContractRequest(/* signal 控制账号计划任务更新的取消和超时。 */ signal => contractClient.PUT('/api/v1/account-tasks/{cid}', { params: { path: { cid: id } }, body: settings, signal }), options);
+
+// listAccountTaskRuns 读取账号最近的任务运行记录；只查询本地数据库，不请求闲鱼。
+export const listAccountTaskRuns = async (id: string, options?: RequestControlOptions): Promise<AccountTaskRunsResponse> =>
+	runContractRequest(/* signal 控制运行记录读取的取消和超时。 */ signal => contractClient.GET('/api/v1/account-tasks/{cid}/runs', { params: { path: { cid: id }, query: { limit: 100 } }, signal }), options);
 
 // runAccountTask 立即执行账号计划任务。
 export const runAccountTask = async (id: string, taskType: 'auto_rate' | 'auto_polish' | 'auto_flower', options?: RequestControlOptions): Promise<AccountTaskRunResponseEnvelope> =>

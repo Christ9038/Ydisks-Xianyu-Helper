@@ -13,6 +13,7 @@ getAllAISettings,
 getLongLoginSettings,
 passwordLogin,
 refreshAccountProfile,
+listAccountTaskRuns,
 runAccountTask,
 setLongLoginSettings,
 updateAccountAISettings,
@@ -189,6 +190,8 @@ test('account task APIs keep rating and polish account-scoped', async () => {
 	});
 	await runAccountTask('a1', 'auto_rate');
 	await runAccountTask('a1', 'auto_flower');
+	await listAccountTaskRuns('a1');
+	expect(fetchMock.mock.calls.at(-1)?.[0]).toBe('/api/v1/account-tasks/a1/runs?limit=100');
 	expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/account-tasks/a1');
 	expect(fetchMock.mock.calls[0][1].method).toBe('PUT');
 	// 保存请求必须携带求小红花开关，避免后端按“省略即保留”误判用户的关闭操作。

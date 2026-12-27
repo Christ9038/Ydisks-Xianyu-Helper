@@ -49,6 +49,9 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 	current := credential.cookieValue
 	// orderID 表示当前由买家确认收货 WebSocket 确认、可执行评价动作的订单。
 	for _, orderID := range orderIDs {
+		if ctx.Err() != nil {
+			return summary, fmt.Errorf("%w: %w", errAccountTaskInterrupted, ctx.Err())
+		}
 		// runKey 用于本次流程后续判断的运行Key
 		runKey := "rate:" + settings.CookieID + ":" + orderID
 		// claimed、err 用于本次流程后续判断的claimed、err
@@ -67,7 +70,11 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 		alreadyRated := rateErr != nil && mtop.IsRateAlreadyRatedErr(rateErr)
 		if !alreadyRated && (rateErr != nil || result == nil || !result.Success) {
 			// persistErr 保存动作失败前已收到的响应 Cookie，避免平台已轮换凭证却被错误路径丢弃。
-			_, persistErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, "", &credential)
+			_, persistErr := c.persistResponseCookie(ctx, settings.CookieID, current, "", &credential)
+			// 服务停止导致的取消：重复评价会被平台回答“已评价”并按成功收口，因此可以安全重领。
+			if ctx.Err() != nil && !stopsTaskBatch(rateErr) {
+				return summary, errors.Join(c.interruptOrderTask(ctx, runKey), persistErr)
+			}
 			// message 用于本次流程后续判断的消息
 			message := errorString(rateErr)
 			if result != nil && result.Message != "" {
@@ -102,7 +109,7 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 			responseCookies = result.UpdatedCookies
 		}
 		// updatedCookies、cookieErr 分别保存合并后的最新 Cookie 及其落库错误。
-		updatedCookies, cookieErr := c.persistTaskCookieSession(ctx, settings.CookieID, current, responseCookies, &credential)
+		updatedCookies, cookieErr := c.persistResponseCookie(ctx, settings.CookieID, current, responseCookies, &credential)
 		if cookieErr != nil {
 			return summary, c.quarantineAccountTaskRun(ctx, runKey, summary.Success+1, summary.Failed, cookieErr)
 		}
@@ -120,8 +127,11 @@ func (c *accountTaskCoordinator) runAutoRate(ctx context.Context, settings db.Ac
 		summary.Success++
 		c.logAutoRateResult(ctx, settings.CookieID, orderID, "success")
 	}
+	// saveCtx、cancel 保证本轮订单全部完成后的扫描时间写入不受服务停止影响。
+	saveCtx, cancel := newAccountTaskCompensationContext(ctx)
+	defer cancel()
 	// markErr 表示自动评价扫描时间写入失败；不能静默忽略，否则调度状态会永久滞后。
-	markErr := c.repository.MarkRateScan(ctx, settings.CookieID, time.Now().UTC().Unix())
+	markErr := c.repository.MarkRateScan(saveCtx, settings.CookieID, time.Now().UTC().Unix())
 	if markErr != nil {
 		return summary, fmt.Errorf("保存自动评价扫描时间: %w", markErr)
 	}
