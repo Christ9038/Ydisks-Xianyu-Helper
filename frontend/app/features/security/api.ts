@@ -54,13 +54,16 @@ export const VIOLATION_STATUS_TABS: ReadonlyArray<ViolationStatusTab> = [
   { value: '0', label: '处罚中' },
 ];
 
+/** SECURITY_REQUEST_TIMEOUT_MS 是安全中心查询的等待上限；同账号的查询要等后台违规扫描结束，扫描含节流与令牌重试，可能超过默认的 30 秒。 */
+const SECURITY_REQUEST_TIMEOUT_MS = 120_000;
+
 /** fetchSecurityViolations 查询指定账号的一页违规记录并附带闲气值。 */
 export const fetchSecurityViolations = async (query: SecurityViolationQuery, options?: RequestControlOptions): Promise<SecurityViolationList> => {
   // response 是违规列表的传输响应。
   const response = await runContractRequest(/* signal 是本次违规列表请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/security/violations', {
     params: { query: { cookie_id: query.cookie_id, page: query.page, page_size: query.page_size, status: query.status } },
     signal,
-  }), options);
+  }), { timeoutMs: SECURITY_REQUEST_TIMEOUT_MS, ...options });
   return response;
 };
 
@@ -70,7 +73,7 @@ export const fetchSecurityViolationDetail = async (query: SecurityViolationDetai
   const response = await runContractRequest(/* signal 是本次违规详情请求的超时与取消控制信号。 */ signal => contractClient.GET('/api/v1/security/violations/detail', {
     params: { query: { cookie_id: query.cookie_id, punish_id: query.punish_id } },
     signal,
-  }), options);
+  }), { timeoutMs: SECURITY_REQUEST_TIMEOUT_MS, ...options });
   return response.data;
 };
 

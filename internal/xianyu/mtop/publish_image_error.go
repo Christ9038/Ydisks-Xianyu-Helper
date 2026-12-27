@@ -40,6 +40,11 @@ func platformBlockKind(markers []string) MTopErrorKind {
 	return ""
 }
 
+// isPlatformLoginHost 判断小写主机名 host 是否为平台登录页；请求被重定向到这里说明登录已失效。
+func isPlatformLoginHost(host string) bool {
+	return host == "login.taobao.com" || host == "login.goofish.com"
+}
+
 // uploadResponseFailure 生成可展示的上传错误并记录安全的外部响应元数据。
 func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *http.Response, body []byte, fallback string) error {
 	// contentType 是去除参数的响应媒体类型。
@@ -66,7 +71,7 @@ func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *h
 	// kind、failure 保存调用方使用的稳定类别和可展示错误。
 	kind, failure := "invalid_response", errors.New(fallback)
 	switch {
-	case response.StatusCode == http.StatusUnauthorized || (html && (host == "login.taobao.com" || host == "login.goofish.com")):
+	case response.StatusCode == http.StatusUnauthorized || (html && isPlatformLoginHost(host)):
 		kind = "login_required"
 		failure = &MTopResponseError{API: "商品图片上传接口", Kind: MTopErrorSessionExpired, HTTPStatus: response.StatusCode}
 	case html && (host == "goofish.com" || strings.HasSuffix(host, ".goofish.com") ||
