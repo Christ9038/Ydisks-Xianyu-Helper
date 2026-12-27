@@ -374,7 +374,7 @@ func TestOrderRefundRequestLifecycleAndLimit(t *testing.T) {
 	f.dispatcher.now = func() time.Time { current = current.Add(time.Second); return current }
 	// index 是写入登记的序号。
 	for index := range refundNoticeLimit + 1 {
-		f.dispatcher.recordNotice(context.Background(), refundNoticeKey{accountID: "cid", orderID: fmt.Sprint(index)}, "m", 0)
+		f.dispatcher.recordNotice(context.Background(), refundNoticeKey{accountID: "cid", orderID: fmt.Sprint(index)}, "m", time.Time{}, 0)
 	}
 	if len(f.dispatcher.notices) != refundNoticeLimit {
 		t.Fatalf("登记数=%d", len(f.dispatcher.notices))

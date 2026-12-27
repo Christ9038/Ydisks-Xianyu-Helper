@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ const (
 	refundNoticeMessageLimit = 8
 	// refundNoticeLimit 是内存中缓存的退款提醒登记上限，超出后淘汰最早的一条，需要时从数据库读回。
 	refundNoticeLimit = 2048
+	// refundPendingSweepInterval 是检查待补发提醒的间隔；只查询本地数据库。
+	refundPendingSweepInterval = time.Minute
+	// refundPendingSweepLimit 是单次最多补发的条数。
+	refundPendingSweepLimit = 50
 	// refundNoticeSaveTimeout 限制登记写库时间；写库不受通知预算和关闭取消影响，避免已提醒的退款在重启后重复提醒。
 	refundNoticeSaveTimeout = 3 * time.Second
 )
@@ -46,16 +51,21 @@ type refundNoticeState struct {
 	statusMergeUntil time.Time
 	// cardMergeUntil 是退款卡片补报同一次退款时无需再提醒的截止时间，只用于没有发送时间的卡片；零值表示没有待合并的同步提醒。
 	cardMergeUntil time.Time
-	// pendingAt 是收到卡片但暂时无法确认为卖出订单或未能入队的时间；零值表示没有。
+	// pendingAt 是提醒待补发的登记时间：暂时无法确认为卖出订单，或未能入队；零值表示没有。
 	pendingAt time.Time
-	// unloaded 表示数据库内容未能读出，本登记只含本次运行的事实，写库前必须先补读合并。
+	// pendingIDs 是待补发的退款卡片消息 ID；与 messageIDs 分开，使卡片重推时仍可立即提醒。
+	pendingIDs []string
+	// cardSentAt 是上次提醒所对应卡片的平台发送时间；零值表示未知。
+	cardSentAt time.Time
+	// unloaded 表示数据库内容未能读出或本登记未能写入，写库前必须先补读合并。
 	unloaded bool
 }
 
 // requestCovered 判断退款卡片是否属于已提醒的退款。createdAt 是卡片的平台发送时间，未知时为零值；
-// refunding 表示本地订单仍处于退款中。满足任一条件即视为已提醒：消息 ID 处理过；
-// 发送时间（未知时取到达时间）早于上次提醒后的 refundNoticeMergeWindow，因此断线后迟到的卡片不会重复提醒；
-// 发送时间未知，但上次由订单同步提醒、尚未匹配到卡片且订单仍在退款中。
+// refunding 表示本地订单可能仍处于退款中。满足任一条件即视为已提醒：消息 ID 处理过；
+// 与上次提醒的卡片相比，平台发送时间晚不到 refundNoticeMergeWindow（两端都是平台时间，不受本机时钟偏差影响）；
+// 上次提醒没有卡片时间时，发送时间（未知时取到达时间）早于提醒后的 refundNoticeMergeWindow；
+// 发送时间未知，但上次由订单同步提醒、尚未匹配到卡片且订单可能仍在退款中。
 // 被合并的新消息 ID 会记下，之后重推同样不再提醒。调用方必须持有该订单的处理权。
 func (d *OrderRefundDispatcher) requestCovered(ctx context.Context, key refundNoticeKey, messageID string, createdAt time.Time, refunding bool) bool {
 	// state 是该订单上次提醒的登记。
@@ -66,17 +76,23 @@ func (d *OrderRefundDispatcher) requestCovered(ctx context.Context, key refundNo
 	if state.at.IsZero() {
 		return false
 	}
-	// occurredAt 是申请退款的时间；平台时间晚于本机时间时以本机为准。
-	occurredAt := d.now()
-	if !createdAt.IsZero() && createdAt.Before(occurredAt) {
-		occurredAt = createdAt
+	// now 是本机当前时间。
+	now := d.now()
+	// elapsed 是本卡片晚于上次提醒的时长；平台时间晚于本机时间时以本机为准。
+	elapsed := now.Sub(state.at)
+	if !createdAt.IsZero() && !state.cardSentAt.IsZero() {
+		elapsed = createdAt.Sub(state.cardSentAt)
+	} else if !createdAt.IsZero() && createdAt.Before(now) {
+		elapsed = createdAt.Sub(state.at)
 	}
-	if occurredAt.Sub(state.at) >= refundNoticeMergeWindow &&
-		(!createdAt.IsZero() || !refunding || !occurredAt.Before(state.cardMergeUntil)) {
+	if elapsed >= refundNoticeMergeWindow && (!createdAt.IsZero() || !refunding || !now.Before(state.cardMergeUntil)) {
 		return false
 	}
 	state.messageIDs = appendRefundMessageID(state.messageIDs, messageID)
 	state.cardMergeUntil = time.Time{}
+	if state.cardSentAt.IsZero() {
+		state.cardSentAt = createdAt
+	}
 	d.storeNotice(ctx, key, state)
 	return true
 }
@@ -95,43 +111,124 @@ func (d *OrderRefundDispatcher) consumeStatusMerge(ctx context.Context, key refu
 	return covered
 }
 
-// requestPending 返回该订单是否有尚未提醒的退款卡片；登记无法读出时按有处理，宁可多提醒也不漏提醒。
-func (d *OrderRefundDispatcher) requestPending(ctx context.Context, key refundNoticeKey) bool {
-	// state 是该订单的登记。
+// recordPending 登记一次未能发出的退款提醒，由 sweepPending 在订单确认后补发；reason 说明原因，messageID 可为空。
+func (d *OrderRefundDispatcher) recordPending(ctx context.Context, key refundNoticeKey, messageID, reason string) {
+	d.logger.Info("退款通知未发出，已登记，确认订单为退款中或已取消后自动补发", "account", key.accountID, "order_id", logsafe.ID(key.orderID), "reason", reason)
+	// state 是该订单的登记；重复推送保留首次登记的时间。
 	state := d.loadNotice(ctx, key)
-	return state.unloaded || !state.pendingAt.IsZero()
-}
-
-// recordPending 登记一张暂时无法确认为卖出订单或未能入队的退款卡片，reason 说明原因；订单首次同步为退款中时补发。
-func (d *OrderRefundDispatcher) recordPending(ctx context.Context, key refundNoticeKey, reason string) {
-	d.logger.Info("退款申请通知未发出，已登记，订单首次同步为退款中时补发", "account", key.accountID, "order_id", logsafe.ID(key.orderID), "reason", reason)
-	// state 是该订单的登记；重复推送保留首次收到的时间。
-	state := d.loadNotice(ctx, key)
-	if !state.pendingAt.IsZero() {
+	// known 表示该消息已登记或没有消息 ID。
+	known := messageID == "" || slices.Contains(state.pendingIDs, messageID)
+	if !state.pendingAt.IsZero() && known {
 		return
 	}
-	state.pendingAt = d.now()
+	if state.pendingAt.IsZero() {
+		state.pendingAt = d.now()
+	}
+	if !known {
+		state.pendingIDs = appendRefundMessageID(state.pendingIDs, messageID)
+	}
 	d.storeNotice(ctx, key, state)
 }
 
-// recordNotice 登记一次已成功入队的卡片提醒；messageID 可为空，statusMerge 是随后的订单同步视为同一次退款的时长。
-func (d *OrderRefundDispatcher) recordNotice(ctx context.Context, key refundNoticeKey, messageID string, statusMerge time.Duration) {
+// recordNotice 登记一次已成功入队的卡片提醒；messageID 与平台发送时间 createdAt 可为空，
+// statusMerge 是随后的订单同步视为同一次退款的时长。待补发的消息由本次提醒覆盖。
+func (d *OrderRefundDispatcher) recordNotice(ctx context.Context, key refundNoticeKey, messageID string, createdAt time.Time, statusMerge time.Duration) {
 	// now 是本次提醒时间。
 	now := d.now()
 	// state 是该订单上次提醒的登记。
 	state := d.loadNotice(ctx, key)
 	d.storeNotice(ctx, key, refundNoticeState{
-		messageIDs: appendRefundMessageID(state.messageIDs, messageID), at: now, statusMergeUntil: now.Add(statusMerge), unloaded: state.unloaded,
+		messageIDs: appendRefundMessageID(unionRefundMessageIDs(state.messageIDs, state.pendingIDs), messageID),
+		at:         now, cardSentAt: createdAt, statusMergeUntil: now.Add(statusMerge), unloaded: state.unloaded,
 	})
 }
 
-// recordStatusNotice 登记一次已成功入队的订单同步提醒，并等待随后补到的退款卡片；已处理的消息 ID 保留。
+// recordStatusNotice 登记一次按订单状态成功入队的提醒，并等待随后补到的退款卡片；已处理和待补发的消息 ID 都视为已提醒。
 func (d *OrderRefundDispatcher) recordStatusNotice(ctx context.Context, key refundNoticeKey) {
 	// now 是本次提醒时间。
 	now := d.now()
 	// state 是该订单上次提醒的登记。
 	state := d.loadNotice(ctx, key)
-	d.storeNotice(ctx, key, refundNoticeState{messageIDs: state.messageIDs, at: now, cardMergeUntil: now.Add(refundUntimedCardMerge), unloaded: state.unloaded})
+	d.storeNotice(ctx, key, refundNoticeState{
+		messageIDs: unionRefundMessageIDs(state.messageIDs, state.pendingIDs), at: now, cardMergeUntil: now.Add(refundUntimedCardMerge), unloaded: state.unloaded,
+	})
+}
+
+// sweepLoop 立即并每隔 refundPendingSweepInterval 补发一次待补发的提醒，直到 ctx 取消；只访问本地数据库，不请求平台。
+func (d *OrderRefundDispatcher) sweepLoop(ctx context.Context) {
+	defer d.wg.Done()
+	// ticker 是补发检查的定时器。
+	ticker := time.NewTicker(refundPendingSweepInterval)
+	defer ticker.Stop()
+	for {
+		d.sweepPending(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// sweepPending 逐个补发订单已确认的待补发提醒，单次最多 refundPendingSweepLimit 条，其余留待下次。
+func (d *OrderRefundDispatcher) sweepPending(ctx context.Context) {
+	// stored、err 是数据库中可补发的登记与查询错误。
+	stored, err := d.store.RefundNotices.ListPendingConfirmed(ctx, refundPendingSweepLimit)
+	if err != nil {
+		if ctx.Err() == nil {
+			d.logger.Warn("读取待补发的退款提醒失败，稍后重试", "err", logsafe.Error(err))
+		}
+		return
+	}
+	// keys 是本次需要检查的订单。
+	var keys []refundNoticeKey
+	// notice 是当前可补发的登记。
+	for _, notice := range stored {
+		keys = append(keys, refundNoticeKey{accountID: notice.CookieID, orderID: notice.OrderID})
+	}
+	d.mu.Lock()
+	// key、state 是内存中的登记；未能写库的待补发登记只能从这里找到。
+	for key, state := range d.notices {
+		if len(keys) < 2*refundPendingSweepLimit && state.unloaded && !state.pendingAt.IsZero() && !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
+	}
+	d.mu.Unlock()
+	// key 是当前补发的订单。
+	for _, key := range keys {
+		d.run(ctx, key, func(ctx context.Context) { d.notifyPending(ctx, key) })
+	}
+}
+
+// notifyPending 按订单当前状态补发一次提醒；登记读不出或订单尚未确认时不发送，留待下次检查，避免把历史退款误报为新退款。
+func (d *OrderRefundDispatcher) notifyPending(ctx context.Context, key refundNoticeKey) {
+	// state 是该订单的登记。
+	state := d.loadNotice(ctx, key)
+	if state.unloaded {
+		return
+	}
+	if state.pendingAt.IsZero() {
+		// 已由其他途径提醒但当时未能写库，这里补写，避免反复检查。
+		d.storeNotice(ctx, key, state)
+		return
+	}
+	// order、err 是本地订单及读取错误。
+	order, err := d.loadOrder(ctx, key.orderID)
+	if err != nil || order.CookieID != key.accountID {
+		return
+	}
+	// status 是订单的归一化状态。
+	status := db.NormalizeOrderStatus(order.OrderStatus)
+	if status != "refunding" && status != "cancelled" {
+		return
+	}
+	// title、body 是按状态区分的说明。
+	title, body := refundStatusText(status == "refunding")
+	// idempotencyKey 绑定登记时间，同一次登记重试不重复入队。
+	idempotencyKey := fmt.Sprintf("refund-pending:%s:%s:%d", key.accountID, key.orderID, refundTimeMillis(state.pendingAt))
+	if d.send(ctx, key.orderID, title, body, idempotencyKey, d.completeFacts(ctx, orderRefundFacts{AccountID: key.accountID}, order)) == nil {
+		d.recordStatusNotice(ctx, key)
+	}
 }
 
 // loadNotice 返回订单登记，内存没有时从数据库读回；读取失败返回带 unloaded 标记的登记，后续写入前会先补读合并。
@@ -169,16 +266,15 @@ func (d *OrderRefundDispatcher) mergeStoredNotice(ctx context.Context, key refun
 	state.unloaded = false
 	// messageIDs 以较早的数据库内容在前，超过上限时优先保留新的消息 ID。
 	messageIDs := stored.MessageKeys
-	// messageID 是本次运行中已处理的消息 ID。
-	for _, messageID := range state.messageIDs {
-		if !slices.Contains(messageIDs, messageID) {
-			messageIDs = appendRefundMessageID(messageIDs, messageID)
-		}
+	if !state.at.IsZero() {
+		// 数据库中待补发的消息已由本次运行的提醒覆盖。
+		messageIDs = unionRefundMessageIDs(messageIDs, stored.PendingKeys)
 	}
-	state.messageIDs = messageIDs
+	state.messageIDs = unionRefundMessageIDs(messageIDs, state.messageIDs)
 	if state.at.IsZero() {
 		state.at, state.statusMergeUntil = refundTimeFromMillis(stored.NotifiedAt), refundTimeFromMillis(stored.StatusMergeUntil)
-		state.cardMergeUntil = refundTimeFromMillis(stored.CardMergeUntil)
+		state.cardMergeUntil, state.cardSentAt = refundTimeFromMillis(stored.CardMergeUntil), refundTimeFromMillis(stored.CardSentAt)
+		state.pendingIDs = unionRefundMessageIDs(stored.PendingKeys, state.pendingIDs)
 		if state.pendingAt.IsZero() {
 			state.pendingAt = refundTimeFromMillis(stored.PendingAt)
 		}
@@ -197,15 +293,18 @@ func (d *OrderRefundDispatcher) storeNotice(ctx context.Context, key refundNotic
 	if state.unloaded {
 		state, err = d.mergeStoredNotice(saveCtx, key, state)
 	}
-	d.cacheNotice(key, state)
 	if err == nil {
 		err = d.retry(saveCtx, func() error {
 			return d.store.RefundNotices.Save(saveCtx, db.OrderRefundNotice{
 				CookieID: key.accountID, OrderID: key.orderID, MessageKeys: state.messageIDs, NotifiedAt: refundTimeMillis(state.at),
 				StatusMergeUntil: refundTimeMillis(state.statusMergeUntil), CardMergeUntil: refundTimeMillis(state.cardMergeUntil), PendingAt: refundTimeMillis(state.pendingAt),
+				PendingKeys: state.pendingIDs, CardSentAt: refundTimeMillis(state.cardSentAt),
 			})
 		})
 	}
+	// 未能写库时保留标记，下次读取登记会重新合并并写库。
+	state.unloaded = err != nil
+	d.cacheNotice(key, state)
 	if err != nil {
 		d.logger.Warn("保存退款提醒登记失败，重启后可能重复提醒或漏掉待补发的提醒", "order_id", logsafe.ID(key.orderID), "err", logsafe.Error(err))
 	}
@@ -240,6 +339,17 @@ func appendRefundMessageID(messageIDs []string, messageID string) []string {
 		messageIDs = messageIDs[1:]
 	}
 	return messageIDs
+}
+
+// unionRefundMessageIDs 把 added 中尚未出现的消息 ID 追加到 base 之后，超过上限时丢弃最早的；不修改传入内容。
+func unionRefundMessageIDs(base, added []string) []string {
+	// messageID 是待追加的消息 ID。
+	for _, messageID := range added {
+		if !slices.Contains(base, messageID) {
+			base = appendRefundMessageID(base, messageID)
+		}
+	}
+	return base
 }
 
 // refundTimeMillis 把时间转为 Unix 毫秒，零值时间保存为 0。

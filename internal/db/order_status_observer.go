@@ -25,8 +25,6 @@ type OrderStatusChange struct {
 	Quantity string
 	// Version 是本次写入后的订单版本；同一订单每次写入都不同，用于区分先后两次进入同一状态。
 	Version int
-	// Imported 表示写入前本地没有已知状态（首次同步），可能是历史退款；接收方只能用它补发此前未能确认的退款消息。
-	Imported bool
 }
 
 // OrderStatusObserver 接收订单状态迁移回调。
@@ -46,13 +44,12 @@ func (o *Orders) SetStatusObserver(observer OrderStatusObserver) {
 
 // notifyOrderStatusChange 在订单写入并提交成功后判断是否进入退款或取消态并触发观察者。
 // 旧状态已知时，进入退款中或已取消（含退款中变为已取消）都会回调；
-// 首次同步直接写入退款中的订单以 Imported 标记回调，由接收方决定是否补发，避免历史退款误报。
+// 首次同步的订单没有已知旧状态，可能是历史退款，不回调。
 func (o *Orders) notifyOrderStatusChange(change OrderStatusChange) {
 	if o == nil {
 		return
 	}
-	change.Imported = orderImportedRefunding(change.OldStatus, change.NewStatus)
-	if !change.Imported && !orderEnteredRefundOrCancel(change.OldStatus, change.NewStatus) {
+	if !orderEnteredRefundOrCancel(change.OldStatus, change.NewStatus) {
 		return
 	}
 	o.statusObserverMu.Lock()
@@ -79,11 +76,6 @@ func orderEnteredRefundOrCancel(oldStatus, newStatus string) bool {
 	// to 保存归一化后的迁移后状态语义。
 	to := NormalizeOrderStatus(newStatus)
 	return to == "cancelled" || (to == "refunding" && from != "refunding")
-}
-
-// orderImportedRefunding 判断本次写入是否把没有已知状态的订单直接写为退款中。
-func orderImportedRefunding(oldStatus, newStatus string) bool {
-	return (strings.TrimSpace(oldStatus) == "" || NormalizeOrderStatus(oldStatus) == "unknown") && NormalizeOrderStatus(newStatus) == "refunding"
 }
 
 // RefundOrCancelStatusLabel 返回退款中或已取消状态的中文展示名；其他状态返回空串。

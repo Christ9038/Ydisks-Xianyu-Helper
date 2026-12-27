@@ -60,14 +60,13 @@ func TestOrderStatusObserverTransactionSafety(t *testing.T) {
 		events = append(events, change)
 	})
 
-	// 首见直接写入 refunding（unknown -> refunding）以首次同步标记回调，由接收方决定是否提醒。
+	// 首见直接写入 refunding（unknown -> refunding）不应触发。
 	if err := store.Orders.Upsert(ctx, "ord-hist", OrderUpsertOpts{CookieID: "acc-1", OrderStatus: "refunding"}); err != nil {
 		t.Fatalf("写入历史订单失败: %v", err)
 	}
-	if len(events) != 1 || !events[0].Imported {
-		t.Fatalf("首见退款订单应标记为首次同步，实际=%+v", events)
+	if len(events) != 0 {
+		t.Fatalf("首见未知订单进入退款不应触发，实际收到 %d 条", len(events))
 	}
-	events = nil
 
 	// 已存在订单从 shipped 进入 refunding 应触发一次。
 	// err 保存订单初始化写入错误。
@@ -78,7 +77,7 @@ func TestOrderStatusObserverTransactionSafety(t *testing.T) {
 	if err := store.Orders.Upsert(ctx, "ord-live", OrderUpsertOpts{CookieID: "acc-1", OrderStatus: "refunding", Amount: "18.00"}); err != nil {
 		t.Fatalf("更新订单为退款中失败: %v", err)
 	}
-	if len(events) != 1 || events[0].OrderID != "ord-live" || events[0].NewStatus != "refunding" || events[0].Imported || events[0].Version <= 1 {
+	if len(events) != 1 || events[0].OrderID != "ord-live" || events[0].NewStatus != "refunding" || events[0].Version <= 1 {
 		t.Fatalf("预期 ord-live 触发退款中通知，实际=%+v", events)
 	}
 
