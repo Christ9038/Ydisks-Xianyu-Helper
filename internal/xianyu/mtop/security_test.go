@@ -1,7 +1,11 @@
 package mtop
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -166,5 +170,42 @@ func TestParseViolationDetail(t *testing.T) {
 				t.Errorf("parseViolationDetail() = %+v, want %+v", got, testCase.want)
 			}
 		})
+	}
+}
+
+// TestSecurityDecodeFailureRecognizesFinalPage 验证重定向后的登录页即使内嵌验证码脚本也按登录失效处理，验证页按风控处理，其余网页只算解析失败。
+func TestSecurityDecodeFailureRecognizesFinalPage(t *testing.T) {
+	// testCase 是最终响应及期望分类。
+	for _, testCase := range []struct {
+		// address 是重定向后的最终地址。
+		address string
+		// status 是 HTTP 状态码。
+		status int
+		// body 是响应正文。
+		body string
+		// want 是期望的错误分类。
+		want MTopErrorKind
+	}{
+		{"https://login.taobao.com/member/login.jhtml", 200, `<html><script src="/captcha.js"></script></html>`, MTopErrorSessionExpired},
+		{"https://login.goofish.com/", 200, "<html>请登录</html>", MTopErrorSessionExpired},
+		{"https://h5api.m.goofish.com/h5/x", 401, "unauthorized", MTopErrorSessionExpired},
+		{"https://h5api.m.goofish.com/punish", 200, "<html>请稍候</html>", MTopErrorRiskVerification},
+		{"https://h5api.m.goofish.com/h5/x", 200, "<html>系统繁忙</html>", MTopErrorDecode},
+	} {
+		// client 直接返回最终响应，模拟重定向已完成。
+		client := &ClientImpl{HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			// final 是重定向后的请求。
+			final, err := http.NewRequest(http.MethodGet, testCase.address, nil)
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{StatusCode: testCase.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(testCase.body)), Request: final}, nil
+		})}}
+		// err 是违规详情查询错误。
+		_, err := client.FetchViolationDetail(context.Background(), "unb=1; _m_h5_tk=token_1", 1)
+		// kind 是结构化错误分类。
+		if kind, _ := MTopErrorKindOf(err); kind != testCase.want {
+			t.Errorf("%s HTTP %d：分类=%v，应为 %v，err=%v", testCase.address, testCase.status, kind, testCase.want, err)
+		}
 	}
 }
