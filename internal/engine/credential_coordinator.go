@@ -220,6 +220,8 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 		credentialUnlock()
 		credentialLocked = false
 	}
+	// checkedAt 是检查发起时间。
+	checkedAt := time.Now()
 	// res、err 用于本次流程后续判断的res、err
 	res, err := checker.CheckLoginStatusContext(requestCtx, cookieStr)
 	if a.store != nil && a.store.Cookies != nil {
@@ -244,6 +246,8 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 			}
 		}
 	}
+	// loginConfirmed 表示平台确认请求所用凭证的登录有效；凭证已被其他流程更新时 cookieSession 已清空，不作结论。
+	loginConfirmed := cookieSession != nil && err == nil && res != nil && (res.Status == mtop.LoginStatusSuccess || res.Status == mtop.LoginStatusTokenRefreshed)
 	if cookieSession != nil {
 		// value、snapshot、changed 用于本次流程后续判断的value、snapshot、changed
 		value, snapshot, changed := cookieSession.State()
@@ -257,6 +261,9 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 			persistErr := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, value, metadata, time.Now().Unix()); persistErr != nil {
 				a.logger.Warn("登录态检查保存响应 Cookie Jar 失败", "err", persistErr)
 				return loginStatusCheckResult{}
+			}
+			if loginConfirmed {
+				c.markLoginConfirmed(ctx, checkedAt)
 			}
 			a.replaceCredentialState(value, credentialStateFingerprint(value, metadata))
 			a.clearTokenCache(ctx)
@@ -274,6 +281,9 @@ func (c *credentialCoordinator) tryLoginStatusCheck(ctx context.Context) loginSt
 				sessionExpired: mtop.IsSessionExpiredErr(err) || (err == nil && res != nil && res.Status == mtop.LoginStatusSessionExpired),
 			}
 		}
+	}
+	if loginConfirmed {
+		c.markLoginConfirmed(ctx, checkedAt)
 	}
 	// 以下恢复路径会触发可扩展 Handler；提交阶段已经结束，必须先释放凭证锁。
 	if credentialLocked {
@@ -455,6 +465,9 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 	}
 	// 续期写入已经提交，迟到续期 watcher 与 Handler 回调必须在凭证锁外启动。
 	if credentialLocked {
+		if err == nil && res.Success {
+			c.markSessionRenewed(ctx)
+		}
 		credentialUnlock()
 		credentialLocked = false
 	}
@@ -496,6 +509,26 @@ func (c *credentialCoordinator) tryAPIRenewUsing(ctx context.Context, call func(
 	return false, nil
 }
 
+// markSessionRenewed 记录账号续期成功的时间，供登录失效阻断解除；它不属于凭证内容，不会触发重连，失败只记录日志。
+func (c *credentialCoordinator) markSessionRenewed(ctx context.Context) {
+	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
+	a := c.account
+	// err 是写入错误。
+	if err := a.store.Cookies.MarkSessionRenewed(ctx, a.CookieID); err != nil {
+		a.logger.Warn("记录续期成功时间失败", "err", err)
+	}
+}
+
+// markLoginConfirmed 记录确认登录有效的检查的发起时间 checkedAt，供登录失效阻断解除，失败只记录日志。
+func (c *credentialCoordinator) markLoginConfirmed(ctx context.Context, checkedAt time.Time) {
+	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
+	a := c.account
+	// err 是写入错误。
+	if err := a.store.Cookies.MarkLoginConfirmed(ctx, a.CookieID, checkedAt); err != nil {
+		a.logger.Warn("记录登录有效时间失败", "err", err)
+	}
+}
+
 // persistRenewFlatCookie 封装persistRenewFlat登录凭证业务协调。
 func (c *credentialCoordinator) persistRenewFlatCookie(ctx context.Context, newCookies string) error {
 	// a 是本凭证协调器绑定的账号 facade，提供窄 Cookie repository。
@@ -527,7 +560,7 @@ func (c *credentialCoordinator) watchPendingAPIRenew(parent context.Context, res
 func (c *credentialCoordinator) persistPendingRenewCookies(ctx context.Context, result *renew.Result) error {
 	// a 是本凭证协调器绑定的账号 facade，提供凭证存储与脱敏日志。
 	a := c.account
-	if result == nil || len(result.SetCookies) == 0 || a.store == nil || a.store.Cookies == nil {
+	if result == nil || len(result.SetCookies) == 0 && !result.Success || a.store == nil || a.store.Cookies == nil {
 		return nil
 	}
 	// releaseRefreshGate 释放迟到 Cookie 收口占用的刷新通道令牌。
@@ -555,11 +588,18 @@ func (c *credentialCoordinator) persistPendingRenewCookies(ctx context.Context, 
 	// newCookies、metadata、changed 用于本次流程后续判断的newCookies、metadata、changed
 	newCookies, metadata, changed := renew.RebaseResponseCookies(runtimeData.Value, runtimeData.MetadataJSON, result)
 	if !changed {
+		if result.Success {
+			c.markSessionRenewed(ctx)
+		}
 		return nil
 	}
 	if // err 用于本次流程后续判断的err
 	err := a.store.Cookies.UpdateRenewalCookie(ctx, a.CookieID, newCookies, metadata, time.Now().Unix()); err != nil {
 		return err
+	}
+	// 新凭证落库后才算续期成功，否则会带着失效凭证解除阻断。
+	if result.Success {
+		c.markSessionRenewed(ctx)
 	}
 	a.replaceCredentialState(newCookies, credentialStateFingerprint(newCookies, metadata))
 	a.clearTokenCache(ctx)

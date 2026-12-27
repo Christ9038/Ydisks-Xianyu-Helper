@@ -15,6 +15,7 @@ type platformBlocker interface {
 var platformBlockMessages = map[string]string{
 	"platform_risk_verification": "闲鱼要求安全验证：请停止操作，在闲鱼 App 完成验证后再试",
 	"platform_session_expired":   "账号登录已失效：请停止操作，重新登录该账号后再试",
+	"platform_query_paused":      "该账号的查询已暂停：签名令牌多次刷新失败，请更新 Cookie 或重新登录该账号后再试",
 }
 
 // writePlatformBlock 在 err 链中含风控或会话失效时写专用错误响应并返回 true。

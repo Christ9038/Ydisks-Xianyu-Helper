@@ -114,6 +114,14 @@ func (d *ItemDependencies) NewItemSyncRepository(client func() MTOPClient, logge
 	return NewItemSyncRepository(d.store, client, logger, update, recover)
 }
 
+// NewSecurityRecovery 创建由安全中心查询与违规轮询共用的后台续期执行器；recoverSession 可能阻塞到续期结束。
+func (d *ItemDependencies) NewSecurityRecovery(recoverSession func(context.Context, string, error)) *SecurityRecovery {
+	if d == nil {
+		return nil
+	}
+	return NewSecurityRecovery(d.store, recoverSession)
+}
+
 // NewSecurityHold 创建由安全中心查询与违规轮询共用的账号阻断记录。
 func (d *ItemDependencies) NewSecurityHold() *SecurityHold {
 	if d == nil {
@@ -123,17 +131,17 @@ func (d *ItemDependencies) NewSecurityHold() *SecurityHold {
 }
 
 // NewSecurityRepository 创建安全中心只读查询适配器。
-func (d *ItemDependencies) NewSecurityRepository(client func() MTOPClient, logger *slog.Logger, update func(context.Context, string, string), recover func(context.Context, string, error), hold *SecurityHold) *SecurityRepository {
+func (d *ItemDependencies) NewSecurityRepository(client func() MTOPClient, logger *slog.Logger, update func(context.Context, string, string), recovery *SecurityRecovery, hold *SecurityHold) *SecurityRepository {
 	if d == nil {
 		return nil
 	}
-	return NewSecurityRepository(d.store, client, logger, update, recover, hold)
+	return NewSecurityRepository(d.store, client, logger, update, recovery, hold)
 }
 
 // NewSecurityMonitor 创建安全中心违规轮询 worker。
-func (d *ItemDependencies) NewSecurityMonitor(client func() MTOPClient, notifier *notify.Notifier, logger *slog.Logger, update func(context.Context, string, string), hold *SecurityHold, interval time.Duration) *SecurityMonitor {
+func (d *ItemDependencies) NewSecurityMonitor(client func() MTOPClient, notifier *notify.Notifier, logger *slog.Logger, update func(context.Context, string, string), recovery *SecurityRecovery, hold *SecurityHold, interval time.Duration) *SecurityMonitor {
 	if d == nil {
 		return nil
 	}
-	return NewSecurityMonitor(d.store, client, notifier, logger, update, hold, interval)
+	return NewSecurityMonitor(d.store, client, notifier, logger, update, recovery, hold, interval)
 }

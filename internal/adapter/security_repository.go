@@ -19,6 +19,34 @@ const securityPersistTimeout = 30 * time.Second
 // errSecurityCredentialChanged 表示平台请求期间账号凭证已被登录或续期流程更新，本次会话不得写回。
 var errSecurityCredentialChanged = errors.New("账号凭证已变化，请重试")
 
+// securityPausedCode 是阻断原因没有专用错误码（签名 Token 耗尽）时返回的停止类错误码。
+const securityPausedCode = "platform_query_paused"
+
+// securityPausedError 表示账号的安全中心查询已暂停，重试不会请求平台。
+type securityPausedError struct {
+	// cause 是触发暂停的平台错误。
+	cause error
+}
+
+// Error 返回触发暂停的平台错误说明。
+func (e *securityPausedError) Error() string { return e.cause.Error() }
+
+// Unwrap 返回触发暂停的平台错误。
+func (e *securityPausedError) Unwrap() error { return e.cause }
+
+// PlatformBlockCode 优先返回平台错误自身的停止类错误码，没有时返回通用的查询暂停码。
+func (e *securityPausedError) PlatformBlockCode() string {
+	// blocker 是声明了停止类错误码的平台错误。
+	var blocker interface{ PlatformBlockCode() string }
+	if errors.As(e.cause, &blocker) {
+		// code 是平台错误自身的错误码。
+		if code := blocker.PlatformBlockCode(); code != "" {
+			return code
+		}
+	}
+	return securityPausedCode
+}
+
 // SecurityRepository 将安全中心只读查询适配到数据库、MTOP 与账号运行时。
 type SecurityRepository struct {
 	// store 提供账号凭证与归属读取能力。
@@ -29,14 +57,14 @@ type SecurityRepository struct {
 	logger *slog.Logger
 	// updateRunningCookie 将平台返回的新 Cookie 同步到运行中的账号实例。
 	updateRunningCookie func(context.Context, string, string)
-	// recoverExpiredSession 仅在平台明确报告 Session 过期时触发账号恢复。
-	recoverExpiredSession func(context.Context, string, error)
+	// recovery 在平台报告登录失效时后台请求账号续期，可为空。
+	recovery *SecurityRecovery
 	// hold 是与后台轮询共用的账号阻断记录。
 	hold *SecurityHold
 }
 
 // NewSecurityRepository 构造安全中心基础设施适配器。
-func NewSecurityRepository(store *db.Store, client func() mtop.Client, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recoverExpiredSession func(context.Context, string, error), hold *SecurityHold) *SecurityRepository {
+func NewSecurityRepository(store *db.Store, client func() mtop.Client, logger *slog.Logger, updateRunningCookie func(context.Context, string, string), recovery *SecurityRecovery, hold *SecurityHold) *SecurityRepository {
 	if hold == nil {
 		hold = NewSecurityHold(store)
 	}
@@ -46,7 +74,7 @@ func NewSecurityRepository(store *db.Store, client func() mtop.Client, logger *s
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &SecurityRepository{store: store, client: client, logger: logger, updateRunningCookie: updateRunningCookie, recoverExpiredSession: recoverExpiredSession, hold: hold}
+	return &SecurityRepository{store: store, client: client, logger: logger, updateRunningCookie: updateRunningCookie, recovery: recovery, hold: hold}
 }
 
 // OwnsAccount 按非敏感所有者字段判断用户是否拥有账号。
@@ -80,7 +108,10 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 
 	// 账号仍处于阻断时直接返回原停止类错误，不向平台发请求；归属已由 begin 复核。
 	if cause := r.hold.Cause(ctx, query.CookieID); cause != nil {
-		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, cause)
+		if r.hold.RenewalDue(query.CookieID) {
+			r.recovery.Request(ctx, *latest, cause)
+		}
+		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, &securityPausedError{cause: cause})
 	}
 
 	// fetcher、ok 将基础 MTOP 客户端投影为安全中心只读能力。
@@ -105,12 +136,15 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 		if persistErr != nil {
 			r.logger.Warn("安全中心写回 Cookie 失败", "account_id", query.CookieID, "err", persistErr)
 		}
-		r.hold.Note(committed, pageErr)
-		r.recoverExpired(ctx, query.CookieID, pageErr)
+		if r.hold.Note(committed, pageErr) {
+			r.recovery.Request(ctx, committed, pageErr)
+			pageErr = &securityPausedError{cause: pageErr}
+		}
 		return securityapp.Page{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, pageErr)
 	}
-	if scoreErr != nil {
-		r.hold.Note(committed, scoreErr)
+	// 闲气值只请求一次且不刷新签名令牌，令牌过期不代表 Token 已耗尽，不登记阻断；风控与会话失效仍须停止。
+	if scoreErr != nil && !mtop.IsMTopTokenExpiredErr(scoreErr) && r.hold.Note(committed, scoreErr) {
+		r.recovery.Request(ctx, committed, scoreErr)
 	}
 	if persistErr != nil {
 		return securityapp.Page{}, persistErr
@@ -229,20 +263,10 @@ func commitSecuritySession(ctx context.Context, store *db.Store, before db.Cooki
 	if value != before.Value {
 		notifyValue = value
 	}
-	// committed 是写回后的凭证视图，供阻断登记作为比较基准。
-	committed := latest
+	// committed 是写回后的凭证视图，供阻断登记作为比较基准；沿用 before 的登录与续期时间，请求期间完成的登录或续期才会被识别为更新。
+	committed := before
 	committed.Value, committed.MetadataJSON = value, metadata
 	return committed, nil
-}
-
-// recoverExpired 在平台会话过期时通知账号恢复协调器。
-func (r *SecurityRepository) recoverExpired(ctx context.Context, cookieID string, err error) {
-	if r.recoverExpiredSession != nil && err != nil {
-		// recoverCtx、cancel 让恢复不受页面关闭影响，并保留时限。
-		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), securityPersistTimeout)
-		defer cancel()
-		r.recoverExpiredSession(recoverCtx, cookieID, err)
-	}
 }
 
 // mtopClient 返回当前安全中心查询使用的平台客户端，并在测试构造缺失时提供默认实现。

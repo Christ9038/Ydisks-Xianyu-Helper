@@ -1438,6 +1438,11 @@ func TestTryAPIRenewUsingExcludesLoginSecrets(t *testing.T) {
 	if renewErr != nil || !renewed || !callbackCalled {
 		t.Fatalf("接口续期应在登录密码损坏时成功: renewed=%v callback=%v err=%v", renewed, callbackCalled, renewErr)
 	}
+	// data、dataErr 是续期后的凭证视图及读取错误。
+	data, dataErr := store.Cookies.GetCookieRuntimeData(ctx, "cid")
+	if dataErr != nil || data.SessionRenewedAt == 0 {
+		t.Fatalf("续期成功应记录时间，供登录失效阻断解除: err=%v", dataErr)
+	}
 }
 
 // TestPersistRenewFlatCookieExcludesLoginSecrets 验证扁平 Cookie 写回只读取 metadata，不解密旧 Cookie 或登录密码。

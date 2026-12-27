@@ -48,8 +48,10 @@ type IdentityRepository interface {
 type IdentityHold interface {
 	// Paused 判断账号是否仍应停止资料查询。
 	Paused(ctx context.Context, accountID string) bool
-	// Note 登记平台错误；属于账号级阻断时返回 true，调用方必须放弃该账号的其余查询。
-	Note(ctx context.Context, accountID string, err error) bool
+	// Baseline 返回查询开始前的凭证摘要，供 Note 识别查询期间完成的登录、续期或安全验证；读取失败返回空串。
+	Baseline(ctx context.Context, accountID string) string
+	// Note 登记查询返回的平台错误，baseline 是查询开始前的凭证摘要；属于账号级阻断时返回 true，调用方必须放弃该账号的其余查询。
+	Note(ctx context.Context, accountID, baseline string, err error) bool
 }
 
 // IdentityRuntime 是资料补全的可选运行期能力，构造期固定。
@@ -396,12 +398,17 @@ func (l *identityLookup) lookup(ctx context.Context, key identityKey, cooling bo
 		l.dropQueue(key.accountID)
 		return session, ErrIdentityPaused
 	}
+	// baseline 是查询开始前的凭证摘要，用于识别查询期间完成的登录、续期或安全验证。
+	baseline := ""
+	if l.runtime.Hold != nil {
+		baseline = l.runtime.Hold.Baseline(ctx, key.accountID)
+	}
 	// identity、resolveErr 是平台返回的展示资料及查询错误。
 	identity, resolveErr := l.resolver.Resolve(ctx, key.accountID, key.chatID)
 	if resolveErr != nil {
 		l.markFailure(key)
 		// 查询可能因自身超时失败，登记阻断不能受其影响。
-		if l.runtime.Hold != nil && l.runtime.Hold.Note(context.WithoutCancel(ctx), key.accountID, resolveErr) {
+		if l.runtime.Hold != nil && l.runtime.Hold.Note(context.WithoutCancel(ctx), key.accountID, baseline, resolveErr) {
 			l.dropQueue(key.accountID)
 		}
 		return session, resolveErr
