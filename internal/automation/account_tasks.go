@@ -50,6 +50,9 @@ var errAccountTaskSessionInvalid = errors.New("账号 Session 已失效，已停
 // errAccountTaskCredentialRenewed 表示本轮任务因凭证已续期而提前结束，等待后续扫描使用新凭证重试。
 var errAccountTaskCredentialRenewed = errors.New("账号任务凭证已续期，等待下一轮重试")
 
+// errAccountTaskCredentialChanged 表示任务执行期间凭证已被登录或续期等流程更新，旧会话的 Cookie 不得写回。
+var errAccountTaskCredentialChanged = errors.New("账号凭证已被其他流程更新，已拒绝旧任务 Cookie 写回，请使用最新凭证重试")
+
 // AccountTaskClient 用于本次流程后续判断的账号任务Client
 type AccountTaskClient interface {
 	RateBuyer(ctx context.Context, cookiesStr, tradeID, feedback string) (*mtop.AccountTaskResult, error)
@@ -117,8 +120,12 @@ type accountTaskCoordinator struct {
 	// deferredBlocked 保存延期任务重放时遇到平台阻断的账号，登记与解除方式同 riskBlocked；
 	// 两者分开登记，避免擦亮等后台任务触发风控时连带暂停付款发货的续跑。
 	deferredBlocked sync.Map
+	// createdAt 是本进程创建协调器的时间，早于它的执行中运行必然属于已退出的进程；创建后只读。
+	createdAt time.Time
 	// manualRuns 管理手动账号任务的后台协程与最近结果，由调度器打开、关闭并等待。
 	manualRuns manualTaskGroup
+	// slots 串行化同一账号的手动任务、定时扫描与续跑。
+	slots accountTaskSlots
 }
 
 // taskRiskBaseline 返回账号任务开始前的风控证据摘要；读取失败返回空串。
@@ -198,6 +205,14 @@ func (c *accountTaskCoordinator) accountAutomationAllowed(ctx context.Context, a
 
 // runAccountTask 执行指定账号任务，并在执行前检查账号状态门禁。
 func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, taskType string) (AccountTaskSummary, error) {
+	// requestedAt 是用户发起时间；此后登记的平台阻断不在用户确认范围内，不得因本次执行解除。
+	requestedAt := time.Now()
+	// release、slotErr 是账号执行权的释放函数及等待取消错误；同账号其他任务执行期间在此排队。
+	release, slotErr := c.slots.acquire(ctx, accountID)
+	if slotErr != nil {
+		return AccountTaskSummary{TaskType: taskType}, fmt.Errorf("%w: %w", errAccountTaskInterrupted, slotErr)
+	}
+	defer release()
 	// allowed、err 用于本次流程后续判断的allowed、err
 	allowed, err := c.accountAutomationAllowed(ctx, accountID)
 	if err != nil {
@@ -207,6 +222,10 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 		return AccountTaskSummary{TaskType: taskType}, fmt.Errorf("账号已停用或暂停，无法执行任务")
 	}
 	// 手动执行是用户明确发起的单次操作，视为用户已确认风控解除；若平台仍要求验证，本次执行会重新登记阻断。
+	// 排队期间同账号任务新触发的风控例外：用户点击时并不知情，必须保持阻断。
+	if stored, found := c.riskBlocked.Load(accountID); found && stored.(accountTaskRiskBlock).blockedAt.After(requestedAt) { // stored、found 是当前风控登记。
+		return AccountTaskSummary{TaskType: taskType}, errors.New("排队期间账号触发平台安全验证，本次任务已取消；请通过验证后再执行")
+	}
 	c.riskBlocked.Delete(accountID)
 	// startedAt 是执行开始时间；延期任务的暂停要等本次执行证明平台可用后才解除。
 	startedAt := time.Now()
@@ -218,13 +237,13 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 		return AccountTaskSummary{TaskType: taskType}, err
 	}
 	// summary、runErr 是本次手动执行结果。
-	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType)
+	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType, beijingNow())
 	c.settleDeferredHoldAfterManualRun(ctx, accountID, startedAt, riskBaseline, runErr)
 	return summary, runErr
 }
 
-// runConfiguredAccountTask 封装运行Configured账号任务业务协调。
-func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, settings db.AccountTaskSettings, taskType string) (AccountTaskSummary, error) {
+// runConfiguredAccountTask 按 settings 执行一类账号任务并登记平台阻断；now 决定擦亮的业务日期。调用方必须已持有账号执行权。
+func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, settings db.AccountTaskSettings, taskType string, now time.Time) (AccountTaskSummary, error) {
 	if // blocked、err 用于本次流程后续判断的blocked、err
 	blocked, err := c.accountTaskSessionBlocked(ctx, settings.CookieID); err != nil {
 		return AccountTaskSummary{TaskType: taskType}, err
@@ -243,7 +262,7 @@ func (c *accountTaskCoordinator) runConfiguredAccountTask(ctx context.Context, s
 	case TaskAutoRate:
 		summary, err = c.runAutoRate(ctx, settings)
 	case TaskAutoPolish:
-		summary, err = c.runAutoPolish(ctx, settings, beijingNow(), true)
+		summary, err = c.runAutoPolish(ctx, settings, now, true)
 	case TaskAutoFlower:
 		summary, err = c.runAutoFlower(ctx, settings)
 	default:
@@ -274,103 +293,115 @@ func (c *accountTaskCoordinator) scanAccountTasks(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		// allowed、err 用于本次流程后续判断的allowed、err
-		allowed, err := c.accountAutomationAllowed(ctx, setting.CookieID)
+		c.scanAccount(ctx, setting, now)
+	}
+}
+
+// scanAccount 执行单个账号到期的自动评价、求花与擦亮；now 是本轮扫描的北京时间。
+// 账号正在执行手动任务时跳过，由下一轮扫描处理，避免并行会话互相覆盖凭证。
+func (c *accountTaskCoordinator) scanAccount(ctx context.Context, setting db.AccountTaskSettings, now time.Time) {
+	// release、acquired 是账号执行权的释放函数及是否占用成功。
+	release, acquired := c.slots.tryAcquire(setting.CookieID)
+	if !acquired {
+		return
+	}
+	defer release()
+	// allowed、err 用于本次流程后续判断的allowed、err
+	allowed, err := c.accountAutomationAllowed(ctx, setting.CookieID)
+	if err != nil {
+		c.logger.Warn("检查账号任务账号状态失败", "account", setting.CookieID, "err", err)
+		return
+	}
+	if !allowed {
+		return
+	}
+	if // blocked、blockErr 用于本次流程后续判断的blocked、blockErr
+	blocked, blockErr := c.accountTaskSessionBlocked(ctx, setting.CookieID); blockErr != nil || blocked {
+		if blockErr != nil {
+			c.logger.Warn("检查账号任务 Session 状态失败", "account", setting.CookieID, "err", blockErr)
+		} else if blocked {
+			c.logger.Info("账号任务因 Session 已失效跳过，等待凭证续期", "account", setting.CookieID)
+		}
+		return
+	}
+	if // riskBlocked、riskErr 表示账号是否仍因平台风控验证暂停后台任务，以及读取凭证指纹的错误。
+	riskBlocked, riskErr := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskErr != nil || riskBlocked {
+		if riskErr != nil {
+			c.logger.Warn("检查账号任务风控状态失败", "account", setting.CookieID, "err", riskErr)
+		} else {
+			c.logger.Debug("账号任务因平台风控验证暂停，等待凭证更新或手动执行", "account", setting.CookieID)
+		}
+		return
+	}
+	if setting.AutoRateEnabled {
+		// summary、err 保存本轮自动评价扫描结果及其错误；成功结果必须落一条可检索日志。
+		summary, err := c.runConfiguredAccountTask(ctx, setting, TaskAutoRate, now)
 		if err != nil {
-			c.logger.Warn("检查账号任务账号状态失败", "account", setting.CookieID, "err", err)
-			continue
-		}
-		if !allowed {
-			continue
-		}
-		if // blocked、blockErr 用于本次流程后续判断的blocked、blockErr
-		blocked, blockErr := c.accountTaskSessionBlocked(ctx, setting.CookieID); blockErr != nil || blocked {
-			if blockErr != nil {
-				c.logger.Warn("检查账号任务 Session 状态失败", "account", setting.CookieID, "err", blockErr)
-			} else if blocked {
-				c.logger.Info("账号任务因 Session 已失效跳过，等待凭证续期", "account", setting.CookieID)
-			}
-			continue
-		}
-		if // riskBlocked、riskErr 表示账号是否仍因平台风控验证暂停后台任务，以及读取凭证指纹的错误。
-		riskBlocked, riskErr := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskErr != nil || riskBlocked {
-			if riskErr != nil {
-				c.logger.Warn("检查账号任务风控状态失败", "account", setting.CookieID, "err", riskErr)
+			if errors.Is(err, errAccountTaskInterrupted) {
+				c.logger.Info("自动评价扫描因服务停止中断", "account", setting.CookieID)
+			} else if errors.Is(err, errAccountTaskCredentialRenewed) {
+				c.logger.Info("自动评价扫描因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", err)
 			} else {
-				c.logger.Debug("账号任务因平台风控验证暂停，等待凭证更新或手动执行", "account", setting.CookieID)
+				c.logger.Warn("自动评价扫描失败", "account", setting.CookieID, "err", err)
 			}
-			continue
+		} else {
+			c.logger.Debug("自动评价扫描完成", "account", setting.CookieID,
+				"found", summary.Found, "success", summary.Success, "failed", summary.Failed, "skipped", summary.Skipped)
 		}
-		if setting.AutoRateEnabled {
-			// summary、err 保存本轮自动评价扫描结果及其错误；成功结果必须落一条可检索日志。
-			summary, err := c.runConfiguredAccountTask(ctx, setting, TaskAutoRate)
-			if err != nil {
-				if errors.Is(err, errAccountTaskInterrupted) {
-					c.logger.Info("自动评价扫描因服务停止中断", "account", setting.CookieID)
-				} else if errors.Is(err, errAccountTaskCredentialRenewed) {
-					c.logger.Info("自动评价扫描因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", err)
-				} else {
-					c.logger.Warn("自动评价扫描失败", "account", setting.CookieID, "err", err)
-				}
+	}
+	if setting.AutoFlowerEnabled {
+		if // blocked 表示本轮自动评价刚把 Session 判定失效；同一轮不得再为该账号发起求花请求。
+		blocked, _ := c.accountTaskSessionBlocked(ctx, setting.CookieID); blocked {
+			return
+		}
+		if // riskBlocked 表示本轮自动评价刚刚命中风控；同一轮扫描不得再为该账号发起求花请求。
+		riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
+			return
+		}
+		// flowerSummary、flowerErr 保存本轮自动求花结果及其错误；风控与 Session 失效由 runConfiguredAccountTask 统一登记。
+		flowerSummary, flowerErr := c.runConfiguredAccountTask(ctx, setting, TaskAutoFlower, now)
+		if flowerErr != nil {
+			if errors.Is(flowerErr, errAccountTaskInterrupted) {
+				c.logger.Info("自动求小红花因服务停止中断", "account", setting.CookieID)
+			} else if errors.Is(flowerErr, errAccountTaskCredentialRenewed) {
+				c.logger.Info("自动求小红花因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", flowerErr)
 			} else {
-				c.logger.Debug("自动评价扫描完成", "account", setting.CookieID,
-					"found", summary.Found, "success", summary.Success, "failed", summary.Failed, "skipped", summary.Skipped)
+				c.logger.Warn("自动求小红花失败", "account", setting.CookieID, "err", flowerErr)
 			}
+		} else if flowerSummary.Found > 0 {
+			c.logger.Info("自动求小红花完成", "account", setting.CookieID,
+				"found", flowerSummary.Found, "success", flowerSummary.Success, "failed", flowerSummary.Failed, "skipped", flowerSummary.Skipped)
 		}
-		if setting.AutoFlowerEnabled {
-			if // blocked 表示本轮自动评价刚把 Session 判定失效；同一轮不得再为该账号发起求花请求。
-			blocked, _ := c.accountTaskSessionBlocked(ctx, setting.CookieID); blocked {
-				continue
-			}
-			if // riskBlocked 表示本轮自动评价刚刚命中风控；同一轮扫描不得再为该账号发起求花请求。
-			riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
-				continue
-			}
-			// flowerSummary、flowerErr 保存本轮自动求花结果及其错误；风控与 Session 失效由 runConfiguredAccountTask 统一登记。
-			flowerSummary, flowerErr := c.runConfiguredAccountTask(ctx, setting, TaskAutoFlower)
-			if flowerErr != nil {
-				if errors.Is(flowerErr, errAccountTaskInterrupted) {
-					c.logger.Info("自动求小红花因服务停止中断", "account", setting.CookieID)
-				} else if errors.Is(flowerErr, errAccountTaskCredentialRenewed) {
-					c.logger.Info("自动求小红花因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", flowerErr)
-				} else {
-					c.logger.Warn("自动求小红花失败", "account", setting.CookieID, "err", flowerErr)
-				}
-			} else if flowerSummary.Found > 0 {
-				c.logger.Info("自动求小红花完成", "account", setting.CookieID,
-					"found", flowerSummary.Found, "success", flowerSummary.Success, "failed", flowerSummary.Failed, "skipped", flowerSummary.Skipped)
-			}
+	}
+	if setting.AutoPolishEnabled && polishDue(setting, now) {
+		if // blocked 用于本次流程后续判断的blocked
+		blocked, _ := c.accountTaskSessionBlocked(ctx, setting.CookieID); blocked {
+			return
 		}
-		if setting.AutoPolishEnabled && polishDue(setting, now) {
-			if // blocked 用于本次流程后续判断的blocked
-			blocked, _ := c.accountTaskSessionBlocked(ctx, setting.CookieID); blocked {
-				continue
-			}
-			if // riskBlocked 表示本轮自动评价刚刚命中风控；同一轮扫描不得再为该账号发起擦亮请求。
-			riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
-				continue
-			}
-			// riskBaseline 是擦亮开始前的风控证据摘要。
-			riskBaseline := c.taskRiskBaseline(ctx, setting.CookieID)
-			// polishSummary、taskErr 保存本轮擦亮结果及其错误；成功结果必须落一条可检索日志。
-			polishSummary, taskErr := c.runAutoPolish(ctx, setting, now, false)
-			c.noteAccountTaskRisk(setting.CookieID, riskBaseline, taskErr)
-			if taskErr != nil && mtop.IsSessionExpiredErr(taskErr) {
-				taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
-			}
-			if taskErr != nil {
-				if errors.Is(taskErr, errAccountTaskInterrupted) {
-					c.logger.Info("每日擦亮因服务停止中断，重启后自动继续", "account", setting.CookieID, "success", polishSummary.Success, "found", polishSummary.Found)
-				} else if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
-					c.logger.Info("每日擦亮因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", taskErr)
-				} else {
-					c.logger.Warn("每日擦亮失败", "account", setting.CookieID, "err", taskErr)
-				}
+		if // riskBlocked 表示本轮自动评价刚刚命中风控；同一轮扫描不得再为该账号发起擦亮请求。
+		riskBlocked, _ := c.accountTaskRiskBlocked(ctx, setting.CookieID); riskBlocked {
+			return
+		}
+		// riskBaseline 是擦亮开始前的风控证据摘要。
+		riskBaseline := c.taskRiskBaseline(ctx, setting.CookieID)
+		// polishSummary、taskErr 保存本轮擦亮结果及其错误；成功结果必须落一条可检索日志。
+		polishSummary, taskErr := c.runAutoPolish(ctx, setting, now, false)
+		c.noteAccountTaskRisk(setting.CookieID, riskBaseline, taskErr)
+		if taskErr != nil && mtop.IsSessionExpiredErr(taskErr) {
+			taskErr = c.recoverAccountTaskCredential(ctx, setting.CookieID, taskErr)
+		}
+		if taskErr != nil {
+			if errors.Is(taskErr, errAccountTaskInterrupted) {
+				c.logger.Info("每日擦亮因服务停止中断，重启后自动继续", "account", setting.CookieID, "success", polishSummary.Success, "found", polishSummary.Found)
+			} else if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
+				c.logger.Info("每日擦亮因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", taskErr)
 			} else {
-				c.logger.Info("每日擦亮完成", "account", setting.CookieID,
-					"found", polishSummary.Found, "success", polishSummary.Success,
-					"failed", polishSummary.Failed, "skipped", polishSummary.Skipped)
+				c.logger.Warn("每日擦亮失败", "account", setting.CookieID, "err", taskErr)
 			}
+		} else {
+			c.logger.Info("每日擦亮完成", "account", setting.CookieID,
+				"found", polishSummary.Found, "success", polishSummary.Success,
+				"failed", polishSummary.Failed, "skipped", polishSummary.Skipped)
 		}
 	}
 }
@@ -551,7 +582,7 @@ func (c *accountTaskCoordinator) persistTaskCredentialLocked(ctx context.Context
 		return oldValue, fmt.Errorf("读取账号任务 Cookie metadata: %w", err)
 	}
 	if data.Value != credential.persistedValue || data.MetadataJSON != credential.persistedMetadata {
-		return oldValue, errors.New("账号凭证已被其他流程更新，已拒绝旧任务 Cookie 写回，请使用最新凭证重试")
+		return oldValue, errAccountTaskCredentialChanged
 	}
 	// metadata 保留本次响应的完整作用域；扁平会话不伪造完整快照。
 	metadata := cookierefresh.MetadataWithoutSnapshot(data.MetadataJSON)

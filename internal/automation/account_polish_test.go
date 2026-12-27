@@ -155,7 +155,7 @@ func TestScheduledPolishInterruptedResumes(t *testing.T) {
 	go func() { <-client.blocked; stop() }()
 	newPolishCenter(store, client).scanAccountTasks(ctx)
 	// accounts、err 是手动续跑登记，定时任务不应出现。
-	if accounts, err := store.AccountTasks.ResumableRunAccounts(context.Background(), TaskAutoPolish, beijingNow().Format("2006-01-02")); err != nil || len(accounts) != 0 {
+	if accounts, err := store.AccountTasks.ResumableRunAccounts(context.Background(), TaskAutoPolish, beijingNow().Format("2006-01-02"), time.Now().Unix()); err != nil || len(accounts) != 0 {
 		t.Fatalf("accounts=%v err=%v", accounts, err)
 	}
 	// resumed 是重启后的客户端。
@@ -302,7 +302,16 @@ func TestResumeInterruptedPolishRespectsHolds(t *testing.T) {
 	if client.fetchItemsCalls != 1 {
 		t.Fatalf("解除后应续跑一次: %d", client.fetchItemsCalls)
 	}
+	coordinator.recoverOrphanedPolish(ctx)
+	// busy 占用账号执行权，模拟同账号其他任务正在执行。
+	busy, _ := coordinator.slots.tryAcquire("account")
+	coordinator.resumeInterruptedPolish(ctx)
+	if client.fetchItemsCalls != 1 {
+		t.Fatal("账号任务执行期间不应并行续跑")
+	}
+	busy()
 	repository.resumableErr = errors.New("db down")
+	coordinator.recoverOrphanedPolish(ctx)
 	coordinator.resumeInterruptedPolish(ctx)
 	// canceled、cancel 是已停止的服务上下文。
 	canceled, cancel := context.WithCancel(ctx)
@@ -311,4 +320,92 @@ func TestResumeInterruptedPolishRespectsHolds(t *testing.T) {
 	if client.fetchItemsCalls != 1 {
 		t.Fatal("查询失败或服务停止时不应请求平台")
 	}
+}
+
+// credentialRotatingClient 在擦亮首个商品时模拟其他流程更新凭证，同时平台响应也轮换 Cookie。
+type credentialRotatingClient struct {
+	// scriptedPolishClient 记录擦亮顺序。
+	*scriptedPolishClient
+	// rotate 更新持久化凭证，仅首次请求执行。
+	rotate func()
+}
+
+// PolishItem 首次调用时先更新持久化凭证，再返回携带新 Cookie 的成功响应。
+func (c *credentialRotatingClient) PolishItem(ctx context.Context, cookiesStr, itemID string) (*mtop.AccountTaskResult, error) {
+	// result、err 是基础替身的响应。
+	result, err := c.scriptedPolishClient.PolishItem(ctx, cookiesStr, itemID)
+	if c.rotate != nil {
+		c.rotate()
+		c.rotate = nil
+		result.UpdatedCookies = cookiesStr + "; rotated=1"
+	}
+	return result, err
+}
+
+// TestManualPolishContinuesAfterCredentialChange 验证凭证在执行中被更新后擦亮不作废，到期后自动用新凭证完成剩余商品。
+func TestManualPolishContinuesAfterCredentialChange(t *testing.T) {
+	// store、cleanup 是测试数据库及释放函数。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// client 在首个商品后触发凭证冲突。
+	client := &credentialRotatingClient{scriptedPolishClient: newScriptedPolishClient("")}
+	client.rotate = func() {
+		// err 是模拟重新登录的写入错误。
+		if err := store.Cookies.UpdateValueExisting(ctx, "cid", "unb=1; relogin=1"); err != nil {
+			t.Error(err)
+		}
+	}
+	// center 是被测自动化中心；账号未开启每日擦亮。
+	center := newPolishCenter(store, client)
+	// err 是凭证冲突错误。
+	if _, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish); !errors.Is(err, errAccountTaskCredentialChanged) {
+		t.Fatalf("err=%v", err)
+	}
+	center.scanAccountTasks(ctx)
+	if len(client.calls()) != 1 {
+		t.Fatalf("未到重试时间不应续跑: %v", client.calls())
+	}
+	// err 是让重试时间到期的写入错误。
+	if _, err := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET next_retry_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	center.scanAccountTasks(ctx)
+	if !reflect.DeepEqual(client.calls(), []string{"a", "b", "c"}) || latestRun(t, store).Status != "success" {
+		t.Fatalf("calls=%v run=%+v", client.calls(), latestRun(t, store))
+	}
+}
+
+// TestSchedulerRecoversOrphanedPolish 验证进程异常退出遗留的执行中擦亮在启动后自动继续。
+func TestSchedulerRecoversOrphanedPolish(t *testing.T) {
+	// store、cleanup 是测试数据库及释放函数。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// ctx、stop 是调度器生命周期。
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	// date 是当前业务日期。
+	date := beijingNow().Format("2006-01-02")
+	// run 是上次进程领取后未收口的手动运行。
+	run := db.AccountTaskRun{RunKey: "polish:cid:" + date, CookieID: "cid", TaskType: TaskAutoPolish, RunDate: date, AutoResume: true}
+	// claimed、err 是遗留运行的领取结果。
+	if claimed, err := store.AccountTasks.ClaimRun(ctx, run, time.Now().Add(-time.Minute).Unix()); err != nil || !claimed {
+		t.Fatalf("claimed=%v err=%v", claimed, err)
+	}
+	// client 是重启后的客户端。
+	client := newScriptedPolishClient("")
+	// scheduler 是重启后的调度器。
+	scheduler := NewScheduler(newPolishCenter(store, client))
+	go scheduler.Run(ctx)
+	// deadline 限制等待时间。
+	deadline := time.Now().Add(20 * time.Second)
+	for latestRun(t, store).Status != "success" {
+		if time.Now().After(deadline) {
+			t.Fatalf("遗留运行未恢复: %+v", latestRun(t, store))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stop()
+	scheduler.Wait()
 }

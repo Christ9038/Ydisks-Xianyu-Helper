@@ -296,4 +296,18 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
       vi.useRealTimers();
     }
   });
+
+  test('任务已转入后台时，设置刷新失败不会误报执行失败', /* 当前回调验证已受理的任务始终进入跟踪。 */ async () => {
+    // hook 是账号任务 Hook 的渲染结果。
+    const hook = renderHook(renderAutomationHook);
+    await waitFor(/* 等待初始读取。 */ () => expect(hook.result.current.loading).toBe(false));
+    runTaskMock.mockResolvedValue({ success: true, summary: { task_type: 'auto_polish', found: 0, success: 0, failed: 0, skipped: 0, in_progress: true } });
+    getSettingsMock.mockRejectedValue(new Error('网络中断'));
+    listRunsMock.mockResolvedValue({ runs: [polishRunFixture('running', 1)], manual_tasks: [] });
+    await act(/* 触发擦亮。 */ async () => { await hook.result.current.run('auto_polish'); });
+    await waitFor(/* 等待进度显示。 */ () => expect(hook.result.current.background.auto_polish).toMatchObject({ success: 1 }));
+    expect(hook.result.current.error).toBe('');
+    expect(hook.result.current.retryAvailable).toBe(false);
+    hook.unmount();
+  });
 });

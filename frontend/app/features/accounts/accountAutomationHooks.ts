@@ -194,13 +194,17 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
       await updateAccountTaskSettings(account.id, form, { signal: controller.signal });
       // result 处理结果。
       const result = await runAccountTask(account.id, taskType, { signal: controller.signal });
+      if (!isCurrentAccountTaskRequest(requestSequence.current, sequence, controller.signal)) return;
+      if (result.summary.in_progress) {
+        // 任务已在后台执行，由进度跟踪负责结束后的结果与设置刷新。
+        following.current.types.add(taskType);
+        setTaskWatch({});
+        return;
+      }
+      setSummary(result.summary);
       // stored 已保存数据。
       const stored = await getAccountTaskSettings(account.id, { signal: controller.signal });
       if (!isCurrentAccountTaskRequest(requestSequence.current, sequence, controller.signal)) return;
-      if (result.summary.in_progress) {
-        following.current.types.add(taskType);
-        setTaskWatch({});
-      } else setSummary(result.summary);
       setFormState(stored);
       onSaved(stored);
     } catch (/* runError 表示执行错误。 */ runError) {

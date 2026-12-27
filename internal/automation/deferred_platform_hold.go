@@ -61,7 +61,10 @@ func (c *accountTaskCoordinator) settleDeferredHoldAfterManualRun(ctx context.Co
 		return
 	}
 	if !isPlatformBlockErr(runErr) || errors.Is(runErr, errAccountTaskCredentialRenewed) {
-		c.deferredBlocked.Delete(accountID)
+		// 执行开始后才登记的阻断不在用户确认范围内；手动任务可能持续数十分钟，成功结束不能证明其他接口已恢复。
+		if !stored.(accountTaskRiskBlock).blockedAt.After(startedAt) {
+			c.deferredBlocked.CompareAndDelete(accountID, stored)
+		}
 		return
 	}
 	c.registerDeferredBlock(ctx, accountID, startedAt, riskBaseline, runErr)

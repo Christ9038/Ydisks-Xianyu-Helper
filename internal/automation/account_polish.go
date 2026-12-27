@@ -19,42 +19,74 @@ const polishInterruptedMessage = "服务停止，擦亮已中断；重启后自�
 // errAccountTaskInterrupted 表示账号任务因执行上下文取消而中断，进度已保存且可续跑。
 var errAccountTaskInterrupted = errors.New("账号任务已中断，等待继续执行")
 
-// resumeInterruptedPolish 续跑当天被服务停止中断的手动擦亮；定时擦亮由 scanAccountTasks 重新领取。
-// 每个账号当天只有一条运行记录，单轮请求量不超过原任务的剩余商品；账号暂停、Session 失效或风控阻断期间不请求平台。
+// recoverOrphanedPolish 在服务启动时恢复上次异常退出遗留的执行中擦亮，使其可以续跑且不再显示为执行中。
+// 只恢复擦亮：平台对重复擦亮按“今天已经擦亮”处理；评价与求花仍由各自的超时规则处理。
+func (c *accountTaskCoordinator) recoverOrphanedPolish(ctx context.Context) {
+	if c.repository == nil {
+		return
+	}
+	// count、err 是恢复条数及数据库错误。
+	count, err := c.repository.RecoverOrphanedRuns(ctx, TaskAutoPolish, polishInterruptedMessage, c.createdAt.Unix())
+	if err != nil {
+		c.logger.Warn("恢复异常中断的擦亮任务失败", "err", err)
+	} else if count > 0 {
+		c.logger.Info("已恢复异常中断的擦亮任务，等待继续执行", "count", count)
+	}
+}
+
+// resumeInterruptedPolish 继续当天未完成的手动擦亮（服务停止、异常退出或失败后到达重试时间）；定时擦亮由 scanAccountTasks 重新领取。
+// 每个账号当天只有一条运行记录，单轮请求量不超过原任务的剩余商品，并受每日执行次数上限约束；
+// 账号暂停、正在执行其他任务、Session 失效或风控阻断期间不请求平台。
 func (c *accountTaskCoordinator) resumeInterruptedPolish(ctx context.Context) {
 	if c.repository == nil || c.client() == nil || ctx.Err() != nil {
 		return
 	}
+	// now 固定本轮续跑的业务日期，避免处理前面账号期间跨过零点后为后续账号新建次日任务。
+	now := beijingNow()
 	// accounts、err 是等待续跑的账号及查询错误。
-	accounts, err := c.repository.ResumableRunAccounts(ctx, TaskAutoPolish, beijingNow().Format("2006-01-02"))
+	accounts, err := c.repository.ResumableRunAccounts(ctx, TaskAutoPolish, now.Format("2006-01-02"), now.Unix())
 	if err != nil {
 		c.logger.Warn("查询待续跑的擦亮任务失败", "err", err)
 		return
 	}
 	// accountID 是当前等待续跑的账号。
 	for _, accountID := range accounts {
-		// allowed、allowedErr 是账号启用状态及读取错误；不允许时保留续跑登记，恢复后的扫描再执行。
-		if allowed, allowedErr := c.accountAutomationAllowed(ctx, accountID); allowedErr != nil || !allowed {
-			continue
-		}
-		// blocked、blockedErr 是风控阻断状态及读取错误，无法确认时保持阻断。
-		if blocked, blockedErr := c.accountTaskRiskBlocked(ctx, accountID); blockedErr != nil || blocked {
-			continue
-		}
-		// blocked、blockedErr 是 Session 失效阻断状态及读取错误。
-		if blocked, blockedErr := c.accountTaskSessionBlocked(ctx, accountID); blockedErr != nil || blocked {
-			continue
-		}
-		// summary、runErr 是续跑结果；手动身份保持不变，再次中断时仍会登记续跑。
-		summary, runErr := c.runConfiguredAccountTask(ctx, db.AccountTaskSettings{CookieID: accountID}, TaskAutoPolish)
-		if errors.Is(runErr, errAccountTaskInterrupted) {
+		if ctx.Err() != nil || beijingNow().Format("2006-01-02") != now.Format("2006-01-02") {
 			return
 		}
-		if runErr != nil {
-			c.logger.Warn("续跑中断的擦亮任务失败", "account", accountID, "err", runErr)
-			continue
-		}
-		c.logger.Info("已续跑中断的擦亮任务", "account", accountID, "found", summary.Found, "success", summary.Success)
+		c.resumePolish(ctx, accountID, now)
+	}
+}
+
+// resumePolish 在满足执行条件时继续 accountID 于 now 所在业务日期的擦亮；条件不满足时保留续跑登记，留待后续扫描。
+func (c *accountTaskCoordinator) resumePolish(ctx context.Context, accountID string, now time.Time) {
+	// release、acquired 是账号执行权的释放函数及是否占用成功。
+	release, acquired := c.slots.tryAcquire(accountID)
+	if !acquired {
+		return
+	}
+	defer release()
+	// allowed、allowedErr 是账号启用状态及读取错误。
+	if allowed, allowedErr := c.accountAutomationAllowed(ctx, accountID); allowedErr != nil || !allowed {
+		return
+	}
+	// blocked、blockedErr 是风控阻断状态及读取错误，无法确认时保持阻断。
+	if blocked, blockedErr := c.accountTaskRiskBlocked(ctx, accountID); blockedErr != nil || blocked {
+		return
+	}
+	// blocked、blockedErr 是 Session 失效阻断状态及读取错误。
+	if blocked, blockedErr := c.accountTaskSessionBlocked(ctx, accountID); blockedErr != nil || blocked {
+		return
+	}
+	// summary、err 是续跑结果；续跑标记保持到成功为止。
+	summary, err := c.runConfiguredAccountTask(ctx, db.AccountTaskSettings{CookieID: accountID}, TaskAutoPolish, now)
+	switch {
+	case errors.Is(err, errAccountTaskInterrupted):
+		c.logger.Info("续跑擦亮因服务停止中断，重启后自动继续", "account", accountID)
+	case err != nil:
+		c.logger.Warn("续跑擦亮任务失败", "account", accountID, "err", err)
+	default:
+		c.logger.Info("已完成续跑的擦亮任务", "account", accountID, "found", summary.Found, "success", summary.Success)
 	}
 }
 
@@ -66,8 +98,6 @@ type polishRun struct {
 	key string
 	// date 是北京时间业务日期。
 	date string
-	// manual 表示由用户手动触发，中断后需要登记自动续跑。
-	manual bool
 	// completed 是当日已完成的商品标识，按完成顺序保存。
 	completed []string
 	// summary 是本次执行统计；Success 包含重领前已完成且仍在售的商品。
@@ -80,12 +110,12 @@ func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.
 	// date 是北京时间业务日期。
 	date := now.Format("2006-01-02")
 	// run 是本次擦亮的执行状态。
-	run := &polishRun{accountID: settings.CookieID, key: "polish:" + settings.CookieID + ":" + date, date: date, manual: manual, summary: AccountTaskSummary{TaskType: TaskAutoPolish}}
+	run := &polishRun{accountID: settings.CookieID, key: "polish:" + settings.CookieID + ":" + date, date: date, summary: AccountTaskSummary{TaskType: TaskAutoPolish}}
 	if c.client() == nil {
 		return run.summary, fmt.Errorf("擦亮客户端未初始化")
 	}
-	// claim 是待领取的运行记录。
-	claim := db.AccountTaskRun{RunKey: run.key, CookieID: run.accountID, TaskType: TaskAutoPolish, RunDate: date}
+	// claim 是待领取的运行记录；手动运行没有定时扫描兜底，需要登记自动续跑。
+	claim := db.AccountTaskRun{RunKey: run.key, CookieID: run.accountID, TaskType: TaskAutoPolish, RunDate: date, AutoResume: manual}
 	// claimRun 是按触发方式选择的领取方法。
 	claimRun := c.repository.ClaimRun
 	if manual {
@@ -138,7 +168,7 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 	// current、err 保存后续请求使用的最新 Cookie 及其落库错误。
 	current, err := c.persistResponseCookie(ctx, run.accountID, credential.cookieValue, items.UpdatedCookies, &credential)
 	if err != nil {
-		return errors.Join(err, c.quarantineAccountTaskRun(ctx, run.key, 0, 0, err))
+		return c.failPolishCredential(ctx, run, err)
 	}
 	run.summary.Found = len(items.Items)
 	if run.summary.Found == 0 {
@@ -190,7 +220,7 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 				lastError = result.Message
 			}
 			if persistErr != nil {
-				return errors.Join(polishErr, persistErr, c.quarantineAccountTaskRun(ctx, run.key, run.summary.Success, run.summary.Failed, persistErr))
+				return errors.Join(polishErr, c.failPolishCredential(ctx, run, persistErr))
 			}
 			c.savePolishProgress(ctx, run)
 			continue
@@ -202,7 +232,7 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 		var cookieErr error
 		current, cookieErr = c.persistResponseCookie(ctx, run.accountID, current, result.UpdatedCookies, &credential)
 		if cookieErr != nil {
-			return c.quarantineAccountTaskRun(ctx, run.key, run.summary.Success, run.summary.Failed, cookieErr)
+			return c.failPolishCredential(ctx, run, cookieErr)
 		}
 	}
 	if run.summary.Failed > 0 {
@@ -225,13 +255,22 @@ func (c *accountTaskCoordinator) failPolish(ctx context.Context, run *polishRun,
 	defer cancel()
 	if ctx.Err() != nil && !stopsTaskBatch(cause) {
 		// interruptErr 是保存中断状态的数据库错误；失败时隔离，避免运行停留在 running。
-		if interruptErr := c.repository.InterruptRun(saveCtx, run.key, run.summary.Success, run.summary.Failed, polishInterruptedMessage, run.manual); interruptErr != nil {
+		if interruptErr := c.repository.InterruptRun(saveCtx, run.key, run.summary.Success, run.summary.Failed, polishInterruptedMessage); interruptErr != nil {
 			return errors.Join(errAccountTaskInterrupted, c.quarantineAccountTaskRun(ctx, run.key, run.summary.Success, run.summary.Failed, interruptErr))
 		}
 		return fmt.Errorf("%w: %w", errAccountTaskInterrupted, ctx.Err())
 	}
 	run.summary.Failed += failedItems
 	return errors.Join(cause, c.finishAccountTaskRun(saveCtx, run.key, "failed", run.summary.Success, run.summary.Failed, errorString(cause), time.Now().UTC().Add(polishRetryDelay).Unix()))
+}
+
+// failPolishCredential 处理响应 Cookie 无法写回的错误 cause。凭证被登录或续期更新时已完成的商品均已记录，
+// 按普通失败延后重试并在下次使用最新凭证；其他落库故障无法确认本地状态，隔离为人工核对。
+func (c *accountTaskCoordinator) failPolishCredential(ctx context.Context, run *polishRun, cause error) error {
+	if errors.Is(cause, errAccountTaskCredentialChanged) {
+		return c.failPolish(ctx, run, cause, 0)
+	}
+	return errors.Join(cause, c.quarantineAccountTaskRun(ctx, run.key, run.summary.Success, run.summary.Failed, cause))
 }
 
 // completePolish 记录当日擦亮日期并把运行收口为成功；任一步落库失败都返回错误并隔离运行记录。
@@ -274,7 +313,7 @@ func (c *accountTaskCoordinator) interruptOrderTask(ctx context.Context, runKey 
 	saveCtx, cancel := newAccountTaskCompensationContext(ctx)
 	defer cancel()
 	// interruptErr 是保存中断状态的数据库错误；失败时隔离，避免运行停留在 running。
-	if interruptErr := c.repository.InterruptRun(saveCtx, runKey, 0, 0, "服务停止，任务已中断；重启后可继续执行", false); interruptErr != nil {
+	if interruptErr := c.repository.InterruptRun(saveCtx, runKey, 0, 0, "服务停止，任务已中断；重启后可继续执行"); interruptErr != nil {
 		return errors.Join(errAccountTaskInterrupted, c.quarantineAccountTaskRun(ctx, runKey, 0, 0, interruptErr))
 	}
 	return fmt.Errorf("%w: %w", errAccountTaskInterrupted, ctx.Err())

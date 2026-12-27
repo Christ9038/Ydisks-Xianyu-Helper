@@ -77,6 +77,8 @@ func (g *manualTaskGroup) reserve(key manualTaskKey) (ctx context.Context, busy 
 
 // finish 保存 key 的最终结果并注销后台任务；err 为空表示执行成功。
 func (g *manualTaskGroup) finish(key manualTaskKey, summary AccountTaskSummary, err error) {
+	// 后台协程已经结束；即使摘要说明批次由其他执行者进行，也不能继续占用本任务的执行状态。
+	summary.InProgress = false
 	g.mu.Lock()
 	g.tasks[key] = ManualTaskStatus{Summary: summary, Error: errorString(err)}
 	g.mu.Unlock()
@@ -113,6 +115,31 @@ func (c *Center) ManualTasks(accountID string) []ManualTaskStatus {
 		return nil
 	}
 	return c.taskRunner.manualRuns.list(accountID)
+}
+
+// RunAccountTask 执行指定账号任务，并保持 Center 的公开兼容入口。
+func (c *Center) RunAccountTask(ctx context.Context, accountID, taskType string) (AccountTaskSummary, error) {
+	if c == nil || c.taskRunner.repository == nil {
+		return AccountTaskSummary{TaskType: taskType}, errors.New("账号任务协调器未初始化")
+	}
+	// summary、err 保存账号任务执行结果及其错误，供日志和兼容调用方共同使用。
+	summary, err := c.taskRunner.runAccountTask(ctx, accountID, taskType)
+	if c.logger == nil {
+		return summary, err
+	}
+	if err != nil {
+		if errors.Is(err, errAccountTaskInterrupted) {
+			c.logger.Info("手动账号任务因服务停止中断", "account", accountID, "task", taskType, "success", summary.Success, "found", summary.Found)
+		} else if errors.Is(err, errAccountTaskCredentialRenewed) {
+			c.logger.Info("手动账号任务因凭证续期暂停，等待下一次执行", "account", accountID, "task", taskType, "err", err)
+		} else {
+			c.logger.Warn("手动账号任务执行失败", "account", accountID, "task", taskType, "err", err)
+		}
+		return summary, err
+	}
+	c.logger.Info("手动账号任务执行成功", "account", accountID, "task", taskType,
+		"found", summary.Found, "success", summary.Success, "failed", summary.Failed, "skipped", summary.Skipped)
+	return summary, nil
 }
 
 // StartAccountTask 手动执行账号任务（评价、擦亮、求小红花）。任务按节流间隔逐个请求平台，因此在后台执行：
@@ -168,5 +195,44 @@ func (c *Center) startAccountTask(ctx context.Context, accountID, taskType strin
 		return AccountTaskSummary{TaskType: taskType, InProgress: true}, ctx.Err()
 	case <-timer.C:
 		return AccountTaskSummary{TaskType: taskType, InProgress: true, Message: "任务已转入后台执行，关闭页面不影响"}, nil
+	}
+}
+
+// accountTaskSlots 保证同一账号同一时刻只有一个账号任务（评价、擦亮、求花）访问平台。
+// 各任务持有独立的 Cookie 会话，并行执行会互相覆盖平台轮换的凭证并使长批次作废。
+// 每个账号对应一个容量为 1 的通道，写入即占用；它是可取消等待的执行权而非互斥锁，允许跨平台请求持有。
+type accountTaskSlots struct {
+	// slots 保存 accountID → chan struct{}，条目创建后不删除。
+	slots sync.Map
+}
+
+// slot 返回 accountID 的执行权通道，首次使用时创建。
+func (s *accountTaskSlots) slot(accountID string) chan struct{} {
+	// value 是已有或新建的通道。
+	value, _ := s.slots.LoadOrStore(accountID, make(chan struct{}, 1))
+	return value.(chan struct{})
+}
+
+// acquire 等待 accountID 的执行权，成功后调用方必须执行返回的释放函数；ctx 取消时返回其错误。
+func (s *accountTaskSlots) acquire(ctx context.Context, accountID string) (func(), error) {
+	// slot 是该账号的执行权通道。
+	slot := s.slot(accountID)
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// tryAcquire 立即尝试占用 accountID 的执行权；已被占用时返回 false，调用方留待下一轮扫描。
+func (s *accountTaskSlots) tryAcquire(accountID string) (func(), bool) {
+	// slot 是该账号的执行权通道。
+	slot := s.slot(accountID)
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	default:
+		return nil, false
 	}
 }

@@ -50,10 +50,12 @@ type AccountTaskRun struct {
 	FailedCount  int    `json:"failed_count"`
 	ErrorMessage string `json:"error_message"`
 	// AttemptCount 是包含首次执行在内的累计执行次数，用于限制自动和人工重试。
-	AttemptCount int   `json:"-"`
-	NextRetryAt  int64 `json:"next_retry_at"`
-	StartedAt    int64 `json:"started_at"`
-	FinishedAt   int64 `json:"finished_at"`
+	AttemptCount int `json:"-"`
+	// AutoResume 仅用于领取：为 true 时登记自动续跑，直到运行成功、转人工核对或重试次数用尽。
+	AutoResume  bool  `json:"-"`
+	NextRetryAt int64 `json:"next_retry_at"`
+	StartedAt   int64 `json:"started_at"`
+	FinishedAt  int64 `json:"finished_at"`
 }
 
 // AccountTaskStore 用于本次流程后续判断的账号任务Store
@@ -357,17 +359,17 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 	// retryCondition 限制累计执行次数、冷却时间，并排除已明确标记为永久失败的运行记录。
 	retryCondition := "attempt_count<? AND next_retry_at<=? AND error_message NOT LIKE ?"
 	// args 保存更新时间、运行键、最大执行次数、当前时间和永久失败前缀参数。
-	args := []any{now, run.RunKey, accountTaskMaxAttempts, now, NoRetryErrorPrefix + "%"}
+	args := []any{now, boolInt(run.AutoResume), run.RunKey, accountTaskMaxAttempts, now, NoRetryErrorPrefix + "%"}
 	if immediate {
 		retryCondition = "attempt_count<? AND error_message NOT LIKE ?"
-		args = []any{now, run.RunKey, accountTaskMaxAttempts, NoRetryErrorPrefix + "%"}
+		args = []any{now, boolInt(run.AutoResume), run.RunKey, accountTaskMaxAttempts, NoRetryErrorPrefix + "%"}
 	}
 	// res、err 用于本次流程后续判断的res、err
 	// staleBefore 是中断运行的判定时刻：进程在执行期间退出会把记录永久留在 running，超过该时长后允许重新领取。
 	staleBefore := now - accountTaskStaleRunningSeconds
 	args = append(args, accountTaskMaxAttempts, staleBefore)
 	// res、err 是重领更新结果及数据库错误。
-	res, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status='running',attempt_count=attempt_count+1,started_at=?,finished_at=0,error_message='',resume_pending=0
+	res, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status='running',attempt_count=attempt_count+1,started_at=?,finished_at=0,error_message='',resume_pending=CASE WHEN ?=1 THEN 1 ELSE resume_pending END
 		WHERE run_key=? AND ((status='failed' AND `+retryCondition+`) OR (status='running' AND attempt_count<? AND started_at<?))`, args...)
 	if err != nil {
 		return false, err
@@ -378,9 +380,9 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 	}
 	// query 用于本次流程后续判断的查询
 	query := dialectInsertIgnorePrefix(s.Dialect) + ` INTO account_task_runs
-		(run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,error_message,attempt_count,next_retry_at,started_at,finished_at)
-		VALUES(?,?,?,?,?,'running',0,0,'',1,0,?,0)` + dialectInsertIgnore(s.Dialect, []string{"run_key"})
-	res, err = s.DB.ExecContext(ctx, query, run.RunKey, run.CookieID, run.TaskType, run.TargetID, run.RunDate, now)
+		(run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,error_message,attempt_count,next_retry_at,started_at,finished_at,resume_pending)
+		VALUES(?,?,?,?,?,'running',0,0,'',1,0,?,0,?)` + dialectInsertIgnore(s.Dialect, []string{"run_key"})
+	res, err = s.DB.ExecContext(ctx, query, run.RunKey, run.CookieID, run.TaskType, run.TargetID, run.RunDate, now, boolInt(run.AutoResume))
 	if err != nil {
 		return false, err
 	}
@@ -406,8 +408,9 @@ func (s *AccountTaskStore) claimRun(ctx context.Context, run AccountTaskRun, now
 // FinishRun 封装Finish运行业务协调。
 func (s *AccountTaskStore) FinishRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error {
 	// err 用于本次流程后续判断的err
-	_, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status=?,success_count=?,failed_count=?,error_message=?,next_retry_at=CASE WHEN ?='failed' AND attempt_count>=? THEN 0 ELSE ? END,finished_at=? WHERE run_key=?`,
-		status, success, failed, message, status, accountTaskMaxAttempts, nextRetryAt, time.Now().UTC().Unix(), runKey)
+	_, err := s.DB.ExecContext(ctx, `UPDATE account_task_runs SET status=?,success_count=?,failed_count=?,error_message=?,next_retry_at=CASE WHEN ?='failed' AND attempt_count>=? THEN 0 ELSE ? END,
+		resume_pending=CASE WHEN ?='failed' THEN resume_pending ELSE 0 END,finished_at=? WHERE run_key=?`,
+		status, success, failed, message, status, accountTaskMaxAttempts, nextRetryAt, status, time.Now().UTC().Unix(), runKey)
 	return err
 }
 
