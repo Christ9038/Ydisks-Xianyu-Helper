@@ -584,7 +584,11 @@ func (r automationRunCoordinator) executeRunActionLoop(ctx context.Context, task
 			}
 			return sent + n, false, fmt.Errorf("%w: %v", errAutomationNeedsReview, err)
 		}
-		r.recordActionSucceeded(ctx, task, run.ID, ruleID, cursor, action, actionResult)
+		if actionResult.skippedReason != "" {
+			r.recordActionSkipped(ctx, task, run.ID, ruleID, action, actionResult)
+		} else {
+			r.recordActionSucceeded(ctx, task, run.ID, ruleID, cursor, action, actionResult)
+		}
 		sent += n
 		if proofChanged {
 			deliveryProof = nextProof
