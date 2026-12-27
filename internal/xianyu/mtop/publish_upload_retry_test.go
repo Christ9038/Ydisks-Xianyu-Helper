@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -194,40 +195,70 @@ func TestIsRetryableUploadTransportError(t *testing.T) {
 	}
 }
 
-// TestDialFailureIP 验证从拨号错误中取出失败地址，供下一次重试避开同一 IP。
-func TestDialFailureIP(t *testing.T) {
-	// failed 是从拨号超时错误中提取出的地址。
-	failed := dialFailureIP(newDialTimeoutError("203.119.175.213"))
-	if failed != "203.119.175.213" {
-		t.Fatalf("失败地址提取错误: %q", failed)
+// realDialTimeout 用已到期的拨号器取得标准库真实的建连超时错误，不产生网络流量。
+func realDialTimeout(t *testing.T) error {
+	t.Helper()
+	// dialer 的超时在建连前就已到期。
+	dialer := net.Dialer{Timeout: time.Nanosecond}
+	// conn、err 是建连结果；必须失败。
+	conn, err := dialer.Dial("tcp", "127.0.0.1:9")
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("到期的拨号不应成功")
 	}
-	// none 是非拨号错误的提取结果，必须为空串。
-	none := dialFailureIP(errors.New("上传商品图片失败"))
-	if none != "" {
-		t.Fatalf("非拨号错误应返回空串: %q", none)
+	return err
+}
+
+// TestUploadRetriesRealDialTimeout 验证标准库真实的建连超时会重试：该错误同时匹配 context.DeadlineExceeded，不得被当成任务到期。
+func TestUploadRetriesRealDialTimeout(t *testing.T) {
+	fastUploadRetryBackoffs(t)
+	// dialErr 是真实建连超时。
+	dialErr := realDialTimeout(t)
+	if !errors.Is(dialErr, context.DeadlineExceeded) {
+		t.Fatalf("前提不成立，标准库行为已变化: %v", dialErr)
+	}
+	// stub 首次返回真实建连超时，随后成功。
+	stub := &uploadTransportStub{failures: 1, failErr: dialErr}
+	// client 注入替身传输。
+	client := &ClientImpl{HTTPClient: &http.Client{Transport: stub}}
+	// err 是上传失败原因。
+	if _, _, err := client.uploadPublishImage(context.Background(), consignCookies, PublishImage{Data: tinyPNG(t)}); err != nil || atomic.LoadInt32(&stub.attempts) != 2 {
+		t.Fatalf("真实建连超时应重试一次后成功: attempts=%d err=%v", stub.attempts, err)
 	}
 }
 
-// TestNextUploadDialAddress 验证多 IP 候选挑选：跳过失败地址、按端口拼接、候选耗尽时退回系统解析。
-func TestNextUploadDialAddress(t *testing.T) {
-	// candidates 是解析得到的两个候选地址。
-	candidates := []string{"203.119.175.213", "203.119.144.20"}
-	// switched、switchedOK 是跳过失败地址后的选择结果。
-	switched, switchedOK := nextUploadDialAddress(candidates, "203.119.175.213", 0)
-	if !switchedOK || switched != "203.119.144.20:443" {
-		t.Fatalf("应切换到未失败的候选: %q %v", switched, switchedOK)
+// TestUploadStopsWhenTaskExpires 验证任务自身到期后不再重试，即使错误形式是建连超时。
+func TestUploadStopsWhenTaskExpires(t *testing.T) {
+	// ctx 是已经到期的任务上下文。
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	// stub 恒返回真实建连超时。
+	stub := &uploadTransportStub{failures: 99, failErr: realDialTimeout(t)}
+	// client 注入替身传输。
+	client := &ClientImpl{HTTPClient: &http.Client{Transport: stub}}
+	// err 是上传失败原因，应为任务到期。
+	_, _, err := client.uploadPublishImage(ctx, consignCookies, PublishImage{Data: tinyPNG(t)})
+	if !errors.Is(err, context.DeadlineExceeded) || atomic.LoadInt32(&stub.attempts) > 1 {
+		t.Fatalf("任务到期后不得重试: attempts=%d err=%v", stub.attempts, err)
 	}
-	// firstOK 表示没有失败地址时是否仍能选到候选。
-	if _, firstOK := nextUploadDialAddress(candidates, "", 0); !firstOK {
-		t.Fatal("没有失败地址时应按顺序选择首个候选")
+}
+
+// TestUploadDialTimeoutIsShortened 验证只有上传域名缩短直连建连等待，其他地址沿用拨号器自身的超时。
+func TestUploadDialTimeoutIsShortened(t *testing.T) {
+	// uploadHost 与实际上传接口保持一致，避免地址变更后缩短等待悄悄失效。
+	if uploadURL, err := url.Parse(UploadMediaAPI); err != nil || uploadURL.Host+":443" != uploadHostPort { // uploadURL、err 是上传接口地址及解析错误。
+		t.Fatalf("上传接口主机与 %s 不一致: %v", uploadHostPort, err)
 	}
-	// allFailedOK 表示候选全部失败时是否退回系统解析。
-	if _, allFailedOK := nextUploadDialAddress([]string{"203.119.175.213"}, "203.119.175.213", 0); allFailedOK {
-		t.Fatal("候选全部失败时应退回系统解析")
-	}
-	// emptyOK 表示解析为空时是否退回系统解析。
-	if _, emptyOK := nextUploadDialAddress(nil, "", 0); emptyOK {
-		t.Fatal("解析为空时应退回系统解析")
+	// address、shortened 是拨号目标及是否应缩短等待。
+	for address, shortened := range map[string]bool{uploadHostPort: true, gatewayAddress: false, "cdn.example.invalid:443": false} {
+		_, _ = dialGateway(context.Background(), "tcp", address, false, func(ctx context.Context, _, target string) (net.Conn, error) {
+			// deadline、limited 是拨号上下文的截止时间及是否存在。
+			deadline, limited := ctx.Deadline()
+			if limited != shortened || target != address || limited && time.Until(deadline) > uploadDialTimeout {
+				t.Errorf("%s：限时=%v，应为 %v，目标=%s", address, limited, shortened, target)
+			}
+			return nil, errors.New("测试不建立连接")
+		})
 	}
 }
 

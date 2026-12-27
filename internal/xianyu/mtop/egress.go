@@ -32,10 +32,6 @@ var directGatewayTransport = sync.OnceValue(func() *http.Transport {
 	// dial 保留底层双栈拨号并按启动探测结果为 MTOP 网关优先尝试 IPv4。
 	dial := transport.DialContext
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		// 拨号覆盖只用于图片上传域名的多 IP 重试；其他目标仍按原地址与 IPv4 优先策略拨号。
-		if dialAddr := egress.DialAddress(ctx, address); dialAddr != "" {
-			return dial(ctx, network, dialAddr)
-		}
 		return dialGateway(ctx, network, address, preferGatewayIPv4.Load(), dial)
 	}
 	return transport
@@ -43,6 +39,12 @@ var directGatewayTransport = sync.OnceValue(func() *http.Transport {
 
 // dialGateway 只改变网关 TCP 握手顺序。IPv4 握手失败时仍允许原始双栈拨号，不重放 HTTP 请求。
 func dialGateway(ctx context.Context, network, address string, preferIPv4 bool, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if address == uploadHostPort {
+		// uploadCtx 缩短图片上传域名的建连等待；域名有多个地址时，拨号器会在此预算内依次尝试。
+		uploadCtx, cancel := context.WithTimeout(ctx, uploadDialTimeout)
+		defer cancel()
+		return dial(uploadCtx, network, address)
+	}
 	if preferIPv4 && network == "tcp" && address == gatewayAddress {
 		// ipv4Ctx 给优先拨号固定的短预算，超时后仍可走原有双栈路径。
 		ipv4Ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

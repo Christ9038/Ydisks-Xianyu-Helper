@@ -47,10 +47,6 @@ func (p *Pool) Transport(ep Endpoint) *http.Transport {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _ string, addr string) (net.Conn, error) {
-			// 拨号覆盖只用于同一域名的多 IP 重试；代理端点、账号选择和出口地址都保持不变。
-			if dialAddr := DialAddress(ctx, addr); dialAddr != "" {
-				addr = dialAddr
-			}
 			return dialer.dial(ctx, addr)
 		},
 		TLSHandshakeTimeout:   15 * time.Second,

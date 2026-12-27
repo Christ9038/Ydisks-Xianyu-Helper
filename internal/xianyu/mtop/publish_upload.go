@@ -19,18 +19,16 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
-
-	"xianyu-go/internal/xianyu/egress"
 )
 
 const (
 	// uploadAttemptsPerImage 是单张图片上传的最大尝试次数（含首次发送）。
 	// 平台上传域名的连接失败多为链路抖动，有限次重试即可把单次失败率压到 1% 以下，同时给平台请求次数设定硬上限。
 	uploadAttemptsPerImage = 3
-	// uploadHostPort 是商品图片上传接口的主机与端口；多 IP 故障转移只对这个目标生效，不影响其他 MTOP 域名。
+	// uploadHostPort 是商品图片上传接口的主机与端口；缩短的直连建连等待只对这个目标生效，不影响其他 MTOP 域名。
 	uploadHostPort = "stream-upload.goofish.com:443"
-	// uploadResolveTimeout 是解析上传域名地址列表的时间预算，避免 DNS 异常拖长一次上传的失败耗时。
-	uploadResolveTimeout = 3 * time.Second
+	// uploadDialTimeout 是直连上传域名的建连上限。正常建连远低于此值；默认的 30 秒会让几次超时耗尽整件商品的发布时限。
+	uploadDialTimeout = 10 * time.Second
 	// uploadRoundTripTimeout 是单次上传请求的网络往返截止时间，每轮重试重新计时。
 	uploadRoundTripTimeout = 60 * time.Second
 )
@@ -51,7 +49,7 @@ type uploadPayload struct {
 
 // uploadTransportError 标记图片上传在连接、TLS 或读写层面失败，与平台业务响应失败区分，决定这次失败是否值得重试。
 type uploadTransportError struct {
-	// err 是底层传输错误，只用于判定重试和提取失败地址，不直接展示给用户。
+	// err 是底层传输错误，只用于判定重试，不直接展示给用户。
 	err error
 }
 
@@ -61,7 +59,8 @@ func (failure *uploadTransportError) Error() string { return failure.err.Error()
 // Unwrap 暴露底层错误，便于识别超时、连接重置和上下文取消。
 func (failure *uploadTransportError) Unwrap() error { return failure.err }
 
-// uploadPublishImage 上传单张商品图片：连接层失败时按退避重试，并可改用同域名的其他 IPv4 地址。
+// uploadPublishImage 上传单张商品图片：连接层失败时按退避重试。
+// 重试重新建连：直连由拨号器重新解析域名并依次尝试各地址，走代理时域名仍交给代理解析，本机解析结果（可能是 fake-ip）不会传给代理。
 //
 // 只有传输层失败才会重试；平台返回的风控、会话失效或业务错误一律原样返回，避免在被拦截时继续请求平台。
 func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, img PublishImage) (uploadedImage, string, error) {
@@ -76,29 +75,16 @@ func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, 
 	requestURL := uploadRequestURL()
 	// currentCookies 累积平台在每轮尝试中下发的 Cookie 更新，供后续图片和重试复用。
 	currentCookies := cookiesStr
-	// candidates 是首次失败后解析出的同域名 IPv4 候选地址，只解析一次。
-	var candidates []string
-	// failedIP 是上一轮拨号失败的目标地址，用于换一个候选。
-	failedIP := ""
 	// attempt 是当前尝试序号，从 1 开始，最多 uploadAttemptsPerImage 次。
 	for attempt := 1; attempt <= uploadAttemptsPerImage; attempt++ {
-		// attemptCtx 是本轮尝试的上下文，重试时可能附加拨号目标覆盖。
-		attemptCtx := ctx
 		if attempt > 1 {
 			// 退避在账号节流之外单独等待，避免瞬时抖动直接变成一次可见的发布失败。
 			if waitErr := sleepCtx(ctx, uploadRetryBackoff(attempt-1)); waitErr != nil {
 				return uploadedImage{}, currentCookies, waitErr
 			}
-			if candidates == nil {
-				candidates = resolveUploadIPv4(ctx)
-			}
-			// dialAddr 是本轮要连接的候选地址；ok 为 false 表示没有可用候选，退回系统解析重试。
-			if dialAddr, ok := nextUploadDialAddress(candidates, failedIP, attempt-2); ok {
-				attemptCtx = egress.WithDialHint(ctx, uploadHostPort, dialAddr)
-			}
 		}
 		// result、updated、callErr 是本轮尝试的上传结果、Cookie 更新和错误。
-		result, updated, callErr := c.uploadImageOnce(attemptCtx, hc, requestURL, payload, currentCookies)
+		result, updated, callErr := c.uploadImageOnce(ctx, hc, requestURL, payload, currentCookies)
 		if updated != "" {
 			currentCookies = updated
 		}
@@ -116,7 +102,6 @@ func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, 
 		if attempt == uploadAttemptsPerImage || !isRetryableUploadTransportError(transportErr) {
 			return uploadedImage{}, currentCookies, errors.New("上传商品图片失败：网络请求失败或超时")
 		}
-		failedIP = dialFailureIP(transportErr)
 	}
 	// 循环次数固定且最后一次尝试必然返回，这里只为满足编译器的返回值要求。
 	return uploadedImage{}, currentCookies, errors.New("上传商品图片失败：网络请求失败或超时")
@@ -253,12 +238,22 @@ func uploadRetryBackoff(attempt int) time.Duration {
 
 // isRetryableUploadTransportError 判断传输失败是否值得立即重试。
 //
-// 只放行网络超时、连接被重置、连接被对端关闭和连接被拒绝这类瞬时故障；上下文取消、代理配置错误等确定性失败重试也不会成功。
+// 只放行网络超时、连接被重置、连接被对端关闭和连接被拒绝这类瞬时故障；上下文取消、代理认证失败等确定性失败重试也不会成功。
+// 建连超时必须先于上下文判断：Go 的拨号超时同时满足 errors.Is(err, context.DeadlineExceeded)，否则会被误当成任务到期而不重试；
+// 任务本身到期或取消由调用方检查自己的 ctx 处理。
 func isRetryableUploadTransportError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	// dialErr 是建连阶段的网络错误。
+	var dialErr *net.OpError
+	if errors.As(err, &dialErr) && dialErr.Op == "dial" && dialErr.Timeout() {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
@@ -270,71 +265,4 @@ func isRetryableUploadTransportError(err error) bool {
 	// netErr 是被并发的网络超时标记，例如拨号阶段的 i/o timeout；连接被拒绝等非超时错误已在上方按 errno 单独放行。
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// resolveUploadIPv4 解析图片上传域名的全部 IPv4 地址，供主线连接失败后换地址重试；解析失败返回空列表。
-func resolveUploadIPv4(ctx context.Context) []string {
-	// host 是上传接口的主机名（不含端口）。
-	host, _, splitErr := net.SplitHostPort(uploadHostPort)
-	if splitErr != nil {
-		return nil
-	}
-	// resolveCtx 为本次解析设置时间预算，避免 DNS 故障把一次上传失败拖到分钟级。
-	resolveCtx, cancel := context.WithTimeout(ctx, uploadResolveTimeout)
-	defer cancel()
-	// resolved、lookupErr 是系统解析器返回的地址列表和失败原因。
-	resolved, lookupErr := net.DefaultResolver.LookupIPAddr(resolveCtx, host)
-	if lookupErr != nil {
-		return nil
-	}
-	// ips 是按解析顺序收集的 IPv4 地址。
-	ips := make([]string, 0, len(resolved))
-	// entry 是系统解析器返回的一条地址记录。
-	for _, entry := range resolved {
-		// ipv4 为空表示这条记录不是 IPv4，交给原有双栈路径处理。
-		if ipv4 := entry.IP.To4(); ipv4 != nil {
-			ips = append(ips, ipv4.String())
-		}
-	}
-	return ips
-}
-
-// nextUploadDialAddress 从候选地址里挑一个与上次失败地址不同的目标（带端口）。
-//
-// 返回 ok=false 表示没有可用候选（解析为空或全部尝试过），调用方应按系统解析重试；offset 让连续重试在多个候选之间轮换。
-func nextUploadDialAddress(candidates []string, failedIP string, offset int) (string, bool) {
-	// usable 是排除上次失败地址之后仍可尝试的候选。
-	usable := make([]string, 0, len(candidates))
-	// candidate 是一条解析得到的 IPv4 地址。
-	for _, candidate := range candidates {
-		if candidate != failedIP {
-			usable = append(usable, candidate)
-		}
-	}
-	if len(usable) == 0 {
-		return "", false
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	// port 是上传接口端口，用于把候选 IP 拼成拨号目标。
-	_, port, splitErr := net.SplitHostPort(uploadHostPort)
-	if splitErr != nil {
-		return "", false
-	}
-	return net.JoinHostPort(usable[offset%len(usable)], port), true
-}
-
-// dialFailureIP 从传输错误中提取拨号失败的目标 IP；错误里没有具体地址时返回空串。
-func dialFailureIP(err error) string {
-	// opErr 是带有网络操作与目标地址的错误。
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
-		return ""
-	}
-	// tcpAddr 是拨号目标地址；类型不符说明不是 TCP 拨号错误。
-	if tcpAddr, ok := opErr.Addr.(*net.TCPAddr); ok && tcpAddr.IP != nil {
-		return tcpAddr.IP.String()
-	}
-	return ""
 }
