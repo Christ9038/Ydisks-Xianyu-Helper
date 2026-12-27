@@ -192,6 +192,8 @@ func TestSecurityDecodeFailureRecognizesFinalPage(t *testing.T) {
 		{"https://passport.goofish.com/mini_login.htm", 200, `<html><script src="/captcha.js"></script></html>`, MTopErrorSessionExpired},
 		{"https://passport.goofish.com/", 200, `<html><script src="/captcha.js"></script></html>`, MTopErrorSessionExpired},
 		{"https://passport.goofish.com/iv/mini/normal_validate.htm", 200, `<html><script src="/captcha.js"></script></html>`, MTopErrorRiskVerification},
+		{"https://passport.goofish.com/mini_login_check.htm", 200, "<html>请稍候</html>", MTopErrorRiskVerification},
+		{"https://login.taobao.com/member/login_captcha.htm", 200, "<html>请稍候</html>", MTopErrorRiskVerification},
 		{"https://passport.goofish.com/ivCheckLogin.htm", 200, `<html><script src="/captcha.js"></script></html>`, MTopErrorRiskVerification},
 		{"https://login.taobao.com/punish", 200, "<html>请稍候</html>", MTopErrorRiskVerification},
 		{"https://h5api.m.goofish.com/h5/x", 401, `<html><script src="/captcha.js"></script></html>`, MTopErrorRiskVerification},
@@ -243,7 +245,7 @@ func TestViolationDetailFailureClassificationMatrix(t *testing.T) {
 	// parameterMessages 是只提到参数名的普通拒绝说明，任何前缀都不算风控。
 	parameterMessages := []string{
 		"punishId无效", "punishId为空/无效", "punishId 不存在。", "punish_id is null", "punishIds invalid", "PunishID=0",
-		"itemId/punishId invalid", "punishId/itemId 不能为空", "biz/punishId/type 错误", "data.punishId invalid",
+		"itemId/punishId invalid", "商品编号/punishId 无效", "punishId 是否有效?", "完成率 100%，punishId 无效", "punishId/itemId 不能为空", "biz/punishId/type 错误", "data.punishId invalid",
 		"req.data.punishId is null", "req.data.punishId/biz 无效", "req.data.biz/punishId 无效", "req.data.commonType/punishId 无效", "$.punishId", `{"punishId":1}`, "punishId:1206345041129", "[punishId]", "参数错误(punishId)",
 		"系统繁忙，请稍后再试", "",
 	}
@@ -255,8 +257,8 @@ func TestViolationDetailFailureClassificationMatrix(t *testing.T) {
 	// riskMessages 是验证页地址的各种写法与明确的风控标记，任何前缀都算风控。
 	riskMessages := []string{
 		"https://h5api.m.goofish.com/punish?x5secdata=1", "https://h5.example.invalid/_____tmd_____/punish?x=1", "//h5.example.invalid/punish",
-		"h5.example.invalid/punish", "h5.example.com:443/iv/check?punishId=1", "goofish.com/iv?punishId=1", "https://passport.example.invalid/iv/check?punishId=1",
-		"passport.example.com?punishId=1", "/punish?action=captcha", "/punish", "/PUNISH.htm", "punish?action=verify",
+		"h5.example.invalid/punish", "h5.example.invalid:443/iv/check?punishId=1", "goofish.com/iv?punishId=1", "https://passport.example.invalid/iv/check?punishId=1",
+		"passport.example.invalid?punishId=1", "/iv/check?punishId=1", "iv/check.htm?type=1&punishId=1", "/punish?action=captcha", "/punish", "/PUNISH.htm", "/punishPage?x=1", "/punishPage", "goofish.com/punishPage", "/iv/punishPage", "h5.example.invalid/iv/punish_page.htm", "/_____tmd_____/verify?punishId=1", "/_____tmd_____/punish", "https%253A%252F%252Fh5.example.invalid%252Fpunish", "%252Fiv%253FpunishId%253D1", "punish?action=verify",
 		"https%3A%2F%2Fh5.example.invalid%2Fpunish", "https%3a%2f%2fh5.example.invalid%2fiv%3fpunishId=1", "%2Fpunish%3Faction%3Dverify",
 		`{"url":"https://h5.example.invalid/punish"}`, `{"url":"https:\/\/h5.example.invalid\/punish"}`, `{"url":"https:\/\/h5.example.invalid\/iv?punishId=1"}`,
 		"RGV587_ERROR", "FAIL_SYS_USER_VALIDATE", "captcha", "x5secdata=1",

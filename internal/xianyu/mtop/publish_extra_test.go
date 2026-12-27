@@ -677,7 +677,9 @@ func TestPublishItemImagePageStopsBeforeSubmit(t *testing.T) {
 		{"安全验证", "https://acs.goofish.com/captcha?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
 		{"通行证登录页", "https://passport.goofish.com/mini_login.htm?api=upload-page&secret=sample-query", "login_required", MTopErrorSessionExpired},
 		{"通行证安全验证", "https://passport.goofish.com/punish?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
-		{"通行证身份验证", "https://passport.goofish.com/iv/mini/normal_validate.htm?api=upload-page&secret=sample-query", string(MTopErrorRiskVerification), MTopErrorRiskVerification},
+		{"通行证身份验证", "https://passport.goofish.com/iv/mini/normal_validate.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"通行证验证等待页", "https://passport.goofish.com/mini_login_check.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
+		{"登录域名验证码文件", "https://login.taobao.com/member/login_captcha.htm?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
 		{"登录域名上的验证页", "https://login.taobao.com/punish?api=upload-page&secret=sample-query", "verification_required", MTopErrorRiskVerification},
 	}
 	// testCase 指定本轮上传网页类型及期望的账号状态。
