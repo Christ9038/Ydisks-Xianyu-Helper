@@ -94,11 +94,21 @@ func TestOrderRefundLateCardAfterStatusNotice(t *testing.T) {
 	f.upsertStatus("order-1", "refunding")
 	f.dispatcher.Observe(refunding)
 	f.expect("同步先到", 1)
-	advance(3 * time.Hour)
+	advance(50 * time.Minute)
 	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
 	f.expect("无时间的迟到卡片", 0)
 	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
 	f.expect("无时间的下一张卡片", 1)
+
+	// 超过合并时限后无法判断新旧，按新的申请提醒。
+	f = newRefundRequestFixture(t)
+	advance = f.useClock(start)
+	f.upsertStatus("order-1", "refunding")
+	f.dispatcher.Observe(refunding)
+	f.expect("同步先到", 1)
+	advance(refundUntimedCardMerge)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("超过时限的无时间卡片", 1)
 }
 
 // TestOrderRefundRestartKeepsRegistry 验证重启后重推的旧卡片不误报、不吞掉以后的退款，且重启前后的两次报告仍合并。
@@ -187,6 +197,90 @@ func TestOrderRefundSurvivesDatabaseErrors(t *testing.T) {
 		t.Fatalf("重试后应读到订单：%+v", state)
 	}
 	f.expect("恢复后的同一次申请", 0)
+}
+
+// renameTable 临时改名数据表，用于制造并恢复读写错误。
+func (f *refundRequestFixture) renameTable(from, to string) {
+	f.t.Helper()
+	// err 是改名错误。
+	if _, err := f.store.DB.Exec("ALTER TABLE " + from + " RENAME TO " + to); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestOrderRefundRegistryReadFailure 验证登记读不出时待补发的提醒不丢失，恢复后也不覆盖已保存的消息 ID。
+func TestOrderRefundRegistryReadFailure(t *testing.T) {
+	// f 是用例夹具，订单写入直接驱动分发器。
+	f := newRefundRequestFixture(t)
+	// advance 推进测试时钟。
+	advance := f.useClock(time.Unix(1_800_000_000, 0))
+	f.dispatcher.ObserveRequest(f.card("cid", "order-new", "", "p1"))
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("一张待确认、一张已提醒", 1)
+	f.restart()
+	f.store.Orders.SetStatusObserver(f.dispatcher.Observe)
+	advance(time.Hour)
+	f.renameTable("order_refund_notices", "notices_offline")
+	f.upsertStatus("order-new", "refunding")
+	f.expect("登记读不出时的首次同步", 1)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
+	f.expect("登记读不出时的新申请", 1)
+	f.renameTable("notices_offline", "order_refund_notices")
+	advance(time.Hour)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("恢复后重推最早的卡片", 0)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m3"))
+	f.expect("恢复后的新申请", 1)
+	// stored、err 是合并后写回数据库的登记与读取错误。
+	stored, err := f.store.RefundNotices.Get(context.Background(), "cid", "order-1")
+	if err != nil || strings.Join(stored.MessageKeys, ",") != "m1,m2,m3" {
+		t.Fatalf("登记应保留全部消息 ID：%+v err=%v", stored, err)
+	}
+
+	// 上下文已取消时读取失败，写回仍须先合并已保存的内容。
+	f.restart()
+	// ctx、cancel 是已取消的上下文。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.dispatcher.recordNotice(ctx, refundNoticeKey{accountID: "cid", orderID: "order-1"}, "m4", 0)
+	stored, err = f.store.RefundNotices.Get(context.Background(), "cid", "order-1")
+	if err != nil || strings.Join(stored.MessageKeys, ",") != "m1,m2,m3,m4" {
+		t.Fatalf("取消后写回应保留全部消息 ID：%+v err=%v", stored, err)
+	}
+}
+
+// TestOrderRefundEnqueueFailureRecoveredByImport 验证未同步订单的卡片入队失败后，由订单首次同步补发。
+func TestOrderRefundEnqueueFailureRecoveredByImport(t *testing.T) {
+	// f 是用例夹具，订单写入直接驱动分发器。
+	f := newRefundRequestFixture(t)
+	f.store.Orders.SetStatusObserver(f.dispatcher.Observe)
+	f.recorder.refundErr = errors.New("入队失败")
+	// task 是写明卖家身份的未同步订单卡片。
+	task := f.card("cid", "order-new", "", "m1")
+	task.OrderRole = automation.OrderRoleSeller
+	f.dispatcher.ObserveRequest(task)
+	f.expect("入队失败", 1)
+	f.recorder.refundErr = nil
+	f.upsertStatus("order-new", "refunding")
+	f.expect("首次同步补发", 1)
+}
+
+// TestOrderRefundOrderReadFailureMergesLaterSync 验证读取订单失败时发出的卡片提醒，仍与较晚的订单同步合并。
+func TestOrderRefundOrderReadFailureMergesLaterSync(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// advance 推进测试时钟。
+	advance := f.useClock(time.Unix(1_800_000_000, 0))
+	// task 是写明卖家身份的卡片。
+	task := f.card("cid", "order-1", "", "m1")
+	task.OrderRole = automation.OrderRoleSeller
+	f.renameTable("orders", "orders_offline")
+	f.dispatcher.ObserveRequest(task)
+	f.expect("读不出订单的卖家卡片", 1)
+	f.renameTable("orders_offline", "orders")
+	advance(30 * time.Minute)
+	f.dispatcher.Observe(refunding)
+	f.expect("半小时后的同步", 0)
 }
 
 // flakyRefundNotifier 在前 failures 次入队时返回失败，其余交给记录器。

@@ -253,6 +253,8 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 			return
 		}
 	}
+	// readFailed 表示本地订单可能存在但未能读出。
+	readFailed := err != nil && !errors.Is(err, db.ErrNotFound)
 	if err != nil {
 		// 卡片已写明本账号是卖家时，仅凭卡片内容也要提醒。
 		order = nil
@@ -294,13 +296,15 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 	}
 	// statusMerge 是随后订单同步报告同一次退款时不再提醒的时长。
 	// 已知的其他状态会在同步时迁移到退款中；未知或已是退款中时只需覆盖与本卡片并发的同步。
+	// 订单未能读出时按已知状态处理，避免恢复后的同步重复提醒。
 	statusMerge := refundNoticeMergeWindow
+	// status 是本地订单的归一化状态，没有本地订单时为空。
+	status := ""
 	if order != nil {
-		switch db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus)) {
-		case "", "unknown", "refunding":
-		default:
-			statusMerge = refundStatusMergeLimit
-		}
+		status = db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus))
+	}
+	if readFailed || (status != "" && status != "unknown" && status != "refunding") {
+		statusMerge = refundStatusMergeLimit
 	}
 	// keyID 是幂等键中的消息部分。
 	keyID := messageID
@@ -312,9 +316,12 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 	facts := d.completeFacts(ctx, orderRefundFacts{AccountID: task.AccountID, ItemID: task.ItemID, BuyerID: task.BuyerID, BuyerName: task.BuyerNickname, Amount: task.Amount, ChatID: task.ChatID}, order)
 	// idempotencyKey 绑定账号、订单与卡片消息，买家撤销后再次申请会得到新的键。
 	idempotencyKey := fmt.Sprintf("refund-request:%s:%s:%s", task.AccountID, task.OrderID, keyID)
-	// 只在入队成功后登记，失败时卡片重推或订单同步仍能提醒。
+	// 只在入队成功后登记，失败时卡片重推或订单状态变化仍能提醒；
+	// 本地没有已知状态的订单首次同步不算状态变化，需登记后由首次同步补发。
 	if d.send(ctx, task.OrderID, "买家申请退款", "买家发起了退款申请，请前往闲鱼核对并处理。", idempotencyKey, facts) == nil {
 		d.recordNotice(ctx, key, messageID, statusMerge)
+	} else if status == "" || status == "unknown" {
+		d.recordPending(ctx, key, "通知入队失败")
 	}
 }
 
