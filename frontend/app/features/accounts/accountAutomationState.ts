@@ -42,22 +42,24 @@ export const accountTaskLabels: Record<AccountTaskType, string> = { auto_rate: '
 
 /** 一类任务的后台状态：正在执行、已结束，或没有可用记录。 */
 export type AccountTaskState =
-  | { /** 任务正在执行。 */ kind: 'running'; /** 当前进度。 */ progress: TaskProgress }
+  | { /** 任务正在执行。 */ kind: 'running'; /** 是否为手动触发的任务。 */ manual: boolean; /** 当前进度。 */ progress: TaskProgress }
   | { /** 任务已结束。 */ kind: 'finished'; /** 最终统计。 */ summary: AccountTaskSummary; /** 失败原因，成功时为空。 */ error: string }
   | { /** 没有记录，例如服务已重启。 */ kind: 'unknown' };
 
 /**
  * 从运行记录响应中解析 taskType 的后台状态。
- * 擦亮每天只有一条批次记录，且可能由定时任务或重启续跑执行，因此以持久化记录为准；评价和求花以手动任务状态为准。
+ * 擦亮可能由定时任务或重启续跑执行，进度取自持久化的当日批次；评价和求花只有手动任务状态。
+ * 任务结束后，manual 为 true（跟踪的是手动任务）时以手动任务结果为准，避免把“今天已执行过”或执行前的失败误报为旧批次的结果。
  */
-export const accountTaskState = (response: AccountTaskRunsResponse, taskType: AccountTaskType): AccountTaskState => {
-  // manual 是该类任务最近一次手动执行的状态。
-  const manual = response.manual_tasks.find(/* task 是当前检查的手动任务。 */ task => task.summary.task_type === taskType);
+export const accountTaskState = (response: AccountTaskRunsResponse, taskType: AccountTaskType, manual: boolean): AccountTaskState => {
+  // manualTask 是该类任务最近一次手动执行的状态。
+  const manualTask = response.manual_tasks.find(/* task 是当前检查的手动任务。 */ task => task.summary.task_type === taskType);
   // run 是最近一次擦亮批次；其他任务按订单记录，不代表整批状态。
   const run = taskType === 'auto_polish' ? response.runs.find(/* item 是当前检查的运行记录。 */ item => item.task_type === taskType) : undefined;
-  if (manual?.summary.in_progress || run?.status === 'running') {
-    return { kind: 'running', progress: { total: run?.total_count ?? 0, success: run?.success_count ?? 0, failed: run?.failed_count ?? 0 } };
+  if (manualTask?.summary.in_progress || run?.status === 'running') {
+    return { kind: 'running', manual: manualTask?.summary.in_progress === true, progress: { total: run?.total_count ?? 0, success: run?.success_count ?? 0, failed: run?.failed_count ?? 0 } };
   }
+  if (manual && manualTask) return { kind: 'finished', summary: manualTask.summary, error: manualTask.error };
   if (run) {
     return {
       kind: 'finished',
@@ -65,5 +67,5 @@ export const accountTaskState = (response: AccountTaskRunsResponse, taskType: Ac
       error: run.status === 'success' ? '' : `擦亮未全部完成：${run.error_message || '请查看运行日志'}`,
     };
   }
-  return manual ? { kind: 'finished', summary: manual.summary, error: manual.error } : { kind: 'unknown' };
+  return manualTask ? { kind: 'finished', summary: manualTask.summary, error: manualTask.error } : { kind: 'unknown' };
 };

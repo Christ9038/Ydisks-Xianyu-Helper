@@ -114,7 +114,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 - `GET /api/v1/accounts/{cid}`：读取当前用户拥有的单账号非敏感详情。
 - `GET/PUT /api/v1/account-tasks/{cid}`：读取/更新现有账号任务设置。
 - `GET /api/v1/account-tasks/{cid}/runs`：读取账号任务运行记录。
-- `POST /api/v1/account-tasks/{cid}/run`：手动触发现有自动擦亮/自动评价任务；任务在后台执行，超过 20 秒未完成时返回 `summary.in_progress=true`，用 `GET .../runs` 的 `manual_tasks` 查询结果，擦亮进度另见运行记录的 `status`、`total_count`、`success_count`；这不是商品定时上架。
+- `POST /api/v1/account-tasks/{cid}/run`：手动触发现有自动擦亮/自动评价任务；任务在后台执行，立即返回 `summary.in_progress=true`，用 `GET .../runs` 的 `manual_tasks` 查询结果，擦亮进度另见运行记录的 `status`、`total_count`、`success_count`；这不是商品定时上架。
 
 ### 商品发布与下架
 

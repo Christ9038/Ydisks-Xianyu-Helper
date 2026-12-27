@@ -76,7 +76,7 @@ The same dialog has an "自动求小红花" (request red flowers) switch, off by
 
 ## Manual runs
 
-Review Now, Request Flowers Now and Refresh Now all run in the background. A run that finishes within 20 seconds shows its result directly; otherwise the page shows that it is running and reports the result when it ends. Closing the dialog or reloading the page does not stop it, and the same task is not started twice while it is running. Reviews, flower requests and refreshes for one account run one at a time: a task clicked while another is running waits in a queue, and scheduled tasks wait for a later scan.
+Review Now, Request Flowers Now and Refresh Now all run in the background. The click returns immediately; the page shows that the task is running and reports the result when it ends. Closing the dialog or reloading the page does not stop it, and the same task is not started twice while it is running. Reviews, flower requests and refreshes for one account run one at a time: a task clicked while another is running waits in a queue, and scheduled tasks wait for a later scan.
 
 ## Daily listing refresh
 
@@ -85,9 +85,9 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - Execution time uses Beijing Time.
 - Each account runs at most once per day.
 - The default time is `03:00`; adjust it in `HH:mm` format.
-- The backend reads the product list and refreshes products one by one, currently up to 20 products per page and 20 pages.
+- The backend reads the product list and refreshes products one by one, currently up to 20 products per page and 500 pages.
 - Refresh Now triggers a manual run, but idempotency skips it when that account has already succeeded today.
-- Products are 5–6 seconds apart, so a large shop takes a while. The page shows how many are done, and reopening the dialog shows the progress again.
+- Product-list pages are read 5–6 seconds apart; after that, products are refreshed one after another with no delay between them. A platform security check or an expired login stops the run immediately. The page shows how many are done, and reopening the dialog shows the progress again.
 - If the service stops, restarts or crashes during a run, the run continues automatically the same day with only the remaining products; a normal stop does not use up a retry. A manual run that fails for an ordinary reason also continues automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
 - The page shows the last completion time, and after a manual run a summary of discovered items, successes, failures, and skips.
 

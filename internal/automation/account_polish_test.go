@@ -93,8 +93,8 @@ func TestManualPolishSurvivesRequestAndResumesAfterRestart(t *testing.T) {
 	scheduler := NewScheduler(center)
 	center.taskRunner.manualRuns.open(runCtx)
 	go scheduler.Run(runCtx)
-	// summary、err 是等待超时后的返回。
-	summary, err := center.startAccountTask(context.Background(), "cid", TaskAutoPolish, 10*time.Millisecond)
+	// summary、err 是点击后立即得到的返回。
+	summary, err := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
 	if err != nil || !summary.InProgress || summary.Message == "" {
 		t.Fatalf("summary=%+v err=%v", summary, err)
 	}
@@ -189,8 +189,8 @@ func TestPolishRetryOnlyRequestsUnfinishedItems(t *testing.T) {
 	}
 }
 
-// TestStartAccountTaskReturnsBackgroundOutcome 验证等待时间内完成的后台结果与调用方取消。
-func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
+// TestStartAccountTaskReturnsImmediately 验证点击立即返回，请求取消不影响执行，最终结果和失败原因可查询。
+func TestStartAccountTaskReturnsImmediately(t *testing.T) {
 	// store、cleanup 是测试数据库及释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
@@ -201,13 +201,14 @@ func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
 	// runCtx、stop 模拟服务生命周期。
 	runCtx, stop := context.WithCancel(context.Background())
 	center.taskRunner.manualRuns.open(runCtx)
-	// requestCtx、cancel 模拟页面请求。
+	// requestCtx、cancel 模拟在返回前已断开的页面请求。
 	requestCtx, cancel := context.WithCancel(context.Background())
-	go func() { <-client.blocked; cancel() }()
-	// err 是页面断开后的返回。
-	if _, err := center.StartAccountTask(requestCtx, "cid", TaskAutoPolish); !errors.Is(err, context.Canceled) {
-		t.Fatalf("err=%v", err)
+	cancel()
+	// started、err 是点击后的返回；商品仍阻塞，返回说明没有等待执行结果。
+	if started, err := center.StartAccountTask(requestCtx, "cid", TaskAutoPolish); err != nil || !started.InProgress {
+		t.Fatalf("started=%+v err=%v", started, err)
 	}
+	<-client.blocked
 	if latestRun(t, store).Status != "running" {
 		t.Fatal("页面断开不应中断擦亮")
 	}
@@ -215,16 +216,36 @@ func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
 	center.taskRunner.manualRuns.closeAndWait()
 	center.taskRunner.manualRuns.open(context.Background())
 	client.blockOn = ""
-	// summary、err 是等待时间内完成的结果。
-	summary, err := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
-	if err != nil || summary.InProgress || summary.Success != 3 {
-		t.Fatalf("summary=%+v err=%v", summary, err)
+	// status 是完成后的最终结果。
+	if status := runManualTask(t, center, TaskAutoPolish); status.Error != "" || status.Summary.Success != 3 {
+		t.Fatalf("status=%+v", status)
 	}
-	// other、otherErr 是没有候选订单的评价任务结果。
-	if other, otherErr := center.StartAccountTask(context.Background(), "cid", TaskAutoRate); otherErr != nil || other.InProgress {
-		t.Fatalf("other=%+v err=%v", other, otherErr)
+	// status 是没有候选订单的评价任务结果。
+	if status := runManualTask(t, center, TaskAutoRate); status.Error != "" {
+		t.Fatalf("status=%+v", status)
 	}
 	center.taskRunner.manualRuns.closeAndWait()
+}
+
+// runManualTask 在后台执行 cid 的 taskType 任务并等待结束，返回可查询的最终状态。
+func runManualTask(t *testing.T, center *Center, taskType string) ManualTaskStatus {
+	t.Helper()
+	// started、err 是点击后的返回。
+	if started, err := center.StartAccountTask(context.Background(), "cid", taskType); err != nil || !started.InProgress {
+		t.Fatalf("started=%+v err=%v", started, err)
+	}
+	center.taskRunner.manualRuns.wg.Wait()
+	// status 是当前遍历的任务状态。
+	for _, status := range center.ManualTasks("cid") {
+		if status.Summary.TaskType == taskType {
+			if status.Summary.InProgress {
+				t.Fatalf("结束后仍显示执行中: %+v", status)
+			}
+			return status
+		}
+	}
+	t.Fatalf("没有 %s 的执行状态", taskType)
+	return ManualTaskStatus{}
 }
 
 // TestPolishPersistenceFailures 验证进度、中断写入和续跑查询失败时的收口。

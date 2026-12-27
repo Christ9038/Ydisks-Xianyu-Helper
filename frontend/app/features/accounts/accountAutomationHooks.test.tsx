@@ -218,9 +218,9 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
       expect(hook.result.current.background.auto_polish).toEqual({ total: 3, success: 1, failed: 0 });
       act(/* 擦亮期间修改草稿。 */ () => hook.result.current.setForm(/* 改文案。 */ current => ({ ...current, rate_content: '草稿' })));
       getSettingsMock.mockResolvedValue({ ...settingsFixture, last_polish_at: 99 });
-      await act(/* 首次刷新失败，保持进度。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      await act(/* 首次刷新失败，保持进度。 */ async () => { await vi.advanceTimersByTimeAsync(1_000); });
       expect(hook.result.current.background.auto_polish).toBeDefined();
-      await act(/* 再次刷新得到终态。 */ async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      await act(/* 再次刷新得到终态。 */ async () => { await vi.advanceTimersByTimeAsync(1_000); });
       expect(hook.result.current.background).toEqual({});
       expect(hook.result.current.summary).toMatchObject({ found: 3, success: 3, message: '擦亮已完成。' });
       expect(hook.result.current.form).toMatchObject({ rate_content: '草稿', last_polish_at: 99 });
@@ -232,6 +232,20 @@ describe('useAccountAutomation', /* 当前回调处理账号任务 Hook 的请�
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('手动擦亮以本次结果为准，不把旧批次误报为完成', /* 当前回调验证重复点击与执行前失败的提示。 */ async () => {
+    // hook 是账号任务 Hook 的渲染结果。
+    const hook = renderHook(renderAutomationHook);
+    await waitFor(/* 等待初始读取。 */ () => expect(hook.result.current.loading).toBe(false));
+    runTaskMock.mockResolvedValue({ success: true, summary: { task_type: 'auto_polish', found: 0, success: 0, failed: 0, skipped: 0, in_progress: true } });
+    listRunsMock.mockResolvedValue({ runs: [polishRunFixture('success', 3)], manual_tasks: [{ summary: { task_type: 'auto_polish', found: 0, success: 0, failed: 0, skipped: 1, message: '今天已经执行过擦亮' }, error: '' }] });
+    await act(/* 当天完成后再次点击。 */ async () => { await hook.result.current.run('auto_polish'); });
+    await waitFor(/* 等待结果。 */ () => expect(hook.result.current.summary).toMatchObject({ skipped: 1, message: '今天已经执行过擦亮' }));
+    listRunsMock.mockResolvedValue({ runs: [polishRunFixture('success', 3)], manual_tasks: [{ summary: { task_type: 'auto_polish', found: 0, success: 0, failed: 0, skipped: 1 }, error: '账号登录已失效' }] });
+    await act(/* 次日执行前登录失效，最近批次仍是前一天的成功记录。 */ async () => { await hook.result.current.run('auto_polish'); });
+    await waitFor(/* 等待失败原因。 */ () => expect(hook.result.current.error).toBe('账号登录已失效'));
+    hook.unmount();
   });
 
   test('重新打开弹窗时恢复进度，未完成时说明原因，关闭后停止刷新', /* 当前回调验证恢复跟踪与取消。 */ async () => {

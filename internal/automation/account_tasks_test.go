@@ -675,7 +675,7 @@ func TestAccountTaskPolishRunsOncePerBeijingDay(t *testing.T) {
 	if err != nil || first.Success != 2 || client.polishCalls != 2 {
 		t.Fatalf("first=%+v calls=%d err=%v", first, client.polishCalls, err)
 	}
-	if client.fetchPageSize != 20 || client.fetchMaxPages != 20 {
+	if client.fetchPageSize != 20 || client.fetchMaxPages != 500 {
 		t.Fatalf("unexpected item pagination: pageSize=%d maxPages=%d", client.fetchPageSize, client.fetchMaxPages)
 	}
 	// second、err 用于本次流程后续判断的second、err

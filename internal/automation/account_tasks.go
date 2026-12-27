@@ -20,9 +20,10 @@ const (
 	TaskAutoRate   = "auto_rate"
 	TaskAutoPolish = "auto_polish"
 	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
-	TaskAutoFlower     = "auto_flower"
+	TaskAutoFlower = "auto_flower"
+	// polishItemPageSize 是商品列表每页条数；polishItemMaxPages 限制单次擦亮读取的商品列表页数（共 1 万个商品）；列表请求仍按后台节流间隔执行。
 	polishItemPageSize = 20
-	polishItemMaxPages = 20
+	polishItemMaxPages = 500
 )
 
 // accountTaskRiskMinHold 是账号任务遇到平台风控后必须保持阻断的最短时长。

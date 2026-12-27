@@ -150,7 +150,8 @@ func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.
 }
 
 // executePolish 读取在售商品并逐个擦亮尚未完成的商品，结束时写入运行终态。
-// 单次请求量为商品列表分页（最多 polishItemMaxPages 页）加剩余商品数，全部使用后台节流；
+// 单次请求量为商品列表分页（最多 polishItemMaxPages 页）加剩余商品数。列表请求使用后台节流；
+// 单个商品的擦亮请求按项目所有者批准的例外不等待间隔，逐个连续发出；
 // 遇风控、会话失效或 Token 耗尽立即终止。平台已经返回的结果使用补偿上下文落库，不受 ctx 取消影响。
 func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishRun) error {
 	// credential、err 保存本轮擦亮使用的 Cookie 会话及其读取错误。

@@ -66,8 +66,8 @@ func TestManualOrderTasksRunInBackground(t *testing.T) {
 			runCtx, stop := context.WithCancel(context.Background())
 			defer stop()
 			center.taskRunner.manualRuns.open(runCtx)
-			// first、firstErr 是等待超时后的返回。
-			first, firstErr := center.startAccountTask(context.Background(), "cid", tc.taskType, 10*time.Millisecond)
+			// first、firstErr 是点击后立即得到的返回。
+			first, firstErr := center.StartAccountTask(context.Background(), "cid", tc.taskType)
 			if firstErr != nil || !first.InProgress {
 				t.Fatalf("first=%+v err=%v", first, firstErr)
 			}
@@ -163,7 +163,7 @@ func TestAccountTasksAreSerializedPerAccount(t *testing.T) {
 	release, _ := center.taskRunner.slots.tryAcquire("cid")
 	center.scanAccountTasks(ctx)
 	// queued、queuedErr 是排队中的手动擦亮。
-	queued, queuedErr := center.startAccountTask(ctx, "cid", TaskAutoPolish, 10*time.Millisecond)
+	queued, queuedErr := center.StartAccountTask(ctx, "cid", TaskAutoPolish)
 	if queuedErr != nil || !queued.InProgress || client.rateCalls != 0 || len(client.calls()) != 0 {
 		t.Fatalf("queued=%+v err=%v rate=%d polish=%v", queued, queuedErr, client.rateCalls, client.calls())
 	}
@@ -187,14 +187,10 @@ func TestAccountTasksAreSerializedPerAccount(t *testing.T) {
 	}
 	// attempt 是重复点击次数。
 	for attempt := 0; attempt < 2; attempt++ {
-		// summary、err 是点击结果。
-		summary, err := center.StartAccountTask(ctx, "cid", TaskAutoPolish)
-		if err != nil || summary.Message != "擦亮正在后台执行" {
-			t.Fatalf("attempt=%d summary=%+v err=%v", attempt, summary, err)
+		// status 是点击后的最终状态，runManualTask 同时确认执行状态已清除。
+		if status := runManualTask(t, center, TaskAutoPolish); status.Error != "" || status.Summary.Message != "擦亮正在后台执行" {
+			t.Fatalf("attempt=%d status=%+v", attempt, status)
 		}
-	}
-	if tasks := center.ManualTasks("cid"); len(tasks) != 1 || tasks[0].Summary.InProgress { // tasks 是结束后的状态。
-		t.Fatalf("tasks=%+v", tasks)
 	}
 }
 
