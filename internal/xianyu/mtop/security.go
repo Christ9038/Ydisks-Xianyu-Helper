@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -361,14 +362,33 @@ func (c *ClientImpl) fetchViolationDetailOnce(ctx context.Context, cookies strin
 		return nil, c.mtopResponseFailureWithCause("违规详情接口", resp.StatusCode, nil, "JSON 解析失败", decodeErr)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, decoded.Ret, "HTTP 状态异常")
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, violationDetailFailureRet(decoded.Ret), "HTTP 状态异常")
 	}
 	if !hasMTopSuccess(decoded.Ret) {
-		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, decoded.Ret, "平台 ret 未包含 SUCCESS")
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, violationDetailFailureRet(decoded.Ret), "平台 ret 未包含 SUCCESS")
 	}
 	// detail 是解析出的违规编号与关联商品信息。
 	detail := parseViolationDetail(punishID, decoded.Data.Data)
 	return &detail, nil
+}
+
+// punishWord 匹配业务错误文案中的 punish 字样，不区分大小写。
+var punishWord = regexp.MustCompile(`(?i)punish`)
+
+// violationDetailFailureRet 返回用于失败分类的返回标记：统一风控识别会把任何含 punish 的文本当作安全验证，
+// 而本接口的参数名就是 punishId，编号无效等普通业务拒绝不得因此暂停账号，故将 FAIL_BIZ 文案中的该字样改写为“违规”。
+// 含链接的标记可能指向安全验证页，保持原样；其他风控特征不受影响。
+func violationDetailFailureRet(ret []string) []string {
+	// result 是改写后的副本，不修改平台原始标记。
+	result := make([]string, 0, len(ret))
+	// value 是单个平台返回标记。
+	for _, value := range ret {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(value)), "FAIL_BIZ_") && !strings.Contains(value, "//") {
+			value = punishWord.ReplaceAllString(value, "违规")
+		}
+		result = append(result, value)
+	}
+	return result
 }
 
 // parseViolationDetail 从详情响应的 data.data 中提取违规编号与关联商品信息。

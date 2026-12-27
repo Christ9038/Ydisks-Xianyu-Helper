@@ -715,3 +715,28 @@ func TestPolishSkipsBackupWhenTokenRetryExhausted(t *testing.T) {
 		t.Fatalf("Token 重试耗尽后不得请求备用接口，实际 %d 次：%v", backup, gateway.CallSequence())
 	}
 }
+
+// TestViolationDetailBusinessRejectionIsNotRisk 验证违规详情的普通业务拒绝即使提到 punishId 也不算风控，真正的风控标记仍按风控处理。
+func TestViolationDetailBusinessRejectionIsNotRisk(t *testing.T) {
+	// ret、risk 是平台返回标记及其是否应识别为风控。
+	for ret, risk := range map[string]bool{
+		"FAIL_BIZ_PARAM_ERROR::punishId无效":                         false,
+		"FAIL_BIZ_PUNISH_NOT_EXIST::违规不存在":                         false,
+		"FAIL_BIZ_X::https://h5.example.invalid/punish?x5secdata=": true,
+		"FAIL_BIZ_X::RGV587_ERROR":                                 true,
+		mtopsim.RetRiskControl:                                     true,
+	} {
+		// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+		gateway, client, cookie := newSellerGateway(t)
+		gateway.InjectFault(mtopsim.APIViolationDetail, mtopsim.Fault{Ret: []string{ret}})
+		// err 是违规详情查询错误。
+		_, err := client.FetchViolationDetail(context.Background(), cookie, 1206345041129)
+		if err == nil || mtop.IsRiskVerificationErr(err) != risk {
+			t.Errorf("%s：err=%v，应识别为风控=%v", ret, err, risk)
+		}
+		// kind 是结构化错误分类。
+		if kind, _ := mtop.MTopErrorKindOf(err); !risk && kind != mtop.MTopErrorBusiness {
+			t.Errorf("%s：分类=%v，应为业务错误", ret, kind)
+		}
+	}
+}

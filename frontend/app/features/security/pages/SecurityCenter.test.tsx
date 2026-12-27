@@ -212,6 +212,19 @@ describe('SecurityCenter', () => {
     screen.getAllByRole('button', { name: '查看商品' }).forEach(/* button 是恢复可用的查看按钮。 */ (button) => expect((button as HTMLButtonElement).disabled).toBe(false));
   });
 
+  test('翻页加载期间禁用旧列表的查看按钮', /* 断言不为即将消失的行请求平台。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(96), data: [sampleViolation], total: 40, has_next: true });
+    securityMocks.fetchSecurityViolations.mockReturnValue(new Promise(/* 第二页始终未返回。 */ () => undefined));
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    await waitFor(/* 等待旧行按钮被禁用。 */ () => {
+      screen.getAllByRole('button', { name: '查看商品' }).forEach(/* button 是旧列表的查看按钮。 */ (button) => expect((button as HTMLButtonElement).disabled).toBe(true));
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    expect(securityMocks.fetchSecurityViolationDetail).not.toHaveBeenCalled();
+  });
+
   test('切换账号后清空已加载的违规商品详情', /* 断言详情缓存不会跨账号残留。 */ async () => {
     securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
     securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(88));

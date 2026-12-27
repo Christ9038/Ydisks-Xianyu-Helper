@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1356,10 +1357,10 @@ func TestSecurityFetchViolationDetailBlockedRenewalRetry(t *testing.T) {
 	}
 }
 
-// TestSecurityFetchViolationDetailKeepsConcurrentLogin 验证详情请求期间重新登录时不覆盖新凭证并返回凭证冲突错误。
+// TestSecurityFetchViolationDetailKeepsConcurrentLogin 验证详情请求期间重新登录时不覆盖新凭证，仍返回已取得的详情。
 func TestSecurityFetchViolationDetailKeepsConcurrentLogin(t *testing.T) {
 	// client 返回详情，并在请求期间用旧会话轮换 Cookie 后模拟用户重新登录。
-	client := &fakeSecurityClient{detail: &mtop.ViolationDetail{PunishID: "1"}, onDetailFetch: rotateSecurityCookie}
+	client := &fakeSecurityClient{detail: &mtop.ViolationDetail{PunishID: "1", ItemID: "9"}, onDetailFetch: rotateSecurityCookie}
 	// monitor、store、cleanup 提供共用夹具。
 	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
 	defer cleanup()
@@ -1368,10 +1369,10 @@ func TestSecurityFetchViolationDetailKeepsConcurrentLogin(t *testing.T) {
 		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
 	}
 	monitor.updateRunningCookie = func(context.Context, string, string) { t.Error("凭证已变化时不应同步旧会话") }
-	// err 是并发登录导致的写回保护错误。
-	_, err := NewSecurityRepository(store, monitor.client, nil, monitor.updateRunningCookie, nil, nil).FetchViolationDetail(context.Background(), securityDetailQuery(t, store, 1206345041129))
-	if !errors.Is(err, errSecurityCredentialChanged) {
-		t.Fatalf("并发登录应拒绝写回，实际 err=%v", err)
+	// detail、err 是并发登录时的详情查询结果。
+	detail, err := NewSecurityRepository(store, monitor.client, nil, monitor.updateRunningCookie, nil, nil).FetchViolationDetail(context.Background(), securityDetailQuery(t, store, 1206345041129))
+	if err != nil || detail.ItemID != "9" {
+		t.Fatalf("凭证冲突不应丢弃已取得的详情: %+v err=%v", detail, err)
 	}
 	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
 		t.Fatal("违规详情写回覆盖了请求期间更新的登录凭证")
@@ -1441,6 +1442,68 @@ func TestSecurityQueriesSerializedPerAccount(t *testing.T) {
 		}
 		if client.detailCalls != wantDetail || client.calls != wantList {
 			t.Errorf("风控=%v 时详情请求 %d 次、列表请求 %d 次，应为 %d 与 %d", risky, client.detailCalls, client.calls, wantDetail, wantList)
+		}
+		cleanup()
+	}
+}
+
+// TestSecurityListKeepsResultOnConcurrentLogin 验证列表查询期间重新登录时不覆盖新凭证，仍返回已取得的违规列表。
+func TestSecurityListKeepsResultOnConcurrentLogin(t *testing.T) {
+	// client 返回一条违规。
+	client := &fakeSecurityClient{page: &mtop.ViolationPage{Items: []mtop.Violation{violation("p1", 1, 0)}}}
+	// monitor、store、cleanup 提供共用夹具。
+	monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+	defer cleanup()
+	client.onFetch = func(ctx context.Context) {
+		rotateSecurityCookie(ctx)
+		saveSecurityCookie(t, store, "unb=1; cookie2=relogin; _m_h5_tk=fresh")
+	}
+	// page、err 是并发登录时的列表查询结果。
+	page, err := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold).FetchViolations(context.Background(), securityTestQuery(t, store))
+	if err != nil || len(page.Violations) != 1 {
+		t.Fatalf("凭证冲突不应丢弃已取得的列表: %+v err=%v", page, err)
+	}
+	if !strings.Contains(securityCookieValue(t, store), "cookie2=relogin") {
+		t.Fatal("列表写回覆盖了请求期间更新的登录凭证")
+	}
+}
+
+// TestSecurityScanAndPageShareGate 验证后台扫描与页面查询互相排队：任一方触发风控后，另一方排队中的请求不再发出。
+func TestSecurityScanAndPageShareGate(t *testing.T) {
+	// scanFirst 表示由后台扫描先请求平台并触发风控。
+	for _, scanFirst := range []bool{true, false} {
+		// started 在首个请求到达平台时关闭，proceed 放行首个请求。
+		started, proceed := make(chan struct{}), make(chan struct{})
+		// risk 是平台风控错误。
+		risk := &mtop.MTopResponseError{Kind: mtop.MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}
+		// block 使首个请求停在平台侧。
+		block := func(context.Context) { close(started); <-proceed }
+		// client 的列表与详情都返回风控。
+		client := &fakeSecurityClient{pageErr: risk, detailErr: risk, onFetch: block, onDetailFetch: block}
+		// monitor、store、cleanup 提供共用夹具。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+		// query 是详情查询参数。
+		query := securityDetailQuery(t, store, 5)
+		// repository 与扫描共用阻断记录。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+		// first、second 依次为先发起与排队的请求。
+		first, second := func() { monitor.scan(context.Background()) }, func() { _, _ = repository.FetchViolationDetail(context.Background(), query) }
+		if !scanFirst {
+			first, second = second, first
+		}
+		// done 等待两个请求结束。
+		var done sync.WaitGroup
+		done.Add(2)
+		go func() { defer done.Done(); first() }()
+		<-started
+		go func() { defer done.Done(); second() }()
+		// 留出时间让第二个请求进入排队；即使尚未排队，结论也不变。
+		time.Sleep(20 * time.Millisecond)
+		close(proceed)
+		done.Wait()
+		// total 是到达平台的请求总数。
+		if total := client.calls + client.detailCalls; total != 1 {
+			t.Errorf("扫描先发起=%v 时到达平台 %d 次，应为 1", scanFirst, total)
 		}
 		cleanup()
 	}

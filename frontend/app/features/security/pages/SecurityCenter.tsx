@@ -10,7 +10,7 @@ interface ViolationItemCellProps {
   state?: ViolationItemDetailState;
   /** onLoad 在用户点击查看或重试时读取该行关联商品。 */
   onLoad: (punishId: string) => void;
-  /** busy 表示有其他违规商品正在读取；同账号的查询逐个执行，此时禁用按钮。 */
+  /** busy 表示列表或其他违规商品正在读取；同账号的查询逐个执行，此时禁用按钮。 */
   busy: boolean;
 }
 
@@ -164,7 +164,7 @@ const SecurityCenter: React.FC = () => {
 
   /** handleLoadItemDetail 按需读取一条违规关联的商品名称与商品 ID，不自动为列表逐行发起请求。 */
   const handleLoadItemDetail = (punishId: string): void => {
-    if (!cookieId) return;
+    if (!cookieId || loading || detailBusy) return;
     // numericId 是详情接口要求的正整数违规编号。
     const numericId = Number(punishId);
     if (!Number.isSafeInteger(numericId) || numericId <= 0) {
@@ -308,7 +308,7 @@ const SecurityCenter: React.FC = () => {
                     <td className="px-4 py-3 font-semibold text-slate-800">{row.title}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{row.punish_id}</td>
                     <td className="max-w-[12rem] px-4 py-3 align-top">
-                      <ViolationItemTitleCell punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy} />
+                      <ViolationItemTitleCell punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy || loading} />
                     </td>
                     <td className="px-4 py-3 align-top">
                       <ViolationItemIDCell state={itemDetails[row.punish_id]} />
@@ -345,7 +345,7 @@ const SecurityCenter: React.FC = () => {
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xs text-slate-500">编号 {row.punish_id}</div>
-                <ViolationItemMobileBlock punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy} />
+                <ViolationItemMobileBlock punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy || loading} />
                 <div className="mt-3">
                   <div className="text-xs font-bold text-slate-400">违规原因</div>
                   <div className="mt-0.5 break-words text-sm leading-relaxed text-slate-600">{row.reason}</div>

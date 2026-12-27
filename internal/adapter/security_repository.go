@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	securityapp "xianyu-go/internal/application/security"
@@ -62,24 +61,6 @@ type SecurityRepository struct {
 	recovery *SecurityRecovery
 	// hold 是与后台轮询共用的账号阻断记录。
 	hold *SecurityHold
-	// gates 按账号标识保存容量为 1 的信号量（chan struct{}），使同账号的页面查询逐个执行；只为已通过归属校验的账号创建。
-	gates sync.Map
-}
-
-// acquire 等待同账号前一个页面查询结束，返回释放函数；ctx 先结束时返回其错误。
-// 取得后才读取凭证并检查阻断：排队中的查询不会在前一个触发风控后继续请求平台，也不会用过期凭证覆盖已轮换的 Cookie。
-// 持有期间会执行平台请求，因此不得与账号凭证锁嵌套等待：先取本信号量，再短暂持有凭证锁。
-func (r *SecurityRepository) acquire(ctx context.Context, cookieID string) (func(), error) {
-	// stored 是账号对应的信号量，首次使用时创建。
-	stored, _ := r.gates.LoadOrStore(cookieID, make(chan struct{}, 1))
-	// gate 是类型还原后的信号量。
-	gate := stored.(chan struct{})
-	select {
-	case gate <- struct{}{}:
-		return func() { <-gate }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 // NewSecurityRepository 构造安全中心基础设施适配器。
@@ -118,7 +99,7 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 		return securityapp.Page{}, errors.New("安全中心存储未初始化")
 	}
 	// release、acquireErr 是同账号查询的释放函数及等待被取消的错误。
-	release, acquireErr := r.acquire(ctx, query.CookieID)
+	release, acquireErr := r.hold.acquire(ctx, query.CookieID)
 	if acquireErr != nil {
 		return securityapp.Page{}, acquireErr
 	}
@@ -171,7 +152,10 @@ func (r *SecurityRepository) FetchViolations(ctx context.Context, query security
 	if scoreErr != nil && !mtop.IsMTopTokenExpiredErr(scoreErr) && r.hold.Note(committed, scoreErr) {
 		r.recovery.Request(ctx, committed, scoreErr)
 	}
-	if persistErr != nil {
+	if errors.Is(persistErr, errSecurityCredentialChanged) {
+		// 其他流程已写入更新的凭证，只放弃本次会话的写回；查询结果仍有效，不让用户为已取得的数据再次请求平台。
+		r.logger.Info("安全中心查询期间账号凭证已更新，放弃写回本次会话", "account_id", query.CookieID)
+	} else if persistErr != nil {
 		return securityapp.Page{}, persistErr
 	}
 	if page == nil {
@@ -221,7 +205,7 @@ func (r *SecurityRepository) FetchViolationDetail(ctx context.Context, query sec
 		return securityapp.ViolationDetail{}, errors.New("安全中心存储未初始化")
 	}
 	// release、acquireErr 是同账号查询的释放函数及等待被取消的错误。
-	release, acquireErr := r.acquire(ctx, query.CookieID)
+	release, acquireErr := r.hold.acquire(ctx, query.CookieID)
 	if acquireErr != nil {
 		return securityapp.ViolationDetail{}, acquireErr
 	}
@@ -261,7 +245,10 @@ func (r *SecurityRepository) FetchViolationDetail(ctx context.Context, query sec
 		}
 		return securityapp.ViolationDetail{}, fmt.Errorf("%w: %w", securityapp.ErrPlatform, detailErr)
 	}
-	if persistErr != nil {
+	if errors.Is(persistErr, errSecurityCredentialChanged) {
+		// 其他流程已写入更新的凭证，只放弃本次会话的写回；查询结果仍有效，不让用户为已取得的数据再次请求平台。
+		r.logger.Info("安全中心查询期间账号凭证已更新，放弃写回本次会话", "account_id", query.CookieID)
+	} else if persistErr != nil {
 		return securityapp.ViolationDetail{}, persistErr
 	}
 	if detail == nil {
