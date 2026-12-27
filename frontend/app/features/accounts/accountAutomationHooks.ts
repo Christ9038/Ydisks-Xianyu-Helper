@@ -4,7 +4,7 @@ import { getAccountTaskSettings,listAccountTaskRuns,runAccountTask,updateAccount
 import { accountTaskErrorMessage,accountTaskLabels,accountTaskState,accountTaskTypes,buildAccountTaskDefaults,canStartAccountTask,isAccountTaskAbortError,isCurrentAccountTaskRequest } from './accountAutomationState';
 import type { AccountAutomationOptions,AccountAutomationState,AccountTaskType,BackgroundTasks } from './accountAutomationTypes';
 
-// taskPollIntervalMs 是后台任务进度的刷新间隔；只读取本地运行记录。
+// taskPollIntervalMs 是后台任务状态的刷新间隔；只读取本地运行记录。
 const taskPollIntervalMs = 1_000;
 
 /** AccountAutomation Hook 的完整返回值。 */
@@ -37,7 +37,7 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   // saved 表示最近一次手动保存已成功且之后草稿未再改动。
   const [saved, setSaved] = useState(false);
-  // background 保存正在后台执行的任务及其进度。
+  // background 保存正在后台执行的任务。
   const [background, setBackground] = useState<BackgroundTasks>({});
   // taskWatch 在每次任务转入后台时生成新对象，用于重新开始跟踪。
   const [taskWatch, setTaskWatch] = useState<object | null>(null);
@@ -88,14 +88,14 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
     if (following.current.accountId !== account.id) following.current = { accountId: account.id, types: new Map() };
     // types 是当前账号正在跟踪的任务类型。
     const types = following.current.types;
-    setBackground(Object.fromEntries([...types.keys()].map(/* type 是刚转入后台的任务类型。 */ type => [type, { total: 0, success: 0, failed: 0 }])));
+    setBackground(Object.fromEntries([...types.keys()].map(/* type 是刚转入后台的任务类型。 */ type => [type, true])));
     /** 读取一次状态；读取失败时，正在跟踪的任务会在下个周期重试。 */
     const poll = async (): Promise<void> => {
       try {
         // response 是本地运行记录与手动任务状态。
         const response = await listAccountTaskRuns(account.id, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        // next 收集仍在执行的任务进度。
+        // next 收集仍在执行的任务。
         const next: BackgroundTasks = {};
         // finished 表示本次读取发现有跟踪中的任务结束。
         let finished = false;
@@ -104,7 +104,7 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
           const state = accountTaskState(response, taskType, types.get(taskType) === true);
           if (state.kind === 'running') {
             types.set(taskType, state.manual);
-            next[taskType] = state.progress;
+            next[taskType] = true;
             continue;
           }
           if (!types.delete(taskType)) continue;

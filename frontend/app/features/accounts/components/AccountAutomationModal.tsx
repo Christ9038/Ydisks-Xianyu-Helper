@@ -1,7 +1,7 @@
 import { CalendarClock,Flower2,Loader2,MessageSquareQuote,Play,Save,Sparkles,X } from 'lucide-react';
 import React from 'react';
 import { useAccountAutomation } from '../accountAutomationHooks';
-import { accountTaskLabels,accountTaskTypes } from '../accountAutomationState';
+import { accountTaskLabels,accountTaskSummaryText,accountTaskTypes } from '../accountAutomationState';
 import type { AccountAutomationModalProps } from '../types';
 
 // Toggle 渲染可复用的开关控件。
@@ -16,6 +16,8 @@ const Toggle: React.FC<{/** checked 表示开关当前是否选中。 */ checked
 const AccountAutomationModal: React.FC<AccountAutomationModalProps> = ({ account, onClose, onSaved }) => {
   // automationState 是账号任务 feature Hook 提供的表单和动作状态。
   const { form, loading, saving, saved, running, error, summary, background, retryAvailable, setForm, save, run, retry } = useAccountAutomation({ account, onSaved });
+  // summaryText 是最近一次任务结束后的说明，没有结果时为空。
+  const summaryText = accountTaskSummaryText(summary);
 
   return (
     <div className="modal-overlay-centered">
@@ -109,20 +111,12 @@ const AccountAutomationModal: React.FC<AccountAutomationModalProps> = ({ account
         <div className="modal-footer">
           {/* 保存与执行结果固定在按钮上方，避免落在可滚动区域之外。 */}
           <div className="mb-3 max-h-32 space-y-2 overflow-y-auto empty:hidden">
-          {accountTaskTypes.map(/* taskType 是当前检查的任务类型，仅展示执行中的任务。 */ taskType => {
-            // progress 是该任务的后台进度，未执行时为空。
-            const progress = background[taskType];
-            return progress && (
-              <div key={taskType} role="status" className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                正在后台执行{accountTaskLabels[taskType]}{progress.total > 0 ? `：已完成 ${progress.success} / ${progress.total}${progress.failed > 0 ? `，失败 ${progress.failed}` : ''}` : ''}。可以关闭此窗口，不影响执行。
-              </div>
-            );
-          })}
-          {summary && (
-            <div role="status" className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-              本次发现 {summary.found} 项，成功 {summary.success}，失败 {summary.failed}，跳过 {summary.skipped}。{summary.message || ''}
+          {accountTaskTypes.map(/* taskType 是当前检查的任务类型，仅展示执行中的任务。 */ taskType => background[taskType] && (
+            <div key={taskType} role="status" className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              正在后台执行{accountTaskLabels[taskType]}。可以关闭此窗口，不影响执行。
             </div>
-          )}
+          ))}
+          {summaryText && <div role="status" className="rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">{summaryText}</div>}
           {error && <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"><span>{error}</span>{retryAvailable && <button type="button" className="font-bold underline" onClick={/* 当前回调处理用户交互或异步状态变化。 */ () => void retry()}>重试</button>}</div>}
           {saved && <div role="status" className="rounded-xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">已保存</div>}
           </div>

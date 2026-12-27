@@ -17,7 +17,7 @@ import (
 const (
 	// DefaultPacerGap 是同一账号任意两次 MTOP 请求起点之间的最短间隔；所有业务路径共用，防止任何入口形成高频访问。
 	DefaultPacerGap = 2 * time.Second
-	// BackgroundPacerGap 是后台批量任务（评价、擦亮、分页同步等）使用的更长间隔，避免批量动作触发风控；擦亮单个商品的请求例外，见 isPolishRequest。
+	// BackgroundPacerGap 是后台批量任务（评价、擦亮、分页同步等）使用的更长间隔，避免批量动作触发风控。
 	BackgroundPacerGap = 5 * time.Second
 	// pacerJitterMax 是叠加在基础间隔上的随机抖动上限，避免形成固定节拍。
 	pacerJitterMax = time.Second
@@ -36,19 +36,6 @@ type pacerWaitContextKey struct{}
 
 // pacerSlowWait 是节流排队超过后需要告警的时长：说明同一账号请求积压，调用方应检查是否存在扇出。
 const pacerSlowWait = 10 * time.Second
-
-// polishRequestPaths 是免节流的擦亮接口路径，与 PolishItemAPI、PolishItemBackupAPI 一致；初始化后只读。
-var polishRequestPaths = map[string]bool{
-	"/h5/mtop.taobao.idle.item.polish/2.0/": true,
-	"/h5/mtop.idle.item.polish/1.0/":        true,
-}
-
-// isPolishRequest 判断 req 是否为擦亮单个商品的请求（主接口或备用接口）。
-// 项目所有者于 2026-12-27 批准擦亮例外：取得商品列表后逐个连续擦亮，不等待也不占用账号时隙。
-// 例外按接口路径限定，商品列表、评价、求花等其他请求不受影响；同账号擦亮仍由账号任务执行权串行，不会并发。
-func isPolishRequest(req *http.Request) bool {
-	return polishRequestPaths[req.URL.Path]
-}
 
 // WithBackgroundPacing 标记 ctx 派生的 MTOP 请求属于后台批量任务，使用更长的账号级请求间隔。
 func WithBackgroundPacing(ctx context.Context) context.Context {
@@ -215,7 +202,7 @@ func (t pacingTransport) roundTripWithTimeout(req *http.Request) (*http.Response
 
 // RoundTrip 先等待账号时隙再发送请求；等待被取消时请求不会发出。
 func (t pacingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.pacer == nil || (t.pacer.skipLoopback && isLoopbackHost(req.URL.Host)) || isPolishRequest(req) {
+	if t.pacer == nil || (t.pacer.skipLoopback && isLoopbackHost(req.URL.Host)) {
 		return t.roundTripWithTimeout(req)
 	}
 	// gap 默认使用交互式间隔，后台批量请求使用更长间隔。

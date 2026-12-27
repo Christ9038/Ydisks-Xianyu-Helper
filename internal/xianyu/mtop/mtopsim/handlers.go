@@ -419,7 +419,8 @@ func (g *Gateway) handleRequireFlower(acct *account, data map[string]any) ([]str
 	return success(map[string]any{})
 }
 
-// handlePolish 擦亮商品：同一商品在模拟器时钟的同一天内只能擦亮一次。主接口与备用接口共用该状态。
+// handlePolish 擦亮商品：2026-12-28 真机核实，请求任一在售商品都会擦亮该账号的全部在售商品，exposureItems 列出这些商品。
+// 同一商品在模拟器时钟的同一天内只能擦亮一次。主接口与备用接口共用该状态。
 func (g *Gateway) handlePolish(acct *account, data map[string]any) ([]string, any) {
 	// item、exists 是请求擦亮的商品及其是否存在。
 	item, exists := g.items[dataString(data, "itemId")]
@@ -431,8 +432,16 @@ func (g *Gateway) handlePolish(acct *account, data map[string]any) ([]string, an
 	if item.PolishedOn == today {
 		return failure(RetPolishAgain)
 	}
-	item.PolishedOn = today
-	return success(map[string]any{})
+	// polished 是本次随账号一起擦亮的全部在售商品标识。
+	polished := []string{}
+	// owned 是平台上的一个商品，仅处理当前卖家的在售商品。
+	for _, owned := range g.items {
+		if owned.SellerID == acct.UserID && owned.OnSale {
+			owned.PolishedOn = today
+			polished = append(polished, owned.ID)
+		}
+	}
+	return success(map[string]any{"exposureItems": polished})
 }
 
 // handleDownShelf 下架卖家名下的在售商品并返回 data.success=true。

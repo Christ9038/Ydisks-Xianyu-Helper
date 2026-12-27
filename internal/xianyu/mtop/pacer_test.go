@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -361,45 +360,5 @@ func TestPacingTransportCanceledWaitIsNotSent(t *testing.T) {
 	response, err := transport.RoundTrip(request)
 	if response != nil || !errors.Is(err, ErrRequestNotSent) || !errors.Is(err, context.Canceled) {
 		t.Fatalf("err=%v", err)
-	}
-}
-
-// headerOnlyTransport 直接返回空响应，不访问网络。
-type headerOnlyTransport struct{}
-
-// RoundTrip 返回空的成功响应。
-func (headerOnlyTransport) RoundTrip(*http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-}
-
-// TestPacingTransportExemptsOnlyPolishRequests 验证擦亮主、备接口连续放行且不占用时隙，其他接口仍按后台间隔排队。
-func TestPacingTransportExemptsOnlyPolishRequests(t *testing.T) {
-	// now 是固定时钟，slept 记录经过节流器的请求等待时长。
-	now, slept := time.Unix(1000, 0), []time.Duration{}
-	// transport 是被测节流传输。
-	transport := pacingTransport{pacer: newTestPacer(&now, &slept), base: headerOnlyTransport{}}
-	// endpoint 依次是列表、连续擦亮、列表和名称相近的其他接口。
-	for _, endpoint := range []string{
-		"https://h5api.m.goofish.com/h5/mtop.idle.web.xyh.item.list/1.0/",
-		PolishItemAPI, PolishItemAPI, PolishItemBackupAPI, PolishItemAPI,
-		"https://h5api.m.goofish.com/h5/mtop.idle.web.xyh.item.list/1.0/",
-		"https://h5api.m.goofish.com/h5/mtop.idle.item.polish.other/1.0/",
-	} {
-		// request、requestErr 是带后台标记的请求。
-		request, requestErr := http.NewRequestWithContext(WithBackgroundPacing(context.Background()), http.MethodPost, endpoint, nil)
-		if requestErr != nil {
-			t.Fatal(requestErr)
-		}
-		// response、err 是传输结果。
-		response, err := transport.RoundTrip(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = response.Body.Close()
-	}
-	// want 只包含三个非擦亮请求，擦亮不推迟也不占用时隙。
-	want := []time.Duration{0, BackgroundPacerGap, 2 * BackgroundPacerGap}
-	if !slices.Equal(slept, want) {
-		t.Fatalf("等待=%v，期望 %v", slept, want)
 	}
 }

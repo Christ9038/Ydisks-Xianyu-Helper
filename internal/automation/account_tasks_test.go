@@ -26,7 +26,7 @@ type fakeAccountTaskClient struct {
 	fetchItemsCalls int
 	fetchItemsErr   error
 	fetchPageSize   int
-	fetchMaxPages   int
+	fetchPageNumber int
 	polishErr       error
 	// flowerCalls、flowerOrders 记录求小红花请求次数和请求订单，用于断言每单只请求一次且批次中止后不再请求。
 	flowerCalls  int
@@ -79,10 +79,10 @@ func (f *fakeAccountTaskClient) RequireFlower(_ context.Context, _ string, trade
 	return &mtop.AccountTaskResult{Success: true, Message: "SUCCESS::调用成功"}, nil
 }
 
-// FetchAllItems 封装FetchAll商品列表业务协调。
-func (f *fakeAccountTaskClient) FetchAllItems(_ context.Context, _ string, pageSize, maxPages int) (*mtop.ItemListResult, error) {
+// FetchItemsPage 记录请求的页码与每页条数，并返回预置商品。
+func (f *fakeAccountTaskClient) FetchItemsPage(_ context.Context, _ string, pageNumber, pageSize int) (*mtop.ItemListResult, error) {
 	f.fetchItemsCalls++
-	f.fetchPageSize, f.fetchMaxPages = pageSize, maxPages
+	f.fetchPageSize, f.fetchPageNumber = pageSize, pageNumber
 	if f.fetchItemsErr != nil {
 		return nil, f.fetchItemsErr
 	}
@@ -672,15 +672,15 @@ func TestAccountTaskPolishRunsOncePerBeijingDay(t *testing.T) {
 	}
 	// first、err 用于本次流程后续判断的first、err
 	first, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
-	if err != nil || first.Success != 2 || client.polishCalls != 2 {
+	if err != nil || first.Success != 1 || first.Message != polishDoneMessage || client.polishCalls != 1 {
 		t.Fatalf("first=%+v calls=%d err=%v", first, client.polishCalls, err)
 	}
-	if client.fetchPageSize != 20 || client.fetchMaxPages != 500 {
-		t.Fatalf("unexpected item pagination: pageSize=%d maxPages=%d", client.fetchPageSize, client.fetchMaxPages)
+	if client.fetchPageSize != 20 || client.fetchPageNumber != 1 || client.fetchItemsCalls != 1 {
+		t.Fatalf("unexpected item pagination: pageSize=%d page=%d", client.fetchPageSize, client.fetchPageNumber)
 	}
 	// second、err 用于本次流程后续判断的second、err
 	second, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
-	if err != nil || second.Skipped != 1 || client.polishCalls != 2 {
+	if err != nil || second.Skipped != 1 || client.polishCalls != 1 {
 		t.Fatalf("second=%+v calls=%d err=%v", second, client.polishCalls, err)
 	}
 	// settings、err 用于本次流程后续判断的settings、err

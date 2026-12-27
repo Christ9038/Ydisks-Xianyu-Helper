@@ -19,7 +19,7 @@ func newApplicationAccountTaskRunResponses(runs []automationapp.AccountTaskRun) 
 	for _, run := range runs {
 		result = append(result, accountTaskRunResponse{
 			ID: run.ID, RunKey: run.RunKey, AccountID: run.CookieID, TaskType: run.TaskType,
-			TargetID: run.TargetID, RunDate: run.RunDate, Status: run.Status, TotalCount: run.TotalCount, SuccessCount: run.SuccessCount,
+			TargetID: run.TargetID, RunDate: run.RunDate, Status: run.Status, SuccessCount: run.SuccessCount,
 			FailedCount: run.FailedCount, ErrorMessage: run.ErrorMessage, NextRetryAt: run.NextRetryAt,
 			StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		})

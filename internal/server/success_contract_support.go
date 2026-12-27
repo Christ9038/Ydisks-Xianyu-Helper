@@ -436,8 +436,6 @@ type accountTaskRunResponse struct {
 	RunDate string `json:"run_date"`
 	// Status 是任务执行状态。
 	Status string `json:"status"`
-	// TotalCount 是本次运行发现的目标总数，未记录时为 0。
-	TotalCount int `json:"total_count"`
 	// SuccessCount 是任务成功数量。
 	SuccessCount int `json:"success_count"`
 	// FailedCount 是任务失败数量。

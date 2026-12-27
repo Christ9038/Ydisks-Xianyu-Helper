@@ -75,7 +75,7 @@ type Item struct {
 	MultiSpec bool
 	// OnSale 表示商品是否在售；下架商品不出现在商品列表中。
 	OnSale bool
-	// PolishedOn 是最近一次擦亮的日期（YYYY-MM-DD），用于“一天只能擦亮一次”。
+	// PolishedOn 是最近一次擦亮的日期（YYYY-MM-DD），用于“一天只能擦亮一次”；擦亮任一商品会同时更新账号的全部在售商品。
 	PolishedOn string
 	// PublishData 是通过发布接口创建商品时的请求数据副本，手工添加的商品为空。
 	PublishData map[string]any

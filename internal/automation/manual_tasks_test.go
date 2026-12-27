@@ -176,7 +176,7 @@ func TestAccountTasksAreSerializedPerAccount(t *testing.T) {
 	}
 	release()
 	center.taskRunner.manualRuns.wg.Wait()
-	if len(client.calls()) != 3 {
+	if len(client.calls()) != 1 {
 		t.Fatalf("排队任务未执行: %v", client.calls())
 	}
 

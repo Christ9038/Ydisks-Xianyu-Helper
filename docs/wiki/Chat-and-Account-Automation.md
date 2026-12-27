@@ -85,15 +85,15 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - Execution time uses Beijing Time.
 - Each account runs at most once per day.
 - The default time is `03:00`; adjust it in `HH:mm` format.
-- The backend reads the product list and refreshes products one by one, currently up to 20 products per page and 500 pages.
+- Xianyu refreshes the whole account at once: refreshing any one listed product refreshes all of them. The backend therefore reads only the first page of the product list and refreshes one product; if that fails it tries the next, up to 3 products.
 - Refresh Now triggers a manual run, but idempotency skips it when that account has already succeeded today.
-- Product-list pages are read 5–6 seconds apart; after that, products are refreshed one after another with no delay between them. A platform security check or an expired login stops the run immediately. The page shows how many are done, and reopening the dialog shows the progress again.
-- If the service stops, restarts or crashes during a run, the run continues automatically the same day with only the remaining products; a normal stop does not use up a retry. A manual run that fails for an ordinary reason also continues automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
-- The page shows the last completion time, and after a manual run a summary of discovered items, successes, failures, and skips.
+- Requests are 5–6 seconds apart, so a run usually finishes within 10 seconds. A platform security check or an expired login stops the run immediately.
+- If the service stops, restarts or crashes during a run, the run is retried automatically the same day; a normal stop does not use up a retry. A manual run that fails for an ordinary reason is also retried automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
+- The page shows the last completion time. After a manual run it shows `已擦亮账号全部商品` (all products of the account refreshed), or the reason for the failure.
 
-To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply for the product list and for each product (credentials removed, long replies truncated), and `商品擦亮结果` says whether each product was refreshed now (`本次擦亮`), had already been refreshed today (`今天已擦亮`) or failed (`失败`).
+To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply to the product-list and refresh requests (credentials removed, long replies truncated), and `商品擦亮结果` says whether the requested product was refreshed now (`本次擦亮`), had already been refreshed today (`今天已擦亮`) or failed (`失败`).
 
-Partial failures record their reasons and become retryable; a retry only requests the products that have not succeeded yet. Do not infer that every product succeeded from the button response; inspect the run result.
+Failures record their reasons and become retryable. The button response only means the run has started; check the run result.
 
 ## Boundary with transaction automation
 
