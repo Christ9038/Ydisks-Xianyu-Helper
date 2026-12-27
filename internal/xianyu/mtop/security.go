@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -361,13 +362,13 @@ func (c *ClientImpl) fetchViolationDetailOnce(ctx context.Context, cookies strin
 	}
 	// decodeErr 保存 JSON 语法或结构错误。
 	if decodeErr := json.Unmarshal(raw, &decoded); decodeErr != nil {
-		return nil, c.securityDecodeFailure("违规详情接口", resp, violationDetailFailureRet(decoded.Ret), raw, decodeErr)
+		return nil, c.securityDecodeFailure("违规详情接口", resp, c.classifiableDetailRet(decoded.Ret), raw, decodeErr)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, violationDetailFailureRet(decoded.Ret), "HTTP 状态异常")
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, c.classifiableDetailRet(decoded.Ret), "HTTP 状态异常")
 	}
 	if !hasMTopSuccess(decoded.Ret) {
-		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, violationDetailFailureRet(decoded.Ret), "平台 ret 未包含 SUCCESS")
+		return nil, c.mtopResponseFailure("违规详情接口", resp.StatusCode, c.classifiableDetailRet(decoded.Ret), "平台 ret 未包含 SUCCESS")
 	}
 	// detail 是解析出的违规编号与关联商品信息。
 	detail := parseViolationDetail(punishID, decoded.Data.Data)
@@ -380,8 +381,11 @@ var punishParameter = regexp.MustCompile(`(?i)punish_?ids?\b`)
 // punishWord 匹配 punish 字样。
 var punishWord = regexp.MustCompile(`(?i)punish`)
 
-// linkLike 匹配链接的各种写法：路径分隔符（含编码后的 %2F）、带查询串的 punish 地址，以及裸域名。
-var linkLike = regexp.MustCompile(`(?i)/|%2f|punish(\?|%3f)|[a-z0-9-]\.[a-z]{2,}`)
+// linkLike 按结构特征识别链接，不依赖具体域名或页面名：双斜杠（含 JSON 转义）、百分号编码、查询参数、
+// 以斜杠开头的路径、名为 punish 的路径段、平台常见后缀的域名，以及多级域名后接参数名以外的 punish 页面（punishPage）。
+// 普通斜杠、点号字段名（req.data.punishId/biz）与 Java 类名不是链接，不得匹配，否则普通拒绝会暂停账号。
+var linkLike = regexp.MustCompile(`(?i)(\\?/){2}|%[0-9a-f]{2}|[?&][\w.-]+=|punish\?|/punish\b|(^|::|["'=(\s])\\?/\w|` +
+	`[a-z0-9-]\.(com|cn|net)(:\d+)?\\?/|([\w-]+\.){2,}[\w-]+(:\d+)?\\?/.*punish([^i_]|i[^d]|_[^i])`)
 
 // violationDetailFailureRet 返回用于失败分类的返回标记：统一风控识别会把任何含 punish 的文本当作安全验证，
 // 而本接口的参数名就是 punishId，编号无效等普通拒绝不得因此暂停账号。规则按顺序只有三条：
@@ -407,10 +411,27 @@ func violationDetailFailureRet(ret []string) []string {
 	return result
 }
 
+// classifiableDetailRet 返回违规详情用于失败分类的标记；内容被改写时另记平台原文（经统一脱敏），
+// 否则日志只剩改写后的文本，无法据此核对平台真实的失败格式。
+func (c *ClientImpl) classifiableDetailRet(ret []string) []string {
+	// result 是改写后的标记。
+	result := violationDetailFailureRet(ret)
+	if !slices.Equal(result, ret) {
+		// logger 是客户端日志器，未配置时使用默认日志器。
+		logger := c.Logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("违规详情返回标记原文", "log_source", "mtop", "api", "违规详情接口", "platform_ret", formatMTopRet(ret))
+	}
+	return result
+}
+
 // securityDecodeFailure 分类安全中心接口无法解析的响应 resp，避免漏掉平台拦截而继续请求。
 // ret 是解析失败前已取得的返回标记，data 类型不符时仍然有效；没有拦截标记且正文 raw 是网页时，按最终地址与正文识别登录页或验证页。
-// 登录页常内嵌验证码脚本，必须先按地址识别，否则会被当成风控而不触发自动续期。
-// 地址与正文只在内存中匹配，不进入日志或错误文本；JSON 正文不参与匹配，因为正常违规数据本身含 punish 字样。
+// 识别顺序为网页地址、网页中的拦截特征、HTTP 401：登录页常内嵌验证码脚本，先按地址识别才能触发自动续期；
+// 以 401 返回的验证页必须算风控，否则会在风控期间继续发起续期。
+// 日志只记录主机名，路径、查询参数与正文只在内存中匹配，不进入日志或错误文本；JSON 正文不参与匹配，因为正常违规数据本身含 punish 字样。
 func (c *ClientImpl) securityDecodeFailure(api string, resp *http.Response, ret []string, raw []byte, cause error) error {
 	if platformBlockKind(ret) != "" {
 		return c.mtopResponseFailureWithCause(api, resp.StatusCode, ret, "JSON 解析失败", cause)
@@ -424,11 +445,14 @@ func (c *ClientImpl) securityDecodeFailure(api string, resp *http.Response, ret 
 	}
 	// html 表示正文是网页。
 	html := bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<"))
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized || html && isPlatformLoginHost(host):
+	if html {
+		kind = platformPageKind(host, path)
+		if kind == "" {
+			kind = platformBlockKind([]string{path, string(raw)})
+		}
+	}
+	if kind == "" && resp.StatusCode == http.StatusUnauthorized {
 		kind = MTopErrorSessionExpired
-	case html:
-		kind = platformBlockKind([]string{path, string(raw)})
 	}
 	if kind == "" {
 		return c.mtopResponseFailureWithCause(api, resp.StatusCode, nil, "JSON 解析失败", cause)
@@ -438,7 +462,7 @@ func (c *ClientImpl) securityDecodeFailure(api string, resp *http.Response, ret 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	logger.Error("MTOP 返回拦截页面", "log_source", "mtop", "api", api, "category", string(kind), "http_status", resp.StatusCode)
+	logger.Error("MTOP 返回拦截页面", "log_source", "mtop", "api", api, "category", string(kind), "http_status", resp.StatusCode, "host", host)
 	return &MTopResponseError{API: api, Kind: kind, HTTPStatus: resp.StatusCode, Detail: "平台返回拦截页面", cause: cause}
 }
 
