@@ -71,6 +71,9 @@ var refunding = db.OrderStatusChange{OrderID: "order-1", CookieID: "cid", OldSta
 func TestOrderRefundRequestNotifiesOncePerRefund(t *testing.T) {
 	// f 是用例夹具。
 	f := newRefundRequestFixture(t)
+	// current 是可推进的测试时钟。
+	current := time.Unix(1_800_000_000, 0)
+	f.dispatcher.now = func() time.Time { return current }
 	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
 	// notice 是首张卡片的通知。
 	notice := f.expect("首张卡片", 1)[0]
@@ -81,6 +84,11 @@ func TestOrderRefundRequestNotifiesOncePerRefund(t *testing.T) {
 	f.expect("同一卡片重复推送", 0)
 	f.dispatcher.Observe(refunding)
 	f.expect("卡片之后的订单同步", 0)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1b"))
+	f.expect("同一次申请的另一条消息", 0)
+	current = current.Add(refundNoticeMergeWindow)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1b"))
+	f.expect("已合并的消息再次推送", 0)
 	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
 	f.expect("撤销后重新申请", 1)
 	f.dispatcher.Observe(refunding)
@@ -152,6 +160,176 @@ func TestOrderRefundRetriesAfterEnqueueFailure(t *testing.T) {
 	f.expect("卡片重推", 1)
 }
 
+// TestOrderRefundStaleCardDoesNotSwallowLaterRefund 验证撤销后遗留的卡片登记过期，不会吞掉以后只由同步报告的退款。
+func TestOrderRefundStaleCardDoesNotSwallowLaterRefund(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// current 是可推进的测试时钟。
+	current := time.Unix(1_800_000_000, 0)
+	f.dispatcher.now = func() time.Time { return current }
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("首次申请", 1)
+	current = current.Add(refundStatusMergeLimit)
+	f.dispatcher.Observe(refunding)
+	f.expect("登记过期后的同步", 1)
+
+	// err 是把订单改为未知状态的错误；未知状态不会产生退款迁移，不应长期等待。
+	if _, err := f.store.DB.Exec(`UPDATE orders SET order_status='unknown' WHERE order_id='order-1'`); err != nil {
+		t.Fatal(err)
+	}
+	current = current.Add(refundNoticeMergeWindow)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
+	f.expect("未知状态订单的申请", 1)
+	current = current.Add(refundNoticeMergeWindow)
+	f.dispatcher.Observe(refunding)
+	f.expect("未知状态之后的退款", 1)
+}
+
+// TestOrderRefundSecondRefundSyncBeforeCard 验证第二次退款由同步先报告时，随后的新卡片不重复提醒。
+func TestOrderRefundSecondRefundSyncBeforeCard(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// current 是可推进的测试时钟。
+	current := time.Unix(1_800_000_000, 0)
+	f.dispatcher.now = func() time.Time { return current }
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("首次申请", 1)
+	f.dispatcher.Observe(refunding)
+	f.expect("首次同步", 0)
+	current = current.Add(time.Hour)
+	f.dispatcher.Observe(refunding)
+	f.expect("第二次退款的同步", 1)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
+	f.expect("第二次退款的卡片", 0)
+}
+
+// TestOrderRefundRequestExplicitSellerWithoutLocalOrder 验证卡片写明卖家身份时，订单未同步且没有商品 ID 也会提醒。
+func TestOrderRefundRequestExplicitSellerWithoutLocalOrder(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// task 是带明确卖家角色的卡片。
+	task := f.card("cid", "order-x", "", "m1")
+	task.OrderRole = automation.OrderRoleSeller
+	f.dispatcher.ObserveRequest(task)
+	f.expect("明确卖家", 1)
+	// 其他账号已持有该订单时仍以本地归属为准。
+	task = f.card("other", "order-1", "", "m2")
+	task.OrderRole = automation.OrderRoleSeller
+	f.dispatcher.ObserveRequest(task)
+	f.expect("订单属于其他账号", 0)
+}
+
+// TestOrderRefundRequestSkipsCancelledOrder 验证已取消订单的旧卡片重推不再提醒处理。
+func TestOrderRefundRequestSkipsCancelledOrder(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// err 是把订单改为已取消的错误。
+	if _, err := f.store.DB.Exec(`UPDATE orders SET order_status='cancelled' WHERE order_id='order-1'`); err != nil {
+		t.Fatal(err)
+	}
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("已取消订单", 0)
+}
+
+// TestOrderRefundFastCompletionNotifiesBothSteps 验证申请与取消作为两个进展各提醒一次，并清除等待同步的登记。
+func TestOrderRefundFastCompletionNotifiesBothSteps(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("申请", 1)
+	f.dispatcher.Observe(db.OrderStatusChange{OrderID: "order-1", CookieID: "cid", OldStatus: "shipped", NewStatus: "cancelled"})
+	// notice 是取消通知。
+	if notice := f.expect("取消", 1)[0]; notice.Title != "已付款订单取消" {
+		t.Fatalf("取消通知错误：%+v", notice)
+	}
+	if !f.dispatcher.notices[refundNoticeKey{accountID: "cid", orderID: "order-1"}].statusMergeUntil.IsZero() {
+		t.Fatal("取消后不应继续等待退款中同步")
+	}
+}
+
+// blockingRefundNotifier 让第一条退款通知停在入队阶段并返回失败，用于复现并发到达。
+type blockingRefundNotifier struct {
+	*recordingRefundNotifier
+	// entered 在第一条通知开始入队时关闭。
+	entered chan struct{}
+	// proceed 关闭后第一条通知返回失败。
+	proceed chan struct{}
+	// calls 是入队次数；同一订单逐个处理，由分发器保证不会并发访问。
+	calls int
+}
+
+// NotifyOrderRefund 第一次阻塞后失败，其余交给记录器。
+func (n *blockingRefundNotifier) NotifyOrderRefund(ctx context.Context, notice notify.OrderRefundNotice) error {
+	n.calls++
+	if n.calls == 1 {
+		close(n.entered)
+		<-n.proceed
+		return errors.New("入队失败")
+	}
+	return n.recordingRefundNotifier.NotifyOrderRefund(ctx, notice)
+}
+
+// TestOrderRefundConcurrentEventRecoversEnqueueFailure 验证先到事件入队失败时，并发到达的另一事件会补发，两种先后顺序均适用。
+func TestOrderRefundConcurrentEventRecoversEnqueueFailure(t *testing.T) {
+	// cardFirst 表示退款卡片是否先于订单同步到达。
+	for _, cardFirst := range []bool{true, false} {
+		// f 是用例夹具。
+		f := newRefundRequestFixture(t)
+		// notifier 是首次入队失败的通知端口。
+		notifier := &blockingRefundNotifier{recordingRefundNotifier: f.recorder, entered: make(chan struct{}), proceed: make(chan struct{})}
+		f.dispatcher.notifier = notifier
+		// card、status 分别触发退款卡片与订单同步。
+		card := func() { f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1")) }
+		// status 触发订单同步报告的退款中迁移。
+		status := func() { f.dispatcher.Observe(refunding) }
+		if cardFirst {
+			card()
+			<-notifier.entered
+			status()
+		} else {
+			status()
+			<-notifier.entered
+			card()
+		}
+		close(notifier.proceed)
+		f.expect(fmt.Sprintf("卡片先到=%v", cardFirst), 1)
+		if len(f.dispatcher.inflight) != 0 {
+			t.Fatal("处理权未释放")
+		}
+	}
+}
+
+// TestOrderRefundAcquireStopsOnCancel 验证等待同一订单处理权时响应取消。
+func TestOrderRefundAcquireStopsOnCancel(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// key 是被占用的订单。
+	key := refundNoticeKey{accountID: "cid", orderID: "order-1"}
+	if !f.dispatcher.acquire(context.Background(), key) {
+		t.Fatal("首次应取得处理权")
+	}
+	// ctx、cancel 是已取消的等待上下文。
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if f.dispatcher.acquire(ctx, key) {
+		t.Fatal("取消后不应取得处理权")
+	}
+	f.dispatcher.release(key)
+}
+
+// TestAppendRefundMessageIDLimit 验证消息 ID 忽略空值并只保留最近的若干个。
+func TestAppendRefundMessageIDLimit(t *testing.T) {
+	// ids 是累积的消息 ID。
+	ids := appendRefundMessageID(nil, "")
+	// index 是消息序号。
+	for index := range refundNoticeMessageLimit + 1 {
+		ids = appendRefundMessageID(ids, fmt.Sprint(index))
+	}
+	if len(ids) != refundNoticeMessageLimit || ids[0] != "1" {
+		t.Fatalf("保留的消息 ID 错误：%v", ids)
+	}
+}
+
 // TestOrderRefundCancelledSplitByPayment 验证已付款取消走退款通知，未付款取消仍走人工处理。
 func TestOrderRefundCancelledSplitByPayment(t *testing.T) {
 	// f 是用例夹具。
@@ -173,6 +351,12 @@ func TestOrderRefundCancelledSplitByPayment(t *testing.T) {
 	if alert := <-f.recorder.alerts; !strings.Contains(alert.reason, "已取消") || !strings.Contains(alert.reason, "¥9.90") {
 		t.Fatalf("人工处理正文错误：%+v", alert)
 	}
+	// err 是补记付款时间的错误；付款事件可能只记录时间而未推进状态。
+	if _, err := f.store.DB.Exec(`UPDATE orders SET paid_at='2026-12-27 10:00:00' WHERE order_id='order-1'`); err != nil {
+		t.Fatal(err)
+	}
+	f.dispatcher.Observe(db.OrderStatusChange{OrderID: "order-1", CookieID: "cid", OldStatus: "processing", NewStatus: "cancelled"})
+	f.expect("已记录付款时间的取消", 1)
 }
 
 // TestOrderRefundRequestLifecycleAndLimit 验证关闭后丢弃事件、空分发器安全，以及登记表有上限。
@@ -187,7 +371,7 @@ func TestOrderRefundRequestLifecycleAndLimit(t *testing.T) {
 	f.dispatcher.now = func() time.Time { current = current.Add(time.Second); return current }
 	// index 是写入登记的序号。
 	for index := range refundNoticeLimit + 1 {
-		f.dispatcher.claimRequest("cid", fmt.Sprint(index), "m", false)
+		f.dispatcher.recordNotice(refundNoticeKey{accountID: "cid", orderID: fmt.Sprint(index)}, "m", 0)
 	}
 	if len(f.dispatcher.notices) != refundNoticeLimit {
 		t.Fatalf("登记数=%d", len(f.dispatcher.notices))

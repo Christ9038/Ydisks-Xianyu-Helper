@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,15 +32,21 @@ type orderRefundNotifier interface {
 const orderStatusNotificationTimeout = 10 * time.Second
 
 const (
-	// refundNoticeMergeWindow 是缺少卡片消息 ID 可比对时，把先后两次报告视为同一次退款的时间窗。
-	refundNoticeMergeWindow = 10 * time.Minute
+	// refundNoticeMergeWindow 是把先后到达的不同退款消息视为同一次申请的时间窗，与退款 API 回调的重领间隔一致。
+	refundNoticeMergeWindow = db.RefundCheckRenewGapSeconds * time.Second
+	// refundStatusMergeLimit 是卡片提醒后等待订单同步报告同一次退款的最长时间；
+	// 超过后不再跳过同步提醒，避免买家撤销后遗留的登记吞掉以后真正的退款。
+	refundStatusMergeLimit = 24 * time.Hour
+	// refundNoticeMessageLimit 是每笔订单保留的已处理退款消息 ID 上限。
+	refundNoticeMessageLimit = 8
 	// refundNoticeLimit 是内存中保留的退款提醒登记上限，超出后淘汰最早的一条。
 	refundNoticeLimit = 2048
 )
 
 // OrderRefundDispatcher 把订单退款/取消迁移事实异步投递为通知。
 // 所有权：由运行时组合根创建并登记为生命周期组件；Start 注入进程根 Context，WaitContext 关闭后等待全部在途协程。
-// 并发：mu 保护 baseCtx、closed、notices 与 wg.Add；锁内不执行任何 I/O。
+// 并发：mu 保护 baseCtx、closed、notices、inflight 与 wg.Add；锁内不执行任何 I/O。
+// 同一订单的事件经 inflight 逐个处理：后到事件等前一个入队出结果后再判断是否重复，前者失败时由后者补发。
 type OrderRefundDispatcher struct {
 	// store 提供订单、商品、会话的只读重读能力。
 	store *db.Store
@@ -49,7 +56,7 @@ type OrderRefundDispatcher struct {
 	logger *slog.Logger
 	// now 提供当前时间，构造后只读，测试可在使用前替换。
 	now func() time.Time
-	// mu 保护 baseCtx、closed、notices 和 wg.Add 的先后顺序。
+	// mu 保护 baseCtx、closed、notices、inflight 和 wg.Add 的先后顺序。
 	mu sync.Mutex
 	// baseCtx 是进程根 Context，Start 之前为空并回退到 context.Background()。
 	baseCtx context.Context
@@ -57,6 +64,8 @@ type OrderRefundDispatcher struct {
 	closed bool
 	// notices 保存各订单最近的退款提醒，仅在内存中；重启后同一退款可能多提醒一次。
 	notices map[refundNoticeKey]refundNoticeState
+	// inflight 保存正在处理的订单；对应通道由持有者在处理结束时关闭，用于唤醒等待者。
+	inflight map[refundNoticeKey]chan struct{}
 	// wg 跟踪在途通知协程，供关闭时 Join。
 	wg sync.WaitGroup
 }
@@ -66,7 +75,8 @@ func NewOrderRefundDispatcher(store *db.Store, notifier orderRefundNotifier, log
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &OrderRefundDispatcher{store: store, notifier: notifier, logger: logger, now: time.Now, notices: map[refundNoticeKey]refundNoticeState{}}
+	return &OrderRefundDispatcher{store: store, notifier: notifier, logger: logger, now: time.Now,
+		notices: map[refundNoticeKey]refundNoticeState{}, inflight: map[refundNoticeKey]chan struct{}{}}
 }
 
 // Start 注入进程根 Context，之后派生的通知超时随其取消；重复调用以最后一次为准。
@@ -98,7 +108,7 @@ func (d *OrderRefundDispatcher) WaitContext(ctx context.Context) error {
 
 // Observe 是 db.OrderStatusObserver 实现：在独立协程内重读订单并投递通知，绝不阻塞订单写入链路。
 func (d *OrderRefundDispatcher) Observe(change db.OrderStatusChange) {
-	d.dispatch(change.OrderID, func(ctx context.Context) { d.notifyStatusChange(ctx, change) })
+	d.dispatch(refundNoticeKey{accountID: change.CookieID, orderID: change.OrderID}, func(ctx context.Context) { d.notifyStatusChange(ctx, change) })
 }
 
 // ObserveRequest 处理买家退款申请卡片：在独立协程内核验卖家身份并立即提醒，不等待订单同步，也不阻塞消息处理。
@@ -107,11 +117,11 @@ func (d *OrderRefundDispatcher) ObserveRequest(task automation.Task) {
 	if strings.TrimSpace(task.OrderID) == "" || strings.TrimSpace(task.AccountID) == "" {
 		return
 	}
-	d.dispatch(task.OrderID, func(ctx context.Context) { d.notifyRequest(ctx, task) })
+	d.dispatch(refundNoticeKey{accountID: task.AccountID, orderID: task.OrderID}, func(ctx context.Context) { d.notifyRequest(ctx, task) })
 }
 
-// dispatch 在受生命周期管理的独立协程中执行 work；依赖缺失或已关闭时丢弃。orderID 只用于异常日志。
-func (d *OrderRefundDispatcher) dispatch(orderID string, work func(context.Context)) {
+// dispatch 在受生命周期管理的独立协程中执行 work，同一订单 key 的 work 逐个执行；依赖缺失或已关闭时丢弃。
+func (d *OrderRefundDispatcher) dispatch(key refundNoticeKey, work func(context.Context)) {
 	if d == nil || d.notifier == nil || d.store == nil {
 		return
 	}
@@ -127,19 +137,51 @@ func (d *OrderRefundDispatcher) dispatch(orderID string, work func(context.Conte
 	}
 	d.wg.Add(1)
 	d.mu.Unlock()
-	// notifyCtx、cancel 为通知准备提供独立超时预算，避免阻塞调用方。
-	notifyCtx, cancel := context.WithTimeout(baseCtx, orderStatusNotificationTimeout)
 	go func() {
 		defer d.wg.Done()
+		if !d.acquire(baseCtx, key) {
+			return
+		}
+		defer d.release(key)
+		// notifyCtx、cancel 在取得执行权后才开始计时，等待前一事件不占用本次预算。
+		notifyCtx, cancel := context.WithTimeout(baseCtx, orderStatusNotificationTimeout)
 		defer cancel()
 		defer func() {
 			// recovered 捕获通知准备中的意外异常，防止拖垮主进程。
 			if recovered := recover(); recovered != nil {
-				d.logger.Error("退款/取消通知协程异常", "order_id", logsafe.ID(orderID), "panic", recovered)
+				d.logger.Error("退款/取消通知协程异常", "order_id", logsafe.ID(key.orderID), "panic", recovered)
 			}
 		}()
 		work(notifyCtx)
 	}()
+}
+
+// acquire 等待并取得一笔订单的处理权；ctx 取消时返回 false。每个持有者受通知超时约束，等待因此有界。
+func (d *OrderRefundDispatcher) acquire(ctx context.Context, key refundNoticeKey) bool {
+	for {
+		d.mu.Lock()
+		// busy、held 是当前持有者的完成通道及是否有人持有。
+		busy, held := d.inflight[key]
+		if !held {
+			d.inflight[key] = make(chan struct{})
+			d.mu.Unlock()
+			return true
+		}
+		d.mu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// release 交还订单处理权并唤醒等待者；只能由 acquire 成功的协程调用一次。
+func (d *OrderRefundDispatcher) release(key refundNoticeKey) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	close(d.inflight[key])
+	delete(d.inflight, key)
 }
 
 // NewOrderRefundObserver 构造已 Start 的观察者，lifecycleCtx 为空时回退 context.Background()；主要供测试使用。
@@ -163,7 +205,11 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	}
 	// refunding 表示订单进入退款中；否则为已取消。
 	refunding := db.NormalizeOrderStatus(change.NewStatus) == "refunding"
-	if refunding && !d.claimStatus(change.CookieID, change.OrderID) {
+	// key 是该订单的提醒登记键。
+	key := refundNoticeKey{accountID: change.CookieID, orderID: change.OrderID}
+	// covered 表示已有退款卡片提醒过这次状态变化；取消同样结束等待，但作为新的进展仍要通知。
+	covered := d.consumeStatusMerge(key)
+	if refunding && covered {
 		return
 	}
 	// order、err 保存重读的订单快照与查询错误；失败时保留写入携带值继续投递。
@@ -176,7 +222,9 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	facts := d.completeFacts(ctx, orderRefundFacts{AccountID: change.CookieID, ItemID: change.ItemID, BuyerID: change.BuyerID, Amount: change.Amount}, order)
 	// idempotencyKey 按订单号与归一化新状态稳定去重，防止多源更新重复入队。
 	idempotencyKey := fmt.Sprintf("refund:%s:%s", change.OrderID, db.NormalizeOrderStatus(change.NewStatus))
-	if !refunding && !orderStatusPaid(change.OldStatus) {
+	// paid 综合取消前状态与付款时间；付款事件可能只记录时间而尚未推进状态。
+	paid := orderStatusPaid(change.OldStatus) || (order != nil && strings.TrimSpace(order.PaidAt) != "")
+	if !refunding && !paid {
 		// 未付款订单关闭不涉及退款，沿用原有的人工处理类别。
 		// reason 汇总商品、买家、金额、订单尾号与新状态，便于值守快速判断。
 		reason := fmt.Sprintf("商品「%s」买家 %s 金额 ¥%s，订单尾号 %s，新状态：%s",
@@ -190,9 +238,9 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	if !refunding {
 		title, body = "已付款订单取消", "已付款的订单已取消，请核对退款结果和已发出的商品。"
 	}
-	// sendErr 是通知入队错误；释放占用，使之后到达的退款卡片仍能提醒。
-	if sendErr := d.send(ctx, change.OrderID, title, body, idempotencyKey, facts); sendErr != nil && refunding {
-		d.releaseNotice(change.CookieID, change.OrderID)
+	// 只在入队成功后登记，失败时之后到达的退款卡片仍能提醒。
+	if d.send(ctx, change.OrderID, title, body, idempotencyKey, facts) == nil && refunding {
+		d.recordNotice(key, "", 0)
 	}
 }
 
@@ -208,11 +256,14 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 		order = nil
 	}
 	if order != nil {
-		if order.CookieID != task.AccountID {
+		// 已取消的订单无需再处理退款，常见于重启后平台重推旧卡片。
+		if order.CookieID != task.AccountID || db.NormalizeOrderStatus(order.OrderStatus) == "cancelled" {
 			return
 		}
-	} else {
+	} else if task.OrderRole != automation.OrderRoleSeller {
+		// 平台未写明卖家身份时，只有商品属于本账号才能证明。
 		if d.store.Items == nil || strings.TrimSpace(task.ItemID) == "" {
+			d.logger.Debug("退款申请通知跳过：无法证明本账号是卖家", "order_id", logsafe.ID(task.OrderID))
 			return
 		}
 		// owned、itemErr 是卡片商品是否属于本账号及查询错误；软删除商品同样是卖家证据。
@@ -227,22 +278,34 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 	}
 	// messageID 是退款卡片的平台消息 ID，可能为空。
 	messageID := refundEventKey(task.Raw)
-	// awaitingStatus 表示本地订单还没有进入退款中，随后的订单同步会再报告一次同一退款。
-	awaitingStatus := order != nil && db.NormalizeOrderStatus(order.OrderStatus) != "refunding"
-	if !d.claimRequest(task.AccountID, task.OrderID, messageID, awaitingStatus) {
+	// key 是该订单的提醒登记键。
+	key := refundNoticeKey{accountID: task.AccountID, orderID: task.OrderID}
+	if d.requestCovered(key, messageID) {
 		return
 	}
-	if messageID == "" {
-		// 没有消息 ID 时以当前秒数区分先后两次申请，短时间重复已由 claimRequest 拦截。
-		messageID = strconv.FormatInt(d.now().Unix(), 10)
+	// statusMerge 是随后订单同步报告同一次退款时不再提醒的时长。
+	// 已知的其他状态会在同步时迁移到退款中；未知或已是退款中时只需覆盖与本卡片并发的同步。
+	statusMerge := refundNoticeMergeWindow
+	if order != nil {
+		switch db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus)) {
+		case "", "unknown", "refunding":
+		default:
+			statusMerge = refundStatusMergeLimit
+		}
+	}
+	// keyID 是幂等键中的消息部分。
+	keyID := messageID
+	if keyID == "" {
+		// 没有消息 ID 时以当前秒数区分先后两次申请，短时间重复已由 requestCovered 拦截。
+		keyID = strconv.FormatInt(d.now().Unix(), 10)
 	}
 	// facts 是以卡片字段为基础、由本地订单补齐的通知事实。
 	facts := d.completeFacts(ctx, orderRefundFacts{AccountID: task.AccountID, ItemID: task.ItemID, BuyerID: task.BuyerID, BuyerName: task.BuyerNickname, Amount: task.Amount, ChatID: task.ChatID}, order)
 	// idempotencyKey 绑定账号、订单与卡片消息，买家撤销后再次申请会得到新的键。
-	idempotencyKey := fmt.Sprintf("refund-request:%s:%s:%s", task.AccountID, task.OrderID, messageID)
-	// sendErr 是通知入队错误；释放占用，使卡片重推或订单同步仍能提醒。
-	if sendErr := d.send(ctx, task.OrderID, "买家申请退款", "买家发起了退款申请，请前往闲鱼核对并处理。", idempotencyKey, facts); sendErr != nil {
-		d.releaseNotice(task.AccountID, task.OrderID)
+	idempotencyKey := fmt.Sprintf("refund-request:%s:%s:%s", task.AccountID, task.OrderID, keyID)
+	// 只在入队成功后登记，失败时卡片重推或订单同步仍能提醒。
+	if d.send(ctx, task.OrderID, "买家申请退款", "买家发起了退款申请，请前往闲鱼核对并处理。", idempotencyKey, facts) == nil {
+		d.recordNotice(key, messageID, statusMerge)
 	}
 }
 
@@ -301,63 +364,76 @@ type refundNoticeKey struct {
 
 // refundNoticeState 记录一笔订单最近一次退款提醒，用于合并卡片与订单同步对同一次退款的重复报告。
 type refundNoticeState struct {
-	// messageID 是最近一次已提醒的退款卡片消息 ID；只由订单同步提醒过时为空。
-	messageID string
-	// at 是最近一次提醒的时间。
+	// messageIDs 是已提醒或已合并的退款卡片消息 ID，最新的在末尾，最多 refundNoticeMessageLimit 个。
+	messageIDs []string
+	// at 是最近一次提醒的时间；合并的重复消息不延长时间窗。
 	at time.Time
-	// awaitingStatus 表示卡片已提醒、订单同步尚未报告退款中；该次同步不再重复提醒。
-	awaitingStatus bool
+	// statusMergeUntil 是订单同步报告同一次退款时无需再提醒的截止时间；零值表示没有待合并的卡片提醒。
+	statusMergeUntil time.Time
 }
 
-// claimRequest 登记一张退款卡片并返回是否需要提醒；同一卡片只提醒一次。
-// 卡片或上次提醒缺少消息 ID 时，refundNoticeMergeWindow 内视为同一次申请。
-func (d *OrderRefundDispatcher) claimRequest(accountID, orderID, messageID string, awaitingStatus bool) bool {
+// requestCovered 判断退款卡片是否属于已提醒的退款：消息 ID 处理过，或距上次提醒不足 refundNoticeMergeWindow。
+// 被合并的新消息 ID 会记下，之后重推同样不再提醒。调用方必须持有该订单的处理权。
+func (d *OrderRefundDispatcher) requestCovered(key refundNoticeKey, messageID string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// key 是账号与订单组成的登记键。
-	key := refundNoticeKey{accountID: accountID, orderID: orderID}
-	// now 是本次登记时间。
-	now := d.now()
-	// previous、exists 是该订单上次提醒的登记及是否存在。
-	if previous, exists := d.notices[key]; exists {
-		if messageID != "" && previous.messageID == messageID {
-			return false
-		}
-		if (messageID == "" || previous.messageID == "") && now.Sub(previous.at) < refundNoticeMergeWindow {
-			if previous.messageID == "" {
-				previous.messageID = messageID
-				d.notices[key] = previous
-			}
-			return false
-		}
-	}
-	d.storeNoticeLocked(key, refundNoticeState{messageID: messageID, at: now, awaitingStatus: awaitingStatus})
-	return true
-}
-
-// claimStatus 登记一次“进入退款中”迁移并返回是否需要提醒；卡片已提醒过的同一次退款只消耗登记、不再提醒。
-func (d *OrderRefundDispatcher) claimStatus(accountID, orderID string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	// key 是账号与订单组成的登记键。
-	key := refundNoticeKey{accountID: accountID, orderID: orderID}
-	// state 是该订单上次提醒的登记，不存在时为零值。
-	state := d.notices[key]
-	if state.awaitingStatus {
-		state.awaitingStatus = false
-		d.notices[key] = state
+	// state、exists 是该订单上次提醒的登记及是否存在。
+	state, exists := d.notices[key]
+	if !exists {
 		return false
 	}
-	state.at = d.now()
-	d.storeNoticeLocked(key, state)
+	if messageID != "" && slices.Contains(state.messageIDs, messageID) {
+		return true
+	}
+	if d.now().Sub(state.at) >= refundNoticeMergeWindow {
+		return false
+	}
+	state.messageIDs = appendRefundMessageID(state.messageIDs, messageID)
+	d.notices[key] = state
 	return true
 }
 
-// releaseNotice 在通知入队失败后删除登记，使后续事件可以重新提醒。
-func (d *OrderRefundDispatcher) releaseNotice(accountID, orderID string) {
+// consumeStatusMerge 返回订单状态变化是否已由退款卡片提醒过，并清除该标记，使下一次退款重新提醒。
+func (d *OrderRefundDispatcher) consumeStatusMerge(key refundNoticeKey) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	delete(d.notices, refundNoticeKey{accountID: accountID, orderID: orderID})
+	// state、exists 是该订单上次提醒的登记及是否存在。
+	state, exists := d.notices[key]
+	if !exists {
+		return false
+	}
+	// covered 表示标记仍在有效期内。
+	covered := d.now().Before(state.statusMergeUntil)
+	state.statusMergeUntil = time.Time{}
+	d.notices[key] = state
+	return covered
+}
+
+// recordNotice 登记一次已成功入队的退款提醒；messageID 可为空，statusMerge 为 0 表示不合并随后的订单同步。
+func (d *OrderRefundDispatcher) recordNotice(key refundNoticeKey, messageID string, statusMerge time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// state 是该订单的登记，不存在时为零值；保留已处理的消息 ID。
+	state := d.notices[key]
+	state.at = d.now()
+	state.messageIDs = appendRefundMessageID(state.messageIDs, messageID)
+	state.statusMergeUntil = time.Time{}
+	if statusMerge > 0 {
+		state.statusMergeUntil = state.at.Add(statusMerge)
+	}
+	d.storeNoticeLocked(key, state)
+}
+
+// appendRefundMessageID 追加非空消息 ID，超过上限时丢弃最早的。
+func appendRefundMessageID(messageIDs []string, messageID string) []string {
+	if messageID == "" {
+		return messageIDs
+	}
+	messageIDs = append(messageIDs, messageID)
+	if len(messageIDs) > refundNoticeMessageLimit {
+		messageIDs = messageIDs[1:]
+	}
+	return messageIDs
 }
 
 // storeNoticeLocked 写入登记，超过上限时淘汰最早的一条；调用方必须持有 mu。
