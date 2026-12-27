@@ -1,20 +1,12 @@
 package mtop
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -268,114 +260,6 @@ func (c *ClientImpl) PublishItem(ctx context.Context, cookiesStr string, req Pub
 	publishCtx, publishCancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer publishCancel()
 	return c.publishItemOnce(publishCtx, currentCookies, req, uploaded, uploadedSpecImages, category)
-}
-
-// uploadPublishImage 封装upload发布图片业务协调。
-func (c *ClientImpl) uploadPublishImage(ctx context.Context, cookiesStr string, img PublishImage) (uploadedImage, string, error) {
-	// hc 用于本次流程后续判断的hc
-	hc := c.httpClientWithTimeout(60 * time.Second)
-	if img.ContentType == "" {
-		img.ContentType = "application/octet-stream"
-	}
-	if img.Filename == "" {
-		img.Filename = "image"
-	}
-	// body 用于本次流程后续判断的请求体
-	var body bytes.Buffer
-	// mw 用于本次流程后续判断的mw
-	mw := multipart.NewWriter(&body)
-	// header 用于本次流程后续判断的header
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", fmt.Sprintf("form-data; name=\"file\"; filename=\"%s\"", escapeMultipartFilename(filepath.Base(img.Filename))))
-	header.Set("Content-Type", img.ContentType)
-	// part、err 用于本次流程后续判断的part、err
-	part, err := mw.CreatePart(header)
-	if err != nil {
-		return uploadedImage{}, cookiesStr, err
-	}
-	if // err 用于本次流程后续判断的err
-	_, err := part.Write(img.Data); err != nil {
-		return uploadedImage{}, cookiesStr, err
-	}
-	if // err 用于本次流程后续判断的err
-	err := mw.Close(); err != nil {
-		return uploadedImage{}, cookiesStr, err
-	}
-	// u 用于本次流程后续判断的u
-	u, _ := url.Parse(UploadMediaAPI)
-	// q 用于本次流程后续判断的q
-	q := u.Query()
-	q.Set("floderId", "0")
-	q.Set("appkey", "xy_chat")
-	q.Set("_input_charset", "utf-8")
-	u.RawQuery = q.Encode()
-	// req、err 用于本次流程后续判断的req、err
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), &body)
-	if err != nil {
-		return uploadedImage{}, cookiesStr, err
-	}
-	// requestCookies 用于本次流程后续判断的请求Cookies
-	_, requestCookies := mtopRequestCookies(ctx, cookiesStr, "https://www.goofish.com/", u.String())
-	req.Header.Set("content-type", mw.FormDataContentType())
-	setBrowserHeaders(req, requestCookies)
-	req.Header.Set("accept", "*/*")
-	// resp、err 用于本次流程后续判断的resp、err
-	resp, err := hc.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return uploadedImage{}, cookiesStr, ctx.Err()
-		}
-		return uploadedImage{}, cookiesStr, errors.New("上传商品图片失败：网络请求失败或超时")
-	}
-	defer resp.Body.Close()
-	// updated 用于本次流程后续判断的updated
-	updated := absorbMTopResponseCookies(ctx, cookiesStr, resp)
-	// raw、err 用于本次流程后续判断的raw、err
-	raw, err := readMTopBody(resp)
-	if err != nil {
-		return uploadedImage{}, updated, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, fmt.Sprintf("上传商品图片失败: http=%d", resp.StatusCode))
-	}
-	// decoded 用于本次流程后续判断的decoded
-	var decoded map[string]any
-	if // err 用于本次流程后续判断的err
-	err := json.Unmarshal(raw, &decoded); err != nil {
-		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, "解析图片上传响应失败")
-	}
-	// 平台拦截响应的 data.url 是验证页而不是图片，必须先看 ret 再取图片地址。
-	if platformBlockKind(retFromDecoded(decoded)) != "" {
-		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, "图片上传被平台拒绝")
-	}
-	// obj 用于本次流程后续判断的obj
-	obj := mapFromAny(decoded["object"])
-	if obj == nil {
-		obj = mapFromAny(decoded["data"])
-	}
-	// imageURL 用于本次流程后续判断的图片URL
-	imageURL := mtopString(obj["url"])
-	if imageURL == "" {
-		imageURL = mtopString(decoded["url"])
-	}
-	if imageURL == "" {
-		return uploadedImage{}, updated, c.uploadResponseFailure(ctx, resp, raw, "图片上传响应缺少 url")
-	}
-	// width、height 用于本次流程后续判断的width、height
-	width, height := parsePix(mtopString(obj["pix"]))
-	if width == 0 || height == 0 {
-		if // cfg、err 用于本次流程后续判断的cfg、err
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err == nil {
-			width, height = cfg.Width, cfg.Height
-		}
-	}
-	if width == 0 {
-		width = 800
-	}
-	if height == 0 {
-		height = 800
-	}
-	return uploadedImage{URL: imageURL, Width: width, Height: height}, updated, nil
 }
 
 // recommendPublishCategory 封装recommend发布分类业务协调。

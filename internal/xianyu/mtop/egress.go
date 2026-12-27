@@ -19,10 +19,16 @@ func baseTransportFor(injected *http.Client) http.RoundTripper {
 	return egress.NewRoutingTransport(directGatewayTransport())
 }
 
+// directMaxIdleConnsPerHost 是直连传输为单个主机保留的空闲长连接数。
+// Go 默认值 2 会让多账号并发发布时的多余连接随用随关，下一张图片又要重新握手，因此放宽到 8。
+const directMaxIdleConnsPerHost = 8
+
 // directGatewayTransport 按进程共享闲鱼直连传输和连接池；账号代理仍由路由器选择。
 var directGatewayTransport = sync.OnceValue(func() *http.Transport {
 	// transport 保留 Go 默认的代理、TLS、连接池和双栈拨号设置。
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 提升单主机空闲连接上限，让同一账号连续上传图片时复用长连接而不是每张图重连。
+	transport.MaxIdleConnsPerHost = directMaxIdleConnsPerHost
 	// dial 保留底层双栈拨号并按启动探测结果为 MTOP 网关优先尝试 IPv4。
 	dial := transport.DialContext
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -33,6 +39,12 @@ var directGatewayTransport = sync.OnceValue(func() *http.Transport {
 
 // dialGateway 只改变网关 TCP 握手顺序。IPv4 握手失败时仍允许原始双栈拨号，不重放 HTTP 请求。
 func dialGateway(ctx context.Context, network, address string, preferIPv4 bool, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	if address == uploadHostPort {
+		// uploadCtx 缩短图片上传域名的建连等待；域名有多个地址时，拨号器会在此预算内依次尝试。
+		uploadCtx, cancel := context.WithTimeout(ctx, uploadDialTimeout)
+		defer cancel()
+		return dial(uploadCtx, network, address)
+	}
 	if preferIPv4 && network == "tcp" && address == gatewayAddress {
 		// ipv4Ctx 给优先拨号固定的短预算，超时后仍可走原有双栈路径。
 		ipv4Ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

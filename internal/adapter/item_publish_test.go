@@ -289,6 +289,44 @@ func TestItemPublishPortReleasesCredentialLockDuringRemoteCall(t *testing.T) {
 	}
 }
 
+// TestItemPublishPortStopsBeforeSubmitWithoutBudget 验证单商品发布在提交前检查剩余时间：不足时返回未提交的上传失败，充足时放行。
+func TestItemPublishPortStopsBeforeSubmitWithoutBudget(t *testing.T) {
+	// store、cleanup 保存测试数据库及清理函数。
+	store, cleanup := newAdapterTestStore(t)
+	defer cleanup()
+	// remaining、allowed 是上传完成后的剩余时间及是否允许提交。
+	for remaining, allowed := range map[time.Duration]bool{publishSubmitReserve / 2: false, publishSubmitReserve * 2: true} {
+		// submitted 表示最终发布请求是否发出。
+		submitted := false
+		// client 模拟图片上传结束后执行提交前检查。
+		client := itemPublishClientStub{publish: func(ctx context.Context, _ string, request mtop.PublishItemRequest) (*mtop.PublishItemResult, error) {
+			// uploadedCtx 模拟上传耗时后只剩 remaining 的任务上下文。
+			uploadedCtx, cancel := context.WithTimeout(ctx, remaining)
+			defer cancel()
+			if err := request.BeforePublish(uploadedCtx); err != nil { // err 是提交前检查的拒绝原因。
+				return nil, err
+			}
+			submitted = true
+			return &mtop.PublishItemResult{ItemID: "published-1"}, nil
+		}}
+		// port 是被测发布适配器。
+		port := NewItemPublishPort(store, func() mtop.Client { return client }, nil, nil, nil)
+		// err 是发布错误。
+		_, err := port.Publish(context.Background(), itemapp.PublishInput{UserID: 1, CookieID: "cid", Quantity: 1})
+		// uploadErr 表示失败发生在正式发布之前。
+		var uploadErr *mtop.PublishImageUploadError
+		if submitted != allowed || (err == nil) != allowed || !allowed && !errors.As(err, &uploadErr) {
+			t.Errorf("剩余 %v：已提交=%v err=%v，应允许=%v", remaining, submitted, err, allowed)
+		}
+	}
+	// canceled 是已取消的任务上下文，不得提交。
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := ensurePublishBudget(canceled); !errors.Is(err, context.Canceled) { // err 是取消原因。
+		t.Errorf("已取消的任务应返回取消原因: %v", err)
+	}
+}
+
 // TestItemPublishPortRetriesAfterSessionRecovery 验证续期成功后发布端口使用重新读取的凭证重试一次。
 func TestItemPublishPortRetriesAfterSessionRecovery(t *testing.T) {
 	// store、cleanup 保存当前测试使用的 SQLite 存储及清理函数。
