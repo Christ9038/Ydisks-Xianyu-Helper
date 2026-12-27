@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,6 +57,12 @@ type apiRefundChecker struct {
 	logger *slog.Logger
 	// now 返回当前时间，测试可替换。
 	now func() time.Time
+	// gate 让同一订单的退款事件逐个处理，后到事件等前一个回调全部结束后再判断是否重复。
+	gate *refundOrderGate
+	// mu 保护 cards；锁内不执行任何 I/O。
+	mu sync.Mutex
+	// cards 保存各订单的退款卡片登记，同一订单只由持有 gate 处理权的协程读改写。
+	cards map[refundNoticeKey]refundCards
 }
 
 // newAPIRefundChecker 构造退款回调处理器；replies 为空时不回复买家。
@@ -63,7 +70,8 @@ func newAPIRefundChecker(store *db.Store, replies engine.ReplyDelivery, logger *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &apiRefundChecker{store: store, replies: replies, client: newAPIRefundHTTPClient(), logger: logger, now: time.Now}
+	return &apiRefundChecker{store: store, replies: replies, client: newAPIRefundHTTPClient(), logger: logger, now: time.Now,
+		gate: newRefundOrderGate(), cards: map[refundNoticeKey]refundCards{}}
 }
 
 // apiRefundResult 是一次退款回调的解析结论。
@@ -88,6 +96,15 @@ func (c *apiRefundChecker) Handle(ctx context.Context, task automation.Task) {
 	if orderID == "" || task.AccountID == "" {
 		return
 	}
+	// arrival 是卡片到达时间；在等待前一事件之前取得，慢接口不会把重复消息拖成新的申请。
+	arrival := c.now()
+	// key 是该订单的处理权与登记键。
+	key := refundNoticeKey{accountID: task.AccountID, orderID: orderID}
+	// 等待时长受前一事件各卡密组的请求超时约束，账号停止时随 ctx 取消。
+	if !c.gate.acquire(ctx, key) {
+		return
+	}
+	defer c.gate.release(key)
 	// order、err 是本地订单；订单不存在或不属于接收账号时不回调，避免跨账号同号订单误触发。
 	order, err := c.store.Orders.Get(ctx, orderID)
 	if err != nil || order == nil || order.CookieID != task.AccountID {
@@ -123,6 +140,14 @@ func (c *apiRefundChecker) Handle(ctx context.Context, task automation.Task) {
 		cardIDs = append(cardIDs, cardID)
 	}
 	sort.Slice(cardIDs /* 按卡密组标识升序；i、j 是待比较的两个下标。 */, func(i, j int) bool { return cardIDs[i] < cardIDs[j] })
+	if len(cardIDs) == 0 {
+		return
+	}
+	// eventKey、admitted 是本次回调归属的退款申请及是否需要处理。
+	eventKey, admitted := c.admitCard(ctx, key, ownerID, refundEventKey(task.Raw), refundCardCreatedAt(task.Raw), arrival)
+	if !admitted {
+		return
+	}
 	// replied 记录本次退款事件已回复买家的文案；多个卡密组返回相同文案时只发一次。
 	replied := map[string]bool{}
 	// cardID 是当前需要回调的卡密组标识。
@@ -130,13 +155,13 @@ func (c *apiRefundChecker) Handle(ctx context.Context, task automation.Task) {
 		if ctx.Err() != nil {
 			return
 		}
-		c.checkCard(ctx, task, *order, ownerID, cardID, contents[cardID], replied)
+		c.checkCard(ctx, task, *order, ownerID, cardID, eventKey, contents[cardID], replied)
 	}
 }
 
 // checkCard 对单个卡密组领取并执行一次退款回调，保存结论后按需回复买家。
-// replied 是本次事件已发给买家的文案集合，用于跨卡密组去重。
-func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, order db.Order, ownerID, cardID int64, delivered []string, replied map[string]bool) {
+// eventKey 是整笔订单统一判定的退款申请标识；replied 是本次事件已发给买家的文案集合，用于跨卡密组去重。
+func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, order db.Order, ownerID, cardID int64, eventKey string, delivered []string, replied map[string]bool) {
 	// card、err 是发货专用读取的完整卡密组配置；必须仍属于同一用户且仍是 API 卡。
 	card, err := c.store.Cards.GetForDelivery(ctx, cardID)
 	if err != nil || card == nil || card.UserID != ownerID || card.Type != "api" {
@@ -148,7 +173,7 @@ func (c *apiRefundChecker) checkCard(ctx context.Context, task automation.Task, 
 		return
 	}
 	// claim 是 (订单, 卡密组) 的领取参数。
-	claim := db.APIRefundCheck{OrderID: order.OrderID, CardID: cardID, UserID: ownerID, CookieID: order.CookieID, EventKey: refundEventKey(task.Raw)}
+	claim := db.APIRefundCheck{OrderID: order.OrderID, CardID: cardID, UserID: ownerID, CookieID: order.CookieID, EventKey: eventKey}
 	claim.ClaimedAt = c.now().Unix()
 	// claimed 表示本次事件是否拿到回调权；已有明确结论或正在处理时不再回调。
 	claimed, err := c.store.RefundChecks.Claim(ctx, claim, claim.ClaimedAt)

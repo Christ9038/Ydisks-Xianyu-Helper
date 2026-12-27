@@ -31,9 +31,10 @@ const (
 // RefundCheckMaxAttempts 是同一退款卡片在 (订单, 卡密组) 上允许的最多回调次数；同一卡片只有失败结果会被重领。
 const RefundCheckMaxAttempts = 3
 
-// RefundCheckRenewGapSeconds 是新的退款卡片（消息 ID 不同）重新回调前，上一次回调结束后至少要间隔的秒数。
-// 平台可能为同一次退款推送多条带不同消息 ID 的通知；间隔内一律视为同一次申请，避免重复回调和重复回复买家。
-const RefundCheckRenewGapSeconds = 600
+// RefundCheckRenewGapSeconds 是把不同消息 ID 的退款卡片视为新申请的最小到达间隔（秒），由调用方按整笔订单判断。
+// 平台可能为同一次退款几乎同时推送多条带不同消息 ID 的通知，间隔内一律视为同一次申请，避免重复回调和重复回复买家。
+// 间隔不能更长：买家被判定不可退后，常在几分钟内按提示操作并重新申请，过长会吞掉这次申请且不会补处理。
+const RefundCheckRenewGapSeconds = 30
 
 // RefundCheckStaleSeconds 是 pending 记录被视为进程中断遗留、允许重新领取的最短秒数；需大于退款 API 最长超时 60 秒。
 const RefundCheckStaleSeconds = 300
@@ -81,8 +82,9 @@ type APIRefundChecks struct {
 // Claim 尝试领取 (orderID, cardID) 的一次回调；now 是当前 Unix 秒，成功时同时作为领取凭证写入 claimed_at。
 // 首次出现时插入 pending 记录并返回 true。已存在时分两种情况：
 //   - 同一退款卡片（EventKey 相同）只有失败且未达次数上限、或 pending 已超过遗留阈值才会重领，保证同一退款不重复回调、不重复回复买家；
-//   - 新的退款卡片（EventKey 非空且不同）只有在上一次回调结束至少 RefundCheckRenewGapSeconds 秒后才视为买家再次发起退款，
-//     此时重置为 pending 并把次数归 1；间隔内的不同消息 ID 视为同一次申请的重复通知。仍在进行中的回调不被打断。
+//   - 不同的退款卡片（EventKey 非空且不同）直接取代原记录，重置为 pending 并把次数归 1，包括进程中断遗留的 pending。
+//
+// 是否为新申请由调用方按整笔订单判断，且调用方必须串行处理同一订单；被取代的旧调用因领取凭证不符无法写回。
 func (r *APIRefundChecks) Claim(ctx context.Context, check APIRefundCheck, now int64) (bool, error) {
 	if strings.TrimSpace(check.OrderID) == "" || check.CardID <= 0 || check.UserID <= 0 || strings.TrimSpace(check.CookieID) == "" {
 		return false, errors.New("退款回调记录缺少订单、卡密组、用户或账号")
@@ -108,9 +110,9 @@ func (r *APIRefundChecks) Claim(ctx context.Context, check APIRefundCheck, now i
 	// args 依次对应 SET 与 WHERE 中的占位符。
 	args := []any{eventKey, eventKey, now, now, check.OrderID, check.CardID, check.UserID, check.CookieID, eventKey, RefundCheckMaxAttempts, stale}
 	if eventKey != "" {
-		// 新的退款卡片只能在上一次回调结束足够久之后重领；空 ID 无法区分新旧申请，不走这一分支。
-		condition += ` OR (event_key<>? AND ((status<>'pending' AND updated_at <= ?) OR (status='pending' AND updated_at <= ?)))`
-		args = append(args, eventKey, now-RefundCheckRenewGapSeconds, stale)
+		// 空 ID 无法区分新旧申请，不走这一分支。
+		condition += ` OR event_key<>?`
+		args = append(args, eventKey)
 	}
 	// reclaimed 是条件重领的执行结果；attempts 在 SET 中先于 event_key 求值，MySQL 按从左到右赋值时仍读取旧 event_key。
 	reclaimed, err := r.DB.ExecContext(ctx, `UPDATE api_refund_checks

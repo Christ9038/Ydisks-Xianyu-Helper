@@ -33,7 +33,11 @@ const orderStatusNotificationTimeout = 10 * time.Second
 
 const (
 	// refundNoticeMergeWindow 是把先后到达的不同退款消息视为同一次申请的时间窗，与退款 API 回调的重领间隔一致。
+	// 买家可能在几分钟内撤销并重新申请，窗口只覆盖几乎同时到达的重复消息。
 	refundNoticeMergeWindow = db.RefundCheckRenewGapSeconds * time.Second
+	// refundStatusConcurrentMerge 是订单状态未知或已是退款中时，卡片提醒后等待并发订单同步的时长。
+	// 它只合并同步提醒，不影响新的退款卡片。
+	refundStatusConcurrentMerge = 10 * time.Minute
 	// refundStatusMergeLimit 是卡片提醒后等待订单同步报告同一次退款的最长时间；
 	// 超过后不再跳过同步提醒，避免买家撤销后遗留的登记吞掉以后真正的退款。
 	refundStatusMergeLimit = 24 * time.Hour
@@ -45,8 +49,8 @@ const (
 
 // OrderRefundDispatcher 把订单退款/取消迁移事实异步投递为通知。
 // 所有权：由运行时组合根创建并登记为生命周期组件；Start 注入进程根 Context，WaitContext 关闭后等待全部在途协程。
-// 并发：mu 保护 baseCtx、closed、notices、inflight 与 wg.Add；锁内不执行任何 I/O。
-// 同一订单的事件经 inflight 逐个处理：后到事件等前一个入队出结果后再判断是否重复，前者失败时由后者补发。
+// 并发：mu 保护 baseCtx、closed、notices 与 wg.Add；锁内不执行任何 I/O。
+// 同一订单的事件经 gate 逐个处理：后到事件等前一个入队出结果后再判断是否重复，前者失败时由后者补发。
 type OrderRefundDispatcher struct {
 	// store 提供订单、商品、会话的只读重读能力。
 	store *db.Store
@@ -56,7 +60,7 @@ type OrderRefundDispatcher struct {
 	logger *slog.Logger
 	// now 提供当前时间，构造后只读，测试可在使用前替换。
 	now func() time.Time
-	// mu 保护 baseCtx、closed、notices、inflight 和 wg.Add 的先后顺序。
+	// mu 保护 baseCtx、closed、notices 和 wg.Add 的先后顺序。
 	mu sync.Mutex
 	// baseCtx 是进程根 Context，Start 之前为空并回退到 context.Background()。
 	baseCtx context.Context
@@ -64,8 +68,8 @@ type OrderRefundDispatcher struct {
 	closed bool
 	// notices 保存各订单最近的退款提醒，仅在内存中；重启后同一退款可能多提醒一次。
 	notices map[refundNoticeKey]refundNoticeState
-	// inflight 保存正在处理的订单；对应通道由持有者在处理结束时关闭，用于唤醒等待者。
-	inflight map[refundNoticeKey]chan struct{}
+	// gate 让同一订单的事件逐个处理；每个持有者受通知超时约束，等待因此有界。
+	gate *refundOrderGate
 	// wg 跟踪在途通知协程，供关闭时 Join。
 	wg sync.WaitGroup
 }
@@ -76,7 +80,7 @@ func NewOrderRefundDispatcher(store *db.Store, notifier orderRefundNotifier, log
 		logger = slog.Default()
 	}
 	return &OrderRefundDispatcher{store: store, notifier: notifier, logger: logger, now: time.Now,
-		notices: map[refundNoticeKey]refundNoticeState{}, inflight: map[refundNoticeKey]chan struct{}{}}
+		notices: map[refundNoticeKey]refundNoticeState{}, gate: newRefundOrderGate()}
 }
 
 // Start 注入进程根 Context，之后派生的通知超时随其取消；重复调用以最后一次为准。
@@ -139,10 +143,10 @@ func (d *OrderRefundDispatcher) dispatch(key refundNoticeKey, work func(context.
 	d.mu.Unlock()
 	go func() {
 		defer d.wg.Done()
-		if !d.acquire(baseCtx, key) {
+		if !d.gate.acquire(baseCtx, key) {
 			return
 		}
-		defer d.release(key)
+		defer d.gate.release(key)
 		// notifyCtx、cancel 在取得执行权后才开始计时，等待前一事件不占用本次预算。
 		notifyCtx, cancel := context.WithTimeout(baseCtx, orderStatusNotificationTimeout)
 		defer cancel()
@@ -154,34 +158,6 @@ func (d *OrderRefundDispatcher) dispatch(key refundNoticeKey, work func(context.
 		}()
 		work(notifyCtx)
 	}()
-}
-
-// acquire 等待并取得一笔订单的处理权；ctx 取消时返回 false。每个持有者受通知超时约束，等待因此有界。
-func (d *OrderRefundDispatcher) acquire(ctx context.Context, key refundNoticeKey) bool {
-	for {
-		d.mu.Lock()
-		// busy、held 是当前持有者的完成通道及是否有人持有。
-		busy, held := d.inflight[key]
-		if !held {
-			d.inflight[key] = make(chan struct{})
-			d.mu.Unlock()
-			return true
-		}
-		d.mu.Unlock()
-		select {
-		case <-busy:
-		case <-ctx.Done():
-			return false
-		}
-	}
-}
-
-// release 交还订单处理权并唤醒等待者；只能由 acquire 成功的协程调用一次。
-func (d *OrderRefundDispatcher) release(key refundNoticeKey) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	close(d.inflight[key])
-	delete(d.inflight, key)
 }
 
 // NewOrderRefundObserver 构造已 Start 的观察者，lifecycleCtx 为空时回退 context.Background()；主要供测试使用。
@@ -285,7 +261,7 @@ func (d *OrderRefundDispatcher) notifyRequest(ctx context.Context, task automati
 	}
 	// statusMerge 是随后订单同步报告同一次退款时不再提醒的时长。
 	// 已知的其他状态会在同步时迁移到退款中；未知或已是退款中时只需覆盖与本卡片并发的同步。
-	statusMerge := refundNoticeMergeWindow
+	statusMerge := refundStatusConcurrentMerge
 	if order != nil {
 		switch db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus)) {
 		case "", "unknown", "refunding":

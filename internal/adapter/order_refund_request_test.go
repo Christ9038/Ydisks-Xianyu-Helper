@@ -180,9 +180,35 @@ func TestOrderRefundStaleCardDoesNotSwallowLaterRefund(t *testing.T) {
 	current = current.Add(refundNoticeMergeWindow)
 	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
 	f.expect("未知状态订单的申请", 1)
-	current = current.Add(refundNoticeMergeWindow)
+	current = current.Add(5 * time.Minute)
+	f.dispatcher.Observe(refunding)
+	f.expect("未知状态申请后稍晚的同步", 0)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m3"))
+	f.expect("未知状态订单再次申请", 1)
+	current = current.Add(refundStatusConcurrentMerge)
 	f.dispatcher.Observe(refunding)
 	f.expect("未知状态之后的退款", 1)
+}
+
+// TestOrderRefundReapplyWithinMinutesNotifiesAgain 验证买家几分钟内撤销并重新申请会再次提醒，几乎同时到达的重复卡片仍合并。
+func TestOrderRefundReapplyWithinMinutesNotifiesAgain(t *testing.T) {
+	// f 是用例夹具。
+	f := newRefundRequestFixture(t)
+	// current 是可推进的测试时钟。
+	current := time.Unix(1_800_000_000, 0)
+	f.dispatcher.now = func() time.Time { return current }
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.expect("首次申请", 1)
+	current = current.Add(5 * time.Second)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1b"))
+	f.expect("几乎同时到达的重复卡片", 0)
+	current = current.Add(2 * time.Minute)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m2"))
+	f.expect("两分钟后重新申请", 1)
+	current = current.Add(2 * time.Minute)
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1"))
+	f.dispatcher.ObserveRequest(f.card("cid", "order-1", "", "m1b"))
+	f.expect("重连后重推的旧卡片", 0)
 }
 
 // TestOrderRefundSecondRefundSyncBeforeCard 验证第二次退款由同步先报告时，随后的新卡片不重复提醒。
@@ -293,7 +319,7 @@ func TestOrderRefundConcurrentEventRecoversEnqueueFailure(t *testing.T) {
 		}
 		close(notifier.proceed)
 		f.expect(fmt.Sprintf("卡片先到=%v", cardFirst), 1)
-		if len(f.dispatcher.inflight) != 0 {
+		if len(f.dispatcher.gate.inflight) != 0 {
 			t.Fatal("处理权未释放")
 		}
 	}
@@ -305,16 +331,16 @@ func TestOrderRefundAcquireStopsOnCancel(t *testing.T) {
 	f := newRefundRequestFixture(t)
 	// key 是被占用的订单。
 	key := refundNoticeKey{accountID: "cid", orderID: "order-1"}
-	if !f.dispatcher.acquire(context.Background(), key) {
+	if !f.dispatcher.gate.acquire(context.Background(), key) {
 		t.Fatal("首次应取得处理权")
 	}
 	// ctx、cancel 是已取消的等待上下文。
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if f.dispatcher.acquire(ctx, key) {
+	if f.dispatcher.gate.acquire(ctx, key) {
 		t.Fatal("取消后不应取得处理权")
 	}
-	f.dispatcher.release(key)
+	f.dispatcher.gate.release(key)
 }
 
 // TestAppendRefundMessageIDLimit 验证消息 ID 忽略空值并只保留最近的若干个。
