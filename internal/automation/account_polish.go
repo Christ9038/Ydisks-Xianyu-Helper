@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/logging"
 	"xianyu-go/internal/xianyu/mtop"
 )
 
@@ -154,6 +156,8 @@ func (c *accountTaskCoordinator) runAutoPolish(ctx context.Context, settings db.
 // 单个商品的擦亮请求按项目所有者批准的例外不等待间隔，逐个连续发出；
 // 遇风控、会话失效或 Token 耗尽立即终止。平台已经返回的结果使用补偿上下文落库，不受 ctx 取消影响。
 func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishRun) error {
+	// ctx 附带账号标识并要求记录平台响应内容，便于区分接口问题与账号问题（如账号类型不支持擦亮）。
+	ctx = mtop.WithResponseLogging(logging.With(ctx, slog.String("account", run.accountID)))
 	// credential、err 保存本轮擦亮使用的 Cookie 会话及其读取错误。
 	credential, err := c.openAccountTaskCredentialSession(ctx, run.accountID)
 	if err != nil {
@@ -195,6 +199,7 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 		pending = append(pending, item.ID)
 	}
 	c.savePolishProgress(ctx, run)
+	c.logger.Info("擦亮读取商品列表完成", "account", run.accountID, "found", run.summary.Found, "pending", len(pending))
 	// lastError 是最近一个商品的失败原因。
 	var lastError string
 	// itemID 是当前待擦亮的商品标识。
@@ -209,6 +214,7 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 		}
 		// result、polishErr 是平台擦亮结果及错误。
 		result, polishErr := c.client().PolishItem(credential.requestContext, current, itemID)
+		c.logPolishResult(run, itemID, result, polishErr)
 		if polishErr != nil || result == nil || !result.Success {
 			// persistErr 保存擦亮失败前已收到的响应 Cookie，避免错误路径丢弃平台轮换的凭证。
 			_, persistErr := c.persistResponseCookie(ctx, run.accountID, current, "", &credential)
@@ -240,6 +246,23 @@ func (c *accountTaskCoordinator) executePolish(ctx context.Context, run *polishR
 		return c.failPolish(ctx, run, fmt.Errorf("%d 个商品擦亮失败: %s", run.summary.Failed, lastError), 0)
 	}
 	return c.completePolish(ctx, run)
+}
+
+// logPolishResult 记录单个商品 itemID 的擦亮判定：本次擦亮、今天已擦亮或失败。
+// 同一批次中后续商品若全部为“今天已擦亮”，说明平台可能按账号一次擦亮全部商品。
+func (c *accountTaskCoordinator) logPolishResult(run *polishRun, itemID string, result *mtop.AccountTaskResult, err error) {
+	// outcome、message 是判定结果及平台返回的说明。
+	outcome, message := "失败", ""
+	if result != nil {
+		message = result.Message
+		if err == nil && result.Success {
+			outcome = "本次擦亮"
+			if result.AlreadyDone {
+				outcome = "今天已擦亮"
+			}
+		}
+	}
+	c.logger.Info("商品擦亮结果", "account", run.accountID, "item_id", itemID, "outcome", outcome, "message", message, "err", errorString(err))
 }
 
 // stopsTaskBatch 判断 err 是否要求立即终止整批任务：Session 失效、Token 耗尽或平台风控验证。

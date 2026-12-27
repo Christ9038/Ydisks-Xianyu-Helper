@@ -91,6 +91,8 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - If the service stops, restarts or crashes during a run, the run continues automatically the same day with only the remaining products; a normal stop does not use up a retry. A manual run that fails for an ordinary reason also continues automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
 - The page shows the last completion time, and after a manual run a summary of discovered items, successes, failures, and skips.
 
+To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply for the product list and for each product (credentials removed, long replies truncated), and `商品擦亮结果` says whether each product was refreshed now (`本次擦亮`), had already been refreshed today (`今天已擦亮`) or failed (`失败`).
+
 Partial failures record their reasons and become retryable; a retry only requests the products that have not succeeded yet. Do not infer that every product succeeded from the button response; inspect the run result.
 
 ## Boundary with transaction automation
