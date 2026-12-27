@@ -10,6 +10,8 @@ interface ViolationItemCellProps {
   state?: ViolationItemDetailState;
   /** onLoad 在用户点击查看或重试时读取该行关联商品。 */
   onLoad: (punishId: string) => void;
+  /** busy 表示有其他违规商品正在读取；同账号的查询逐个执行，此时禁用按钮。 */
+  busy: boolean;
 }
 
 /** ViolationItemIDCellProps 是违规商品 ID 列的属性。 */
@@ -19,9 +21,9 @@ interface ViolationItemIDCellProps {
 }
 
 /** ViolationItemTitleCell 渲染违规商品名称列，未查看时提供按需读取按钮。 */
-const ViolationItemTitleCell: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad }) => {
+const ViolationItemTitleCell: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad, busy }) => {
   if (!state) {
-    return <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} className="text-xs font-bold text-brand underline">查看商品</button>;
+    return <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} disabled={busy} className="text-xs font-bold text-brand underline disabled:opacity-50">查看商品</button>;
   }
   if (state.loading) {
     return <span className="text-xs text-slate-400">加载中…</span>;
@@ -31,7 +33,7 @@ const ViolationItemTitleCell: React.FC<ViolationItemCellProps> = ({ punishId, st
       <div className="space-y-1 text-xs text-red-600">
         <div className="break-words">{state.error}{state.blocked && `。${SECURITY_PAUSED_HINT}`}</div>
         {!state.blocked && (
-          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} className="underline">重试</button>
+          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} disabled={busy} className="underline disabled:opacity-50">重试</button>
         )}
       </div>
     );
@@ -47,18 +49,18 @@ const ViolationItemIDCell: React.FC<ViolationItemIDCellProps> = ({ state }) => (
 );
 
 /** ViolationItemMobileBlock 渲染手机卡片中的违规商品名称、商品 ID 与按需读取状态。 */
-const ViolationItemMobileBlock: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad }) => (
+const ViolationItemMobileBlock: React.FC<ViolationItemCellProps> = ({ punishId, state, onLoad, busy }) => (
   <div className="mt-3">
     <div className="text-xs font-bold text-slate-400">违规商品</div>
     {!state && (
-      <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} className="mt-1 text-xs font-bold text-brand underline">查看商品</button>
+      <button type="button" onClick={/* 查看当前违规关联商品。 */ () => onLoad(punishId)} disabled={busy} className="mt-1 text-xs font-bold text-brand underline disabled:opacity-50">查看商品</button>
     )}
     {state?.loading && <div className="mt-1 text-xs text-slate-400">加载中…</div>}
     {state?.error && (
       <div className="mt-1 space-y-1 text-xs text-red-600">
         <div className="break-words">{state.error}{state.blocked && `。${SECURITY_PAUSED_HINT}`}</div>
         {!state.blocked && (
-          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} className="underline">重试</button>
+          <button type="button" onClick={/* 重新读取当前违规关联商品。 */ () => onLoad(punishId)} disabled={busy} className="underline disabled:opacity-50">重试</button>
         )}
       </div>
     )}
@@ -156,6 +158,9 @@ const SecurityCenter: React.FC = () => {
 
   /** rows 保存当前结果转换后的表格行。 */
   const rows: ViolationRow[] = useMemo(/* 转换表格行。 */ () => (result ? result.data.map(toViolationRow) : []), [result]);
+
+  // detailBusy 表示有违规商品正在读取，此时不允许发起另一条。
+  const detailBusy = Object.values(itemDetails).some(/* state 是单条违规的读取状态。 */ (state) => state.loading);
 
   /** handleLoadItemDetail 按需读取一条违规关联的商品名称与商品 ID，不自动为列表逐行发起请求。 */
   const handleLoadItemDetail = (punishId: string): void => {
@@ -303,7 +308,7 @@ const SecurityCenter: React.FC = () => {
                     <td className="px-4 py-3 font-semibold text-slate-800">{row.title}</td>
                     <td className="px-4 py-3 font-mono text-slate-600">{row.punish_id}</td>
                     <td className="max-w-[12rem] px-4 py-3 align-top">
-                      <ViolationItemTitleCell punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} />
+                      <ViolationItemTitleCell punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy} />
                     </td>
                     <td className="px-4 py-3 align-top">
                       <ViolationItemIDCell state={itemDetails[row.punish_id]} />
@@ -340,7 +345,7 @@ const SecurityCenter: React.FC = () => {
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xs text-slate-500">编号 {row.punish_id}</div>
-                <ViolationItemMobileBlock punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} />
+                <ViolationItemMobileBlock punishId={row.punish_id} state={itemDetails[row.punish_id]} onLoad={handleLoadItemDetail} busy={detailBusy} />
                 <div className="mt-3">
                   <div className="text-xs font-bold text-slate-400">违规原因</div>
                   <div className="mt-0.5 break-words text-sm leading-relaxed text-slate-600">{row.reason}</div>

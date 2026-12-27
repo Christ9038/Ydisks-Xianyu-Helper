@@ -1377,3 +1377,71 @@ func TestSecurityFetchViolationDetailKeepsConcurrentLogin(t *testing.T) {
 		t.Fatal("违规详情写回覆盖了请求期间更新的登录凭证")
 	}
 }
+
+// TestSecurityQueriesSerializedPerAccount 验证同账号并发的详情与列表查询逐个执行：风控后排队的查询不再请求平台，Cookie 轮换后排队的查询使用新凭证并成功。
+func TestSecurityQueriesSerializedPerAccount(t *testing.T) {
+	// risky 表示首个详情请求触发风控，否则首个请求轮换 Cookie。
+	for _, risky := range []bool{true, false} {
+		// started 在首个请求到达平台时关闭，proceed 放行首个请求。
+		started, proceed := make(chan struct{}), make(chan struct{})
+		// client 返回固定详情与空列表。
+		client := &fakeSecurityClient{detail: &mtop.ViolationDetail{ItemID: "1"}, page: &mtop.ViolationPage{}, score: &mtop.SecurityScore{}}
+		if risky {
+			client.detailErr = &mtop.MTopResponseError{Kind: mtop.MTopErrorRiskVerification, Ret: []string{"RGV587_ERROR::SM"}}
+		}
+		client.onDetailFetch = func(ctx context.Context) {
+			if client.detailCalls > 1 {
+				return
+			}
+			close(started)
+			<-proceed
+			rotateSecurityCookie(ctx)
+		}
+		// monitor、store、cleanup 提供共用夹具。
+		monitor, store, cleanup := newTestMonitor(t, client, &fakeNotifyRepository{}, time.Now())
+		// repository 是被测的页面查询适配器。
+		repository := NewSecurityRepository(store, monitor.client, nil, nil, nil, monitor.hold)
+		// detailQuery、listQuery 是同一账号的详情与列表查询参数。
+		detailQuery, listQuery := securityDetailQuery(t, store, 5), securityTestQuery(t, store)
+		// results 收集全部查询的错误。
+		results := make(chan error, 4)
+		// fetchDetail 执行一次详情查询。
+		fetchDetail := func() {
+			// err 是详情查询错误。
+			_, err := repository.FetchViolationDetail(context.Background(), detailQuery)
+			results <- err
+		}
+		go fetchDetail()
+		<-started
+		go fetchDetail()
+		go fetchDetail()
+		go func() {
+			// err 是列表查询错误。
+			_, err := repository.FetchViolations(context.Background(), listQuery)
+			results <- err
+		}()
+		// waitCtx、cancel 是排队查询被取消的上下文。
+		waitCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		// err 是排队期间取消的错误，不得等待首个请求结束。
+		if _, err := repository.FetchViolationDetail(waitCtx, detailQuery); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("排队查询应随调用方取消: %v", err)
+		}
+		cancel()
+		close(proceed)
+		for range 4 {
+			// err 是单个查询的结果；风控时全部失败，轮换时全部成功。
+			if err := <-results; (err != nil) != risky {
+				t.Errorf("风控=%v 时查询结果异常: %v", risky, err)
+			}
+		}
+		// wantDetail、wantList 是期望到达平台的详情与列表请求次数。
+		wantDetail, wantList := 3, 1
+		if risky {
+			wantDetail, wantList = 1, 0
+		}
+		if client.detailCalls != wantDetail || client.calls != wantList {
+			t.Errorf("风控=%v 时详情请求 %d 次、列表请求 %d 次，应为 %d 与 %d", risky, client.detailCalls, client.calls, wantDetail, wantList)
+		}
+		cleanup()
+	}
+}

@@ -191,6 +191,27 @@ describe('SecurityCenter', () => {
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
   });
 
+  test('一条违规商品读取完成前禁用其他行的查看按钮', /* 断言不会连续发起多条详情请求，完成后恢复可用。 */ async () => {
+    securityMocks.fetchSecurityViolations.mockResolvedValue({ ...emptyViolations(96), data: [sampleViolation, { ...sampleViolation, punish_id: '1206345041130' }], total: 2 });
+    // finish 完成首条详情请求。
+    let finish: (detail: { /** punish_id 是违规编号。 */ punish_id: string; /** item_id 是商品 ID。 */ item_id: string; /** item_title 是商品名称。 */ item_title: string }) => void = /* 占位实现，由 Promise 替换。 */ () => undefined;
+    securityMocks.fetchSecurityViolationDetail.mockReturnValue(new Promise(/* resolve 是首条请求的完成函数。 */ (resolve) => { finish = resolve; }));
+    render(<SecurityCenter />);
+    await screen.findAllByText('其它-假冒品牌');
+    fireEvent.click(screen.getAllByRole('button', { name: '查看商品' })[0]);
+    // others 是另一条违规的桌面与手机按钮。
+    const others = await screen.findAllByRole('button', { name: '查看商品' });
+    expect(others.length).toBeGreaterThan(0);
+    others.forEach(/* button 是另一条违规的查看按钮。 */ (button) => {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(button);
+    });
+    expect(securityMocks.fetchSecurityViolationDetail).toHaveBeenCalledTimes(1);
+    finish({ punish_id: '1206345041129', item_id: '1108876813178', item_title: '测试商品' });
+    await screen.findAllByText('测试商品');
+    screen.getAllByRole('button', { name: '查看商品' }).forEach(/* button 是恢复可用的查看按钮。 */ (button) => expect((button as HTMLButtonElement).disabled).toBe(false));
+  });
+
   test('切换账号后清空已加载的违规商品详情', /* 断言详情缓存不会跨账号残留。 */ async () => {
     securityMocks.fetchSecurityViolations.mockResolvedValueOnce({ ...emptyViolations(96), data: [sampleViolation], total: 1 });
     securityMocks.fetchSecurityViolations.mockResolvedValue(emptyViolations(88));

@@ -496,4 +496,6 @@ echo '{"name":"资源名称","type":"text","text_content":"新链接","descripti
 | GET | `/api/v1/reply-rules/{cid}/items` | `replies:manage` |
 | DELETE | `/api/v1/reply-rules/{cid}/index/{index}` | `replies:manage` |
 
-对应命令依次是 `accounts list`、`items list --cookie_id`、`cards get`、`replies default list`，后四条是旧版关键词接口，用 `replies keywords *`。其中 `POST /api/v1/reply-rules/{cid}` 会整体替换账号的关键词规则，不要用它做增量修改。
+`/api/v1/security/violations` 与 `/api/v1/security/violations/detail` 没有对应命令，每次调用都会请求闲鱼。详情接口（参数 `cookie_id`、`punish_id`）只用于查询用户指定的某一条违规，不要按列表逐条批量或并发调用；返回 `platform_risk_verification`、`platform_session_expired` 或 `platform_query_paused` 时立即停止，不要重试。
+
+其余接口的对应命令依次是 `accounts list`、`items list --cookie_id`、`cards get`、`replies default list`，后四条是旧版关键词接口，用 `replies keywords *`。其中 `POST /api/v1/reply-rules/{cid}` 会整体替换账号的关键词规则，不要用它做增量修改。
