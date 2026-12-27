@@ -40,9 +40,20 @@ func platformBlockKind(markers []string) MTopErrorKind {
 	return ""
 }
 
-// isPlatformLoginHost 判断小写主机名 host 是否为平台登录页；请求被重定向到这里说明登录已失效。
-func isPlatformLoginHost(host string) bool {
-	return host == "login.taobao.com" || host == "login.goofish.com"
+// isPlatformLoginPage 判断小写主机名 host 与路径 path 是否为平台登录页；请求被重定向到这里说明登录已失效。
+// passport.goofish.com 同时承载登录页与 /iv 身份验证页，只有首页和登录路径才算登录页；任何主机上的 punish、captcha 路径都是验证页。
+func isPlatformLoginPage(host, path string) bool {
+	path = strings.ToLower(path)
+	if strings.Contains(path, "punish") || strings.Contains(path, "captcha") {
+		return false
+	}
+	switch host {
+	case "login.taobao.com", "login.goofish.com":
+		return true
+	case "passport.goofish.com":
+		return path == "" || path == "/" || strings.Contains(path, "login") && !strings.HasPrefix(path, "/iv")
+	}
+	return false
 }
 
 // uploadResponseFailure 生成可展示的上传错误并记录安全的外部响应元数据。
@@ -71,7 +82,7 @@ func (client *ClientImpl) uploadResponseFailure(ctx context.Context, response *h
 	// kind、failure 保存调用方使用的稳定类别和可展示错误。
 	kind, failure := "invalid_response", errors.New(fallback)
 	switch {
-	case response.StatusCode == http.StatusUnauthorized || (html && isPlatformLoginHost(host)):
+	case response.StatusCode == http.StatusUnauthorized || (html && isPlatformLoginPage(host, path)):
 		kind = "login_required"
 		failure = &MTopResponseError{API: "商品图片上传接口", Kind: MTopErrorSessionExpired, HTTPStatus: response.StatusCode}
 	case html && (host == "goofish.com" || strings.HasSuffix(host, ".goofish.com") ||
