@@ -784,6 +784,9 @@ export const saveAgentReplySettings = async (accountID: string, payload: AgentRe
   return normalizeAgentReplySettings(response, accountID);
 };
 
+// AGENT_REPLY_TEST_TIMEOUT_MS 是 Agent 测试连接的页面等待上限（毫秒），需大于可配置的最长单次请求超时 30 秒，避免页面先于服务端放弃。
+const AGENT_REPLY_TEST_TIMEOUT_MS = 45_000;
+
 // testAgentReplyConnection 用表单草稿向 Agent 发送一次 ping；retain 令牌时服务端使用已保存令牌。
 export const testAgentReplyConnection = async (accountID: string, payload: AgentReplyPayload, options?: RequestControlOptions, scope: 'account' | 'personal' = 'account'): Promise<AgentReplyTestResult> => {
   // body 沿用通用 Agent 测试契约，retain 令牌所属范围由固定 API 决定。
@@ -791,7 +794,7 @@ export const testAgentReplyConnection = async (accountID: string, payload: Agent
   // response 保存连接测试接口的诊断响应。
   const response = await runContractRequest(/* signal 控制连接测试取消，不会发送买家消息。 */ signal => scope === 'personal'
     ? contractClient.POST('/api/v1/global-agent-reply/test', { body, signal })
-    : contractClient.POST('/api/v1/agent-replies/{cookie_id}/test', { params: { path: { cookie_id: accountID } }, body, signal }), options) as unknown;
+    : contractClient.POST('/api/v1/agent-replies/{cookie_id}/test', { params: { path: { cookie_id: accountID } }, body, signal }), { timeoutMs: AGENT_REPLY_TEST_TIMEOUT_MS, ...options }) as unknown;
   // dto 是待归一的诊断对象。
   const dto = (response && typeof response === 'object' ? response : {}) as Record<string, unknown>;
   // status 是校验后的诊断状态，未知值退回不可达。

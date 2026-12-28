@@ -78,14 +78,31 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 }
 
+// defaultResponseHeaderTimeout 是调用方没有设置总超时，或总超时更短时使用的响应头等待上限。
+const defaultResponseHeaderTimeout = 10 * time.Second
+
+// responseHeaderTimeoutFor 返回与总超时 timeout 匹配的响应头等待上限，取总超时与 10 秒中的较大值，
+// 避免慢接口在总超时到达前先被响应头上限掐断。timeout 为 0（不限总时长）时仍保留 10 秒上限，防止无限等待；
+// 由请求 Context 控制时限的调用方应使用 PolicyHTTPClientWithTimeouts 显式指定响应头上限。
+func responseHeaderTimeoutFor(timeout time.Duration) time.Duration {
+	return max(defaultResponseHeaderTimeout, timeout)
+}
+
 // PublicHTTPClient 返回只允许连接公网 IP 的客户端。DNS 与每次重定向都会重新校验。
 func PublicHTTPClient(timeout time.Duration) *http.Client {
-	return policyHTTPClient(NewOutboundPolicy(true), timeout, 10*time.Second, 10*time.Second)
+	return policyHTTPClient(NewOutboundPolicy(true), timeout, responseHeaderTimeoutFor(timeout), 10*time.Second)
 }
 
 // ConfiguredHTTPClient 返回遵循默认运行时策略的用户配置 HTTP 客户端。
 func ConfiguredHTTPClient(timeout time.Duration) *http.Client {
-	return policyHTTPClient(defaultOutboundPolicy, timeout, 10*time.Second, 10*time.Second)
+	return policyHTTPClient(defaultOutboundPolicy, timeout, responseHeaderTimeoutFor(timeout), 10*time.Second)
+}
+
+// ConfiguredImageHTTPClient 返回下载用户配置图片地址的策略客户端：整体最多 30 秒，等待响应头最多 10 秒。
+// 图片是静态资源，这里有意不把响应头上限放宽到总超时：批量铺货逐张下载期间不续批次租约，自动化发图逐件下载且
+// 兜底任务总预算只有 90 秒，无响应的图床必须尽快失败，否则会误伤运行中的批次或造成订单只发出一部分。
+func ConfiguredImageHTTPClient() *http.Client {
+	return policyHTTPClient(defaultOutboundPolicy, 30*time.Second, defaultResponseHeaderTimeout, 10*time.Second)
 }
 
 // ConfiguredEndpointHTTPClient 校验用户配置的 HTTP(S) 基础地址并返回策略客户端。
@@ -98,9 +115,8 @@ func ConfiguredEndpointHTTPClient(rawBaseURL string, timeout time.Duration) (*ht
 }
 
 // ConfiguredEndpointHTTPClientWithTimeouts 校验用户配置的 HTTP(S) 基础地址并返回策略客户端，
-// 与 ConfiguredEndpointHTTPClient 的区别是允许调用方指定响应头超时。
-// 非流式的大模型请求要等整段回复生成完才会返回响应头，默认 10 秒的响应头上限会先于总超时触发，
-// 此类调用应让 responseHeaderTimeout 不小于 timeout；TLS 握手与拨号仍沿用 10 秒上限。
+// 与 ConfiguredEndpointHTTPClient 的区别是允许调用方指定响应头超时；后者自动取总超时与 10 秒中的较大值。
+// 非流式的大模型请求要等整段回复生成完才会返回响应头，此类调用应让 responseHeaderTimeout 不小于 timeout；TLS 握手与拨号仍沿用 10 秒上限。
 func ConfiguredEndpointHTTPClientWithTimeouts(rawBaseURL string, timeout, responseHeaderTimeout time.Duration) (*http.Client, error) {
 	// err 表示用户配置地址的格式校验错误；地址不合法时不创建客户端。
 	if err := validateConfiguredEndpointURL(rawBaseURL); err != nil {
@@ -114,7 +130,7 @@ func PolicyHTTPClient(policy *OutboundPolicy, timeout time.Duration) *http.Clien
 	if policy == nil {
 		policy = defaultOutboundPolicy
 	}
-	return policyHTTPClient(policy, timeout, 10*time.Second, 10*time.Second)
+	return policyHTTPClient(policy, timeout, responseHeaderTimeoutFor(timeout), 10*time.Second)
 }
 
 // PolicyHTTPClientWithTimeouts 返回可保留特殊响应头和 TLS 超时约束的策略客户端。
@@ -159,7 +175,7 @@ const sessionIdleConnTimeout = 30 * time.Second
 // policySessionHTTPClient 创建允许连接复用、但在公网策略变化时丢弃空闲连接的策略客户端。
 func policySessionHTTPClient(policy *OutboundPolicy, timeout time.Duration) *http.Client {
 	// client 复用统一策略客户端的拨号、代理、重定向和响应体上限规则，只额外开启连接复用。
-	client := newPolicyHTTPClient(policy, timeout, 10*time.Second, 10*time.Second, true)
+	client := newPolicyHTTPClient(policy, timeout, responseHeaderTimeoutFor(timeout), 10*time.Second, true)
 	// limited 是外层响应体上限传输；这里把策略变化检测插在它与底层 Transport 之间。
 	limited := client.Transport.(limitedResponseBodyTransport)
 	// guard 记录创建时的公网策略，供首次请求前比较。

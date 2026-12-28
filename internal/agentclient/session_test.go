@@ -105,3 +105,42 @@ func TestNewSessionRejectsInvalidURL(t *testing.T) {
 	var nilSession *Session
 	nilSession.Close()
 }
+
+// TestAgentRequestsWaitBeyondTenSeconds 验证默认 15 秒超时下，11 秒才返回响应头的 Agent 在正式会话与测试连接中都能成功。
+func TestAgentRequestsWaitBeyondTenSeconds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("需要真实等待 11 秒")
+	}
+	t.Parallel()
+	// server 是延迟 11 秒才返回响应头的本地 Agent。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(11 * time.Second)
+		_, _ = w.Write([]byte(`{"working":true}`))
+	}))
+	t.Cleanup(server.Close)
+	// endpoint 使用默认的 15 秒单次请求超时。
+	endpoint := Endpoint{URL: server.URL, Timeout: 15 * time.Second}
+	// session、err 保存正式回复使用的会话及创建错误。
+	session, err := NewSession(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	// senders 是正式会话与一次性测试连接两条发送路径，键为子测试名称。
+	senders := map[string]func(context.Context, Request) (Response, error){
+		"session": session.Send,
+		// send 路径每次新建客户端；ctx、request 是调用方上下文与协议请求。
+		"send": func(ctx context.Context, request Request) (Response, error) { return Send(ctx, endpoint, request) },
+	}
+	// name、send 是当前发送路径的名称与函数。
+	for name, send := range senders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// response、sendErr 是慢响应的结果与错误，必须成功。
+			response, sendErr := send(context.Background(), Request{Event: EventPing, TurnID: "slow", Sequence: 1})
+			if sendErr != nil || !response.Working {
+				t.Fatalf("慢响应应成功: response=%+v err=%v", response, sendErr)
+			}
+		})
+	}
+}

@@ -422,3 +422,50 @@ func TestConfiguredClientRejectsHTTPSDowngrade(t *testing.T) {
 		}
 	}
 }
+
+// TestClientsAlignHeaderTimeoutWithTotalTimeout 验证各默认构造函数的响应头上限不短于总超时，且 TLS 握手始终限 10 秒。
+func TestClientsAlignHeaderTimeoutWithTotalTimeout(t *testing.T) {
+	// builders 是按总超时创建客户端的全部默认入口，键为失败信息中的入口名称。
+	builders := map[string]func(time.Duration) *http.Client{
+		"public":     PublicHTTPClient,
+		"configured": ConfiguredHTTPClient,
+		// policy 入口使用默认策略；timeout 是待检查的总超时。
+		"policy": func(timeout time.Duration) *http.Client { return PolicyHTTPClient(nil, timeout) },
+		// session 入口的底层传输外多一层策略变化检测；timeout 是待检查的总超时。
+		"session": func(timeout time.Duration) *http.Client {
+			return policySessionHTTPClient(NewOutboundPolicy(false), timeout)
+		},
+	}
+	// cases 是总超时到预期响应头上限的映射；0 表示不限总时长，仍须保留 10 秒兜底。
+	cases := map[time.Duration]time.Duration{0: 10 * time.Second, 5 * time.Second: 10 * time.Second, 30 * time.Second: 30 * time.Second}
+	// name、build 是当前入口名称及其构造函数。
+	for name, build := range builders {
+		// timeout、want 是当前总超时及预期响应头上限。
+		for timeout, want := range cases {
+			// client 是当前入口创建的客户端。
+			client := build(timeout)
+			// base 是去掉响应体上限包装后的传输层，会话客户端还需再去掉一层策略检测。
+			base := client.Transport.(limitedResponseBodyTransport).base
+			// guard、ok 是会话客户端的策略检测包装及其是否存在。
+			if guard, ok := base.(*policyChangeTransport); ok {
+				base = guard.base
+			}
+			// transport 是实际执行网络请求的传输层。
+			transport := base.(*http.Transport)
+			if client.Timeout != timeout || transport.ResponseHeaderTimeout != want || transport.TLSHandshakeTimeout != 10*time.Second {
+				t.Errorf("%s 总超时 %v：响应头上限 %v（期望 %v），TLS %v", name, timeout, transport.ResponseHeaderTimeout, want, transport.TLSHandshakeTimeout)
+			}
+		}
+	}
+}
+
+// TestConfiguredImageHTTPClientFailsFast 验证图片下载整体限 30 秒，但无响应的图床仍在 10 秒内失败。
+func TestConfiguredImageHTTPClientFailsFast(t *testing.T) {
+	// client 是图片下载客户端。
+	client := ConfiguredImageHTTPClient()
+	// transport 是去掉响应体上限包装后的底层传输层。
+	transport := client.Transport.(limitedResponseBodyTransport).base.(*http.Transport)
+	if client.Timeout != 30*time.Second || transport.ResponseHeaderTimeout != 10*time.Second || transport.TLSHandshakeTimeout != 10*time.Second {
+		t.Fatalf("图片下载时限错误：总 %v，响应头 %v，TLS %v", client.Timeout, transport.ResponseHeaderTimeout, transport.TLSHandshakeTimeout)
+	}
+}

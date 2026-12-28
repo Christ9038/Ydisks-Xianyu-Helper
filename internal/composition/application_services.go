@@ -736,7 +736,7 @@ func downloadImageURL(ctx context.Context, rawURL string) ([]byte, string, error
 		return nil, "", fmt.Errorf("图片 URL 无效: %s", rawURL)
 	}
 	// client 是遵循出站策略开关的 HTTP 客户端，开关开启时只允许公网目标。
-	client := netguard.ConfiguredHTTPClient(30 * time.Second)
+	client := netguard.ConfiguredImageHTTPClient()
 	// response、responseErr 分别是远端图片响应及网络失败；正文必须在本函数返回前关闭。
 	response, responseErr := client.Do(request)
 	if responseErr != nil {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-// getMock、putMock、postMock 是 Agent 回复契约请求的共享客户端替身。
-const { getMock, putMock, postMock } = vi.hoisted(/* clientMockFactory 创建契约客户端方法替身。 */ () => ({ getMock: vi.fn(), putMock: vi.fn(), postMock: vi.fn() }));
+// getMock、putMock、postMock 是 Agent 回复契约请求的共享客户端替身；runMock 记录请求控制参数。
+const { getMock, putMock, postMock, runMock } = vi.hoisted(/* clientMockFactory 创建契约客户端方法替身。 */ () => ({ getMock: vi.fn(), putMock: vi.fn(), postMock: vi.fn(), runMock: vi.fn() }));
 
 // ContractMockResult 是测试契约请求回调返回的最小响应模型。
 interface ContractMockResult {
@@ -13,7 +13,10 @@ vi.mock('../../../shared/api-contract/client', /* contractClientModuleMockFactor
   // contractClient 只提供本测试覆盖的 GET、PUT 与 POST 操作。
   contractClient: { GET: getMock, PUT: putMock, POST: postMock },
   // runContractRequest 执行 feature adapter 传入的请求回调。
-  runContractRequest: /* runContractRequestMock 执行 feature adapter 传入的契约请求回调。 */ async (/* execute 是 feature adapter 构造的契约请求动作。 */ execute: (signal: AbortSignal) => Promise<ContractMockResult>) => (await execute(new AbortController().signal)).data,
+  runContractRequest: /* runContractRequestMock 执行 feature adapter 传入的契约请求回调。 */ async (/* execute 是 feature adapter 构造的契约请求动作。 */ execute: (signal: AbortSignal) => Promise<ContractMockResult>, /* options 是取消与超时控制参数。 */ options?: unknown) => {
+    runMock(options);
+    return (await execute(new AbortController().signal)).data;
+  },
 }));
 
 import { getAgentReplySettings, saveAgentReplySettings, testAgentReplyConnection } from './api';
@@ -27,6 +30,7 @@ describe('agentReply API adapter', /* 当前回调验证 Agent 回复适配器�
     getMock.mockReset();
     putMock.mockReset();
     postMock.mockReset();
+    runMock.mockReset();
   });
 
   test('个人范围使用同一契约但不向管理 API 发送账号或用户标识', /* 验证全局配置三个入口的固定路径与共享字段。 */ async () => {
@@ -100,5 +104,15 @@ describe('agentReply API adapter', /* 当前回调验证 Agent 回复适配器�
     await expect(testAgentReplyConnection('a1', payload)).resolves.toEqual({ status: 'unreachable', status_code: 0, duration_ms: 0, handled: false, working: false, reply_count: 0 });
     postMock.mockResolvedValueOnce({ data: 'oops' });
     await expect(testAgentReplyConnection('a1', payload)).resolves.toMatchObject({ status: 'unreachable' });
+  });
+
+  test('连接测试的页面等待上限长于最长请求超时且允许调用方覆盖', /* 当前回调验证两种范围的超时参数。 */ async () => {
+    postMock.mockResolvedValue({ data: { status: 'ok' } });
+    // signal 是调用方传入的取消信号，必须原样保留。
+    const signal = new AbortController().signal;
+    await testAgentReplyConnection('a1', payload, { signal });
+    expect(runMock).toHaveBeenLastCalledWith({ timeoutMs: 45_000, signal });
+    await testAgentReplyConnection('a1', payload, { timeoutMs: 5 }, 'personal');
+    expect(runMock).toHaveBeenLastCalledWith({ timeoutMs: 5 });
   });
 });
