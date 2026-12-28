@@ -11096,7 +11096,6 @@ components:
         target_id: {type: string}
         run_date: {type: string}
         status: {type: string}
-        total_count: {type: integer, description: 本次运行发现的目标总数，未记录时为 0}
         success_count: {type: integer}
         failed_count: {type: integer}
         error_message: {type: string}

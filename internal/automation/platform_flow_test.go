@@ -749,7 +749,7 @@ func TestPlatformFlowAutoRate(t *testing.T) {
 	}
 }
 
-// TestPlatformFlowAutoPolish 验证每日擦亮账号任务：先分页取得在售商品，再逐件擦亮；遇到风控立即终止本批次，不再请求其余商品。
+// TestPlatformFlowAutoPolish 验证每日擦亮账号任务：直接用本地商品请求一次即擦亮全部，不读取商品列表；换商品时遇到风控立即终止。
 func TestPlatformFlowAutoPolish(t *testing.T) {
 	t.Run("全部擦亮", func(t *testing.T) {
 		// flow 是独立的平台流程环境。
@@ -758,7 +758,7 @@ func TestPlatformFlowAutoPolish(t *testing.T) {
 		itemIDs := []string{flow.addItem("商品甲", false), flow.addItem("商品乙", false), flow.addItem("商品丙", false)}
 		// summary、taskErr 是擦亮任务的执行结果。
 		summary, taskErr := flow.center.RunAccountTask(flow.ctx, platformAccountID, TaskAutoPolish)
-		if taskErr != nil || summary.Found != 3 || summary.Success != 3 {
+		if taskErr != nil || summary.Found != 1 || summary.Success != 1 {
 			t.Fatalf("擦亮: %+v err=%v", summary, taskErr)
 		}
 		// itemID 是被擦亮的商品。
@@ -767,26 +767,27 @@ func TestPlatformFlowAutoPolish(t *testing.T) {
 				t.Fatalf("商品 %s 应已擦亮", itemID)
 			}
 		}
-		if list, polish := flow.gateway.CallCount(mtopsim.APIItemList), flow.gateway.CallCount(mtopsim.APIPolish); list != 1 || polish != 3 { // list、polish 是商品列表和擦亮接口的请求数。
-			t.Fatalf("应请求商品列表 1 次、擦亮 3 次，实际 %d、%d", list, polish)
+		if list, polish := flow.gateway.CallCount(mtopsim.APIItemList), flow.gateway.CallCount(mtopsim.APIPolish); list != 0 || polish != 1 { // list、polish 是商品列表和擦亮接口的请求数。
+			t.Fatalf("应请求商品列表 0 次、擦亮 1 次，实际 %d、%d", list, polish)
 		}
 	})
-	t.Run("批次中途遇风控立即终止", func(t *testing.T) {
+	t.Run("换商品时遇风控立即终止", func(t *testing.T) {
 		// flow 是独立的平台流程环境。
 		flow := newPlatformFlow(t)
 		// index 是批量添加商品的序号，共 5 件。
 		for index := 0; index < 5; index++ {
 			flow.addItem("商品"+string(rune('A'+index)), false)
 		}
-		// 第 2 次擦亮请求返回风控。
-		flow.gateway.InjectFault(mtopsim.APIPolish, mtopsim.Fault{Ret: []string{mtopsim.RetSuccess}}, mtopsim.Fault{Ret: []string{mtopsim.RetRiskControl}})
+		// 本地商品的主、备接口都失败，从列表换第 2 个商品时返回风控。
+		flow.gateway.InjectFault(mtopsim.APIPolish, mtopsim.Fault{Ret: []string{mtopsim.RetBadRequest}}, mtopsim.Fault{Ret: []string{mtopsim.RetRiskControl}})
+		flow.gateway.InjectFault(mtopsim.APIPolishBackup, mtopsim.Fault{Ret: []string{mtopsim.RetBadRequest}})
 		// taskErr 是擦亮任务的执行结果，必须把风控上报给调用方。
 		_, taskErr := flow.center.RunAccountTask(flow.ctx, platformAccountID, TaskAutoPolish)
 		if !mtop.IsRiskVerificationErr(taskErr) {
 			t.Fatalf("应上报风控: %v", taskErr)
 		}
-		if polish, backup := flow.gateway.CallCount(mtopsim.APIPolish), flow.gateway.CallCount(mtopsim.APIPolishBackup); polish != 2 || backup != 0 { // polish、backup 是主接口和备用接口的请求数。
-			t.Fatalf("遇风控后不得继续请求其余商品或备用接口: 主接口 %d 次，备用接口 %d 次", polish, backup)
+		if polish, backup := flow.gateway.CallCount(mtopsim.APIPolish), flow.gateway.CallCount(mtopsim.APIPolishBackup); polish != 2 || backup != 1 { // polish、backup 是主接口和备用接口的请求数。
+			t.Fatalf("遇风控后不得继续请求其他商品或备用接口: 主接口 %d 次，备用接口 %d 次", polish, backup)
 		}
 	})
 }

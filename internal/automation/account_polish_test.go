@@ -53,10 +53,10 @@ func (c *scriptedPolishClient) calls() []string {
 	return append([]string(nil), c.polished...)
 }
 
-// newScriptedPolishClient 构造包含三个在售商品的客户端，blockOn 为空表示不阻塞。
+// newScriptedPolishClient 构造第 1 页包含四个在售商品的客户端，blockOn 为空表示不阻塞。
 func newScriptedPolishClient(blockOn string) *scriptedPolishClient {
 	return &scriptedPolishClient{
-		fakeAccountTaskClient: &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "a"}, {ID: "b"}, {ID: "c"}}},
+		fakeAccountTaskClient: &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}},
 		blockOn:               blockOn, blocked: make(chan struct{}), errs: map[string]error{},
 	}
 }
@@ -77,13 +77,13 @@ func latestRun(t *testing.T, store *db.Store) db.AccountTaskRun {
 	return runs[0]
 }
 
-// TestManualPolishSurvivesRequestAndResumesAfterRestart 验证页面断开不影响擦亮，服务停止后保存进度，重启只续跑剩余商品。
+// TestManualPolishSurvivesRequestAndResumesAfterRestart 验证页面断开不影响擦亮，服务停止不消耗重试次数，重启后自动完成且只执行一次。
 func TestManualPolishSurvivesRequestAndResumesAfterRestart(t *testing.T) {
 	// store、cleanup 是测试数据库及释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
-	// client 在第二个商品上阻塞，模拟耗时的批次。
-	client := newScriptedPolishClient("b")
+	// client 在第一个商品上阻塞，模拟耗时的请求。
+	client := newScriptedPolishClient("a")
 	// center 是首次运行的自动化中心；账号未开启每日擦亮。
 	center := newPolishCenter(store, client)
 	// runCtx、stop 模拟服务生命周期。
@@ -93,8 +93,8 @@ func TestManualPolishSurvivesRequestAndResumesAfterRestart(t *testing.T) {
 	scheduler := NewScheduler(center)
 	center.taskRunner.manualRuns.open(runCtx)
 	go scheduler.Run(runCtx)
-	// summary、err 是等待超时后的返回。
-	summary, err := center.startAccountTask(context.Background(), "cid", TaskAutoPolish, 10*time.Millisecond)
+	// summary、err 是点击后立即得到的返回。
+	summary, err := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
 	if err != nil || !summary.InProgress || summary.Message == "" {
 		t.Fatalf("summary=%+v err=%v", summary, err)
 	}
@@ -107,15 +107,15 @@ func TestManualPolishSurvivesRequestAndResumesAfterRestart(t *testing.T) {
 	if repeatErr != nil || !repeated.InProgress || repeated.Skipped != 1 {
 		t.Fatalf("repeated=%+v err=%v", repeated, repeatErr)
 	}
-	// running 是执行中的进度，供页面显示。
-	if running := latestRun(t, store); running.Status != "running" || running.TotalCount != 3 || running.SuccessCount != 1 {
+	// running 是执行中的运行记录，供页面显示。
+	if running := latestRun(t, store); running.Status != "running" {
 		t.Fatalf("running=%+v", running)
 	}
 	stop()
 	scheduler.Wait()
 	// interrupted 是服务停止后的运行记录，中断不消耗重试次数。
 	interrupted := latestRun(t, store)
-	if interrupted.Status != "failed" || interrupted.SuccessCount != 1 || interrupted.FailedCount != 0 || interrupted.AttemptCount != 0 || interrupted.NextRetryAt != 0 || interrupted.ErrorMessage != polishInterruptedMessage {
+	if interrupted.Status != "failed" || interrupted.SuccessCount != 0 || interrupted.FailedCount != 0 || interrupted.AttemptCount != 0 || interrupted.NextRetryAt != 0 || interrupted.ErrorMessage != polishInterruptedMessage {
 		t.Fatalf("interrupted=%+v", interrupted)
 	}
 	// closedErr 是服务停止后的拒绝原因。
@@ -126,15 +126,15 @@ func TestManualPolishSurvivesRequestAndResumesAfterRestart(t *testing.T) {
 	// resumed 是重启后的客户端，不再阻塞。
 	resumed := newScriptedPolishClient("")
 	newPolishCenter(store, resumed).scanAccountTasks(context.Background())
-	if !reflect.DeepEqual(resumed.calls(), []string{"b", "c"}) {
+	if !reflect.DeepEqual(resumed.calls(), []string{"a"}) {
 		t.Fatalf("续跑请求=%v", resumed.calls())
 	}
 	// finished 是续跑完成后的运行记录。
-	if finished := latestRun(t, store); finished.Status != "success" || finished.SuccessCount != 3 || finished.TotalCount != 3 {
+	if finished := latestRun(t, store); finished.Status != "success" || finished.SuccessCount != 1 || finished.ErrorMessage != polishDoneMessage {
 		t.Fatalf("finished=%+v", finished)
 	}
 	newPolishCenter(store, resumed).scanAccountTasks(context.Background())
-	if len(resumed.calls()) != 2 {
+	if len(resumed.calls()) != 1 {
 		t.Fatalf("完成后仍重复续跑: %v", resumed.calls())
 	}
 }
@@ -148,8 +148,8 @@ func TestScheduledPolishInterruptedResumes(t *testing.T) {
 	if err := store.AccountTasks.Upsert(context.Background(), db.AccountTaskSettings{CookieID: "cid", AutoPolishEnabled: true, PolishTime: "00:00"}); err != nil {
 		t.Fatal(err)
 	}
-	// client 在第三个商品上阻塞。
-	client := newScriptedPolishClient("c")
+	// client 在第一个商品上阻塞。
+	client := newScriptedPolishClient("a")
 	// ctx、stop 模拟调度器生命周期。
 	ctx, stop := context.WithCancel(context.Background())
 	go func() { <-client.blocked; stop() }()
@@ -161,36 +161,143 @@ func TestScheduledPolishInterruptedResumes(t *testing.T) {
 	// resumed 是重启后的客户端。
 	resumed := newScriptedPolishClient("")
 	newPolishCenter(store, resumed).scanAccountTasks(context.Background())
-	if !reflect.DeepEqual(resumed.calls(), []string{"c"}) || latestRun(t, store).Status != "success" {
+	if !reflect.DeepEqual(resumed.calls(), []string{"a"}) || latestRun(t, store).Status != "success" {
 		t.Fatalf("calls=%v run=%+v", resumed.calls(), latestRun(t, store))
 	}
 }
 
-// TestPolishRetryOnlyRequestsUnfinishedItems 验证部分失败后重试只请求失败的商品。
-func TestPolishRetryOnlyRequestsUnfinishedItems(t *testing.T) {
+// TestPolishStopsAtFirstSuccess 验证首个商品失败才换下一个，成功后立即收口，不再请求其余商品。
+func TestPolishStopsAtFirstSuccess(t *testing.T) {
 	// store、cleanup 是测试数据库及释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
-	// client 让第二个商品失败。
+	// client 让第一个商品失败。
 	client := newScriptedPolishClient("")
-	client.errs["b"] = errors.New("商品暂不可擦亮")
+	client.errs["a"] = errors.New("商品暂不可擦亮")
 	// center 是被测自动化中心；调度器未启动时同步执行。
 	center := newPolishCenter(store, client)
-	// first、firstErr 是首次结果。
-	first, firstErr := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
-	if firstErr == nil || first.Success != 2 || first.Failed != 1 {
-		t.Fatalf("first=%+v err=%v", first, firstErr)
+	// summary、err 是执行结果；前一个商品失败不计入账号结果。
+	summary, err := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
+	if err != nil || summary.Found != 1 || summary.Success != 1 || summary.Failed != 0 || summary.Message != polishDoneMessage {
+		t.Fatalf("summary=%+v err=%v", summary, err)
 	}
-	delete(client.errs, "b")
-	// second、secondErr 是重试结果。
-	second, secondErr := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
-	if secondErr != nil || second.Success != 3 || !reflect.DeepEqual(client.calls(), []string{"a", "b", "c", "b"}) {
-		t.Fatalf("second=%+v calls=%v err=%v", second, client.calls(), secondErr)
+	if !reflect.DeepEqual(client.calls(), []string{"a", "b"}) || client.fetchItemsCalls != 1 || client.fetchPageNumber != 1 {
+		t.Fatalf("calls=%v fetch=%d page=%d", client.calls(), client.fetchItemsCalls, client.fetchPageNumber)
 	}
 }
 
-// TestStartAccountTaskReturnsBackgroundOutcome 验证等待时间内完成的后台结果与调用方取消。
-func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
+// TestPolishLimitsCandidates 验证连续失败时最多尝试 polishMaxCandidates 个商品，并保留平台原因供重试。
+func TestPolishLimitsCandidates(t *testing.T) {
+	// store、cleanup 是测试数据库及释放函数。
+	store, cleanup := newAutomationTestStore(t)
+	defer cleanup()
+	// client 的全部商品都失败。
+	client := newScriptedPolishClient("")
+	// itemID 是预置失败的商品。
+	for _, itemID := range []string{"a", "b", "c", "d"} {
+		client.errs[itemID] = errors.New("账号类型不支持")
+	}
+	// summary、err 是执行结果。
+	summary, err := newPolishCenter(store, client).StartAccountTask(context.Background(), "cid", TaskAutoPolish)
+	if err == nil || !strings.Contains(err.Error(), "账号类型不支持") || summary.Success != 0 || summary.Failed != 1 {
+		t.Fatalf("summary=%+v err=%v", summary, err)
+	}
+	if !reflect.DeepEqual(client.calls(), []string{"a", "b", "c"}) {
+		t.Fatalf("calls=%v", client.calls())
+	}
+	// run 是失败后的运行记录，必须延后重试。
+	if run := latestRun(t, store); run.Status != "failed" || run.FailedCount != 1 || run.NextRetryAt <= time.Now().Unix() {
+		t.Fatalf("run=%+v", run)
+	}
+}
+
+// TestPolishPrefersLocalItem 验证先擦亮本地商品，失败后才读取列表换其他商品，且阻断性错误不再读取列表。
+func TestPolishPrefersLocalItem(t *testing.T) {
+	// failure 是普通失败原因。
+	failure := errors.New("商品已下架")
+	// riskErr 是平台风控错误。
+	riskErr := errors.New("FAIL_SYS_USER_VALIDATE::RGV587_ERROR")
+	if !mtop.IsRiskVerificationErr(riskErr) {
+		t.Fatal("风控夹具无效")
+	}
+	// scenario 是一种本地与平台状态组合。
+	for _, scenario := range []struct {
+		// name 是场景名称；local 是本地商品。
+		name, local string
+		// localErr 是本地读取错误；fetchErr 是列表读取错误。
+		localErr, fetchErr error
+		// errs 是各商品的预置失败。
+		errs map[string]error
+		// emptyList 表示平台没有在售商品。
+		emptyList bool
+		// calls 是期望的擦亮顺序；fetches 是期望的列表请求数。
+		calls   []string
+		fetches int
+		// want 是期望错误包含的文本，空表示应成功；found 是期望的统计。
+		want  string
+		found int
+	}{
+		{name: "本地成功不读列表", local: "x", calls: []string{"x"}, found: 1},
+		{name: "本地失败改用列表并跳过已试商品", local: "a", errs: map[string]error{"a": failure}, calls: []string{"a", "b"}, fetches: 1, found: 1},
+		{name: "本地读取失败改用列表", local: "x", localErr: failure, calls: []string{"a"}, fetches: 1, found: 1},
+		{name: "本地过时且平台无商品", local: "x", errs: map[string]error{"x": failure}, emptyList: true, calls: []string{"x"}, fetches: 1},
+		{name: "两者都失败时保留两个原因", local: "x", errs: map[string]error{"x": failure}, fetchErr: errors.New("upstream 502"), calls: []string{"x"}, fetches: 1, want: "商品已下架）", found: 1},
+		{name: "风控后不读列表", local: "x", errs: map[string]error{"x": riskErr}, calls: []string{"x"}, want: "RGV587", found: 1},
+		{name: "全部失败时限制次数", local: "x", errs: map[string]error{"x": failure, "a": failure, "b": failure, "c": failure}, calls: []string{"x", "a", "b", "c"}, fetches: 1, want: "已尝试 4 个商品", found: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// repository 提供本地商品。
+			repository := &accountTaskFlowRepository{value: "cookie", immediateClaimed: true, localItemID: scenario.local, localItemErr: scenario.localErr}
+			// client 按场景返回平台结果。
+			client := newScriptedPolishClient("")
+			client.fetchItemsErr = scenario.fetchErr
+			if scenario.errs != nil {
+				client.errs = scenario.errs
+			}
+			if scenario.emptyList {
+				client.items = nil
+			}
+			// summary、err 是执行结果。
+			summary, err := newAccountTaskFlowCoordinator(repository, client).runAutoPolish(context.Background(), db.AccountTaskSettings{CookieID: "account"}, beijingNow(), true)
+			if (err == nil) != (scenario.want == "") || err != nil && !strings.Contains(err.Error(), scenario.want) {
+				t.Fatalf("err=%v", err)
+			}
+			if !reflect.DeepEqual(client.calls(), scenario.calls) || client.fetchItemsCalls != scenario.fetches || summary.Found != scenario.found {
+				t.Fatalf("calls=%v fetch=%d summary=%+v", client.calls(), client.fetchItemsCalls, summary)
+			}
+			if (repository.markPolishCalls == 1) != (scenario.want == "") {
+				t.Fatalf("完成标记=%d", repository.markPolishCalls)
+			}
+		})
+	}
+}
+
+// TestPolishStopsWhenPausedOrListIncomplete 验证账号中途暂停后不再请求，且平台仍有商品但第 1 页为空时不误记为完成。
+func TestPolishStopsWhenPausedOrListIncomplete(t *testing.T) {
+	// settings 是账号任务设置。
+	settings := db.AccountTaskSettings{CookieID: "account"}
+	// paused 在首个商品之后报告账号已暂停。
+	paused := &accountTaskFlowRepository{value: "cookie", immediateClaimed: true, pausedAfter: 1}
+	// client 的首个商品失败，使任务准备尝试下一个。
+	client := newScriptedPolishClient("")
+	client.errs["a"] = errors.New("商品暂不可擦亮")
+	// err 是暂停后的停止原因。
+	if _, err := newAccountTaskFlowCoordinator(paused, client).runAutoPolish(context.Background(), settings, beijingNow(), true); err == nil || !strings.Contains(err.Error(), "已暂停") || len(client.calls()) != 1 {
+		t.Fatalf("calls=%v err=%v", client.calls(), err)
+	}
+	// page 是平台明确还有商品但第 1 页为空的响应。
+	for _, page := range []*mtop.ItemListResult{{TotalPages: 2}, {ReportedTotalCount: 5}} {
+		// repository 用于确认没有写入完成日期。
+		repository := &accountTaskFlowRepository{value: "cookie", immediateClaimed: true}
+		// err 是列表不完整的失败原因。
+		if _, err := newAccountTaskFlowCoordinator(repository, &accountTaskFlowClient{itemResult: page}).runAutoPolish(context.Background(), settings, beijingNow(), true); err == nil || repository.markPolishCalls != 0 {
+			t.Fatalf("page=%+v mark=%d err=%v", page, repository.markPolishCalls, err)
+		}
+	}
+}
+
+// TestStartAccountTaskReturnsImmediately 验证点击立即返回，请求取消不影响执行，最终结果和失败原因可查询。
+func TestStartAccountTaskReturnsImmediately(t *testing.T) {
 	// store、cleanup 是测试数据库及释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
@@ -201,13 +308,14 @@ func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
 	// runCtx、stop 模拟服务生命周期。
 	runCtx, stop := context.WithCancel(context.Background())
 	center.taskRunner.manualRuns.open(runCtx)
-	// requestCtx、cancel 模拟页面请求。
+	// requestCtx、cancel 模拟在返回前已断开的页面请求。
 	requestCtx, cancel := context.WithCancel(context.Background())
-	go func() { <-client.blocked; cancel() }()
-	// err 是页面断开后的返回。
-	if _, err := center.StartAccountTask(requestCtx, "cid", TaskAutoPolish); !errors.Is(err, context.Canceled) {
-		t.Fatalf("err=%v", err)
+	cancel()
+	// started、err 是点击后的返回；商品仍阻塞，返回说明没有等待执行结果。
+	if started, err := center.StartAccountTask(requestCtx, "cid", TaskAutoPolish); err != nil || !started.InProgress {
+		t.Fatalf("started=%+v err=%v", started, err)
 	}
+	<-client.blocked
 	if latestRun(t, store).Status != "running" {
 		t.Fatal("页面断开不应中断擦亮")
 	}
@@ -215,33 +323,44 @@ func TestStartAccountTaskReturnsBackgroundOutcome(t *testing.T) {
 	center.taskRunner.manualRuns.closeAndWait()
 	center.taskRunner.manualRuns.open(context.Background())
 	client.blockOn = ""
-	// summary、err 是等待时间内完成的结果。
-	summary, err := center.StartAccountTask(context.Background(), "cid", TaskAutoPolish)
-	if err != nil || summary.InProgress || summary.Success != 3 {
-		t.Fatalf("summary=%+v err=%v", summary, err)
+	// status 是完成后的最终结果。
+	if status := runManualTask(t, center, TaskAutoPolish); status.Error != "" || status.Summary.Success != 1 {
+		t.Fatalf("status=%+v", status)
 	}
-	// other、otherErr 是没有候选订单的评价任务结果。
-	if other, otherErr := center.StartAccountTask(context.Background(), "cid", TaskAutoRate); otherErr != nil || other.InProgress {
-		t.Fatalf("other=%+v err=%v", other, otherErr)
+	// status 是没有候选订单的评价任务结果。
+	if status := runManualTask(t, center, TaskAutoRate); status.Error != "" {
+		t.Fatalf("status=%+v", status)
 	}
 	center.taskRunner.manualRuns.closeAndWait()
 }
 
-// TestPolishPersistenceFailures 验证进度、中断写入和续跑查询失败时的收口。
+// runManualTask 在后台执行 cid 的 taskType 任务并等待结束，返回可查询的最终状态。
+func runManualTask(t *testing.T, center *Center, taskType string) ManualTaskStatus {
+	t.Helper()
+	// started、err 是点击后的返回。
+	if started, err := center.StartAccountTask(context.Background(), "cid", taskType); err != nil || !started.InProgress {
+		t.Fatalf("started=%+v err=%v", started, err)
+	}
+	center.taskRunner.manualRuns.wg.Wait()
+	// status 是当前遍历的任务状态。
+	for _, status := range center.ManualTasks("cid") {
+		if status.Summary.TaskType == taskType {
+			if status.Summary.InProgress {
+				t.Fatalf("结束后仍显示执行中: %+v", status)
+			}
+			return status
+		}
+	}
+	t.Fatalf("没有 %s 的执行状态", taskType)
+	return ManualTaskStatus{}
+}
+
+// TestPolishPersistenceFailures 验证中断写入失败时隔离，以及未能领取时的原因说明。
 func TestPolishPersistenceFailures(t *testing.T) {
 	// failure 是预置的数据库错误。
 	failure := errors.New("db down")
 	// settings 是账号任务设置。
 	settings := db.AccountTaskSettings{CookieID: "account"}
-	// items 是单商品列表。
-	items := &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "a"}}}
-	// tolerant 的进度读写全部失败，擦亮仍应完成。
-	tolerant := &accountTaskFlowRepository{value: "cookie", claimed: true, progressErr: failure, saveProgressErr: failure}
-	// summary、err 是进度不可用时的执行结果。
-	summary, err := newAccountTaskFlowCoordinator(tolerant, &accountTaskFlowClient{itemResult: items}).runAutoPolish(context.Background(), settings, beijingNow(), false)
-	if err != nil || summary.Success != 1 || tolerant.markPolishCalls != 1 {
-		t.Fatalf("summary=%+v err=%v", summary, err)
-	}
 	// canceled、cancel 是已取消的执行上下文。
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -253,9 +372,15 @@ func TestPolishPersistenceFailures(t *testing.T) {
 		t.Fatalf("interruptErr=%v", interruptErr)
 	}
 	// review 是当天已进入人工核对的运行，不得误报为已执行。
-	review := &accountTaskFlowRepository{progress: db.AccountTaskProgress{Status: "needs_review"}}
+	review := &accountTaskFlowRepository{runStatus: "needs_review"}
 	// skipped、skipErr 是重复点击的说明。
 	if skipped, skipErr := newAccountTaskFlowCoordinator(review, &accountTaskFlowClient{}).runAutoPolish(context.Background(), settings, beijingNow(), true); skipErr != nil || !strings.Contains(skipped.Message, "人工核对") {
+		t.Fatalf("skipped=%+v err=%v", skipped, skipErr)
+	}
+	// unknown 的状态读取失败，仍应按跳过返回。
+	unknown := &accountTaskFlowRepository{runStatusErr: failure}
+	// skipped、skipErr 是状态不可读时的说明。
+	if skipped, skipErr := newAccountTaskFlowCoordinator(unknown, &accountTaskFlowClient{}).runAutoPolish(context.Background(), settings, beijingNow(), true); skipErr != nil || skipped.Skipped != 1 {
 		t.Fatalf("skipped=%+v err=%v", skipped, skipErr)
 	}
 }
@@ -322,58 +447,77 @@ func TestResumeInterruptedPolishRespectsHolds(t *testing.T) {
 	}
 }
 
-// credentialRotatingClient 在擦亮首个商品时模拟其他流程更新凭证，同时平台响应也轮换 Cookie。
+// credentialRotatingClient 在读取列表或擦亮时模拟其他流程更新凭证，同时平台响应也轮换 Cookie。
 type credentialRotatingClient struct {
 	// scriptedPolishClient 记录擦亮顺序。
 	*scriptedPolishClient
-	// rotate 更新持久化凭证，仅首次请求执行。
-	rotate func()
+	// onFetch、onPolish 更新持久化凭证，各只执行一次；为空表示该阶段不发生冲突。
+	onFetch, onPolish func()
+}
+
+// FetchItemsPage 首次调用时先更新持久化凭证，再返回携带新 Cookie 的商品列表。
+func (c *credentialRotatingClient) FetchItemsPage(ctx context.Context, cookiesStr string, pageNumber, pageSize int) (*mtop.ItemListResult, error) {
+	// result、err 是基础替身的响应。
+	result, err := c.scriptedPolishClient.FetchItemsPage(ctx, cookiesStr, pageNumber, pageSize)
+	if c.onFetch != nil {
+		c.onFetch()
+		c.onFetch = nil
+		result.UpdatedCookies = cookiesStr + "; rotated=1"
+	}
+	return result, err
 }
 
 // PolishItem 首次调用时先更新持久化凭证，再返回携带新 Cookie 的成功响应。
 func (c *credentialRotatingClient) PolishItem(ctx context.Context, cookiesStr, itemID string) (*mtop.AccountTaskResult, error) {
 	// result、err 是基础替身的响应。
 	result, err := c.scriptedPolishClient.PolishItem(ctx, cookiesStr, itemID)
-	if c.rotate != nil {
-		c.rotate()
-		c.rotate = nil
+	if c.onPolish != nil {
+		c.onPolish()
+		c.onPolish = nil
 		result.UpdatedCookies = cookiesStr + "; rotated=1"
 	}
 	return result, err
 }
 
-// TestManualPolishContinuesAfterCredentialChange 验证凭证在执行中被更新后擦亮不作废，到期后自动用新凭证完成剩余商品。
-func TestManualPolishContinuesAfterCredentialChange(t *testing.T) {
+// TestManualPolishToleratesCredentialChange 验证擦亮前凭证被更新时延后重试，擦亮成功后凭证被更新时直接完成，且都不覆盖新凭证。
+func TestManualPolishToleratesCredentialChange(t *testing.T) {
 	// store、cleanup 是测试数据库及释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
 	// ctx 是测试上下文。
 	ctx := context.Background()
-	// client 在首个商品后触发凭证冲突。
-	client := &credentialRotatingClient{scriptedPolishClient: newScriptedPolishClient("")}
-	client.rotate = func() {
-		// err 是模拟重新登录的写入错误。
-		if err := store.Cookies.UpdateValueExisting(ctx, "cid", "unb=1; relogin=1"); err != nil {
-			t.Error(err)
+	// relogin 返回写入 value 的模拟重新登录。
+	relogin := func(value string) func() {
+		return func() {
+			// err 是模拟重新登录的写入错误。
+			if err := store.Cookies.UpdateValueExisting(ctx, "cid", value); err != nil {
+				t.Error(err)
+			}
 		}
 	}
+	// client 在读取列表时触发一次冲突，重试擦亮时再触发一次。
+	client := &credentialRotatingClient{scriptedPolishClient: newScriptedPolishClient(""), onFetch: relogin("unb=1; relogin=1"), onPolish: relogin("unb=1; relogin=2")}
 	// center 是被测自动化中心；账号未开启每日擦亮。
 	center := newPolishCenter(store, client)
-	// err 是凭证冲突错误。
+	// err 是擦亮前的凭证冲突错误。
 	if _, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish); !errors.Is(err, errAccountTaskCredentialChanged) {
 		t.Fatalf("err=%v", err)
 	}
 	center.scanAccountTasks(ctx)
-	if len(client.calls()) != 1 {
-		t.Fatalf("未到重试时间不应续跑: %v", client.calls())
+	if len(client.calls()) != 0 || client.fetchItemsCalls != 1 {
+		t.Fatalf("未到重试时间不应续跑: %v fetch=%d", client.calls(), client.fetchItemsCalls)
 	}
 	// err 是让重试时间到期的写入错误。
 	if _, err := store.DB.ExecContext(ctx, `UPDATE account_task_runs SET next_retry_at=1`); err != nil {
 		t.Fatal(err)
 	}
 	center.scanAccountTasks(ctx)
-	if !reflect.DeepEqual(client.calls(), []string{"a", "b", "c"}) || latestRun(t, store).Status != "success" {
+	if !reflect.DeepEqual(client.calls(), []string{"a"}) || latestRun(t, store).Status != "success" {
 		t.Fatalf("calls=%v run=%+v", client.calls(), latestRun(t, store))
+	}
+	// value、err 是最终持久化的凭证，必须是重新登录写入的值。
+	if value, err := store.Cookies.GetValue(ctx, "cid"); err != nil || value != "unb=1; relogin=2" {
+		t.Fatalf("旧响应覆盖了新凭证 err=%v", err)
 	}
 }
 

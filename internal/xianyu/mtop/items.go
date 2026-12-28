@@ -131,6 +131,7 @@ func (c *ClientImpl) fetchItemsPageOnce(ctx context.Context, cookiesStr string, 
 	// resp、err 用于本次流程后续判断的resp、err
 	resp, err := hc.Do(req)
 	if err != nil {
+		c.logPlatformResponse(ctx, "mtop.idle.web.xyh.item.list", "", nil, nil, err)
 		return nil, nil, cookiesStr, fmt.Errorf("商品列表请求失败: %w", err)
 	}
 	defer resp.Body.Close()
@@ -138,6 +139,7 @@ func (c *ClientImpl) fetchItemsPageOnce(ctx context.Context, cookiesStr string, 
 	updated := absorbMTopResponseCookies(ctx, cookiesStr, resp)
 	// raw、err 用于本次流程后续判断的raw、err
 	raw, err := readMTopBody(resp)
+	c.logPlatformResponse(ctx, "mtop.idle.web.xyh.item.list", "", resp, raw, err)
 	if err != nil {
 		return nil, nil, updated, c.mtopResponseFailureWithCause("商品列表接口", resp.StatusCode, nil, "读取响应失败", err)
 	}

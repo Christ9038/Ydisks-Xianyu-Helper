@@ -115,9 +115,9 @@ export const updateAccountTaskSettings = async (id: string, settings: AccountTas
 export const listAccountTaskRuns = async (id: string, options?: RequestControlOptions): Promise<AccountTaskRunsResponse> =>
 	runContractRequest(/* signal 控制运行记录读取的取消和超时。 */ signal => contractClient.GET('/api/v1/account-tasks/{cid}/runs', { params: { path: { cid: id }, query: { limit: 100 } }, signal }), options);
 
-// runAccountTask 立即执行账号计划任务。
+// runAccountTask 在后台启动账号计划任务并立即返回；结果由运行记录查询。
 export const runAccountTask = async (id: string, taskType: 'auto_rate' | 'auto_polish' | 'auto_flower', options?: RequestControlOptions): Promise<AccountTaskRunResponseEnvelope> =>
-	runContractRequest(/* signal 控制账号计划任务立即执行的取消和长超时。 */ signal => contractClient.POST('/api/v1/account-tasks/{cid}/run', { params: { path: { cid: id } }, body: { task_type: taskType }, signal }), { timeoutMs: 120_000, ...options });
+	runContractRequest(/* signal 控制启动请求的取消和超时，不影响已启动的任务。 */ signal => contractClient.POST('/api/v1/account-tasks/{cid}/run', { params: { path: { cid: id } }, body: { task_type: taskType }, signal }), options);
 
 
 export interface AccountRuntimeStatus {

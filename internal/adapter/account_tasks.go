@@ -62,7 +62,7 @@ func (r *AccountTaskRepository) ListRuns(ctx context.Context, accountID string, 
 	for _, run := range runs {
 		result = append(result, automationapp.AccountTaskRun{
 			ID: run.ID, RunKey: run.RunKey, CookieID: run.CookieID, TaskType: run.TaskType, TargetID: run.TargetID,
-			RunDate: run.RunDate, Status: run.Status, TotalCount: run.TotalCount, SuccessCount: run.SuccessCount, FailedCount: run.FailedCount,
+			RunDate: run.RunDate, Status: run.Status, SuccessCount: run.SuccessCount, FailedCount: run.FailedCount,
 			ErrorMessage: run.ErrorMessage, NextRetryAt: run.NextRetryAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 		})
 	}

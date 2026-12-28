@@ -435,8 +435,6 @@ export interface AccountTaskRunResponse {
   run_date: string;
   /** 任务执行状态。 */
   status: string;
-  /** 本次运行发现的目标总数；旧服务端不返回。 */
-  total_count?: number;
   /** 任务成功数量。 */
   success_count: number;
   /** 任务失败数量。 */

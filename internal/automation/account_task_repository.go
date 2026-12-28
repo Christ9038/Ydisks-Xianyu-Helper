@@ -35,16 +35,16 @@ type AccountTaskRepository interface {
 	ClaimRunImmediately(ctx context.Context, run db.AccountTaskRun, now int64) (bool, error)
 	// FinishRun 写入任务运行结果。
 	FinishRun(ctx context.Context, runKey, status string, success, failed int, message string, nextRetryAt int64) error
-	// RunProgress 返回运行状态与已完成目标，供重领后跳过。
-	RunProgress(ctx context.Context, runKey string) (db.AccountTaskProgress, error)
-	// SaveRunProgress 保存执行中运行的目标总数、失败数与已完成目标。
-	SaveRunProgress(ctx context.Context, runKey string, total, failed int, completed []string) error
+	// RunStatus 返回运行记录的当前状态，用于说明未能领取的原因。
+	RunStatus(ctx context.Context, runKey string) (string, error)
 	// InterruptRun 把被服务停止中断的运行记为可立即重领，不消耗执行次数。
 	InterruptRun(ctx context.Context, runKey string, success, failed int, message string) error
 	// RecoverOrphanedRuns 把 startedBefore 之前开始、因上次进程异常退出遗留的执行中运行改为可重领，返回处理条数。
 	RecoverOrphanedRuns(ctx context.Context, taskType, message string, startedBefore int64) (int64, error)
 	// ResumableRunAccounts 返回指定业务日期内等待自动续跑且已到重试时间的账号标识。
 	ResumableRunAccounts(ctx context.Context, taskType, runDate string, now int64) ([]string, error)
+	// LatestActiveItemID 返回账号本地最近新增且未下架的商品标识，没有时返回空文本。
+	LatestActiveItemID(ctx context.Context, cookieID string) (string, error)
 	// MarkRateScan 记录自动评价扫描时间。
 	MarkRateScan(ctx context.Context, cookieID string, at int64) error
 	// MarkPolished 记录商品擦亮日期和时间。
@@ -149,14 +149,14 @@ func (r storeAccountTaskRepository) FinishRun(ctx context.Context, runKey, statu
 	return r.store.AccountTasks.FinishRun(ctx, runKey, status, success, failed, message, nextRetryAt)
 }
 
-// RunProgress 委托读取任务续跑进度。
-func (r storeAccountTaskRepository) RunProgress(ctx context.Context, runKey string) (db.AccountTaskProgress, error) {
-	return r.store.AccountTasks.RunProgress(ctx, runKey)
+// RunStatus 委托读取运行状态。
+func (r storeAccountTaskRepository) RunStatus(ctx context.Context, runKey string) (string, error) {
+	return r.store.AccountTasks.RunStatus(ctx, runKey)
 }
 
-// SaveRunProgress 委托保存任务执行进度。
-func (r storeAccountTaskRepository) SaveRunProgress(ctx context.Context, runKey string, total, failed int, completed []string) error {
-	return r.store.AccountTasks.SaveRunProgress(ctx, runKey, total, failed, completed)
+// LatestActiveItemID 委托查询本地在售商品。
+func (r storeAccountTaskRepository) LatestActiveItemID(ctx context.Context, cookieID string) (string, error) {
+	return r.store.Items.LatestActiveItemID(ctx, cookieID)
 }
 
 // InterruptRun 委托写入任务中断状态。

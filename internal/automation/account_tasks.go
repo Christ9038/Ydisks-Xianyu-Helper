@@ -20,9 +20,9 @@ const (
 	TaskAutoRate   = "auto_rate"
 	TaskAutoPolish = "auto_polish"
 	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
-	TaskAutoFlower     = "auto_flower"
+	TaskAutoFlower = "auto_flower"
+	// polishItemPageSize 是本地商品无法擦亮时读取商品列表第 1 页的条数；平台按账号生效，不需要读取后续页。
 	polishItemPageSize = 20
-	polishItemMaxPages = 20
 )
 
 // accountTaskRiskMinHold 是账号任务遇到平台风控后必须保持阻断的最短时长。
@@ -56,7 +56,8 @@ var errAccountTaskCredentialChanged = errors.New("账号凭证已被其他流程
 // AccountTaskClient 用于本次流程后续判断的账号任务Client
 type AccountTaskClient interface {
 	RateBuyer(ctx context.Context, cookiesStr, tradeID, feedback string) (*mtop.AccountTaskResult, error)
-	FetchAllItems(ctx context.Context, cookiesStr string, pageSize, maxPages int) (*mtop.ItemListResult, error)
+	// FetchItemsPage 读取第 pageNumber 页在售商品，每次调用只请求一页。
+	FetchItemsPage(ctx context.Context, cookiesStr string, pageNumber, pageSize int) (*mtop.ItemListResult, error)
 	PolishItem(ctx context.Context, cookiesStr, itemID string) (*mtop.AccountTaskResult, error)
 	// RequireFlower 为已确认收货订单 tradeID 向买家索要小红花；平台会给买家推送求花卡片。
 	RequireFlower(ctx context.Context, cookiesStr, tradeID string) (*mtop.AccountTaskResult, error)
@@ -392,7 +393,7 @@ func (c *accountTaskCoordinator) scanAccount(ctx context.Context, setting db.Acc
 		}
 		if taskErr != nil {
 			if errors.Is(taskErr, errAccountTaskInterrupted) {
-				c.logger.Info("每日擦亮因服务停止中断，重启后自动继续", "account", setting.CookieID, "success", polishSummary.Success, "found", polishSummary.Found)
+				c.logger.Info("每日擦亮因服务停止中断，重启后自动继续", "account", setting.CookieID)
 			} else if errors.Is(taskErr, errAccountTaskCredentialRenewed) {
 				c.logger.Info("每日擦亮因凭证续期暂停，下一轮自动重试", "account", setting.CookieID, "err", taskErr)
 			} else {

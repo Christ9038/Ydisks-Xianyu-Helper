@@ -5,12 +5,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
-	"time"
 )
-
-// manualTaskWait 是手动账号任务请求等待后台结果的最长时间；超过后返回“后台执行中”，任务本身不受影响。
-// 该时长足以让首个平台请求返回，使风控与会话失效仍能直接反馈给调用方。
-const manualTaskWait = 20 * time.Second
 
 // errManualTasksClosed 表示服务正在停止，不再接受新的手动任务。
 var errManualTasksClosed = errors.New("服务正在停止，请在重启后重试")
@@ -142,16 +137,10 @@ func (c *Center) RunAccountTask(ctx context.Context, accountID, taskType string)
 	return summary, nil
 }
 
-// StartAccountTask 手动执行账号任务（评价、擦亮、求小红花）。任务按节流间隔逐个请求平台，因此在后台执行：
-// ctx 只控制调用方等待结果的时间，页面关闭或请求超时不会中断任务；manualTaskWait 内完成时直接返回最终结果，
-// 否则返回 InProgress 摘要，最终结果通过 ManualTasks 或运行记录查询。同一账号的同类任务仍在执行时不会重复启动。
-// 调度器未启动的独立装配没有后台协程的所有者，改为同步执行。
+// StartAccountTask 手动执行账号任务（评价、擦亮、求小红花）：登记后立即返回 InProgress 摘要，由后台协程执行，
+// 页面关闭或请求超时不影响任务；最终结果和失败原因通过 ManualTasks 或运行记录查询。同一账号的同类任务仍在执行时不会重复启动。
+// 调度器未启动的独立装配没有后台协程的所有者，改为使用 ctx 同步执行并直接返回结果。
 func (c *Center) StartAccountTask(ctx context.Context, accountID, taskType string) (AccountTaskSummary, error) {
-	return c.startAccountTask(ctx, accountID, taskType, manualTaskWait)
-}
-
-// startAccountTask 是 StartAccountTask 的实现；wait 是等待后台结果的最长时间，测试可缩短。
-func (c *Center) startAccountTask(ctx context.Context, accountID, taskType string, wait time.Duration) (AccountTaskSummary, error) {
 	if c == nil {
 		return c.RunAccountTask(ctx, accountID, taskType)
 	}
@@ -170,32 +159,12 @@ func (c *Center) startAccountTask(ctx context.Context, accountID, taskType strin
 	if runCtx == nil {
 		return c.RunAccountTask(ctx, accountID, taskType)
 	}
-	// outcome 是后台任务的最终结果。
-	type outcome struct {
-		// summary 是执行统计。
-		summary AccountTaskSummary
-		// err 是执行错误。
-		err error
-	}
-	// finished 由后台协程发送一次结果；容量为 1，调用方提前离开时协程也不会阻塞。
-	finished := make(chan outcome, 1)
 	go func() {
 		// summary、err 是后台执行结果，失败与中断已由 RunAccountTask 记录日志。
 		summary, err := c.RunAccountTask(runCtx, accountID, taskType)
 		group.finish(key, summary, err)
-		finished <- outcome{summary: summary, err: err}
 	}()
-	// timer 限制调用方的等待时间，返回前停止。
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case result := <-finished: // result 是等待时间内完成的最终结果。
-		return result.summary, result.err
-	case <-ctx.Done():
-		return AccountTaskSummary{TaskType: taskType, InProgress: true}, ctx.Err()
-	case <-timer.C:
-		return AccountTaskSummary{TaskType: taskType, InProgress: true, Message: "任务已转入后台执行，关闭页面不影响"}, nil
-	}
+	return AccountTaskSummary{TaskType: taskType, InProgress: true, Message: "任务已在后台执行，关闭页面不影响"}, nil
 }
 
 // accountTaskSlots 保证同一账号同一时刻只有一个账号任务（评价、擦亮、求花）访问平台。

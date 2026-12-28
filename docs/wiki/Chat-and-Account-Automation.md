@@ -76,7 +76,7 @@ The same dialog has an "自动求小红花" (request red flowers) switch, off by
 
 ## Manual runs
 
-Review Now, Request Flowers Now and Refresh Now all run in the background. A run that finishes within 20 seconds shows its result directly; otherwise the page shows that it is running and reports the result when it ends. Closing the dialog or reloading the page does not stop it, and the same task is not started twice while it is running. Reviews, flower requests and refreshes for one account run one at a time: a task clicked while another is running waits in a queue, and scheduled tasks wait for a later scan.
+Review Now, Request Flowers Now and Refresh Now all run in the background. The click returns immediately; the page shows that the task is running and reports the result when it ends. Closing the dialog or reloading the page does not stop it, and the same task is not started twice while it is running. Reviews, flower requests and refreshes for one account run one at a time: a task clicked while another is running waits in a queue, and scheduled tasks wait for a later scan.
 
 ## Daily listing refresh
 
@@ -85,13 +85,15 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - Execution time uses Beijing Time.
 - Each account runs at most once per day.
 - The default time is `03:00`; adjust it in `HH:mm` format.
-- The backend reads the product list and refreshes products one by one, currently up to 20 products per page and 20 pages.
+- Xianyu refreshes the whole account at once: refreshing any one listed product refreshes all of them. The backend therefore refreshes one locally synced product directly. Only when there is no local product, or that product fails (for example it was sold or taken down), does it read the first page of the product list from Xianyu and try other products, up to 3 more.
 - Refresh Now triggers a manual run, but idempotency skips it when that account has already succeeded today.
-- Products are 5–6 seconds apart, so a large shop takes a while. The page shows how many are done, and reopening the dialog shows the progress again.
-- If the service stops, restarts or crashes during a run, the run continues automatically the same day with only the remaining products; a normal stop does not use up a retry. A manual run that fails for an ordinary reason also continues automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
-- The page shows the last completion time, and after a manual run a summary of discovered items, successes, failures, and skips.
+- A run usually needs one request and finishes within seconds; when more are needed they are 5–6 seconds apart. A platform security check or an expired login stops the run immediately, without reading the product list.
+- If the service stops, restarts or crashes during a run, the run is retried automatically the same day; a normal stop does not use up a retry. A manual run that fails for an ordinary reason is also retried automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
+- The page shows the last completion time. After a manual run it shows `已擦亮账号全部商品` (all products of the account refreshed), or the reason for the failure.
 
-Partial failures record their reasons and become retryable; a retry only requests the products that have not succeeded yet. Do not infer that every product succeeded from the button response; inspect the run result.
+To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply to the product-list and refresh requests (credentials removed, long replies truncated), and `商品擦亮结果` says whether the requested product was refreshed now (`本次擦亮`), had already been refreshed today (`今天已擦亮`) or failed (`失败`).
+
+Failures record their reasons and become retryable. The button response only means the run has started; check the run result.
 
 ## Boundary with transaction automation
 

@@ -37,15 +37,13 @@ type AccountTaskSettings struct {
 
 // AccountTaskRun 用于本次流程后续判断的账号任务运行
 type AccountTaskRun struct {
-	ID       int64  `json:"id"`
-	RunKey   string `json:"run_key"`
-	CookieID string `json:"account_id"`
-	TaskType string `json:"task_type"`
-	TargetID string `json:"target_id"`
-	RunDate  string `json:"run_date"`
-	Status   string `json:"status"`
-	// TotalCount 是本次运行发现的目标总数；尚未取得目标列表或任务不记录时为 0。
-	TotalCount   int    `json:"total_count"`
+	ID           int64  `json:"id"`
+	RunKey       string `json:"run_key"`
+	CookieID     string `json:"account_id"`
+	TaskType     string `json:"task_type"`
+	TargetID     string `json:"target_id"`
+	RunDate      string `json:"run_date"`
+	Status       string `json:"status"`
 	SuccessCount int    `json:"success_count"`
 	FailedCount  int    `json:"failed_count"`
 	ErrorMessage string `json:"error_message"`
@@ -434,7 +432,7 @@ func (s *AccountTaskStore) RecentRuns(ctx context.Context, cookieID string, limi
 		limit = 20
 	}
 	// rows、err 用于本次流程后续判断的rows、err
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_key,cookie_id,task_type,target_id,run_date,status,total_count,success_count,failed_count,
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_key,cookie_id,task_type,target_id,run_date,status,success_count,failed_count,
 		error_message,attempt_count,next_retry_at,started_at,finished_at FROM account_task_runs WHERE cookie_id=? ORDER BY id DESC LIMIT ?`, cookieID, limit)
 	if err != nil {
 		return nil, err
@@ -447,7 +445,7 @@ func (s *AccountTaskStore) RecentRuns(ctx context.Context, cookieID string, limi
 		var row AccountTaskRun
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&row.ID, &row.RunKey, &row.CookieID, &row.TaskType, &row.TargetID, &row.RunDate,
-			&row.Status, &row.TotalCount, &row.SuccessCount, &row.FailedCount, &row.ErrorMessage, &row.AttemptCount, &row.NextRetryAt,
+			&row.Status, &row.SuccessCount, &row.FailedCount, &row.ErrorMessage, &row.AttemptCount, &row.NextRetryAt,
 			&row.StartedAt, &row.FinishedAt); err != nil {
 			return nil, err
 		}

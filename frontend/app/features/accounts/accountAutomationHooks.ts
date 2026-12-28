@@ -4,8 +4,8 @@ import { getAccountTaskSettings,listAccountTaskRuns,runAccountTask,updateAccount
 import { accountTaskErrorMessage,accountTaskLabels,accountTaskState,accountTaskTypes,buildAccountTaskDefaults,canStartAccountTask,isAccountTaskAbortError,isCurrentAccountTaskRequest } from './accountAutomationState';
 import type { AccountAutomationOptions,AccountAutomationState,AccountTaskType,BackgroundTasks } from './accountAutomationTypes';
 
-// taskPollIntervalMs 是后台任务进度的刷新间隔；只读取本地运行记录。
-const taskPollIntervalMs = 3_000;
+// taskPollIntervalMs 是后台任务状态的刷新间隔；只读取本地运行记录。
+const taskPollIntervalMs = 1_000;
 
 /** AccountAutomation Hook 的完整返回值。 */
 export type UseAccountAutomationResult = AccountAutomationState & {
@@ -37,12 +37,12 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   // saved 表示最近一次手动保存已成功且之后草稿未再改动。
   const [saved, setSaved] = useState(false);
-  // background 保存正在后台执行的任务及其进度。
+  // background 保存正在后台执行的任务。
   const [background, setBackground] = useState<BackgroundTasks>({});
   // taskWatch 在每次任务转入后台时生成新对象，用于重新开始跟踪。
   const [taskWatch, setTaskWatch] = useState<object | null>(null);
   // following 保存需要展示最终结果的任务：由本次点击触发，或曾观察到正在执行；切换账号时清空。
-  const following = useRef<{ /** accountId 是跟踪所属账号。 */ accountId: string; /** types 是正在跟踪的任务类型。 */ types: Set<AccountTaskType> }>({ accountId: account.id, types: new Set() });
+  const following = useRef<{ /** accountId 是跟踪所属账号。 */ accountId: string; /** types 是正在跟踪的任务类型及其是否为手动触发。 */ types: Map<AccountTaskType, boolean> }>({ accountId: account.id, types: new Map() });
   // onSavedRef 保存最新的页面同步回调，避免父组件重渲染时重启进度跟踪。
   const onSavedRef = useRef(onSaved);
   useEffect(/* 当前回调在渲染提交后同步最新回调。 */ () => { onSavedRef.current = onSaved; }, [onSaved]);
@@ -85,26 +85,26 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
     const controller = new AbortController();
     // timer 是下一次刷新的定时器。
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (following.current.accountId !== account.id) following.current = { accountId: account.id, types: new Set() };
+    if (following.current.accountId !== account.id) following.current = { accountId: account.id, types: new Map() };
     // types 是当前账号正在跟踪的任务类型。
     const types = following.current.types;
-    setBackground(Object.fromEntries([...types].map(/* type 是刚转入后台的任务类型。 */ type => [type, { total: 0, success: 0, failed: 0 }])));
+    setBackground(Object.fromEntries([...types.keys()].map(/* type 是刚转入后台的任务类型。 */ type => [type, true])));
     /** 读取一次状态；读取失败时，正在跟踪的任务会在下个周期重试。 */
     const poll = async (): Promise<void> => {
       try {
         // response 是本地运行记录与手动任务状态。
         const response = await listAccountTaskRuns(account.id, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        // next 收集仍在执行的任务进度。
+        // next 收集仍在执行的任务。
         const next: BackgroundTasks = {};
         // finished 表示本次读取发现有跟踪中的任务结束。
         let finished = false;
         for (const taskType /* taskType 是当前检查的任务类型。 */ of accountTaskTypes) {
           // state 是该任务的后台状态。
-          const state = accountTaskState(response, taskType);
+          const state = accountTaskState(response, taskType, types.get(taskType) === true);
           if (state.kind === 'running') {
-            types.add(taskType);
-            next[taskType] = state.progress;
+            types.set(taskType, state.manual);
+            next[taskType] = true;
             continue;
           }
           if (!types.delete(taskType)) continue;
@@ -197,7 +197,7 @@ export const useAccountAutomation = ({ account, onSaved }: AccountAutomationOpti
       if (!isCurrentAccountTaskRequest(requestSequence.current, sequence, controller.signal)) return;
       if (result.summary.in_progress) {
         // 任务已在后台执行，由进度跟踪负责结束后的结果与设置刷新。
-        following.current.types.add(taskType);
+        following.current.types.set(taskType, true);
         setTaskWatch({});
         return;
       }

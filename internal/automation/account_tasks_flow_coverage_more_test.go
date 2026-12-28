@@ -46,11 +46,13 @@ type accountTaskFlowRepository struct {
 	// pausedAfter 大于 0 时，从第 pausedAfter+1 次状态检查起报告账号已暂停；statusChecks 统计检查次数。
 	pausedAfter  int
 	statusChecks int
-	// progress、progressErr 保存续跑进度及读取错误；saveProgressErr、interruptErr 是进度与中断写入错误。
-	progress        db.AccountTaskProgress
-	progressErr     error
-	saveProgressErr error
-	interruptErr    error
+	// runStatus、runStatusErr 保存运行状态及读取错误；interruptErr 是中断写入错误。
+	runStatus    string
+	runStatusErr error
+	interruptErr error
+	// localItemID、localItemErr 是本地在售商品及读取错误。
+	localItemID  string
+	localItemErr error
 	// resumable、resumableErr 保存待续跑账号及查询错误。
 	resumable    []string
 	resumableErr error
@@ -118,14 +120,14 @@ func (repository *accountTaskFlowRepository) FinishRun(context.Context, string, 
 	return finishErr
 }
 
-// RunProgress 返回测试预置的续跑进度。
-func (repository *accountTaskFlowRepository) RunProgress(context.Context, string) (db.AccountTaskProgress, error) {
-	return repository.progress, repository.progressErr
+// LatestActiveItemID 返回测试预置的本地商品。
+func (repository *accountTaskFlowRepository) LatestActiveItemID(context.Context, string) (string, error) {
+	return repository.localItemID, repository.localItemErr
 }
 
-// SaveRunProgress 返回测试预置的进度写入错误。
-func (repository *accountTaskFlowRepository) SaveRunProgress(context.Context, string, int, int, []string) error {
-	return repository.saveProgressErr
+// RunStatus 返回测试预置的运行状态。
+func (repository *accountTaskFlowRepository) RunStatus(context.Context, string) (string, error) {
+	return repository.runStatus, repository.runStatusErr
 }
 
 // InterruptRun 返回测试预置的中断写入错误。
@@ -234,8 +236,8 @@ func (client *accountTaskFlowClient) RateBuyer(context.Context, string, string, 
 	return client.rateResult, nil
 }
 
-// FetchAllItems 返回测试预置的商品列表。
-func (client *accountTaskFlowClient) FetchAllItems(context.Context, string, int, int) (*mtop.ItemListResult, error) {
+// FetchItemsPage 返回测试预置的商品列表。
+func (client *accountTaskFlowClient) FetchItemsPage(context.Context, string, int, int) (*mtop.ItemListResult, error) {
 	if client.itemErr != nil {
 		return nil, client.itemErr
 	}

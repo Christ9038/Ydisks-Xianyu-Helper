@@ -709,7 +709,8 @@ paths:
       operationId: itemPolish
       summary: 擦亮商品·主接口（mtop.taobao.idle.item.polish）
       description: |
-        擦亮单个商品。**后台批量任务**，必须标记后台节流（≥5s），遇风控 / Session 失效立即终止整批。
+        请求任一在售商品即擦亮该账号的全部商品（2026-12-28 真机核实，`data.exposureItems` 列出这些商品），不要逐个商品请求。
+        **后台任务**，必须标记后台节流（≥5s），遇风控 / Session 失效立即终止。
         主接口失败（非"今天已擦亮"、非风控 / Session 失效）时改调备用接口
         `/h5/mtop.idle.item.polish/1.0/`。以下情形视为成功："商品今天已经擦亮"类重复擦亮码
         （`IDLEITEM_POLISH_AGAIN`、`POLISH_DUPLICATE`、文案含"已经擦亮"/"一天只能擦亮一次"）。

@@ -41,6 +41,8 @@ type AccountTaskResult struct {
 	Success        bool
 	Message        string
 	UpdatedCookies string
+	// AlreadyDone 表示平台回答该动作今天已经完成（目前仅擦亮），本次请求没有产生新的效果。
+	AlreadyDone bool
 }
 
 // FetchPendingRateOrders 封装FetchPendingRate订单列表业务协调。
@@ -190,7 +192,7 @@ func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) 
 		return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
 	}
 	if duplicatePolishError(err) {
-		return &AccountTaskResult{Success: true, Message: "商品今天已经擦亮", UpdatedCookies: updated}, nil
+		return &AccountTaskResult{Success: true, AlreadyDone: true, Message: "商品今天已经擦亮", UpdatedCookies: updated}, nil
 	}
 	// 会话失效、风控验证或签名 Token 重试耗尽都与具体接口无关，备用接口必然同样失败，再请求只会加重平台压力。
 	if IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
@@ -213,7 +215,7 @@ func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) 
 		return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: backupUpdated}, nil
 	}
 	if duplicatePolishError(backupErr) {
-		return &AccountTaskResult{Success: true, Message: "商品今天已经擦亮", UpdatedCookies: backupUpdated}, nil
+		return &AccountTaskResult{Success: true, AlreadyDone: true, Message: "商品今天已经擦亮", UpdatedCookies: backupUpdated}, nil
 	}
 	return nil, fmt.Errorf("擦亮主接口失败: %v；备用接口失败: %w", primaryErr, backupErr)
 }
@@ -388,7 +390,10 @@ func (c *ClientImpl) accountTaskRequestOnce(ctx context.Context, cookiesStr, end
 	}
 	// resp、err 用于本次流程后续判断的resp、err
 	resp, err := c.httpClientWithTimeout(25 * time.Second).Do(req)
+	// itemID 是请求针对的商品，非商品类请求为空。
+	itemID, _ := data["itemId"].(string)
 	if err != nil {
+		c.logPlatformResponse(ctx, api, itemID, nil, nil, err)
 		return nil, cookiesStr, err
 	}
 	defer resp.Body.Close()
@@ -396,6 +401,7 @@ func (c *ClientImpl) accountTaskRequestOnce(ctx context.Context, cookiesStr, end
 	updated := absorbMTopResponseCookies(ctx, cookiesStr, resp)
 	// raw、err 用于本次流程后续判断的raw、err
 	raw, err := readMTopBody(resp)
+	c.logPlatformResponse(ctx, api, itemID, resp, raw, err)
 	if err != nil {
 		return nil, updated, c.mtopResponseFailureWithCause(api, resp.StatusCode, nil, "读取响应失败", err)
 	}

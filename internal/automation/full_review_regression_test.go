@@ -234,15 +234,15 @@ func TestReviewRequestSkipsReviewedOrder(t *testing.T) {
 	}
 }
 
-// TestPolishStopsWhenAccountPaused 验证擦亮途中暂停账号会立即停止后续商品。
+// TestPolishStopsWhenAccountPaused 验证首个商品失败后账号已暂停时，不再尝试下一个商品。
 func TestPolishStopsWhenAccountPaused(t *testing.T) {
 	// repository 在第一件商品之后报告账号已暂停。
 	repository := &accountTaskFlowRepository{immediateClaimed: true, value: "cookie", pausedAfter: 1}
-	// client 返回三件在售商品并让每次擦亮成功。
-	client := &accountTaskFlowClient{itemResult: &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "1"}, {ID: "2"}, {ID: "3"}}}, polishResult: &mtop.AccountTaskResult{Success: true}}
+	// client 返回三件在售商品并让每次擦亮失败。
+	client := &accountTaskFlowClient{itemResult: &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "1"}, {ID: "2"}, {ID: "3"}}}, polishResult: &mtop.AccountTaskResult{Message: "商品暂不可擦亮"}}
 	// summary、err 是被中止的擦亮结果。
 	summary, err := newAccountTaskFlowCoordinator(repository, client).runAutoPolish(context.Background(), db.AccountTaskSettings{CookieID: "account"}, time.Now(), true)
-	if err == nil || summary.Success != 1 || repository.markPolishCalls != 0 {
+	if err == nil || !strings.Contains(err.Error(), "已暂停") || summary.Success != 0 || repository.markPolishCalls != 0 {
 		t.Fatalf("暂停后应停止: summary=%+v err=%v", summary, err)
 	}
 }
