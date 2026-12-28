@@ -2,11 +2,11 @@ package adapter
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
 	"xianyu-go/internal/db"
+	"xianyu-go/internal/notify"
 )
 
 // capturedRefundAlert 记录一次退款/取消人工介入通知调用的关键参数。
@@ -35,6 +35,16 @@ type capturedRefundAlert struct {
 type recordingRefundNotifier struct {
 	// alerts 接收异步协程发出的通知参数。
 	alerts chan capturedRefundAlert
+	// refunds 接收异步协程发出的退款通知。
+	refunds chan notify.OrderRefundNotice
+	// refundErr 是模拟的退款通知入队错误，只在没有在途协程时修改。
+	refundErr error
+}
+
+// NotifyOrderRefund 记录退款通知并返回预设的入队错误。
+func (n *recordingRefundNotifier) NotifyOrderRefund(_ context.Context, notice notify.OrderRefundNotice) error {
+	n.refunds <- notice
+	return n.refundErr
 }
 
 // NotifyManualIntervention 记录通知参数并投递到测试 channel。
@@ -70,7 +80,7 @@ func TestOrderRefundObserverNotificationAndFallback(t *testing.T) {
 		t.Fatalf("预置订单失败: %v", err)
 	}
 	// recorder 收集异步观察者发出的通知。
-	recorder := &recordingRefundNotifier{alerts: make(chan capturedRefundAlert, 2)}
+	recorder := &recordingRefundNotifier{alerts: make(chan capturedRefundAlert, 2), refunds: make(chan notify.OrderRefundNotice, 2)}
 	// observer 验证传入 nil lifecycleCtx 时可安全回退到 context.Background()。
 	observer := NewOrderRefundObserver(context.Background(), store, recorder, nil)
 	observer(db.OrderStatusChange{
@@ -78,25 +88,18 @@ func TestOrderRefundObserverNotificationAndFallback(t *testing.T) {
 		CookieID:  "cid",
 		OldStatus: "shipped",
 		NewStatus: "refunding",
+		Version:   3,
 	})
 
 	// 等待异步通知到达。
 	select {
 	// alert 保存异步投递的通知参数快照。
-	case alert := <-recorder.alerts:
-		if alert.triggerType != "order_refund" {
-			t.Fatalf("triggerType 错误：got %q", alert.triggerType)
+	case alert := <-recorder.refunds:
+		if alert.IdempotencyKey != "refund:202600001234:refunding:v3" || alert.AccountID != "cid" || alert.OrderID != "202600001234" || alert.Title != "订单退款中" {
+			t.Fatalf("退款通知标识错误：%+v", alert)
 		}
-		if alert.idempotencyKey != "refund:202600001234:refunding" {
-			t.Fatalf("幂等键错误：got %q", alert.idempotencyKey)
-		}
-		if alert.itemID != "item-99" || alert.buyerID != "buyer-77" {
+		if alert.ItemID != "item-99" || alert.BuyerID != "buyer-77" || alert.Amount != "42.50" {
 			t.Fatalf("未能从订单重读补齐事实：%+v", alert)
-		}
-		if !strings.Contains(alert.reason, "item-99") || !strings.Contains(alert.reason, "buyer-77") ||
-			!strings.Contains(alert.reason, "¥42.50") || !strings.Contains(alert.reason, "1234") ||
-			!strings.Contains(alert.reason, "退款中") {
-			t.Fatalf("通知正文缺少关键字段：got %q", alert.reason)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("等待退款通知超时")

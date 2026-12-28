@@ -379,7 +379,10 @@ func TestAPIRefundCheckerNewRefundCardCallsAgain(t *testing.T) {
 		t.Fatalf("间隔内的不同消息 ID 不应重新回调，实际 %d 次", calls)
 	}
 	clock = clock.Add(time.Duration(db.RefundCheckRenewGapSeconds+1) * time.Second)
-	checker.Handle(context.Background(), second)
+	// third 是买家重新申请产生的新卡片；已合并的 second 重推不算新的申请。
+	third := refundTask()
+	third.Raw = map[string]any{"1": map[string]any{"3": "msg-3"}}
+	checker.Handle(context.Background(), third)
 
 	if atomic.LoadInt32(&calls) != 2 {
 		t.Fatalf("两次退款申请应各回调一次，实际 %d 次", calls)
@@ -391,8 +394,70 @@ func TestAPIRefundCheckerNewRefundCardCallsAgain(t *testing.T) {
 	admin, _ := s.Users.GetByUsername(context.Background(), "admin")
 	// checks 是保存的回调记录。
 	checks, err := s.RefundChecks.ListByOrders(context.Background(), admin.ID, []string{"order-r1"})
-	if err != nil || len(checks) != 1 || checks[0].Status != db.RefundCheckNotRefundable || checks[0].EventKey != "msg-2" || checks[0].Attempts != 1 {
+	if err != nil || len(checks) != 1 || checks[0].Status != db.RefundCheckNotRefundable || checks[0].EventKey != "msg-3" || checks[0].Attempts != 1 {
 		t.Fatalf("记录应反映最新一次退款申请: %+v err=%v", checks, err)
+	}
+}
+
+// TestAPIRefundCheckerReapplyAfterNotRefundable 验证被判定不可退的买家很快重新申请会按新结论处理，旧卡片重推不会再回调或覆盖结论。
+func TestAPIRefundCheckerReapplyAfterNotRefundable(t *testing.T) {
+	// calls 统计退款接口收到的请求数。
+	var calls int32
+	// server 依次返回不可退款、接口故障、可以退款。
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch atomic.AddInt32(&calls, 1) {
+		case 1:
+			_, _ = writer.Write([]byte(`{"refundable":false,"message":"请先解绑"}`))
+		case 2:
+			writer.WriteHeader(http.StatusInternalServerError)
+		default:
+			_, _ = writer.Write([]byte(`{"refundable":true,"message":"已解绑，可以退款"}`))
+		}
+	}))
+	defer server.Close()
+	// s、cleanup 是带售出记录的测试夹具。
+	s, cleanup, _ := refundFixture(t, fmt.Sprintf(`,"refund":{"enabled":true,"url":%q}`, server.URL))
+	defer cleanup()
+	// replies 记录回复买家的消息。
+	replies := &fakeRefundReplies{}
+	// checker 是使用本地测试服务器客户端的退款处理器。
+	checker := newAPIRefundChecker(s, replies, nil)
+	checker.client = server.Client()
+	// clock 是可推进的当前时间。
+	clock := time.Unix(1_800_000_000, 0)
+	checker.now = func() time.Time { return clock }
+	// handle 投递一张退款卡片并断言累计回调次数。
+	handle := func(step, messageID string, want int32) {
+		t.Helper()
+		// task 是带指定消息 ID 的退款卡片。
+		task := refundTask()
+		task.Raw = map[string]any{"1": map[string]any{"3": messageID}}
+		checker.Handle(context.Background(), task)
+		if // got 是累计回调次数。
+		got := atomic.LoadInt32(&calls); got != want {
+			t.Fatalf("%s：回调次数=%d want %d", step, got, want)
+		}
+	}
+	handle("首次申请", "msg-1", 1)
+	clock = clock.Add(5 * time.Second)
+	handle("几乎同时到达的重复卡片", "msg-1b", 1)
+	clock = clock.Add(31 * time.Second)
+	handle("窗口过后重推已合并的卡片", "msg-1b", 1)
+	handle("重新申请但接口故障", "msg-2", 2)
+	handle("故障后同一卡片重试", "msg-2", 3)
+	clock = clock.Add(time.Minute)
+	handle("重推第一张卡片", "msg-1", 3)
+	handle("重推已合并的卡片", "msg-1b", 3)
+	handle("重推最新卡片", "msg-2", 3)
+	if len(replies.sent) != 2 || replies.sent[1].Text != "已解绑，可以退款" {
+		t.Fatalf("重新申请应按新结论回复买家一次: %+v", replies.sent)
+	}
+	// admin 是读取记录所需的用户。
+	admin, _ := s.Users.GetByUsername(context.Background(), "admin")
+	// checks 是保存的回调记录。
+	checks, err := s.RefundChecks.ListByOrders(context.Background(), admin.ID, []string{"order-r1"})
+	if err != nil || len(checks) != 1 || checks[0].Status != db.RefundCheckRefundable || checks[0].EventKey != "msg-2" {
+		t.Fatalf("记录应保持最新申请的结论: %+v err=%v", checks, err)
 	}
 }
 

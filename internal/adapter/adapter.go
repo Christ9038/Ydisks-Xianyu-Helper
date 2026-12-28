@@ -85,6 +85,8 @@ type Adapter struct {
 	soldItemRelist func(ctx context.Context, accountID, itemID, orderID string)
 	// refundChecker 在买家发起退款时回调 API 卡退款接口；仅在进程组合期注入，nil 表示不处理退款事件。
 	refundChecker *apiRefundChecker
+	// orderRefunds 在收到买家退款申请卡片时发送退款通知；仅在进程组合期注入，nil 表示不通知。
+	orderRefunds *OrderRefundDispatcher
 	// requestIdentity 在收到对方新消息后请求补全会话昵称和头像，立即返回；仅在进程组合期注入，nil 表示不补全。
 	requestIdentity func(accountID, chatID string)
 
@@ -259,6 +261,7 @@ func NewRuntimeBundle(store *db.Store, bm *browser.Manager, logger *slog.Logger,
 	// orderRefunds 随运行时一并构造，由组合根登记为生命周期组件（Start 注入根 Context，关闭时 Join）。
 	orderRefunds := NewOrderRefundDispatcher(store, notifier, logger)
 	store.Orders.SetStatusObserver(orderRefunds.Observe)
+	runtimeAdapter.orderRefunds = orderRefunds
 	return &RuntimeBundle{
 		Adapter:         runtimeAdapter,
 		Manager:         manager,

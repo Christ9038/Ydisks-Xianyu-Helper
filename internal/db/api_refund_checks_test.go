@@ -126,25 +126,29 @@ func TestMultiDB_APIRefundChecks(t *testing.T) {
 				t.Fatalf("空订单列表应返回空 len=%d err=%v", len(empty), err)
 			}
 
-			// renewed 模拟同一退款的另一条通知（消息 ID 不同）：间隔不足时视为同一次申请，不得重新回调。
+			// renewed 是调用方判定为新申请的另一张退款卡片，应立即取代已有结论。
 			renewed := second
-			renewed.EventKey = "msg-2"
-			if claimed, err = s.RefundChecks.Claim(ctx, renewed, 3001+RefundCheckRenewGapSeconds-1); err != nil || claimed {
-				t.Fatalf("间隔内的不同消息 ID 不得重新领取 claimed=%v err=%v", claimed, err)
+			renewed.EventKey = "msg-1"
+			// renewAt 是买家再次发起退款的时间。
+			renewAt := int64(3010)
+			if claimed, err = s.RefundChecks.Claim(ctx, renewed, renewAt-1); err != nil || !claimed {
+				t.Fatalf("新的退款卡片应重新领取 claimed=%v err=%v", claimed, err)
 			}
-			// renewAt 是间隔足够后买家再次发起退款的时间。
-			renewAt := int64(3002 + RefundCheckRenewGapSeconds)
+			// interrupted 是中断遗留的 pending 对应的领取，被更新的卡片取代后不得写回结论。
+			interrupted := renewed
+			renewed.EventKey = "msg-2"
 			if claimed, err = s.RefundChecks.Claim(ctx, renewed, renewAt); err != nil || !claimed {
-				t.Fatalf("间隔足够后新的退款卡片应重新领取 claimed=%v err=%v", claimed, err)
+				t.Fatalf("遗留的 pending 应可被新卡片取代 claimed=%v err=%v", claimed, err)
+			}
+			if finish(interrupted, renewAt-1, RefundCheckRefundable, "", renewAt+1) {
+				t.Fatal("被取代的调用不得写入结论")
 			}
 			if claimed, err = s.RefundChecks.Claim(ctx, renewed, renewAt+1); err != nil || claimed {
 				t.Fatalf("同一卡片重复推送不得再次领取 claimed=%v err=%v", claimed, err)
 			}
-			// other 是回调进行中又到达的另一张卡片，不得打断正在进行的回调。
-			other := second
-			other.EventKey = "msg-3"
-			if claimed, err = s.RefundChecks.Claim(ctx, other, renewAt+2); err != nil || claimed {
-				t.Fatalf("进行中的回调不得被新卡片打断 claimed=%v err=%v", claimed, err)
+			// second 没有消息 ID，无法证明是新申请，不得取代现有记录。
+			if claimed, err = s.RefundChecks.Claim(ctx, second, renewAt+2); err != nil || claimed {
+				t.Fatalf("没有消息 ID 的卡片不得取代现有记录 claimed=%v err=%v", claimed, err)
 			}
 			// late 是上一轮领取迟到的发送状态，不得落到新的领取上。
 			if err = s.RefundChecks.SetMessageStatus(ctx, done, RefundMessageFailed, renewAt+3); err != nil {

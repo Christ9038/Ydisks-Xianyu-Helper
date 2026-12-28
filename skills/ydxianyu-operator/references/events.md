@@ -31,6 +31,7 @@ headless Agent 需要预先授权它运行 `ydxianyu-cli`；写操作权限由�
 | 类型 | 建议动作 |
 | --- | --- |
 | `automation.needs_review` | 读 `automation issues` 与订单现状，给人工处理建议 |
+| `order.refund` | 买家申请退款、订单退款中或已付款订单取消；读订单与会话后通知人工，不要代为同意退款 |
 | `order.created_processed` / `order.paid_processed` / `order.reviewed_processed` / `order.review_request_processed` | 对应自动化已执行完，按需用 `automation audit` 核对结果 |
 | `order.delivery_result` / `order.manual_delivery` | 核对结果，失败时升级 |
 | `chat.unanswered` | 读会话后回复或升级；空内容规则造成的静默和人工介入期内不会推送 |

@@ -23,6 +23,8 @@ type OrderStatusChange struct {
 	Amount string
 	// Quantity 保存本次写入携带的购买数量，供通知正文使用。
 	Quantity string
+	// Version 是本次写入后的订单版本；同一订单每次写入都不同，用于区分先后两次进入同一状态。
+	Version int
 }
 
 // OrderStatusObserver 接收订单状态迁移回调。
@@ -41,8 +43,8 @@ func (o *Orders) SetStatusObserver(observer OrderStatusObserver) {
 }
 
 // notifyOrderStatusChange 在订单写入并提交成功后判断是否进入退款或取消态并触发观察者。
-// 仅当旧状态已存在（非空且归一化后非 unknown）且新状态从非退款态进入退款或取消态时回调，
-// 避免首次同步导入的历史退款/取消订单产生误报。
+// 旧状态已知时，进入退款中或已取消（含退款中变为已取消）都会回调；
+// 首次同步的订单没有已知旧状态，可能是历史退款，不回调。
 func (o *Orders) notifyOrderStatusChange(change OrderStatusChange) {
 	if o == nil {
 		return
@@ -60,20 +62,20 @@ func (o *Orders) notifyOrderStatusChange(change OrderStatusChange) {
 	observer(change)
 }
 
-// orderEnteredRefundOrCancel 判断状态迁移是否构成首次进入退款中或已取消状态。
-// 旧状态必须非空且归一化后不属于 unknown、refunding、cancelled；新状态须归一化为 refunding 或 cancelled。
+// orderEnteredRefundOrCancel 判断状态迁移是否构成进入退款中或已取消状态。
+// 旧状态必须已知且未取消；退款中只有变为已取消才算新的进展。
 func orderEnteredRefundOrCancel(oldStatus, newStatus string) bool {
 	if strings.TrimSpace(oldStatus) == "" {
 		return false
 	}
 	// from 保存归一化后的迁移前状态语义。
 	from := NormalizeOrderStatus(oldStatus)
-	if from == "unknown" || from == "refunding" || from == "cancelled" {
+	if from == "unknown" || from == "cancelled" {
 		return false
 	}
 	// to 保存归一化后的迁移后状态语义。
 	to := NormalizeOrderStatus(newStatus)
-	return to == "refunding" || to == "cancelled"
+	return to == "cancelled" || (to == "refunding" && from != "refunding")
 }
 
 // RefundOrCancelStatusLabel 返回退款中或已取消状态的中文展示名；其他状态返回空串。

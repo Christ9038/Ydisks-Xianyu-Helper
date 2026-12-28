@@ -54,6 +54,8 @@ func eventLabel(eventType string) string {
 		return "新消息"
 	case EventViolationDetected:
 		return "违规通知"
+	case EventOrderRefund:
+		return "退款通知"
 	case EventChatUnanswered:
 		return "未回复消息"
 	case EventPublishBatchFinished:
