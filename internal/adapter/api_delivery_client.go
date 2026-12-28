@@ -49,12 +49,18 @@ type apiDeliveryClient struct {
 	clientOnce sync.Once
 }
 
+// newAPIDeliveryHTTPClient 让响应头等待覆盖最大 60 秒配置，每次请求由自身上下文提前截止。
+// 沿用默认出站策略及 10 秒拨号和 TLS 握手限制。
+func newAPIDeliveryHTTPClient() *http.Client {
+	return netguard.PolicyHTTPClientWithTimeouts(nil, 0, 60*time.Second, 10*time.Second)
+}
+
 // newAPIDeliveryClient 创建 API 发货适配器。
 func newAPIDeliveryClient(store *db.Store, logger *slog.Logger) automation.APICardFetcher {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &apiDeliveryClient{store: store, logger: logger, client: netguard.ConfiguredHTTPClient(0)}
+	return &apiDeliveryClient{store: store, logger: logger, client: newAPIDeliveryHTTPClient()}
 }
 
 // NewAPICardTester 创建卡密 API 测试适配器；它与自动发货共享出站策略但不会执行重试或写入库存。
@@ -62,7 +68,7 @@ func NewAPICardTester(store *db.Store, logger *slog.Logger) cardsapp.APIRequestT
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &apiDeliveryClient{store: store, logger: logger, client: netguard.ConfiguredHTTPClient(0)}
+	return &apiDeliveryClient{store: store, logger: logger, client: newAPIDeliveryHTTPClient()}
 }
 
 // Test 发送一次不带真实订单数据的 API 测试请求，并返回状态和响应结构诊断。
@@ -435,11 +441,11 @@ func xmlEscape(value string) string {
 // httpClient 返回 API 发货共享的出站客户端；客户端策略会在每次请求时读取运行时开关。
 func (c *apiDeliveryClient) httpClient() *http.Client {
 	if c == nil {
-		return netguard.ConfiguredHTTPClient(0)
+		return newAPIDeliveryHTTPClient()
 	}
 	c.clientOnce.Do(func() {
 		if c.client == nil {
-			c.client = netguard.ConfiguredHTTPClient(0)
+			c.client = newAPIDeliveryHTTPClient()
 		}
 	})
 	return c.client

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -412,6 +413,23 @@ func TestAPIDeliveryClientLogsHostOnlyWithStatusAndDuration(t *testing.T) {
 	for _, leaked := range []string{"path-secret", "secret-query"} {
 		if strings.Contains(out, leaked) {
 			t.Fatalf("日志泄漏 %q: %s", leaked, out)
+		}
+	}
+}
+
+// TestAPIDeliveryHeaderBudget 验证发货、测试与惰性初始化均覆盖最大配置，拨号策略仍由 netguard 管理。
+func TestAPIDeliveryHeaderBudget(t *testing.T) {
+	// client 遍历真实入口及未预装客户端的两条初始化路径。
+	for _, client := range []*apiDeliveryClient{
+		newAPIDeliveryClient(nil, nil).(*apiDeliveryClient), NewAPICardTester(nil, nil).(*apiDeliveryClient), {}, nil,
+	} {
+		// httpClient 共享传输层，单次截止时间应只由请求上下文给出。
+		httpClient := client.httpClient()
+		// base 只读检查出站策略包装的传输层，与退款回调测试保持一致。
+		base := reflect.ValueOf(httpClient.Transport).FieldByName("base").Elem().Elem()
+		if httpClient.Timeout != 0 || time.Duration(base.FieldByName("ResponseHeaderTimeout").Int()) < 60*time.Second ||
+			time.Duration(base.FieldByName("TLSHandshakeTimeout").Int()) != 10*time.Second {
+			t.Fatal("响应头应覆盖最大 60 秒配置，TLS 握手仍限 10 秒")
 		}
 	}
 }
