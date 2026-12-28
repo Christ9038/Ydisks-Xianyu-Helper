@@ -16,7 +16,11 @@ import (
 
 const (
 	// refundNoticeMergeWindow 是把先后到达的不同退款消息视为同一次申请的时间窗，与退款 API 回调的重领间隔一致。
+	// 买家可能在几分钟内撤销并重新申请，窗口只覆盖几乎同时到达的重复消息。
 	refundNoticeMergeWindow = db.RefundCheckRenewGapSeconds * time.Second
+	// refundStatusConcurrentMerge 是订单状态未知或已是退款中时，卡片提醒后等待并发订单同步的时长。
+	// 它只合并同步提醒，不影响新的退款卡片。
+	refundStatusConcurrentMerge = 10 * time.Minute
 	// refundStatusMergeLimit 是退款消息提醒后等待订单同步报告同一次退款的最长时间；
 	// 超过后不再跳过，避免买家撤销后遗留的登记吞掉以后真正的退款。
 	refundStatusMergeLimit = 24 * time.Hour
