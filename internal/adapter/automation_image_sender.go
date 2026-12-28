@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"time"
 
 	accountmanager "xianyu-go/internal/account"
 	chatapp "xianyu-go/internal/application/chat"
@@ -174,7 +173,7 @@ func downloadAutomationImage(ctx context.Context, rawURL string) ([]byte, string
 		return nil, "", "", fmt.Errorf("创建图片下载请求失败")
 	}
 	// client 只允许访问公网地址，并在重定向时重新校验目标地址，避免 URL 触发 SSRF。
-	client := netguard.ConfiguredHTTPClient(30 * time.Second)
+	client := netguard.ConfiguredImageHTTPClient()
 	// response 和 responseErr 保存远程响应及网络访问错误。
 	response, responseErr := client.Do(request)
 	if responseErr != nil {

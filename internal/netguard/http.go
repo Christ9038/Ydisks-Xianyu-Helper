@@ -98,6 +98,13 @@ func ConfiguredHTTPClient(timeout time.Duration) *http.Client {
 	return policyHTTPClient(defaultOutboundPolicy, timeout, responseHeaderTimeoutFor(timeout), 10*time.Second)
 }
 
+// ConfiguredImageHTTPClient 返回下载用户配置图片地址的策略客户端：整体最多 30 秒，等待响应头最多 10 秒。
+// 图片是静态资源，这里有意不把响应头上限放宽到总超时：批量铺货逐张下载期间不续批次租约，自动化发图逐件下载且
+// 兜底任务总预算只有 90 秒，无响应的图床必须尽快失败，否则会误伤运行中的批次或造成订单只发出一部分。
+func ConfiguredImageHTTPClient() *http.Client {
+	return policyHTTPClient(defaultOutboundPolicy, 30*time.Second, defaultResponseHeaderTimeout, 10*time.Second)
+}
+
 // ConfiguredEndpointHTTPClient 校验用户配置的 HTTP(S) 基础地址并返回策略客户端。
 func ConfiguredEndpointHTTPClient(rawBaseURL string, timeout time.Duration) (*http.Client, error) {
 	// err 表示用户配置地址的格式校验错误；地址不合法时不创建客户端。

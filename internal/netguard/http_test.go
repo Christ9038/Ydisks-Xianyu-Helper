@@ -458,3 +458,14 @@ func TestClientsAlignHeaderTimeoutWithTotalTimeout(t *testing.T) {
 		}
 	}
 }
+
+// TestConfiguredImageHTTPClientFailsFast 验证图片下载整体限 30 秒，但无响应的图床仍在 10 秒内失败。
+func TestConfiguredImageHTTPClientFailsFast(t *testing.T) {
+	// client 是图片下载客户端。
+	client := ConfiguredImageHTTPClient()
+	// transport 是去掉响应体上限包装后的底层传输层。
+	transport := client.Transport.(limitedResponseBodyTransport).base.(*http.Transport)
+	if client.Timeout != 30*time.Second || transport.ResponseHeaderTimeout != 10*time.Second || transport.TLSHandshakeTimeout != 10*time.Second {
+		t.Fatalf("图片下载时限错误：总 %v，响应头 %v，TLS %v", client.Timeout, transport.ResponseHeaderTimeout, transport.TLSHandshakeTimeout)
+	}
+}
