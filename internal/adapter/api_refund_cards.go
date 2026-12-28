@@ -4,10 +4,7 @@ package adapter
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -163,32 +160,4 @@ func (c *apiRefundChecker) storeCards(key refundNoticeKey, cards refundCards) {
 		}
 	}
 	delete(c.cards, oldest)
-}
-
-// refundCardCreatedAt 返回常规帧 1.5 中的平台创建时间，兼容毫秒与秒；新版卡片帧没有该字段或格式无效时返回零值。
-func refundCardCreatedAt(raw map[string]any) time.Time {
-	// envelope 是常规帧的平台消息主体，缺失时读取结果为空。
-	envelope, _ := raw["1"].(map[string]any)
-	// text 是创建时间的十进制整数文本。
-	var text string
-	switch // value 是创建时间的原始值，按实际类型转为文本。
-	value := envelope["5"].(type) {
-	case string:
-		text = strings.TrimSpace(value)
-	case json.Number:
-		text = value.String()
-	case float64:
-		text = strconv.FormatFloat(value, 'f', 0, 64)
-	case int64:
-		text = strconv.FormatInt(value, 10)
-	}
-	// created、err 是解析出的时间戳及解析错误。
-	created, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || created <= 0 {
-		return time.Time{}
-	}
-	if created < 1_000_000_000_000 {
-		return time.Unix(created, 0)
-	}
-	return time.UnixMilli(created)
 }

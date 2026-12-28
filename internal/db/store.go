@@ -59,6 +59,8 @@ type Store struct {
 	TokenRisks *AccountTokenRisks
 	// RefundChecks 保存 API 卡退款回调的领取状态与结论，不含请求模板或响应正文。
 	RefundChecks *APIRefundChecks
+	// RefundNotices 保存每笔订单最近一次退款提醒的登记，用于跨重启去重。
+	RefundNotices *OrderRefundNotices
 	// SecurityViolationWatch 保存安全中心违规轮询的水位，不含任何凭证内容。
 	SecurityViolationWatch *SecurityViolationWatch
 	Renewal                *RenewalStore
@@ -136,6 +138,7 @@ func NewStore(db *sql.DB, dialect Dialect) *Store {
 		Tokens:                 &AccountTokens{DB: db, Dialect: dialect, codec: codec},
 		TokenRisks:             &AccountTokenRisks{DB: db, Dialect: dialect},
 		RefundChecks:           &APIRefundChecks{DB: db, Dialect: dialect},
+		RefundNotices:          &OrderRefundNotices{DB: db, Dialect: dialect},
 		SecurityViolationWatch: &SecurityViolationWatch{DB: db, Dialect: dialect},
 		Renewal:                &RenewalStore{DB: db, Dialect: dialect},
 		LoginLogs:              &AccountLoginLogs{DB: db},

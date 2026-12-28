@@ -144,7 +144,7 @@ func (c *apiRefundChecker) Handle(ctx context.Context, task automation.Task) {
 		return
 	}
 	// eventKey、admitted 是本次回调归属的退款申请及是否需要处理。
-	eventKey, admitted := c.admitCard(ctx, key, ownerID, refundEventKey(task.Raw), refundCardCreatedAt(task.Raw), arrival)
+	eventKey, admitted := c.admitCard(ctx, key, ownerID, refundEventKey(task.Raw), refundEventTime(task.Raw), arrival)
 	if !admitted {
 		return
 	}

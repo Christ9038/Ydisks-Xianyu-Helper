@@ -460,7 +460,7 @@ func deleteCookieTx(ctx context.Context, tx *sql.Tx, cookieID string) error {
 		"account_login_logs",
 		"account_token_risk",
 		"security_violation_watch",
-		"security_violation_seen",
+		"security_violation_seen", "order_refund_notices",
 	} {
 		if // err 用于本次流程后续判断的err
 		_, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE cookie_id=?`, cookieID); err != nil {

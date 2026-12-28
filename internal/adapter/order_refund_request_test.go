@@ -40,7 +40,10 @@ func newRefundRequestFixture(t *testing.T) *refundRequestFixture {
 	}
 	// recorder 使用足够大的缓冲，避免多余通知阻塞协程。
 	recorder := &recordingRefundNotifier{alerts: make(chan capturedRefundAlert, 8), refunds: make(chan notify.OrderRefundNotice, 8)}
-	return &refundRequestFixture{t: t, store: store, recorder: recorder, dispatcher: NewOrderRefundDispatcher(store, recorder, nil)}
+	// dispatcher 不等待重试间隔，验证重试的用例自行设置。
+	dispatcher := NewOrderRefundDispatcher(store, recorder, nil)
+	dispatcher.retryDelays = nil
+	return &refundRequestFixture{t: t, store: store, recorder: recorder, dispatcher: dispatcher}
 }
 
 // card 构造带平台消息 ID 的退款申请事件；messageID 为空时模拟缺少标识的卡片。
@@ -361,10 +364,10 @@ func TestOrderRefundCancelledSplitByPayment(t *testing.T) {
 	// f 是用例夹具。
 	f := newRefundRequestFixture(t)
 	// status 是取消前表示已付款的状态，含数字码。
-	for _, status := range []string{"pending_ship", "2", "shipped", "completed", "partial_success", "partial_pending_finalize"} {
+	for _, status := range []string{"pending_ship", "2", "shipped", "completed", "refunding", "partial_success", "partial_pending_finalize"} {
 		f.dispatcher.Observe(db.OrderStatusChange{OrderID: "order-1", CookieID: "cid", OldStatus: status, NewStatus: "cancelled"})
 		// notice 是当前状态的取消通知。
-		if notice := f.expect(status, 1)[0]; notice.Title != "已付款订单取消" || notice.IdempotencyKey != "refund:order-1:cancelled" {
+		if notice := f.expect(status, 1)[0]; notice.Title != "已付款订单取消" || notice.IdempotencyKey != "refund:order-1:cancelled:v0" {
 			t.Fatalf("取消通知错误：%+v", notice)
 		}
 	}
@@ -397,7 +400,7 @@ func TestOrderRefundRequestLifecycleAndLimit(t *testing.T) {
 	f.dispatcher.now = func() time.Time { current = current.Add(time.Second); return current }
 	// index 是写入登记的序号。
 	for index := range refundNoticeLimit + 1 {
-		f.dispatcher.recordNotice(refundNoticeKey{accountID: "cid", orderID: fmt.Sprint(index)}, "m", 0)
+		f.dispatcher.recordNotice(context.Background(), refundNoticeKey{accountID: "cid", orderID: fmt.Sprint(index)}, "m", time.Time{}, 0)
 	}
 	if len(f.dispatcher.notices) != refundNoticeLimit {
 		t.Fatalf("登记数=%d", len(f.dispatcher.notices))
@@ -405,6 +408,10 @@ func TestOrderRefundRequestLifecycleAndLimit(t *testing.T) {
 	// kept 表示最早的登记是否仍在。
 	if _, kept := f.dispatcher.notices[refundNoticeKey{accountID: "cid", orderID: "0"}]; kept {
 		t.Fatal("应淘汰最早的登记")
+	}
+	// restored 是被淘汰后从数据库读回的登记。
+	if restored := f.dispatcher.loadNotice(context.Background(), refundNoticeKey{accountID: "cid", orderID: "0"}); len(restored.messageIDs) != 1 {
+		t.Fatalf("淘汰的登记应能读回：%+v", restored)
 	}
 	// err 是关闭等待错误。
 	if err := f.dispatcher.WaitContext(context.Background()); err != nil {

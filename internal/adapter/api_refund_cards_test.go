@@ -315,13 +315,13 @@ func TestRefundCardsLimitsAndReadFailure(t *testing.T) {
 	// value 是当前解析的创建时间原值。
 	for _, value := range []any{"1800000000", json.Number("1800000000000"), float64(1_800_000_000_000), int64(1_800_000_000)} {
 		if // got 是解析结果。
-		got := refundCardCreatedAt(map[string]any{"1": map[string]any{"5": value}}); !got.Equal(want) {
+		got := refundEventTime(map[string]any{"1": map[string]any{"5": value}}); !got.Equal(want) {
 			t.Fatalf("创建时间 %v 解析为 %v", value, got)
 		}
 	}
 	// raw 是没有有效创建时间的消息。
 	for _, raw := range []map[string]any{nil, {"1": "id"}, {"1": map[string]any{"5": "bad"}}, {"1": map[string]any{"5": "0"}}} {
-		if !refundCardCreatedAt(raw).IsZero() {
+		if !refundEventTime(raw).IsZero() {
 			t.Fatalf("无效创建时间应返回零值: %v", raw)
 		}
 	}
