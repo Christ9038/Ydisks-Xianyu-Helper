@@ -151,12 +151,15 @@ export const removeCardData = async (cardId: number, lines: string[], options?: 
   return { removed: response.removed, missing: response.missing };
 };
 
+// CARD_API_TEST_TIMEOUT_MS 是卡密 API 测试的页面等待上限（毫秒），需大于可配置的最长单次请求超时 60 秒，避免页面先于服务端放弃。
+const CARD_API_TEST_TIMEOUT_MS = 75_000;
+
 // testCardAPI 发送一次临时 API 配置测试请求，不保存卡密配置。
 export const testCardAPI = async (data: CardAPIConfigInput, cardId?: number, options?: RequestControlOptions): Promise<CardAPITestResult> => {
 	return runContractRequest(/* signal 控制 API 测试请求的取消和超时。 */ signal => contractClient.POST('/api/v1/cards/test-api', {
 		body: { card_id: cardId, api_config: apiConfigPayload(data) },
 		signal,
-	}), options);
+	}), { timeoutMs: CARD_API_TEST_TIMEOUT_MS, ...options });
 };
 
 // normalizeSaleRecord 把传输层售出记录转换为 UI 模型；时间统一换算为毫秒，待核对记录没有确认时间时回退为扣库存时间。
