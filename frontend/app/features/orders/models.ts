@@ -226,6 +226,8 @@ export interface OrderRefreshDetailResponse {
   spec_value: string;
   /** 归一化订单状态。 */
   order_status: string;
+  /** 仅表示本次单笔同步明确返回交易成功且有退款，不用于判定退款范围。 */
+  completed_with_refund?: boolean;
   /** 实付金额文本。 */
   amount: string;
 }

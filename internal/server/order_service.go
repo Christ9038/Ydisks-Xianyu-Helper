@@ -33,7 +33,7 @@ func (a *orderHTTPAdapter) RefreshSingle(ctx context.Context, userID int64, orde
 	if err != nil {
 		return orderSingleRefreshResponse{}, err
 	}
-	return orderSingleRefreshResponse{Success: result.Success, Message: result.Message, Order: orderRefreshDetailResponse{Quantity: result.Detail.Quantity, SpecName: result.Detail.SpecName, SpecValue: result.Detail.SpecValue, OrderStatus: orderapp.NormalizeOrderStatus(result.Detail.OrderStatus), Amount: result.Detail.Amount}}, nil
+	return orderSingleRefreshResponse{Success: result.Success, Message: result.Message, Order: orderRefreshDetailResponse{Quantity: result.Detail.Quantity, SpecName: result.Detail.SpecName, SpecValue: result.Detail.SpecValue, OrderStatus: orderapp.NormalizeOrderStatus(result.Detail.OrderStatus), CompletedWithRefund: result.Detail.CompletedWithRefund, Amount: result.Detail.Amount}}, nil
 }
 
 // Refresh 由 a 调用订单用例，ctx 传递请求取消，userID 限定用户，cookieID、status 限定筛选；

@@ -25,6 +25,8 @@ type RefreshDetail struct {
 	SpecValue string
 	// OrderStatus 是平台返回的订单状态。
 	OrderStatus string
+	// CompletedWithRefund 仅供单笔同步结果提示，不参与状态归一化或订单写入。
+	CompletedWithRefund bool
 	// Amount 是订单实付金额。
 	Amount string
 	// UpdatedCookies 是非完整 Cookie Jar 流程返回的更新 Cookie。
@@ -378,7 +380,7 @@ func (s *RefreshService) RefreshSingle(ctx context.Context, userID int64, orderI
 	if err := s.repository.UpsertOrder(ctx, orderID, UpsertOptions{CookieID: cookieID, OrderStatus: status, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, Quantity: fetchResult.Detail.Quantity, Amount: fetchResult.Detail.Amount, PlatformSnapshot: true}); err != nil {
 		return SingleRefreshResult{}, err
 	}
-	return SingleRefreshResult{Success: true, Message: "订单刷新完成", Detail: RefreshDetail{Quantity: fetchResult.Detail.Quantity, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, OrderStatus: NormalizeOrderStatus(fetchResult.Detail.OrderStatus), Amount: fetchResult.Detail.Amount}}, nil
+	return SingleRefreshResult{Success: true, Message: "订单刷新完成", Detail: RefreshDetail{Quantity: fetchResult.Detail.Quantity, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, OrderStatus: NormalizeOrderStatus(fetchResult.Detail.OrderStatus), CompletedWithRefund: fetchResult.Detail.CompletedWithRefund, Amount: fetchResult.Detail.Amount}}, nil
 }
 
 // Refresh 执行当前用户订单的已售列表发现、字段写回和缺失清理。

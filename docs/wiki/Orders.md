@@ -27,6 +27,8 @@ When an order was recorded under the wrong account of the same user (for example
 
 The reassignment is still refused while the order has an unresolved reconciliation record or the seller account already has execution records for it. If the order changes after you confirm (for example, it is synced or edited again), the failure list shows “改挂确认已失效，请在订单详情重新确认”; confirm again. You can revoke a pending confirmation from the same section. Deleting either account removes the confirmation. Endpoints: `POST`/`DELETE /api/v1/orders/{order_id}/ownership-approval` with body `{"target_cookie_id": "..."}` for `POST`.
 
+When Sync Order returns “交易成功，有退款” (completed with a refund), the app prompts you to check the amount and scope in Xianyu. The platform still reports a completed trade, so an order manually marked Cancelled can return to Completed. This one-time prompt does not change sales totals or refund notifications.
+
 Use Sync Order on one order to fetch it again through the order-detail interface (quantity, specification, amount, status, and so on). Sync does not replace paid-delivery rules; rules still match by account, product, and specification.
 
 ## Manual delivery

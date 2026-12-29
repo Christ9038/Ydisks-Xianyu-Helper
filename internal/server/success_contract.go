@@ -664,6 +664,8 @@ type orderRefreshDetailResponse struct {
 	SpecValue string `json:"spec_value"`
 	// OrderStatus 是归一化后的订单状态。
 	OrderStatus string `json:"order_status"`
+	// CompletedWithRefund 仅在本次单笔同步明确看到交易成功且有退款时返回。
+	CompletedWithRefund bool `json:"completed_with_refund,omitempty"`
 	// Amount 是订单实付金额。
 	Amount string `json:"amount"`
 }

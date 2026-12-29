@@ -12991,6 +12991,9 @@ components:
         spec_value: {type: string}
         order_status: {type: string}
         amount: {type: string}
+        completed_with_refund:
+          type: boolean
+          description: 单笔同步时仅在平台明确标注“交易成功，有退款”时返回 true。仅供提示，不代表整单取消或具体退款金额。
     OrderSingleRefreshResponse:
       type: object
       required: [success, message, order]

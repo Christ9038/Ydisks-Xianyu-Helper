@@ -355,6 +355,45 @@ func TestRefreshSingleOrderUsesGoMTop(t *testing.T) {
 	}
 }
 
+// TestRefreshCompletedOrderWithRefund 用 t 验证单笔同步保留平台的退款提示，同时仍按交易成功落库。
+func TestRefreshCompletedOrderWithRefund(t *testing.T) {
+	// srv、store、cleanup 分别提供本地路由、隔离订单库和测试资源回收。
+	srv, store, cleanup := newTestServer(t)
+	defer cleanup()
+	// transport 用模拟详情响应请求 req，不调用交易平台。
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		// body 模拟主标题带退款、数字状态和普通状态说明仍表示交易成功的详情。
+		body := `{"ret":["SUCCESS::调用成功"],"data":{"utArgs":{"orderStatus":"4","orderStatusName":"买家已确认收货，交易成功","orderMainTitle":"交易成功，有退款"}}}`
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
+	setTestMTop(srv, withMTopTransport(transport))
+	// ctx 只用于读写当前测试的虚构订单。
+	ctx := context.Background()
+	// insertErr 表示本地手工标为已取消的订单夹具写入失败。
+	_, insertErr := store.DB.ExecContext(ctx, `INSERT INTO orders (order_id, item_id, cookie_id, order_status) VALUES ('refund-note','item1','acc1','cancelled')`)
+	if insertErr != nil {
+		t.Fatal(insertErr)
+	}
+	// handler 是测试服务的完整订单路由。
+	handler := srv.Router()
+	// req 走订单管理页的单笔同步接口。
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/orders/refund-note/refresh", nil)
+	req.AddCookie(loginHelper(t, handler))
+	// rec 接收刷新结果，额外提示只对本次响应有效。
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	assertOpenAPIExpectedStatusResponse(t, req, rec, http.StatusOK)
+	// savedStatus 核对真实入库状态，退款提示不等于整单取消。
+	var savedStatus string
+	// err 表示读取同步后数据库状态失败。
+	if err := store.DB.QueryRowContext(ctx, `SELECT order_status FROM orders WHERE order_id='refund-note'`).Scan(&savedStatus); err != nil || savedStatus != "completed" {
+		t.Fatalf("应保持平台交易成功状态，got %q, err=%v", savedStatus, err)
+	}
+	if !strings.Contains(rec.Body.String(), `"completed_with_refund":true`) || !strings.Contains(rec.Body.String(), `"order_status":"completed"`) {
+		t.Fatal("单笔同步响应应同时保留已完成状态和退款提示")
+	}
+}
+
 // TestRefreshSingleOrderNotFound 单订单刷新不存在订单 404。
 func TestRefreshSingleOrderNotFound(t *testing.T) {
 	// srv、cleanup 用于本次流程后续判断的srv、cleanup

@@ -404,6 +404,9 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
       const result = await syncSingleOrder(orderId);
       if (result.success) {
         await reloadOrders();
+        if (result.order?.order_status === 'completed' && result.order.completed_with_refund === true) {
+          alert('闲鱼显示“交易成功，有退款”。订单状态仍为已完成，请在闲鱼核对退款范围和金额。');
+        }
       } else {
         alert(result.message || '同步失败');
       }

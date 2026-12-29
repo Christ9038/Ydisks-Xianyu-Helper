@@ -23,6 +23,8 @@ type OrderDetailResult struct {
 	OrderStatus    string
 	Amount         string
 	UpdatedCookies string
+	// CompletedWithRefund 仅反映订单主标题的退款提示，不改变平台交易状态。
+	CompletedWithRefund bool
 }
 
 // FetchOrderDetail 用 ctx 和 cookiesStr 获取 orderID 的成交详情；c 仅在 Token 过期时刷新并重试一次。
@@ -128,6 +130,10 @@ func parseOrderDetailData(data map[string]any) *OrderDetailResult {
 	// result 保存递归扫描得到的订单详情字段；平台未返回 buyAmount 时数量保持为空，由调用方决定是否可靠，绝不默认成 1。
 	result := &OrderDetailResult{}
 	collectOrderDetailData(data, result, 0)
+	// args 只读取根节点的订单状态和主标题，避免把商品、描述或历史节点中的退款文字当成当前状态。
+	args, _ := data["utArgs"].(map[string]any)
+	result.CompletedWithRefund = mtopString(args["orderStatus"]) == "4" &&
+		strings.TrimSpace(mtopString(args["orderMainTitle"])) == "交易成功，有退款"
 	return result
 }
 

@@ -159,6 +159,19 @@ describe('OrderList 页面组合行为', /* 当前回调验证订单筛选、编
     expect(orderListMocks.loadOrders).toHaveBeenCalled();
   });
 
+  test('单笔同步只在平台明确标注交易成功有退款时提示核对', /* 分别验证普通完成和带退款提示的同步结果。 */ async () => {
+    render(<OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />);
+    orderListMocks.syncSingleOrder.mockResolvedValueOnce({ success: true, order: { order_status: 'completed' } });
+    fireEvent.click(screen.getByTitle('同步订单'));
+    await waitFor(/* 等待普通订单刷新列表后再核对提示。 */ () => expect(orderListMocks.loadOrders).toHaveBeenCalledTimes(1));
+    expect(window.alert).not.toHaveBeenCalled();
+
+    orderListMocks.syncSingleOrder.mockResolvedValueOnce({ success: true, order: { order_status: 'completed', completed_with_refund: true } });
+    fireEvent.click(screen.getByTitle('同步订单'));
+    await waitFor(/* 有退款的已完成订单应明确提示，避免误解为整单取消。 */ () => expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('交易成功，有退款')));
+    expect(orderListMocks.loadOrders).toHaveBeenCalledTimes(2);
+  });
+
   test('发货、单笔同步和删除操作分别调用对应 API', /* 当前回调验证订单行动作和结果收束。 */ async () => {
     render(<OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />);
     fireEvent.click(screen.getByText('立即发货'));

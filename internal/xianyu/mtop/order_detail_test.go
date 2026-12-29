@@ -33,6 +33,28 @@ func TestFetchOrderDetailSuccessWithSpecAndStatus(t *testing.T) {
 	}
 }
 
+// TestOrderDetailCompletedRefundHint 用 t 核对退款提示只来自同一订单的明确状态码和主标题。
+func TestOrderDetailCompletedRefundHint(t *testing.T) {
+	// sample 覆盖普通完成、其他交易状态、无关文本和历史组件，均不应推断退款。
+	for _, sample := range []string{
+		`{"utArgs":{"orderStatus":"4","orderMainTitle":"交易成功"}}`,
+		`{"utArgs":{"orderStatus":"4","orderMainTitle":"交易成功，无退款"}}`,
+		`{"utArgs":{"orderStatus":"5","orderMainTitle":"交易成功，有退款"}}`,
+		`{"utArgs":{"orderStatus":"4"},"components":[{"orderMainTitle":"交易成功，有退款"}]}`,
+		`{"utArgs":{"orderMainTitle":"交易成功，有退款"}}`,
+	} {
+		// data 为不含任何订单身份信息的本地平台响应。
+		var data map[string]any
+		// err 用于区分测试夹具格式错误与解析逻辑错误。
+		if err := json.Unmarshal([]byte(sample), &data); err != nil {
+			t.Fatal(err)
+		}
+		if parseOrderDetailData(data).CompletedWithRefund {
+			t.Errorf("不应提示交易成功有退款：%s", sample)
+		}
+	}
+}
+
 // TestFetchOrderDetailSuccessWithCombinedSKUText 验证多规格订单以 skuText 返回时仍能提取规则匹配字段。
 func TestFetchOrderDetailSuccessWithCombinedSKUText(t *testing.T) {
 	// server 返回闲鱼多规格订单详情的组合 SKU 文本形状。

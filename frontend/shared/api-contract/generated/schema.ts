@@ -4913,6 +4913,8 @@ export interface components {
             spec_value: string;
             order_status: string;
             amount: string;
+            /** @description 单笔同步时仅在平台明确标注“交易成功，有退款”时返回 true。仅供提示，不代表整单取消或具体退款金额。 */
+            completed_with_refund?: boolean;
         };
         OrderSingleRefreshResponse: {
             success: boolean;
