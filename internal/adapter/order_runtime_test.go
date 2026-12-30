@@ -21,6 +21,15 @@ type orderRuntimeAutomationFake struct {
 	// reviewResult、reviewErr 是评价赠品补发的预设结果。
 	reviewResult automation.ManualReviewGiftResult
 	reviewErr    error
+	// confirmRequests 记录收到的确认发货登记请求；confirmErr 是预设登记结果。
+	confirmRequests []automation.ShipmentConfirmRequest
+	confirmErr      error
+}
+
+// RequestShipmentConfirm 记录登记请求并返回预设错误，验证 adapter 的来源标记与错误翻译。
+func (f *orderRuntimeAutomationFake) RequestShipmentConfirm(_ context.Context, request automation.ShipmentConfirmRequest) error {
+	f.confirmRequests = append(f.confirmRequests, request)
+	return f.confirmErr
 }
 
 // ManualFullDelivery 返回固定发送数量，验证 adapter 的订单模型转换回调。
@@ -270,5 +279,58 @@ func TestOrderRuntimeManualReviewGiftTranslatesErrors(t *testing.T) {
 	// _, passthrough 是未知错误的翻译结果。
 	if _, passthrough := runtime.ManualReviewGift(ctx, &orderapp.Order{OrderID: "o1"}); passthrough != unknown {
 		t.Fatalf("未知错误应原样返回，got %v", passthrough)
+	}
+}
+
+// TestOrderRuntimeRequestShipmentConfirm 验证确认发货登记的来源标记、空依赖处理，以及全部自动化拒绝原因到稳定错误码的翻译。
+func TestOrderRuntimeRequestShipmentConfirm(t *testing.T) {
+	// ctx 是测试上下文。
+	ctx := context.Background()
+	// emptyHooks 是缺少自动化中心的回调集合。
+	emptyHooks := NewOrderRuntimeHooks(nil, nil, nil, nil, nil, nil)
+	// failure 是各类缺失依赖的调用结果，必须全部返回错误。
+	for _, failure := range []error{
+		emptyHooks.RequestShipmentConfirm(ctx, "cid", "o1"),
+		(*OrderRuntime)(nil).RequestShipmentConfirm(ctx, "cid", "o1"),
+		(OrderRuntimeAdapter{}).RequestShipmentConfirm(ctx, "cid", "o1"),
+	} {
+		if failure == nil {
+			t.Fatal("缺少依赖必须返回错误")
+		}
+	}
+	// fake 是可编程的自动化替身；runtime 是装配了替身的订单运行时适配器。
+	fake := &orderRuntimeAutomationFake{}
+	// runtime 是被测适配器。
+	runtime := OrderRuntimeAdapter{runtime: NewOrderRuntime(nil, NewOrderRuntimeHooks(nil, nil, fake, nil, nil, nil), nil, nil)}
+	// err 是登记成功时的结果。
+	if err := runtime.RequestShipmentConfirm(ctx, "cid", "o1"); err != nil || len(fake.confirmRequests) != 1 || fake.confirmRequests[0] != (automation.ShipmentConfirmRequest{AccountID: "cid", OrderID: "o1", Source: automation.ShipmentSourceAPI}) {
+		t.Fatalf("登记请求错误: %+v err=%v", fake.confirmRequests, err)
+	}
+	// cause、code 是自动化拒绝原因及期望错误码。
+	for cause, code := range map[error]string{
+		automation.ErrShipmentAlreadyShipped:  orderapp.ConfirmShipmentCodeAlreadyShipped,
+		automation.ErrShipmentNotPending:      orderapp.ConfirmShipmentCodeNotPending,
+		automation.ErrShipmentAmountInvalid:   orderapp.ConfirmShipmentCodeAmountInvalid,
+		automation.ErrShipmentBargainNotReady: orderapp.ConfirmShipmentCodeBargainNotReady,
+		automation.ErrShipmentConsignDisabled: orderapp.ConfirmShipmentCodeConsignDisabled,
+		automation.ErrShipmentAccountDisabled: orderapp.ConfirmShipmentCodeAccountDisabled,
+	} {
+		fake.confirmErr = cause
+		// rejection 是翻译后的应用层拒绝原因。
+		var rejection *orderapp.ConfirmShipmentRejection
+		// err 是翻译后的错误。
+		if err := runtime.RequestShipmentConfirm(ctx, "cid", "o1"); !errors.As(err, &rejection) || rejection.Code != code || rejection.Error() != cause.Error() {
+			t.Fatalf("%v 应翻译为 %s: %v", cause, code, err)
+		}
+	}
+	fake.confirmErr = automation.ErrShipmentOrderNotFound
+	// err 是订单不存在时的结果。
+	if err := runtime.RequestShipmentConfirm(ctx, "cid", "o1"); !errors.Is(err, orderapp.ErrNotFound) {
+		t.Fatalf("订单不存在: %v", err)
+	}
+	fake.confirmErr = errors.New("db down")
+	// err 是未知错误，应原样返回。
+	if err := runtime.RequestShipmentConfirm(ctx, "cid", "o1"); err != fake.confirmErr {
+		t.Fatalf("未知错误应原样返回: %v", err)
 	}
 }

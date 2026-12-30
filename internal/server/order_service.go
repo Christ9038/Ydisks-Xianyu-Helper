@@ -447,6 +447,11 @@ func (a *orderHTTPAdapter) RevokeOwnership(ctx context.Context, userID int64, or
 	return a.services.RevokeOwnership(ctx, userID, orderID)
 }
 
+// ConfirmShipment 转发交付后确认发货登记用例。
+func (a *orderHTTPAdapter) ConfirmShipment(ctx context.Context, userID int64, orderID string) error {
+	return a.services.ConfirmShipment(ctx, userID, orderID)
+}
+
 // SendReviewGift 转发人工补发评价赠品用例。
 func (a *orderHTTPAdapter) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
 	return a.services.SendReviewGift(ctx, userID, orderID)

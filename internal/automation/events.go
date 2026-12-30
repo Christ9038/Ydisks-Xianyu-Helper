@@ -26,6 +26,8 @@ const (
 	TriggerOrderCompleted = "order_completed"
 	// TriggerBargainPending 表示砍价“我已小刀，待刀成”系统阶段；它不是用户可配置规则触发器。
 	TriggerBargainPending = "bargain_pending"
+	// TriggerAgentDelivered 表示外部 Agent 或 API 已向买家交付内容并请求确认发货；它不是用户可配置规则触发器。
+	TriggerAgentDelivered = "agent_delivered"
 	TriggerBuyerReviewed  = "buyer_reviewed"
 	// TriggerRefundRequested 表示买家在聊天中发起退款申请的系统卡片；它不进入规则匹配，只触发 API 卡退款回调。
 	TriggerRefundRequested      = "refund_requested"

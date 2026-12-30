@@ -7645,6 +7645,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  "/api/v1/orders/{order_id}/confirm-shipment":
+    post:
+      operationId: postApiV1OrdersByorder_idConfirmShipment
+      summary: 交付后确认发货
+      description: 外部系统已经把内容交付给买家后，为已付款待发货的订单登记一次闲鱼确认发货。助手不会核实内容是否已送达，由调用方保证。接口只做本地校验并排队，不在请求内调用平台；202 只表示已登记，请稍后查询订单详情确认结果。重复请求不会重复确认。409 的错误码为 order_already_shipped、order_not_pending_shipment、order_amount_invalid、bargain_not_ready、auto_consign_disabled 或 account_disabled。需要登录会话或 orders:ship Bearer 权限。
+      parameters:
+          - name: order_id
+            in: path
+            required: true
+            schema:
+              type: string
+      security: [{cookieAuth: []}, {bearerAuth: []}]
+      responses:
+        '202':
+          description: 已登记，等待执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderConfirmShipmentResponse'
+        '400':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: 令牌缺少 orders:ship 权限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 订单不存在或不属于当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 订单状态、金额、砍价阶段或账号开关不满足确认发货条件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: 令牌写请求超过每小时上限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 统一错误响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   "/api/v1/orders/{order_id}/review-gift":
     post:
       operationId: postApiV1OrdersByorder_idReviewGift
@@ -12892,6 +12953,16 @@ components:
       properties:
         success: {type: boolean}
         data: {$ref: '#/components/schemas/OrderOwnershipApproval'}
+    OrderConfirmShipmentResponse:
+      type: object
+      additionalProperties: false
+      required: [order_id, status]
+      properties:
+        order_id:
+          type: string
+        status:
+          type: string
+          enum: [queued]
     OrderReviewGiftResponse:
       type: object
       required: [success, data]
@@ -13758,7 +13829,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, orders:ship, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
         expires_in_days: {type: integer, minimum: 1, maximum: 365, default: 90}
         write_limit_per_hour: {type: integer, minimum: 0, maximum: 3600, description: 每小时写请求上限。未启用不限时，0 或省略使用默认值 60}
         unlimited_writes: {type: boolean, description: true 表示不限每小时写请求次数，此时 write_limit_per_hour 必须省略或为 0}
@@ -13801,7 +13872,7 @@ components:
           type: array
           items:
             type: string
-            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
+            enum: [accounts:read, items:read, items:publish, items:unpublish, orders:read, orders:ship, chat:read, chat:send, chat:takeover, replies:manage, automation:read, automation:manage, cards:read, cards:manage, library:read, library:manage, accounts:manage, items:manage, chat:manage, analytics:read, notifications:read, violations:read]
         created_at: {type: integer, format: int64}
         expires_at: {type: integer, format: int64}
         last_used_at: {type: integer, format: int64}

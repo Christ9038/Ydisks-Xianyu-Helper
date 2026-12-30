@@ -161,14 +161,20 @@ type Response struct {
 	Replies []Reply
 	// PollAfter 是 Agent 建议的下次查询间隔；零值表示由调用方使用默认间隔。
 	PollAfter time.Duration
+	// ConfirmShipment 表示 Agent 声明内容已交付完毕，请求在本响应的回复全部送达后确认发货；缺省为 false。
+	ConfirmShipment bool
+	// OrderID 是 ConfirmShipment 对应的可选订单号，已去除首尾空白；为空时由助手按会话匹配唯一的待发货订单。
+	OrderID string
 }
 
 // wireResponse 是响应 JSON 的原始形态，Handled 用指针区分“缺省”和“显式 false”。
 type wireResponse struct {
-	Handled     *bool   `json:"handled"`
-	Working     bool    `json:"working"`
-	Replies     []Reply `json:"replies"`
-	PollAfterMS int     `json:"poll_after_ms"`
+	Handled         *bool   `json:"handled"`
+	Working         bool    `json:"working"`
+	Replies         []Reply `json:"replies"`
+	PollAfterMS     int     `json:"poll_after_ms"`
+	ConfirmShipment bool    `json:"confirm_shipment"`
+	OrderID         string  `json:"order_id"`
 }
 
 // Endpoint 描述一次出站调用的目标，Token 是敏感值，不得写入日志或错误。
@@ -316,7 +322,7 @@ func decodeResponse(reader io.Reader) (Response, error) {
 		return Response{}, ErrInvalidResponse
 	}
 	// result 保存规范化响应；handled 缺省视为接手。
-	result := Response{Handled: wire.Handled == nil || *wire.Handled, Working: wire.Working}
+	result := Response{Handled: wire.Handled == nil || *wire.Handled, Working: wire.Working, ConfirmShipment: wire.ConfirmShipment, OrderID: strings.TrimSpace(wire.OrderID)}
 	if wire.PollAfterMS > 0 {
 		result.PollAfter = time.Duration(wire.PollAfterMS) * time.Millisecond
 	}

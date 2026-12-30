@@ -71,12 +71,14 @@ func itemScope(method, path string) (string, bool) {
 	return "", false
 }
 
-// orderScope 解析订单只读接口；已发卡密含明文，归入卡密读取权限。
-// 刷新、手动发货、改价、补发赠品与归属审批等写操作一律不对外部令牌开放。
+// orderScope 解析订单只读接口与交付后确认发货登记；已发卡密含明文，归入卡密读取权限。
+// 确认发货单独授权为 orders:ship，只放行这一条路径；刷新、手动发货、改价、补发赠品与归属审批等写操作一律不对外部令牌开放。
 func orderScope(method, path string) (string, bool) {
 	switch {
 	case method == http.MethodGet && (path == "/api/v1/orders" || exactPathSegments(path, "/api/v1/orders/", 1)):
 		return apikey.ScopeOrdersRead, true
+	case method == http.MethodPost && exactPathSegments(path, "/api/v1/orders/", 2) && strings.HasSuffix(path, "/confirm-shipment"):
+		return apikey.ScopeOrdersShip, true
 	case method == http.MethodGet && exactPathSegments(path, "/api/v1/orders/", 2) && strings.HasSuffix(path, "/delivered-cards"):
 		return apikey.ScopeCardsRead, true
 	}

@@ -58,6 +58,7 @@ Authorization: Bearer ydk_live_…
 | `items:publish` | Publish a single item, preview/start a batch, cancel a batch, and retry failed rows. Remote image URLs in a batch are downloaded by the server and follow the "restrict outbound HTTP to public addresses" switch (off by default); enable it if you give this scope to an untrusted party. |
 | `items:unpublish` | Unlist an item owned by the current user on Xianyu; it does not delete the platform item or local record. |
 | `orders:read` | Read order lists and details, including stored recipient name, phone, and address; the delivered-card endpoint needs `cards:read`. |
+| `orders:ship` | Only for `POST /api/v1/orders/{order_id}/confirm-shipment`: queue a shipment confirmation after the content reached the buyer. **The helper cannot verify that the content was delivered; the caller guarantees it.** Manual shipping, price changes and order deletion are not included. |
 | `chat:read` | Read chat sessions, messages, item context, quick replies, and buyer notes. **Message text includes card secrets and delivery content already sent to buyers.** |
 | `chat:send` | Send ordinary text messages through the existing chat application. |
 | `chat:takeover` | Update only the manual-intervention pause duration and scope; account credentials and Cookie fields are not writable. |
@@ -77,6 +78,16 @@ Authorization: Bearer ydk_live_…
 **Upgrade note**: tokens issued earlier gain the widened abilities of their scopes without being reissued: `cards:read` can read all sale records and delivered cards (plaintext, with buyer IDs), `cards:manage` can append stock, and `items:read` can read platform stock (which calls Xianyu). Review existing tokens and revoke the ones you no longer need.
 
 Authorization is enforced by HTTP method and path. An endpoint not explicitly included in the external-token allowlist returns 403 even when the token belongs to the same user. Existing browser Cookie behavior is unchanged. API tokens never receive administrator privileges and cannot call account login, credential updates, combined account settings (`/accounts/{cid}/settings`, long login), system settings or proxies, card batch import, export or the API request editor, order refresh, manual shipping, price changes, review-gift resend or ownership approval, chat image and item-card sending, read receipts or session deletion, library image content and deletion, library spreadsheet import, batch deletion, local item update and deletion, notification channel or binding changes, or token management. Card secrets already sent through chat can still be read from message history with `chat:read`; although `automation:manage` has no direct shipping or price endpoint, it can indirectly trigger card delivery, confirm-shipment and price changes through automation rules and issue resolution; and `accounts:manage` can switch auto delivery and enable or disable accounts.
+
+### Confirm shipment after delivery
+
+- `POST /api/v1/orders/{order_id}/confirm-shipment` (`orders:ship`, no request body): call it after your system has delivered the content to the buyer. Success returns `202` with `{"order_id":"…","status":"queued"}`, which only means the request was queued; check later with `GET /api/v1/orders/{order_id}` (needs `orders:read`) whether the order is shipped. Repeated calls do not confirm twice.
+- An order that does not exist or belongs to another user returns `404`. Unmet conditions return `409` with one of these codes: `order_already_shipped` (shipped or completed), `order_not_pending_shipment` (not paid and pending shipment), `order_amount_invalid` (amount missing or not above 0), `bargain_not_ready` (a bargain order has not reached pending shipment), `auto_consign_disabled` (Automatic Shipping Confirmation is off) or `account_disabled` (the account is disabled).
+- For the matching rule setting and execution conditions see [Automated Delivery and Replies](Automated-Delivery-and-Replies).
+
+```bash
+curl -fsS -X POST "$YDISKS_BASE_URL/api/v1/orders/your-order-id/confirm-shipment" -H "Authorization: Bearer $YDISKS_API_TOKEN"
+```
 
 ### Manual intervention and scheduled tasks
 

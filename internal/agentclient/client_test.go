@@ -188,3 +188,17 @@ func TestRequestItemJSONShape(t *testing.T) {
 		t.Fatalf("只有标识: %s %v", withItem, err)
 	}
 }
+
+// TestDecodeResponseConfirmShipment 验证确认发货字段缺省为 false，出现时解析并清理订单号空白。
+func TestDecodeResponseConfirmShipment(t *testing.T) {
+	// plain、plainErr 是旧 Agent 不携带新字段的响应。
+	plain, plainErr := decodeResponse(strings.NewReader(`{"replies":[{"text":"好"}]}`))
+	if plainErr != nil || plain.ConfirmShipment || plain.OrderID != "" {
+		t.Fatalf("缺省字段: %+v %v", plain, plainErr)
+	}
+	// confirmed、confirmedErr 是携带确认标记的响应。
+	confirmed, confirmedErr := decodeResponse(strings.NewReader(`{"confirm_shipment":true,"order_id":" 42 "}`))
+	if confirmedErr != nil || !confirmed.ConfirmShipment || confirmed.OrderID != "42" || !confirmed.Handled {
+		t.Fatalf("确认字段: %+v %v", confirmed, confirmedErr)
+	}
+}

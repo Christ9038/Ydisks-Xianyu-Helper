@@ -146,7 +146,7 @@ func newAgentFixture(t *testing.T, responses ...scriptedResponse) *agentFixture 
 	}
 	// fixture 汇总数据库、投递记录和脚本 Agent，供各用例共用。
 	fixture := &agentFixture{store: store, delivery: &recordingDelivery{}, agent: agent}
-	fixture.replier = NewAgentReplier("cid", store, fixture.delivery, nil)
+	fixture.replier = NewAgentReplier("cid", store, fixture.delivery, nil, nil)
 	fixture.replier.pollSleep = func(ctx context.Context, d time.Duration) error {
 		fixture.sleeps = append(fixture.sleeps, d)
 		return ctx.Err()
@@ -164,7 +164,7 @@ func TestAgentReplyNotEngaged(t *testing.T) {
 	// delivery 是记录所有发送内容的投递替身。
 	delivery := &recordingDelivery{}
 	// replier 是被测的 Agent 回复器。
-	replier := NewAgentReplier("cid", store, delivery, nil)
+	replier := NewAgentReplier("cid", store, delivery, nil, nil)
 	// res、err 保存未配置账号的回复结果及错误，期望不接手。
 	if res, err := replier.Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
 		t.Fatalf("未配置不应接手: %+v %v", res, err)
@@ -182,7 +182,7 @@ func TestAgentReplyNotEngaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// res、err 保存缺少投递端口时的回复结果及错误，期望不接手。
-	if res, err := NewAgentReplier("cid", store, nil, nil).Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
+	if res, err := NewAgentReplier("cid", store, nil, nil, nil).Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
 		t.Fatalf("缺少投递端口不应接手: %+v %v", res, err)
 	}
 	// res、err 保存缺少会话标识时的回复结果及错误，期望不接手。
@@ -533,7 +533,7 @@ func TestAgentReplyConfigReadError(t *testing.T) {
 	// wrong 是未配置数据密钥的新仓储，无法解密已有令牌。
 	wrong := db.NewStore(store.DB, db.DialectSQLite)
 	// res、err 保存配置读取失败时的结果，期望返回错误且不泄漏令牌。
-	res, err := NewAgentReplier("cid", wrong, &recordingDelivery{}, nil).Reply(ctx, chatMsg("x", "", "chat"))
+	res, err := NewAgentReplier("cid", wrong, &recordingDelivery{}, nil, nil).Reply(ctx, chatMsg("x", "", "chat"))
 	if res != nil || err == nil || strings.Contains(err.Error(), "engine-secret") {
 		t.Fatalf("读取失败应返回不含令牌的错误: %+v %v", res, err)
 	}

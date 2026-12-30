@@ -19,6 +19,8 @@ type ServiceSet struct {
 	AdjustPrice *AdjustPriceService
 	// ReviewGift 负责评价卡片漏收时的人工补发评价赠品。
 	ReviewGift *ReviewGiftService
+	// ConfirmShipment 负责外部系统交付内容后的确认发货登记。
+	ConfirmShipment *ConfirmShipmentService
 	// OwnershipApproval 负责错绑订单人工改挂确认的记录与撤销。
 	OwnershipApproval *OwnershipApprovalService
 	// Refresh 负责订单发现、详情刷新和缺失清理用例。
@@ -30,9 +32,9 @@ type ServiceSet struct {
 }
 
 // NewServiceSet 使用应用层 Port 构造完整订单服务集合。
-// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器；reviewGiftRuntime 通常与 manualRuntime 是同一适配器；
+// approvals 是改挂确认的持久化 Port，通常与 refreshRepository 是同一适配器；reviewGiftRuntime、confirmRuntime 通常与 manualRuntime 是同一适配器；
 // conversation 是聊天页会话订单的只读 Port，通常也是同一订单适配器。
-func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, conversation ConversationRepository, manualRuntime ManualShipRuntime, reviewGiftRuntime ReviewGiftRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
+func NewServiceSet(repository Repository, refreshRepository RefreshRepository, approvals OwnershipApprovalRepository, conversation ConversationRepository, manualRuntime ManualShipRuntime, reviewGiftRuntime ReviewGiftRuntime, confirmRuntime ConfirmShipmentRuntime, priceRuntime AdjustPriceRuntime, refreshRuntime RefreshRuntime, refreshJobs RefreshJobRepository, detailChunkSize int) *ServiceSet {
 	return &ServiceSet{
 		List:              NewListService(repository),
 		Detail:            NewDetailService(repository),
@@ -41,6 +43,7 @@ func NewServiceSet(repository Repository, refreshRepository RefreshRepository, a
 		Import:            NewImportService(repository),
 		ManualShip:        NewManualShipService(repository, manualRuntime),
 		ReviewGift:        NewReviewGiftService(repository, reviewGiftRuntime),
+		ConfirmShipment:   NewConfirmShipmentService(repository, confirmRuntime),
 		AdjustPrice:       NewAdjustPriceService(repository, priceRuntime),
 		OwnershipApproval: NewOwnershipApprovalService(approvals),
 		Refresh:           NewRefreshService(refreshRepository, refreshRuntime, detailChunkSize),

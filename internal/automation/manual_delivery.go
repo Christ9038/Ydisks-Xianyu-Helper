@@ -420,9 +420,11 @@ func (c *Center) replayDeliveryProof(ctx context.Context, task Task, run *db.Aut
 	// proof 保存确认闲鱼发货接口所需历史文本和图片凭证，不由重发次数重新拼装。
 	proof := shipmentDeliveryProof{tradeText: run.DeliveryProof.TradeText, picList: append([]string(nil), run.DeliveryProof.PicList...), expectedUnits: run.DeliveryProof.ExpectedUnits, preparedUnits: run.DeliveryProof.PreparedUnits, unknownUnits: run.DeliveryProof.UnknownUnits, skippedTemplateMessages: append([]db.AutomationDeliverySkip(nil), run.DeliveryProof.SkippedTemplateMessages...)}
 	proof.refillPending = run.DeliveryProof.RefillPending
-	// confirmErr 保存闲鱼确认发货或本地订单事实写入失败原因，消息已发送时不得重新取卡。
-	if confirmErr := c.actions.confirmShipmentWithProof(ctx, task, proof); confirmErr != nil {
-		return len(messages) + refillCount, confirmErr
+	if replayConfirmsShipment(run) {
+		// confirmErr 保存闲鱼确认发货或本地订单事实写入失败原因，消息已发送时不得重新取卡。
+		if confirmErr := c.actions.confirmShipmentWithProof(ctx, task, proof); confirmErr != nil {
+			return len(messages) + refillCount, confirmErr
+		}
 	}
 	// completeErr 保存补发运行收口失败原因；返回后由延迟释放恢复原终态，沿用既有人工补发处理策略。
 	if completeErr := c.store.Automation.CompleteDeliveryReplay(ctx, run.ID, run.AttemptCount); completeErr != nil {

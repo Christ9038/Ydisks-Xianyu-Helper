@@ -41,6 +41,26 @@ Prerequisites: the account is online, Automatic Delivery is enabled for the acco
 
 For result notifications, bind a notification channel to the account and select the corresponding automation category in the channel’s events. Quantity per item is multiplied by the order quantity; do not enter the per-order total as the per-item quantity.
 
+### Confirm shipment after an agent or the API has delivered
+
+For digital goods where you first collect details from the buyer and an external agent then produces the content. The flow is: the buyer pays → a guide message is sent and shipment is not confirmed → the buyer provides the details → the agent delivers → the helper confirms shipment.
+
+1. Prepare the guide message in [Delivery Templates](Delivery-Templates), for example “please send me your requirements”.
+2. Select that template in a Paid Delivery rule and tick “由 Agent 或 API 交付后再确认发货” (confirm shipment after delivery by an agent or the API). It is off by default, which keeps the previous behavior.
+3. Enable Automatic Shipping Confirmation in Account Management. While it is off, shipment is not confirmed even after delivery.
+4. Confirm after delivery in either way: a custom agent (protocol v1) returns `confirm_shipment` in its response (see Agent reply), or another system calls `POST /api/v1/orders/{order_id}/confirm-shipment` (see [Admin API](Admin-API)).
+
+Before confirming, the helper checks all of the following and does not confirm if any of them fails:
+
+- The order belongs to the account, is currently paid and pending shipment, and has an amount above 0.
+- A bargain order has reached the pending-shipment stage; this path never calls skip-group-buy.
+- The account is enabled and Automatic Shipping Confirmation is on.
+- The content the payment rule should send has been sent. If it is still being sent, the helper tries again later; if it is waiting for manual review, shipment is not confirmed and a manual handling notification is sent.
+
+The request is stored in a local queue, normally runs within seconds and survives a restart; while automation is paused for the account it waits until the pause ends. Repeated requests for the same order confirm only once. An explicit platform rejection is retried automatically, up to 5 attempts in total, and then goes to manual handling with a notification. An uncertain platform result is never retried automatically; you are asked to check it. An order that never receives a confirmation request stays pending shipment and must be shipped manually.
+
+When the shipping confirmation proof is “Card/template full text”, nothing is attached in this flow because the agent's text is not written to delivery records; “Fixed text” and “None” work as usual.
+
 ## Configure review gifts and reminders
 
 Review gifts use the same configuration pattern as paid delivery, with Review Gift as the trigger. Use a separate card group for gifts so inventory and replenishment remain easy to audit. A rule sends only the gift that matches the order's specification; delays and card-group status of other specifications do not affect the order. If no gift matches, nothing is sent, the rule log records a skip with the reason, and the once-per-day allowance is not used. A rule that covers all products and has no specification on any gift sends for orders of any specification. If a buyer reviewed but no gift was sent, see [Resending a missed review gift](Orders#resending-a-missed-review-gift).
@@ -102,7 +122,7 @@ Protocol choice: the tab has a **Reply protocol** selector grouped into "Agent p
 - If the platform errors, returns no text or times out before the helper started sending, AI and default replies take over. When merged buyer messages interrupt a request, the platform may keep a record of the interrupted one; the merged request repeats that text, which does not affect the reply.
 - Test connection sends one message `ping`, which leaves a test conversation on the platform.
 
-Protocol v1: the helper POSTs JSON to the configured address with an optional `Authorization: Bearer <token>`. Request fields are `version`, `event` (`message`, `poll`, `ping`), `turn_id`, `sequence`, `account_id`, `chat_id`, `item_id`, `item` (`id`, `title`, `price` from the local item record; only on `message` events when the chat has an item), `buyer` and `message`; response fields are `handled` (defaults to true), `working`, `replies` (each with `text` or `image_url`) and `poll_after_ms`. While `working` is true the helper keeps sending `poll` events after `poll_after_ms`.
+Protocol v1: the helper POSTs JSON to the configured address with an optional `Authorization: Bearer <token>`. Request fields are `version`, `event` (`message`, `poll`, `ping`), `turn_id`, `sequence`, `account_id`, `chat_id`, `item_id`, `item` (`id`, `title`, `price` from the local item record; only on `message` events when the chat has an item), `buyer` and `message`; response fields are `handled` (defaults to true), `working`, `replies` (each with `text` or `image_url`), `poll_after_ms`, and the optional `confirm_shipment` and `order_id`. While `working` is true the helper keeps sending `poll` events after `poll_after_ms`.
 
 - Request timeout 5–30 s (default 15; it also covers waiting for the response headers, so there is no separate 10-second cutoff), response body at most 256 KiB, whole turn 10–300 s (default 120), poll interval clamped to 1–10 s, at most 60 requests per turn.
 - At most 10 replies per turn, of which at most 3 images; once 10 replies have been sent the turn ends without further polling, and an uncertain send result ends the turn without retry.
@@ -113,6 +133,16 @@ Protocol v1: the helper POSTs JSON to the configured address with an optional `A
 {"version":1,"event":"message","turn_id":"t-2","replaces_turn_id":"t-1","sequence":1,"account_id":"acc1","chat_id":"chat-1","item_id":"item-1","buyer":{"id":"b1"},"message":{"text":"这个还在吗\n能便宜点吗"},"messages":[{"text":"这个还在吗"},{"text":"能便宜点吗"}]}
 ```
 - The agent cannot trigger automatic price changes; the token is stored encrypted, the page only shows “configured”, and logs and errors never contain it. A saved token is only used for the address it was saved with: after changing the protocol, host or port you must enter the token again (or clear it) before saving or testing; changing only the path or query keeps the token.
+- Confirming shipment after delivery (optional): once the content is delivered, add `"confirm_shipment":true` to the response and the helper queues a shipment confirmation for the order after the replies have been sent. Without the field nothing changes. Account-level, group-level and global v1 agents all support it; Dify, FastGPT and direct model calls have no such field, so use the Admin API instead.
+
+```json
+{"handled":true,"replies":[{"text":"Here is the content made for you…"}],"confirm_shipment":true}
+```
+
+  - At least one reply must have been delivered in this turn. You can also send the content first and return `confirm_shipment` on its own in a later `poll` response. At most one confirmation is queued per turn.
+  - If a reply failed, had an uncertain result, or was dropped because of the reply or image limit or an invalid image address, no confirmation is queued and only a log line is written.
+  - Without `order_id`, shipment is confirmed only when the buyer has exactly one order pending shipment for the current item; with several orders the helper does not guess and sends a manual handling notification. With `order_id`, that order must be one of this buyer's orders pending shipment for the current item.
+  - Return the field only after the final content is delivered, not while asking for details or reporting progress. For setup steps and all conditions see “Confirm shipment after an agent or the API has delivered” above.
 - The Test connection button sends a `ping` event with no buyer data.
 - Order stage (optional, off by default): after ticking “请求中携带买家订单阶段” in the tab, the `message` event gains an `order_context` field such as `{"orders":[{"stage":"paid","quantity":"1","spec_name":"颜色","spec_value":"红"}]}`, listing up to 3 of the buyer's most recent orders for the current item, newest first. `stage` is one of `created` (ordered, payment not yet confirmed), `paid` (paid, awaiting shipment), `shipped`, `completed`, `refunding` or `cancelled`; `quantity`, `spec_name` and `spec_value` are omitted when empty. An empty `orders` array means the lookup ran and found no order; an absent field means the option is off, the message has no associated item, or the stage could not be determined—it does not mean the buyer has no order. The data comes only from the helper's local order records, may lag behind the platform, and never includes order numbers, amounts or shipping details; `poll` and `ping` events never carry it. With the option off the request body is unchanged.
 
@@ -138,6 +168,7 @@ Rules page → **Item first reply** tab (button “Add first reply”). When a b
 - A rule has a name, enabled switch, reply text, an optional image (URL or image-library picture, not both) and one or more items of the account. Within one account **an item can belong to only one rule** (a conflict is rejected).
 - Text may use `{send_user_name}`, `{send_user_id}`, `{send_message}` and `{item_id}`.
 - It is sent once per buyer conversation (switching items inside the same conversation does not send it again); sent records can be cleared. If it fails, only a log line is written and the normal reply chain continues. For a conversation that already received it, the account default reply set to "只回复一次" (reply once) yields to it.
+- It is skipped while the buyer has a paid order pending shipment for that item, so it does not interrupt a delivery conversation; skipping does not use up the once-per-conversation record. Only local orders are checked, and the message is sent as usual when they cannot be read.
 
 ## Rule log
 

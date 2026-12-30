@@ -62,6 +62,7 @@ const auditTriggerLabels: Record<string, string> = {
   buyer_reviewed: '买家评价',
   review_missing_timeout: '催评价',
   bargain_pending: '待刀成',
+  agent_delivered: '交付后确认发货',
 };
 
 // auditTriggerOptions 是筛选下拉使用的触发类型列表。

@@ -417,7 +417,7 @@ func New(cfg Config) *Account {
 		})
 		if cfg.ReplyDelivery != nil {
 			// agentReplier 保存当前账号的外部 Agent 回复连接器，与回复服务共用同一消息投递端口。
-			agentReplier := NewAgentReplier(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, logger)
+			agentReplier := NewAgentReplier(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, func() Handler { return a.handler }, logger)
 			a.reply = NewReplyService(cfg.CookieID, cfg.Store, cfg.ReplyDelivery, agentReplier, aiReplier, logger)
 			a.reply.manualTakeover = manualTakeover
 			a.reply.manualRequests = func() Handler { return a.handler }

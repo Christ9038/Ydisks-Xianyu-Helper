@@ -18,6 +18,7 @@ describe('auditState', /* 当前回调验证规则日志的状态与文案映射
     expect(auditEventTypeLabel('run_finished')).toBe('运行结束');
     expect(auditEventTypeLabel('custom')).toBe('custom');
     expect(auditTriggerLabel('order_paid')).toBe('买家付款');
+    expect(auditTriggerLabel('agent_delivered')).toBe('交付后确认发货');
     expect(auditTriggerLabel('custom')).toBe('custom');
     expect(auditTriggerOptions.some(/* option 是一个触发类型选项。 */ option => option.value === 'order_paid')).toBe(true);
     expect(auditActionLabel('send_card')).toBe('发卡');

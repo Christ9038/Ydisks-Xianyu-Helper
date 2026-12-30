@@ -23,6 +23,8 @@ type OrderAutomation interface {
 	ManualFullDelivery(context.Context, *db.Order) (int, error)
 	// ManualReviewGift 按订单执行一次评价后发送赠品规则，与评价卡片共用幂等键。
 	ManualReviewGift(context.Context, *db.Order) (automation.ManualReviewGiftResult, error)
+	// RequestShipmentConfirm 校验并登记一次交付后的确认发货，不在调用内请求平台。
+	RequestShipmentConfirm(context.Context, automation.ShipmentConfirmRequest) error
 }
 
 // OrderNotifier 定义订单发货结果所需的最小通知能力，通知实现不进入订单应用层。
@@ -51,6 +53,8 @@ type OrderRuntimeHooks struct {
 	ManualFullDelivery func(context.Context, *orderapp.Order) (int, error)
 	// ManualReviewGift 执行人工补发评价赠品；自动化错误由装配回调翻译为订单应用层错误。
 	ManualReviewGift func(context.Context, *orderapp.Order) (orderapp.ReviewGiftOutcome, error)
+	// RequestShipmentConfirm 登记交付后的确认发货；自动化拒绝原因由装配回调翻译为订单应用层错误。
+	RequestShipmentConfirm func(context.Context, string, string) error
 	// UpdateRunningCookie 同步平台响应中的最新 Cookie 到账号运行实例。
 	UpdateRunningCookie func(context.Context, string, string)
 	// NotifyDelivery 发送手动发货结果通知。
@@ -86,7 +90,8 @@ func NewOrderRuntimeHooks(client func() mtop.Client, manager *accountmanager.Man
 			result, giftErr := automation.ManualReviewGift(ctx, OrderForAutomation(order))
 			return orderapp.ReviewGiftOutcome{Started: result.Started, Queued: result.Queued}, translateReviewGiftError(giftErr)
 		},
-		UpdateRunningCookie: updateCookie,
+		RequestShipmentConfirm: shipmentConfirmHook(automation),
+		UpdateRunningCookie:    updateCookie,
 		NotifyDelivery: func(cookieID, buyerID, itemID, chatID, message string) {
 			if notifier != nil {
 				notifier.NotifyDelivery(cookieID, "", buyerID, itemID, message, chatID)

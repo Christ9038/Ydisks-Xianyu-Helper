@@ -38,6 +38,8 @@ Only orders in Pending Shipment status can be shipped manually (Deliver Now is o
 
 If you are unsure whether a card was already sent, inspect chat history, inventory changes, and automation exceptions before choosing full delivery. When the order is already marked as shipped by the system or has delivered-card records (including cards sent by another account before a reassignment), full delivery first asks you to confirm again and does nothing if you cancel. Manual shipping through the API accepts at most 20 orders per request; once an account hits platform verification or its login expires, its remaining orders are skipped, so fix the account and submit them again. If the order already has a successful delivery-content snapshot but the Xianyu status was not synced, the system tells you to choose “change Xianyu shipping status only”.
 
+When an external system has already delivered the content, it can call `POST /api/v1/orders/{order_id}/confirm-shipment` to queue the confirmation instead of using the page. It respects the account's Automatic Shipping Confirmation switch and never sends cards. See [Admin API](Admin-API).
+
 ## Resending a missed review gift
 
 Review gifts are sent when the seller account receives Xianyu's "有新交易评价" (new review) system card. If the buyer has reviewed but the rule log has no Buyer Review entry and the gift was not sent, the card was not received or not recognized (for example the account was offline when the buyer reviewed). Check the runtime log first:
