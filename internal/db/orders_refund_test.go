@@ -61,6 +61,10 @@ func TestMultiDB_OrderRefundFacts(t *testing.T) {
 			cancel(marked)
 			write(marked, "completed", false, 0)
 			expect(marked, "cancelled", true, 3550)
+			// 平台残留的退款中标记不得改写人工取消，也不得清除人工标记使后续同步恢复为已完成。
+			write(marked, "refunding", false, 0)
+			write(marked, "completed", false, 0)
+			expect(marked, "cancelled", true, 3550)
 
 			// late 在取消之后才首次读到退款标记，同一次写入也必须保留已取消。
 			late := prefix + "-late"

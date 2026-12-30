@@ -11,13 +11,15 @@ type storedRefundFacts struct {
 }
 
 // protectRefundFacts 调整候选写入 candidate，避免平台快照破坏已退款订单的本地事实；没有退款的订单原样返回：
-//   - 用户手动改成的“已取消”不再改回“已完成”，同步写入的“已取消”仍可恢复；
+//   - 用户手动改成的“已取消”不再改为“已完成”或“退款中”（平台的退款中标记可能在退款结束后残留），同步写入的“已取消”仍可恢复；
 //   - 已有实付金额不被覆盖，因为平台退款后返回的金额可能已扣减，再减去已退金额会重复扣除。
 func protectRefundFacts(stored storedRefundFacts, candidate OrderUpsertOpts) OrderUpsertOpts {
 	if stored.hasRefund == 0 && !candidate.HasRefund {
 		return candidate
 	}
-	if stored.cancelledByUser != 0 && NormalizeOrderStatus(stored.status) == "cancelled" && NormalizeOrderStatus(candidate.OrderStatus) == "completed" {
+	// incoming 是候选状态的归一化值；“已取消”只可能被这两种平台快照状态改写。
+	incoming := NormalizeOrderStatus(candidate.OrderStatus)
+	if stored.cancelledByUser != 0 && NormalizeOrderStatus(stored.status) == "cancelled" && (incoming == "completed" || incoming == "refunding") {
 		candidate.OrderStatus = ""
 	}
 	if candidate.PlatformSnapshot && strings.TrimSpace(stored.amount) != "" {

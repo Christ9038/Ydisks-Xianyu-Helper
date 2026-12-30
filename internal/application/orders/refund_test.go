@@ -30,6 +30,9 @@ func TestRefreshSoldOrderChangedWithRefund(t *testing.T) {
 	if refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true, CancelledByUser: true}, remote) {
 		t.Error("已退款订单的手动取消不应算作变化")
 	}
+	if refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true, CancelledByUser: true}, RefreshSoldOrder{OrderStatus: "refunding"}) {
+		t.Error("平台残留的退款中标记不应算作变化")
+	}
 	if !refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true}, remote) {
 		t.Error("同步写入的已取消恢复为已完成应算作变化")
 	}

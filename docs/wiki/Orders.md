@@ -36,7 +36,7 @@ When a buyer is refunded after confirming receipt, Xianyu keeps the order as com
 - The label and amount come from the order details, so click Sync Order on that order to get them. Sync All Orders does not read each order's details: it neither fills in the amount nor clears an existing label.
 - Once an order has the label, syncs keep the paid amount already recorded so the refund is not deducted twice; you can still change it in Edit Order. If a later sync cannot find one clear refunded amount, the label changes to “有退款”.
 - [Sales Statistics](Sales-Statistics) and the [Dashboard](Dashboard) deduct the refunded amount; an unknown amount is not deducted.
-- If you change an order that has the refund label to Cancelled, later syncs keep Cancelled. A Cancelled status written by a sync, and orders without the label, still follow Xianyu and change back to Completed.
+- If you change an order that has the refund label to Cancelled, later syncs keep Cancelled, even if Xianyu reports it as Refunding. A Cancelled status written by a sync, and orders without the label, still follow Xianyu and change back to Completed.
 - The first time the label is found, a [Refund notification](Notification-Events) is sent. Labelled orders, including partial refunds, no longer get automatic red-flower or review requests.
 
 ## Manual delivery

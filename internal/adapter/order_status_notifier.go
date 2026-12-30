@@ -198,7 +198,7 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	key := refundNoticeKey{accountID: change.CookieID, orderID: change.OrderID}
 	// covered 表示已有退款卡片提醒过这次退款；取消同样结束等待，但作为新的进展仍要通知。
 	covered := d.consumeStatusMerge(ctx, key)
-	if (refunding || refunded) && covered {
+	if (refunding && covered) || (refunded && (covered || d.recentlyNotified(ctx, key))) {
 		return
 	}
 	// order、err 保存重读的订单快照与查询错误；失败时保留写入携带值继续投递。

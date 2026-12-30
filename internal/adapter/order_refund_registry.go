@@ -115,6 +115,15 @@ func (d *OrderRefundDispatcher) consumeStatusMerge(ctx context.Context, key refu
 	return covered
 }
 
+// recentlyNotified 判断该订单在 refundStatusMergeLimit 内是否已提醒过退款，且之后没有尚未发出的新退款消息。
+// 用于首次读到“交易成功，有退款”时合并同一次退款：此前的退款中同步可能已清除 statusMergeUntil。
+// 超过时限仍会提醒，宁可重复也不漏掉新的退款。调用方必须持有该订单的处理权。
+func (d *OrderRefundDispatcher) recentlyNotified(ctx context.Context, key refundNoticeKey) bool {
+	// state 是该订单上次提醒的登记。
+	state := d.loadNotice(ctx, key)
+	return !state.at.IsZero() && state.pendingAt.IsZero() && d.now().Sub(state.at) < refundStatusMergeLimit
+}
+
 // recordPending 登记一次未能发出的退款提醒，由 sweepPending 在订单确认后补发；reason 说明原因，messageID 可为空。
 func (d *OrderRefundDispatcher) recordPending(ctx context.Context, key refundNoticeKey, messageID, reason string) {
 	d.logger.Info("退款通知未发出，已登记，确认订单为退款中、已取消或有退款后自动补发", "account", key.accountID, "order_id", logsafe.ID(key.orderID), "reason", reason)
