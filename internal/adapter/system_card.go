@@ -24,12 +24,11 @@ func (a *Adapter) recordSystemCard(ctx context.Context, task automation.Task) {
 	if messageID == "" {
 		return
 	}
-	// notice 是平台消息展示字段；缺失时回退到任务文本和订单买家。
+	// notice 是平台消息展示字段；缺失时回退到任务文本和买家昵称。
 	notice := systemCardFields(task.Raw)
 	// err 是写入结果；失败时由历史同步补齐。
 	err := a.recordSystemMessage(ctx, chat.Incoming{
 		AccountID: task.AccountID, AccountUserID: protocol.TransCookies(task.CookieStr)["unb"], ChatID: task.ChatID,
-		BuyerID:   firstNonEmptyString(task.BuyerID, notice["senderUserId"]),
 		BuyerName: firstNonEmptyString(notice["senderNick"], notice["reminderTitle"], task.BuyerNickname),
 		Text:      firstNonEmptyString(notice["reminderContent"], task.Text), MessageID: messageID, ItemID: task.ItemID, Raw: task.Raw,
 	})
@@ -45,7 +44,7 @@ func (a *Adapter) HandleSystemNotice(ctx context.Context, message engine.ChatMes
 	}
 	return a.recordSystemMessage(ctx, chat.Incoming{
 		AccountID: message.AccountID, AccountUserID: protocol.TransCookies(message.CookieStr)["unb"], ChatID: message.ChatID,
-		BuyerID: message.SenderUserID, BuyerName: message.SenderName, Text: message.Text, MessageID: message.MessageID,
+		BuyerName: message.SenderName, Text: message.Text, MessageID: message.MessageID,
 		ItemID: message.ItemID, ObservedAt: message.ObservedAt, Raw: message.Raw,
 	})
 }
@@ -55,9 +54,10 @@ func (a *Adapter) recordSystemMessage(ctx context.Context, incoming chat.Incomin
 	if strings.TrimSpace(incoming.ChatID) == "" || strings.TrimSpace(incoming.Text) == "" {
 		return nil
 	}
-	// 本账号触发的卡片会把自己写在发送者字段；对端留空以保留会话原有买家。
-	if incoming.AccountUserID != "" && strings.TrimSuffix(strings.TrimSpace(incoming.BuyerID), "@goofish") == incoming.AccountUserID {
-		incoming.BuyerID = ""
+	incoming.BuyerID = engine.SystemMessagePeer(incoming.Raw, incoming.AccountUserID)
+	// createdAt 是平台创建时间；断线后补推的旧卡片必须保留原时间，历史同步不会再改写已入库的消息。
+	if createdAt := engine.MessageCreatedAt(incoming.Raw); !createdAt.IsZero() {
+		incoming.SentAt = createdAt.UnixMilli()
 	}
 	if incoming.ObservedAt <= 0 {
 		incoming.ObservedAt = time.Now().UTC().UnixMilli()
@@ -77,7 +77,7 @@ func systemCardFields(raw map[string]any) map[string]string {
 	// display 是消息展示扩展。
 	display, _ := envelope["10"].(map[string]any)
 	// key 是当前读取的字段名。
-	for _, key := range []string{"reminderContent", "senderUserId", "senderNick", "reminderTitle"} {
+	for _, key := range []string{"reminderContent", "senderNick", "reminderTitle"} {
 		// value 是字段的文本值。
 		if value, ok := display[key].(string); ok {
 			fields[key] = strings.TrimSpace(value)

@@ -59,6 +59,9 @@ export const mergeOlderMessages = (current: ChatMessage[], older: ChatMessage[])
 export const mergeLiveMessage = (current: ChatMessage[], incoming: ChatMessage): ChatMessage[] => {
   // index 当前索引。
   const index = current.findIndex(/* 当前回调处理用户交互或异步状态变化。 */ message => message.message_key === incoming.message_key);
+  // later 是首条晚于迟到系统卡片的消息下标；断线后补推的旧卡片按平台时间插入，普通消息保持追加。
+  const later = index < 0 && incoming.message_type === 'system' ? current.findIndex(/* message 是当前比较时间的消息。 */ message => message.sent_at > incoming.sent_at) : -1;
+  if (later >= 0) return [...current.slice(0, later), incoming, ...current.slice(later)];
   if (index < 0) return [...current, incoming];
   return current.map(/* 当前回调处理集合中的单个元素。 */ (message, currentIndex) => currentIndex === index ? incoming : message);
 };

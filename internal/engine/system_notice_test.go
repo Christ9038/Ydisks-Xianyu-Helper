@@ -33,16 +33,12 @@ func noticeFrame(overrides map[string]any) map[string]any {
 	return map[string]any{"1": map[string]any{"2": "631@goofish", "3": "123.PNM", "10": extension}}
 }
 
-// TestExtractSystemNotice 验证只提取带平台消息 ID 的单聊通知，并在本账号触发时留空对端。
+// TestExtractSystemNotice 验证只提取带平台消息 ID 的单聊通知。
 func TestExtractSystemNotice(t *testing.T) {
 	// notice 是标准通知的提取结果。
 	notice := extractSystemNotice(noticeFrame(nil), "cid", "unb=111")
 	if notice == nil || notice.ChatID != "631" || notice.MessageID != "123.PNM" || notice.SenderUserID != "222" || notice.Text != "[退款成功]" || notice.ItemID != "1063177864132" {
 		t.Fatalf("平台通知提取错误: %+v", notice)
-	}
-	// self 是本账号触发的通知。
-	if self := extractSystemNotice(noticeFrame(nil), "cid", "unb=222"); self == nil || self.SenderUserID != "" {
-		t.Fatalf("本账号触发的通知应留空对端: %+v", self)
 	}
 	// name、overrides 是应跳过的场景与字段覆盖。
 	for name, overrides := range map[string]map[string]any{
@@ -83,5 +79,24 @@ func TestHandleMessageRecordsSystemNotice(t *testing.T) {
 	defer handler.mu.Unlock()
 	if len(handler.chats) != 0 {
 		t.Fatalf("平台通知不得进入回复链: %d", len(handler.chats))
+	}
+}
+
+// TestSystemMessagePeer 验证对端只取自深链，并排除本账号与平台系统用户。
+func TestSystemMessagePeer(t *testing.T) {
+	// card 是把展示字段放在字段 4 的新版卡片帧。
+	card := map[string]any{"1": "123.PNM", "4": map[string]any{"reminderUrl": "fleamarket://message_chat?peerUserId=222"}}
+	if SystemMessagePeer(noticeFrame(nil), "111") != "222" || SystemMessagePeer(card, "111") != "222" {
+		t.Fatal("应从深链读取会话对端")
+	}
+	if SystemMessagePeer(noticeFrame(nil), "222") != "" || SystemMessagePeer(map[string]any{}, "111") != "" {
+		t.Fatal("对端为本账号或深链缺失时应留空")
+	}
+	// peer 是不能写入会话的平台系统用户。
+	for _, peer := range []string{"0", "1400"} {
+		// got 是系统用户深链的解析结果。
+		if got := SystemMessagePeer(noticeFrame(map[string]any{"reminderUrl": "fleamarket://message_chat?peerUserId=" + peer}), "111"); got != "" {
+			t.Fatalf("系统用户不得成为会话对端: %q", got)
+		}
 	}
 }

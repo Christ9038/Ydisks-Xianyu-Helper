@@ -251,7 +251,7 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 		// observeOutgoing 先于业务旁路执行，确保等待中的自动化发送不受数据库写入延迟影响。
 		d.observeOutgoing(*ownEcho)
 		// 未被本系统出站登记消费的新鲜自身回显来自官方客户端的人工发送，会话进入人工介入暂停窗口；判定只读写内存。
-		if d.manualTakeover.observeOwnEcho(*ownEcho, echoCreatedAt(decrypted)) {
+		if d.manualTakeover.observeOwnEcho(*ownEcho, MessageCreatedAt(decrypted)) {
 			d.logger.InfoContext(ctx, "检测到人工回复，会话进入人工介入暂停窗口", "chat_id", ownEcho.ChatID)
 			// 人工已经回答：取消尚未开始的合并等待，并顶替正在生成但未提交的 AI/Agent 回复。
 			d.cancelPendingReply(ownEcho.ChatID)

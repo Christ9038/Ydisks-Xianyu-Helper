@@ -90,7 +90,7 @@ type Handler interface {
 
 // SystemNoticeHandler 是可选的平台通知展示端口：接收不触发自动化的官方卡片和通知，只写入聊天记录供页面实时显示，绝不进入回复链。
 type SystemNoticeHandler interface {
-	// HandleSystemNotice 保存一条平台通知；SenderUserID 为空表示通知由本账号触发，会话对端保持原值。
+	// HandleSystemNotice 保存一条平台通知；会话对端须由 SystemMessagePeer 从 Raw 读取，不得使用 SenderUserID。
 	HandleSystemNotice(context.Context, ChatMessage) error
 }
 

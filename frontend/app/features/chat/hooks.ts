@@ -210,6 +210,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   const skipNextMessageScrollRef = useRef(false);
   // imageInputRef 指向图片文件输入框。
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  // cardSessionController 统一取消系统卡片触发的本地会话读取，与会话同步的取消控制相互独立。
+  const cardSessionController = useRef<AbortController | null>(null);
   // refreshedAccountsRef 防止同一账号重复刷新联系人。
   const refreshedAccountsRef = useRef(new Set<string>());
   // sessionSequence 隔离联系人刷新请求。
@@ -608,6 +610,27 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
     }
   }, [activeAccountID, activeChatID, hasOlder, historyCursor, messages, olderLoading]);
 
+  /** loadCardSession 从本地列表补入系统卡片所属的一个会话；使用独立请求，不取消任何账号正在进行的会话同步。 */
+  const loadCardSession = useCallback(/* accountID、chatID 定位卡片所属会话。 */ async (accountID: string, chatID: string): Promise<void> => {
+    // controller 是页面级取消控制器，首次使用时创建。
+    const controller = cardSessionController.current ??= new AbortController();
+    try {
+      // page 是只读本地缓存的会话首页。
+      const page = await getChatSessionPage(accountID, undefined, { signal: controller.signal }, false);
+      if (controller.signal.aborted || (deletingAccountIDRef.current === accountID && deletingSessionIDRef.current === chatID)) return;
+      // found 只取卡片所属会话，避免覆盖其他会话或游标。
+      const found = page.sessions.filter(/* session 是首页中的会话。 */ session => session.chat_id === chatID);
+      if (found.length) setSessionsByAccount(/* current 是补入前的会话映射。 */ current => ({ ...current, [accountID]: mergeChatSessions(current[accountID] || [], found) }));
+    } catch (/* loadError 是本地读取失败原因；页面卸载取消时忽略。 */ loadError) {
+      if (!isChatAbortError(loadError)) setError(loadError instanceof Error ? loadError.message : '读取本地会话失败');
+    }
+  }, []);
+
+  useEffect(/* 页面卸载时取消仍在补入的会话读取。 */ () => /* 清空引用，重新挂载后可再次创建。 */ () => {
+    cardSessionController.current?.abort();
+    cardSessionController.current = null;
+  }, []);
+
   /** handleLiveMessage 将应用壳唯一连接发布的消息同步到当前聊天页的会话、消息和已读状态。 */
   const handleLiveMessage = useCallback(/* 当前回调只处理类型化聊天消息，不解析原始 WebSocket 帧。 */ (message: ChatMessage): void => {
     // accountID 保存当前实时消息所属账号，用于隔离不同闲鱼账号的会话状态。
@@ -628,8 +651,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       }
       return { ...current, [accountID]: rows.map(/* row 保存当前待合并实时消息的联系人行。 */ row => row.chat_id === message.chat_id ? {
         ...row,
-        last_message: message.content,
-        last_message_at: message.sent_at,
+        // 迟到的旧系统卡片不能覆盖更新的会话摘要。
+        ...(message.message_type === 'system' && message.sent_at < row.last_message_at ? {} : { last_message: message.content, last_message_at: message.sent_at }),
         unread_count: message.direction === 'incoming' && message.message_type !== 'system' && (activeAccountRef.current !== accountID || activeChatRef.current !== message.chat_id) ? row.unread_count + 1 : row.unread_count,
       } : row).sort(/* a、b 保存参与时间倒序比较的两条会话行。 */ (a, b) => b.last_message_at - a.last_message_at) };
     });
@@ -641,9 +664,9 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
         reportChatRead(accountID, message.chat_id, readReceipts);
       }
     }
-    // 系统卡片推送前已写入本地库，只读本地列表即可，不为它触发平台联系人刷新。
-    if (!knownInLoadedSessions) void (message.message_type === 'system' ? reloadLocalSessions : reloadSessions)(accountID);
-  }, [reloadLocalSessions, reloadSessions]);
+    // 系统卡片推送前已写入本地库，只补入本地会话，不为它触发或打断平台联系人刷新。
+    if (!knownInLoadedSessions) void (message.message_type === 'system' ? loadCardSession(accountID, message.chat_id) : reloadSessions(accountID));
+  }, [loadCardSession, reloadSessions]);
 
   /** resyncAfterReconnect 补齐断线期间漏收的内容：各账号只读一次本地会话首页，仅对正在打开的会话读取一次最新消息。 */
   const resyncAfterReconnect = useCallback(/* signal 在页面卸载或下一轮补齐开始时取消。 */ async (signal: AbortSignal): Promise<void> => {

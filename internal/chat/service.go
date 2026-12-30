@@ -245,6 +245,8 @@ type Incoming struct {
 	ItemID        string
 	// ObservedAt 是引擎首次接纳实时消息的 Unix 毫秒时间；零值时由聊天服务在入口处补齐。
 	ObservedAt int64
+	// SentAt 是平台消息创建时间（Unix 毫秒）；为零时从原始消息提取，仍缺失才使用当前时间。
+	SentAt int64
 	// System 表示引擎已确认这是平台系统卡片或通知；为 true 时必定按系统消息保存，不计未读，也不触发新消息通知。
 	System bool
 	Raw    map[string]any
@@ -291,7 +293,10 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 		observedAt = time.Now().UTC().UnixMilli()
 	}
 	// sentAt 用于本次流程后续判断的sentAt
-	sentAt := extractUnixMilli(in.Raw)
+	sentAt := in.SentAt
+	if sentAt <= 0 {
+		sentAt = extractUnixMilli(in.Raw)
+	}
 	if sentAt == 0 {
 		sentAt = time.Now().UTC().UnixMilli()
 	}
