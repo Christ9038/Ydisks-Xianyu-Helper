@@ -12,10 +12,17 @@ import (
 // errBuyerAlreadyReviewed 表示买家已经评价：求评价目的已达成，运行应正常取消，不算失败也不需要人工处理。
 var errBuyerAlreadyReviewed = errors.New("买家已经评价，不再求评价")
 
-// settleReviewedRequest 收口买家已评价的求评价任务；reviewErr 不是该原因时返回 false，由调用方按失败处理。
+// errOrderHasRefund 表示订单交易成功后有退款（含部分退款）：不再打扰买家，运行应正常取消，不算失败也不需要人工处理。
+var errOrderHasRefund = errors.New("订单有退款，不再求评价")
+
+// settleReviewedRequest 收口买家已评价或订单有退款的求评价任务；reviewErr 不是这两种原因时返回 false，由调用方按失败处理。
 // 任务携带进行中的运行时把它标记为取消，防止恢复扫描反复领取；取消写入失败返回错误，留待下次重试。
 func (r automationRunCoordinator) settleReviewedRequest(ctx context.Context, task Task, reviewErr error) (bool, error) {
-	if !errors.Is(reviewErr, errBuyerAlreadyReviewed) {
+	// reason 是正常取消的原因。
+	reason := errBuyerAlreadyReviewed
+	if errors.Is(reviewErr, errOrderHasRefund) {
+		reason = errOrderHasRefund
+	} else if !errors.Is(reviewErr, errBuyerAlreadyReviewed) {
 		return false, nil
 	}
 	// runID 是延期或恢复任务携带的运行主键，新任务为零。
@@ -32,10 +39,10 @@ func (r automationRunCoordinator) settleReviewedRequest(ctx context.Context, tas
 		return true, nil
 	}
 	// finishErr 是取消终态写入错误。
-	if finishErr := r.store.Automation.FinishRun(ctx, run.ID, run.AttemptCount, "canceled", run.SentCount, errBuyerAlreadyReviewed.Error()); finishErr != nil {
-		return true, fmt.Errorf("取消已评价订单的求评价运行: %w", finishErr)
+	if finishErr := r.store.Automation.FinishRun(ctx, run.ID, run.AttemptCount, "canceled", run.SentCount, reason.Error()); finishErr != nil {
+		return true, fmt.Errorf("取消无需再求评价的运行: %w", finishErr)
 	}
-	r.audit.runFinished(ctx, task, run.RuleID, run.ID, db.AuditStatusCanceled, run.SentCount, errBuyerAlreadyReviewed.Error())
+	r.audit.runFinished(ctx, task, run.RuleID, run.ID, db.AuditStatusCanceled, run.SentCount, reason.Error())
 	return true, nil
 }
 
@@ -55,6 +62,9 @@ func (r automationRunCoordinator) validateReviewRequestOrder(ctx context.Context
 	}
 	if strings.TrimSpace(order.BuyerReviewedAt) != "" {
 		return fmt.Errorf("%w: %w", errActionNotPerformed, errBuyerAlreadyReviewed)
+	}
+	if order.HasRefund {
+		return fmt.Errorf("%w: %w", errActionNotPerformed, errOrderHasRefund)
 	}
 	// status 复用数字状态码归一化；已关闭包含退款成功，不得因历史发货标记继续索评。
 	status := db.NormalizeOrderStatus(strings.TrimSpace(order.OrderStatus))

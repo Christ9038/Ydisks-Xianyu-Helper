@@ -76,6 +76,46 @@ func TestMultiDB_OrderRefundFacts(t *testing.T) {
 			write(plain, "completed", false, 0)
 			expect(plain, "completed", false, 0)
 
+			// synced 由列表同步写成已取消，之后读到有退款时必须恢复为已完成；重复保存已取消不算人工修改。
+			synced := prefix + "-synced"
+			write(synced, "completed", false, 0)
+			write(synced, "cancelled", false, 0)
+			cancel(synced)
+			write(synced, "completed", true, 3550)
+			expect(synced, "completed", true, 3550)
+			// 恢复后再由用户取消才保留；用户改回已完成后标记失效，同步写入的取消仍可恢复。
+			cancel(synced)
+			write(synced, "completed", true, 0)
+			expect(synced, "cancelled", true, 3550)
+			// completed 是用户改回的状态。
+			completed := "completed"
+			if err := s.Orders.Patch(ctx, synced, OrderPatch{OrderStatus: &completed}); err != nil { // err 是人工修改错误。
+				t.Fatal(err)
+			}
+			write(synced, "cancelled", false, 0)
+			write(synced, "completed", false, 0)
+			expect(synced, "completed", true, 3550)
+
+			// 详情返回扣减后的实付金额时保留原金额；读不出唯一已退金额时清除旧金额。
+			if err := s.Orders.Upsert(ctx, synced, OrderUpsertOpts{CookieID: prefix, OrderStatus: "completed", Amount: "64.50", PlatformSnapshot: true, HasRefund: true, RefundAmountRead: true}); err != nil { // err 是详情写入错误。
+				t.Fatal(err)
+			}
+			expect(synced, "completed", true, 0)
+			if order, err := s.Orders.Get(ctx, synced); err != nil || order.Amount != "100" { // order、err 是金额核对结果。
+				t.Fatalf("应保留原实付金额: order=%+v err=%v", order, err)
+			}
+			// manual 是人工修改的金额，不受保留规则限制。
+			manual := "80"
+			if err := s.Orders.Patch(ctx, synced, OrderPatch{Amount: &manual}); err != nil { // err 是人工修改错误。
+				t.Fatal(err)
+			}
+			if order, err := s.Orders.Get(ctx, synced); err != nil || order.Amount != "80" { // order、err 是金额核对结果。
+				t.Fatalf("人工金额未生效: order=%+v err=%v", order, err)
+			}
+			if _, err := s.Orders.SoftDelete(ctx, synced); err != nil { // err 是移出后续列表断言的错误。
+				t.Fatal(err)
+			}
+
 			// rows、total、listErr 是用户订单列表。
 			rows, total, listErr := s.Orders.ListForUser(ctx, OrderListFilter{UserID: user.ID})
 			// page、pageErr 与 cursor、cursorErr 是两种账号扫描结果。
@@ -87,7 +127,7 @@ func TestMultiDB_OrderRefundFacts(t *testing.T) {
 			if listErr != nil || pageErr != nil || cursorErr != nil || findErr != nil || total != 3 {
 				t.Fatalf("total=%d list=%v page=%v cursor=%v find=%v", total, listErr, pageErr, cursorErr, findErr)
 			}
-			if !found[marked].HasRefund || found[marked].RefundedCents != 3550 {
+			if !found[marked].CancelledByUser || !found[marked].HasRefund || found[marked].RefundedCents != 3550 {
 				t.Fatalf("批量查询缺少退款事实: %+v", found[marked])
 			}
 			// scanned 依次是三种列表读取的结果，每种都必须带出退款事实。
@@ -105,5 +145,29 @@ func TestMultiDB_OrderRefundFacts(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOrderRefundCompletedChange 验证只有首次得知已完成订单有退款才算新的退款事件。
+func TestOrderRefundCompletedChange(t *testing.T) {
+	// tc 是迁移前后状态、是否首次带来退款标记与期望结果。
+	for _, tc := range []struct {
+		// oldStatus、newStatus 是迁移前后的状态。
+		oldStatus, newStatus string
+		// recorded、want 分别是首次带来标记与期望判定。
+		recorded, want bool
+	}{
+		{"completed", "completed", true, true},
+		{"shipped", "4", true, true},
+		{"completed", "completed", false, false},
+		{"refunding", "completed", true, false},
+		{"cancelled", "completed", true, false},
+		{"unknown", "completed", true, false},
+		{"", "completed", true, false},
+		{"completed", "refunding", true, false},
+	} {
+		if got := /* got 是实际判定。 */ orderRefundCompleted(OrderStatusChange{OldStatus: tc.oldStatus, NewStatus: tc.newStatus, RefundRecorded: tc.recorded}); got != tc.want {
+			t.Errorf("%+v got=%v", tc, got)
+		}
 	}
 }

@@ -281,7 +281,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	}
 	// reviewErr 在事实回写和暂停入队前核对求评价订单，防止旧快照覆盖收件身份或已退款任务再次排队。
 	if reviewErr := c.runs.validateReviewRequestOrder(ctx, task); reviewErr != nil {
-		if settled, settleErr := c.runs.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价时的收口结果。
+		if settled, settleErr := c.runs.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价或订单有退款时的收口结果。
 			return false, settleErr
 		}
 		return false, reviewErr

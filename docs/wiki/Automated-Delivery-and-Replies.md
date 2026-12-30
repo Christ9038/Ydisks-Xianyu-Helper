@@ -53,7 +53,7 @@ To configure review reminders:
 4. Enable and fill in the messages to send: lead-in, review text for the buyer to copy, and copy hint (at least one; see [Chat and Account Automation](Chat-and-Account-Automation)), then save and enable the rule.
 5. Use a test order to confirm that no message is sent early and that reminders stop at the maximum.
 
-Before every send the helper re-reads the latest local order state. If the order is cancelled, refunded successfully, or its state cannot be confirmed, or if its account, buyer or conversation no longer matches the task snapshot, no review reminder is sent. Orders in refunding or partial-shipment states keep their existing behavior.
+Before every send the helper re-reads the latest local order state. If the order is cancelled, refunded successfully, labelled as having a refund (including a partial one), or its state cannot be confirmed, or if its account, buyer or conversation no longer matches the task snapshot, no review reminder is sent. Orders in refunding or partial-shipment states keep their existing behavior.
 
 ### Once per buyer per day
 

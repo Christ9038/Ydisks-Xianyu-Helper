@@ -27,8 +27,17 @@ func TestRefreshSoldOrderChangedWithRefund(t *testing.T) {
 	if !refreshSoldOrderChanged(&Order{OrderStatus: "completed"}, remote) {
 		t.Error("新增退款标记应算作变化")
 	}
-	if refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true}, remote) {
+	if refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true, CancelledByUser: true}, remote) {
 		t.Error("已退款订单的手动取消不应算作变化")
+	}
+	if !refreshSoldOrderChanged(&Order{OrderStatus: "cancelled", HasRefund: true}, remote) {
+		t.Error("同步写入的已取消恢复为已完成应算作变化")
+	}
+	if refreshSoldOrderChanged(&Order{OrderStatus: "completed", HasRefund: true, Amount: "100"}, RefreshSoldOrder{OrderStatus: "completed", Amount: "64.50"}) {
+		t.Error("已退款订单保留原实付金额，平台金额不同不应算作变化")
+	}
+	if !refreshSoldOrderChanged(&Order{OrderStatus: "completed", HasRefund: true}, RefreshSoldOrder{OrderStatus: "completed", Amount: "64.50"}) {
+		t.Error("本地没有金额时应写入平台金额")
 	}
 	if !refreshSoldOrderChanged(&Order{OrderStatus: "cancelled"}, RefreshSoldOrder{OrderStatus: "completed"}) {
 		t.Error("没有退款的已取消订单恢复为已完成应算作变化")

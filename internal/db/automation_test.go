@@ -474,6 +474,13 @@ func TestAutomation_ReviewRequest(t *testing.T) {
 	if len(due) != 1 || due[0].OrderID != "o1" {
 		t.Fatalf("due=%#v", due)
 	}
+	// 有退款的订单不再求评价。
+	if refundErr := s.Orders.Upsert(ctx, "o2", OrderUpsertOpts{ItemID: "i1", BuyerID: "b2", CookieID: cid, ChatID: "chat2", OrderStatus: "completed", SystemShipped: boolPtr(true), HasRefund: true}); refundErr != nil { // refundErr 是退款订单写入错误。
+		t.Fatal(refundErr)
+	}
+	if due, err = s.Automation.DueReviewRequestOrders(ctx, 100); err != nil || len(due) != 1 {
+		t.Fatalf("退款订单不应进入求评价候选: due=%#v err=%v", due, err)
+	}
 	// 标记已评价后不应再出现。
 	s.Automation.MarkOrderEventTime(ctx, "o1", "buyer_reviewed_at")
 	due, _ = s.Automation.DueReviewRequestOrders(ctx, 100)

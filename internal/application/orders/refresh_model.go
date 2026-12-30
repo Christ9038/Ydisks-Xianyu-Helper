@@ -48,14 +48,16 @@ func refreshSoldOrderChanged(existing *Order, remote RefreshSoldOrder) bool {
 	if existing == nil {
 		return true
 	}
-	// keptCancelled 表示用户把已退款订单改成了已取消；写入层会保留该状态，不算作变化。
-	keptCancelled := (existing.HasRefund || remote.HasRefund) && NormalizeOrderStatus(existing.OrderStatus) == "cancelled" && remote.OrderStatus == "completed"
+	// refunded 表示订单有退款；写入层会保留人工取消和已有实付金额，两者都不算作变化。
+	refunded := existing.HasRefund || remote.HasRefund
+	// keptCancelled 表示用户把已退款订单手动改成了已取消。
+	keptCancelled := refunded && existing.CancelledByUser && NormalizeOrderStatus(existing.OrderStatus) == "cancelled" && remote.OrderStatus == "completed"
 	return (!keptCancelled && remote.OrderStatus != "" && remote.OrderStatus != "unknown" && NormalizeOrderStatus(existing.OrderStatus) != remote.OrderStatus) ||
 		(remote.CreatedAt != "" && !sameRefreshOrderTime(existing.CreatedAt, remote.CreatedAt)) ||
 		(remote.ItemID != "" && existing.ItemID != remote.ItemID) ||
 		(remote.BuyerID != "" && existing.BuyerID != remote.BuyerID) ||
 		(remote.Quantity != "" && existing.Quantity != remote.Quantity) ||
-		(remote.Amount != "" && existing.Amount != remote.Amount) ||
+		(remote.Amount != "" && existing.Amount != remote.Amount && (!refunded || existing.Amount == "")) ||
 		(remote.ReceiverName != "" && existing.ReceiverName != remote.ReceiverName) ||
 		(remote.ReceiverPhone != "" && existing.ReceiverPhone != remote.ReceiverPhone) ||
 		(remote.ReceiverAddr != "" && existing.ReceiverAddress != remote.ReceiverAddr) ||

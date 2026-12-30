@@ -106,6 +106,8 @@ type Order struct {
 	HasRefund bool
 	// RefundedCents 是已退金额（分）；HasRefund 为真而本字段为 0 表示平台未给出金额。
 	RefundedCents int64
+	// CancelledByUser 表示当前“已取消”由用户手动修改，而不是订单同步写入。
+	CancelledByUser bool
 }
 
 // ItemInfo 是订单详情需要的纯商品信息。

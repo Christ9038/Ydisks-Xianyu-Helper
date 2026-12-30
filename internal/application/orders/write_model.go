@@ -89,6 +89,8 @@ type UpsertOptions struct {
 	HasRefund bool
 	// RefundedCents 是已退金额（分）；HasRefund 为真而本字段为 0 表示平台未给出金额。
 	RefundedCents int64
+	// RefundAmountRead 表示退款信息来自订单详情，金额 0 会清除已保存的旧金额；列表同步不提供金额，必须为 false。
+	RefundAmountRead bool
 }
 
 // Writer 定义订单事务内的持久化写入能力，不暴露数据库事务类型。

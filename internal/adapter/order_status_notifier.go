@@ -181,22 +181,24 @@ func NewOrderRefundObserver(lifecycleCtx context.Context, store *db.Store, notif
 	return dispatcher.Observe
 }
 
-// notifyStatusChange 投递订单进入退款中或已取消的通知。
+// notifyStatusChange 投递订单进入退款中、已取消或交易成功后有退款的通知。
 // change 携带的写入事实可能不完整（例如实时事件仅含状态），这里重读订单补齐；
 // 查询缺失时回退到商品 ID 或买家 ID，不影响告警送达。
 func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change db.OrderStatusChange) {
 	// statusLabel 是新状态的中文展示名；空串表示非目标迁移。
 	statusLabel := db.RefundOrCancelStatusLabel(change.NewStatus)
-	if statusLabel == "" {
+	// refunded 表示首次得知订单交易成功后有退款，订单状态仍为已完成。
+	refunded := change.RefundRecorded && db.NormalizeOrderStatus(change.NewStatus) == "completed"
+	if statusLabel == "" && !refunded {
 		return
 	}
-	// refunding 表示订单进入退款中；否则为已取消。
+	// refunding 表示订单进入退款中。
 	refunding := db.NormalizeOrderStatus(change.NewStatus) == "refunding"
 	// key 是该订单的提醒登记键。
 	key := refundNoticeKey{accountID: change.CookieID, orderID: change.OrderID}
-	// covered 表示已有退款卡片提醒过这次状态变化；取消同样结束等待，但作为新的进展仍要通知。
+	// covered 表示已有退款卡片提醒过这次退款；取消同样结束等待，但作为新的进展仍要通知。
 	covered := d.consumeStatusMerge(ctx, key)
-	if refunding && covered {
+	if (refunding || refunded) && covered {
 		return
 	}
 	// order、err 保存重读的订单快照与查询错误；失败时保留写入携带值继续投递。
@@ -212,7 +214,7 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	// paid 综合取消前状态与付款时间；付款事件可能只记录时间而尚未推进状态。
 	// 有退款消息待补发同样说明买家已付款。
 	paid := orderStatusPaid(change.OldStatus) || !d.loadNotice(ctx, key).pendingAt.IsZero() || (order != nil && strings.TrimSpace(order.PaidAt) != "")
-	if !refunding && !paid {
+	if !refunding && !refunded && !paid {
 		// 未付款订单关闭不涉及退款，沿用原有的人工处理类别。
 		// reason 汇总商品、买家、金额、订单尾号与新状态，便于值守快速判断。
 		reason := fmt.Sprintf("商品「%s」买家 %s 金额 ¥%s，订单尾号 %s，新状态：%s",
@@ -222,7 +224,7 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 		return
 	}
 	// title、body 是按状态区分的说明。
-	title, body := refundStatusText(refunding)
+	title, body := refundStatusText(change.NewStatus)
 	if d.send(ctx, change.OrderID, title, body, idempotencyKey, facts) != nil {
 		// 订单状态已写入，之后的同步不会再次触发，必须登记补发。
 		d.recordPending(ctx, key, "", "通知入队失败")
@@ -231,10 +233,13 @@ func (d *OrderRefundDispatcher) notifyStatusChange(ctx context.Context, change d
 	d.recordStatusNotice(ctx, key)
 }
 
-// refundStatusText 返回按订单状态提醒时的标题与处理提示；refunding 为 false 表示已付款订单取消。
-func refundStatusText(refunding bool) (title, body string) {
-	if refunding {
+// refundStatusText 返回按订单状态 status 提醒时的标题与处理提示；已完成表示交易成功后有退款，其余按已付款订单取消处理。
+func refundStatusText(status string) (title, body string) {
+	switch db.NormalizeOrderStatus(status) {
+	case "refunding":
 		return "订单退款中", "订单已进入退款中，请前往闲鱼核对并处理。"
+	case "completed":
+		return "交易成功后有退款", "闲鱼标注该订单交易成功后有退款，请核对退款金额和已发出的商品。"
 	}
 	return "已付款订单取消", "已付款的订单已取消，请核对退款结果和已发出的商品。"
 }

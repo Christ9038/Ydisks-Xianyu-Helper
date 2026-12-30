@@ -82,7 +82,7 @@ func orderFromDB(order *db.Order) *orderapp.Order {
 		CompletedAt: order.CompletedAt, BuyerReviewedAt: order.BuyerReviewedAt,
 		LastReviewRequestAt: order.LastReviewRequestAt, ReviewRequestCount: order.ReviewRequestCount,
 		CreatedAt: order.CreatedAt, UpdatedAt: order.UpdatedAt,
-		HasRefund: order.HasRefund, RefundedCents: order.RefundedCents,
+		HasRefund: order.HasRefund, RefundedCents: order.RefundedCents, CancelledByUser: order.CancelledByUser,
 	}
 }
 
@@ -219,7 +219,7 @@ func (w orderWriter) UpsertOrder(ctx context.Context, orderID string, options or
 		ReceiverCity: options.ReceiverCity, ChatID: options.ChatID,
 		IsBargain: options.IsBargain, SystemShipped: options.SystemShipped,
 		PlatformSnapshot: options.PlatformSnapshot,
-		HasRefund:        options.HasRefund, RefundedCents: options.RefundedCents,
+		HasRefund:        options.HasRefund, RefundedCents: options.RefundedCents, RefundAmountRead: options.RefundAmountRead,
 	})
 }
 
@@ -234,7 +234,7 @@ func (r OrderRepository) UpsertOrder(ctx context.Context, orderID string, opts o
 		ReceiverCity: opts.ReceiverCity, ChatID: opts.ChatID,
 		IsBargain: opts.IsBargain, SystemShipped: opts.SystemShipped,
 		PlatformSnapshot: opts.PlatformSnapshot,
-		HasRefund:        opts.HasRefund, RefundedCents: opts.RefundedCents,
+		HasRefund:        opts.HasRefund, RefundedCents: opts.RefundedCents, RefundAmountRead: opts.RefundAmountRead,
 	}))
 }
 
@@ -247,7 +247,7 @@ func (r OrderRepository) BatchUpsertOrders(ctx context.Context, rows []orderapp.
 	converted := make([]db.BatchOrderUpsert, 0, len(rows))
 	// row 是当前待转换的应用层批量订单记录。
 	for _, row := range rows {
-		converted = append(converted, db.BatchOrderUpsert{OrderID: row.OrderID, Options: db.OrderUpsertOpts{ItemID: row.Options.ItemID, BuyerID: row.Options.BuyerID, CookieID: row.Options.CookieID, CreatedAt: row.Options.CreatedAt, CompletedAt: row.Options.CompletedAt, OrderStatus: row.Options.OrderStatus, SpecName: row.Options.SpecName, SpecValue: row.Options.SpecValue, Quantity: row.Options.Quantity, Amount: row.Options.Amount, ReceiverName: row.Options.ReceiverName, ReceiverPhone: row.Options.ReceiverPhone, ReceiverAddr: row.Options.ReceiverAddress, ReceiverCity: row.Options.ReceiverCity, ChatID: row.Options.ChatID, IsBargain: row.Options.IsBargain, SystemShipped: row.Options.SystemShipped, PlatformSnapshot: row.Options.PlatformSnapshot, HasRefund: row.Options.HasRefund, RefundedCents: row.Options.RefundedCents}})
+		converted = append(converted, db.BatchOrderUpsert{OrderID: row.OrderID, Options: db.OrderUpsertOpts{ItemID: row.Options.ItemID, BuyerID: row.Options.BuyerID, CookieID: row.Options.CookieID, CreatedAt: row.Options.CreatedAt, CompletedAt: row.Options.CompletedAt, OrderStatus: row.Options.OrderStatus, SpecName: row.Options.SpecName, SpecValue: row.Options.SpecValue, Quantity: row.Options.Quantity, Amount: row.Options.Amount, ReceiverName: row.Options.ReceiverName, ReceiverPhone: row.Options.ReceiverPhone, ReceiverAddr: row.Options.ReceiverAddress, ReceiverCity: row.Options.ReceiverCity, ChatID: row.Options.ChatID, IsBargain: row.Options.IsBargain, SystemShipped: row.Options.SystemShipped, PlatformSnapshot: row.Options.PlatformSnapshot, HasRefund: row.Options.HasRefund, RefundedCents: row.Options.RefundedCents, RefundAmountRead: row.Options.RefundAmountRead}})
 	}
 	if r.store == nil || r.store.OrderWrites == nil {
 		return errors.New("订单写入 Unit of Work 未初始化")

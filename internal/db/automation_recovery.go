@@ -528,6 +528,7 @@ SELECT order_id,item_id,buyer_id,spec_name,spec_value,quantity,amount,order_stat
   FROM orders o
 WHERE (o.system_shipped=1 OR COALESCE(o.completed_at,'')<>'')
    AND o.deleted_at IS NULL
+   AND o.has_refund=0
    AND COALESCE(o.buyer_reviewed_at,'')=''
    AND COALESCE(o.chat_id,'')<>''
    AND EXISTS (SELECT 1 FROM automation_rules r

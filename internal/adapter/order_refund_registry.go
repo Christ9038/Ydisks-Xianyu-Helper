@@ -117,7 +117,7 @@ func (d *OrderRefundDispatcher) consumeStatusMerge(ctx context.Context, key refu
 
 // recordPending 登记一次未能发出的退款提醒，由 sweepPending 在订单确认后补发；reason 说明原因，messageID 可为空。
 func (d *OrderRefundDispatcher) recordPending(ctx context.Context, key refundNoticeKey, messageID, reason string) {
-	d.logger.Info("退款通知未发出，已登记，确认订单为退款中或已取消后自动补发", "account", key.accountID, "order_id", logsafe.ID(key.orderID), "reason", reason)
+	d.logger.Info("退款通知未发出，已登记，确认订单为退款中、已取消或有退款后自动补发", "account", key.accountID, "order_id", logsafe.ID(key.orderID), "reason", reason)
 	// state 是该订单的登记；重复推送保留首次登记的时间。
 	state := d.loadNotice(ctx, key)
 	// known 表示该消息已登记或没有消息 ID。
@@ -223,11 +223,11 @@ func (d *OrderRefundDispatcher) notifyPending(ctx context.Context, key refundNot
 	}
 	// status 是订单的归一化状态。
 	status := db.NormalizeOrderStatus(order.OrderStatus)
-	if status != "refunding" && status != "cancelled" {
+	if status != "refunding" && status != "cancelled" && (status != "completed" || !order.HasRefund) {
 		return
 	}
 	// title、body 是按状态区分的说明。
-	title, body := refundStatusText(status == "refunding")
+	title, body := refundStatusText(status)
 	// idempotencyKey 绑定登记时间，同一次登记重试不重复入队。
 	idempotencyKey := fmt.Sprintf("refund-pending:%s:%s:%d", key.accountID, key.orderID, refundTimeMillis(state.pendingAt))
 	if d.send(ctx, key.orderID, title, body, idempotencyKey, d.completeFacts(ctx, orderRefundFacts{AccountID: key.accountID}, order)) == nil {
