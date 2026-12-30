@@ -586,6 +586,52 @@ func TestManualDeliveryPlanConfirmsDespiteDeferredRule(t *testing.T) {
 	}
 }
 
+// TestManualFullDeliveryConfirmsDespiteDeferredRule 验证规则选择“交付后再确认发货”时，人工完整发货的首次发货与原样补发都会确认一次。
+func TestManualFullDeliveryConfirmsDespiteDeferredRule(t *testing.T) {
+	// replay 为 true 时先写入待人工核对且留有内容快照的付款运行，使人工操作走原样补发。
+	for _, replay := range []bool{false, true} {
+		// ctx、store、center、sender、client、order、cleanup 是人工发货夹具。
+		ctx, store, center, sender, client, order, cleanup := newManualDeliveryFixture(t, "deferred-rule-order")
+		execGapSQL(t, store, `UPDATE automation_rule_actions SET enabled=0 WHERE action_type='confirm_shipment'`)
+		// wantText 是买家应收到的内容。
+		wantText := "MANUAL-CARD"
+		if replay {
+			wantText = "SNAPSHOT-CARD"
+			// ruleID 是夹具中的付款规则主键。
+			var ruleID int64
+			// ruleErr 是规则读取错误。
+			if ruleErr := store.DB.QueryRowContext(ctx, `SELECT id FROM automation_rules WHERE item_id=?`, order.ItemID).Scan(&ruleID); ruleErr != nil {
+				t.Fatal(ruleErr)
+			}
+			// lease 是运行租约截止秒数。
+			lease := time.Now().Add(time.Minute).Unix()
+			// runID、started、startErr 是付款运行创建结果。
+			runID, started, startErr := store.Automation.TryStartRun(ctx, db.AutomationRun{RuleID: ruleID, CookieID: order.CookieID, ItemID: order.ItemID, OrderID: order.OrderID, TriggerType: TriggerOrderPaid, TriggerKey: "order_paid:" + order.OrderID, LeaseExpiresAt: lease})
+			if startErr != nil || !started {
+				t.Fatalf("started=%v err=%v", started, startErr)
+			}
+			// 计划取自已停用确认动作的规则，因此不含确认发货。
+			saveManualReplayTestPlan(t, ctx, store, runID, 1)
+			// claimed、claimErr 是首个动作的领取结果。
+			if claimed, claimErr := store.Automation.StartRunAction(ctx, runID, 1, 0, lease); claimErr != nil || !claimed {
+				t.Fatalf("claimed=%v err=%v", claimed, claimErr)
+			}
+			// proof 是已准备但送达结果不确定的内容。
+			proof := db.AutomationDeliveryProof{TradeText: wantText, Messages: []db.AutomationDeliveryMessage{{Kind: "text", Content: wantText}}, ExpectedUnits: 1, PreparedUnits: 1}
+			// quarantineErr 是转入人工核对的写入错误。
+			if quarantineErr := store.Automation.QuarantineRunResultWithProof(ctx, runID, 1, 1, "消息回显超时", &proof); quarantineErr != nil {
+				t.Fatal(quarantineErr)
+			}
+		}
+		// sent、deliveryErr 是人工完整发货结果。
+		sent, deliveryErr := center.ManualFullDelivery(ctx, order)
+		if deliveryErr != nil || sent == 0 || len(sender.texts) != 1 || sender.texts[0] != wantText || client.consignCalls != 1 {
+			t.Fatalf("replay=%v sent=%d texts=%v consign=%d err=%v", replay, sent, sender.texts, client.consignCalls, deliveryErr)
+		}
+		cleanup()
+	}
+}
+
 // TestShipmentConfirmAfterRuleRecreated 验证引导发出后规则被删除重建时，独立发货事实允许确认；没有事实时仍等待。
 func TestShipmentConfirmAfterRuleRecreated(t *testing.T) {
 	// recorded 表示是否留有发货事实。
