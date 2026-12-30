@@ -18,7 +18,7 @@ const responseLogLimit = 2000
 // responseLoggingContextKey 是上下文中标记“记录平台响应内容”的私有键。
 type responseLoggingContextKey struct{}
 
-// WithResponseLogging 标记 ctx 派生的商品列表与账号任务请求记录平台响应内容，供区分接口问题与账号问题。
+// WithResponseLogging 标记 ctx 派生的商品列表与账号任务请求（含擦亮状态查询）记录平台响应内容，供区分接口问题与账号问题。
 // 目前只用于擦亮；响应经脱敏并截断，不记录请求 Cookie、签名和响应头。
 func WithResponseLogging(ctx context.Context) context.Context {
 	return context.WithValue(ctx, responseLoggingContextKey{}, true)

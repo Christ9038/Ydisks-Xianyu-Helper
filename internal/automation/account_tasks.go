@@ -21,8 +21,6 @@ const (
 	TaskAutoPolish = "auto_polish"
 	// TaskAutoFlower 是买家确认收货后自动向买家索要小红花的账号任务。
 	TaskAutoFlower = "auto_flower"
-	// polishItemPageSize 是本地商品无法擦亮时读取商品列表第 1 页的条数；平台按账号生效，不需要读取后续页。
-	polishItemPageSize = 20
 )
 
 // accountTaskRiskMinHold 是账号任务遇到平台风控后必须保持阻断的最短时长。
@@ -56,9 +54,12 @@ var errAccountTaskCredentialChanged = errors.New("账号凭证已被其他流程
 // AccountTaskClient 用于本次流程后续判断的账号任务Client
 type AccountTaskClient interface {
 	RateBuyer(ctx context.Context, cookiesStr, tradeID, feedback string) (*mtop.AccountTaskResult, error)
-	// FetchItemsPage 读取第 pageNumber 页在售商品，每次调用只请求一页。
+	// FetchPolishState 读取账号类型与当日擦亮状态，最多请求两次。
+	FetchPolishState(ctx context.Context, cookiesStr string) (*mtop.PolishState, error)
+	// FetchItemsPage 读取第 pageNumber 页在售商品；仅在擦亮后状态未变化时用于确认账号是否没有商品。
 	FetchItemsPage(ctx context.Context, cookiesStr string, pageNumber, pageSize int) (*mtop.ItemListResult, error)
-	PolishItem(ctx context.Context, cookiesStr, itemID string) (*mtop.AccountTaskResult, error)
+	// PolishAccount 发送一次账号级擦亮请求；doTask 按账号类型决定。
+	PolishAccount(ctx context.Context, cookiesStr string, doTask bool) (*mtop.AccountTaskResult, error)
 	// RequireFlower 为已确认收货订单 tradeID 向买家索要小红花；平台会给买家推送求花卡片。
 	RequireFlower(ctx context.Context, cookiesStr, tradeID string) (*mtop.AccountTaskResult, error)
 }
@@ -204,6 +205,9 @@ func (c *accountTaskCoordinator) accountAutomationAllowed(ctx context.Context, a
 	return !paused && enabled, nil
 }
 
+// manualPolishContextKey 标记 context 属于用户点击的立即擦亮。
+type manualPolishContextKey struct{}
+
 // runAccountTask 执行指定账号任务，并在执行前检查账号状态门禁。
 func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, taskType string) (AccountTaskSummary, error) {
 	// requestedAt 是用户发起时间；此后登记的平台阻断不在用户确认范围内，不得因本次执行解除。
@@ -237,8 +241,13 @@ func (c *accountTaskCoordinator) runAccountTask(ctx context.Context, accountID, 
 	if err != nil {
 		return AccountTaskSummary{TaskType: taskType}, err
 	}
+	// runCtx 在手动擦亮时带上交互节流标记；手动评价和求花是批量循环，仍按后台节流。
+	runCtx := ctx
+	if taskType == TaskAutoPolish {
+		runCtx = context.WithValue(ctx, manualPolishContextKey{}, true)
+	}
 	// summary、runErr 是本次手动执行结果。
-	summary, runErr := c.runConfiguredAccountTask(ctx, settings, taskType, beijingNow())
+	summary, runErr := c.runConfiguredAccountTask(runCtx, settings, taskType, beijingNow())
 	c.settleDeferredHoldAfterManualRun(ctx, accountID, startedAt, riskBaseline, runErr)
 	return summary, runErr
 }
@@ -477,13 +486,18 @@ func (c *accountTaskCoordinator) openAccountTaskCredentialSession(ctx context.Co
 	var requestContext context.Context
 	// 声明出站账号作用域，使该请求按账号绑定的代理出站。
 	ctx = mtop.WithAccountScope(ctx, accountID)
+	// pacedContext 默认走后台节流；用户点击的立即擦亮请求数固定，按普通用户操作的间隔发送。
+	pacedContext := ctx
+	if manual, _ := ctx.Value(manualPolishContextKey{}).(bool); !manual { // manual 表示本次是用户点击的擦亮。
+		pacedContext = mtop.WithBackgroundPacing(ctx)
+	}
 	// session 保存本轮平台响应的 Cookie 更新；完整快照优先于扁平 Cookie。
 	var session *mtop.CookieSession
 	// snapshot、complete 保存 metadata 中的完整 Cookie 快照及其有效性。
 	if snapshot, complete := cookierefresh.SnapshotFromMetadataOK(data.MetadataJSON); complete {
-		requestContext, session = mtop.WithCookieSnapshot(mtop.WithBackgroundPacing(ctx), snapshot)
+		requestContext, session = mtop.WithCookieSnapshot(pacedContext, snapshot)
 	} else {
-		requestContext, session = mtop.WithFlatCookieSession(mtop.WithBackgroundPacing(ctx), cookieValue)
+		requestContext, session = mtop.WithFlatCookieSession(pacedContext, cookieValue)
 	}
 	return accountTaskCredentialSession{requestContext: requestContext, cookieSession: session, cookieValue: cookieValue, persistedValue: data.Value, persistedMetadata: data.MetadataJSON}, nil
 }

@@ -141,7 +141,7 @@ func (s *cliSimulation) platformCommands() []struct {
 		{"发布", []string{"items", "publish", "--field", "cookie_id=" + cliSimAccount, "--field", "title=t", "--field", "description=d",
 			"--field", "price=9.9", "--field", "original_price=19.9", "--field", "quantity=1", "--field", "postage_mode=free",
 			"--field", "postage=0", "--attach", "images=" + s.image, "--yes"}, 3},
-		{"擦亮", []string{"automation", "tasks", "run", cliSimAccount, "--task_type", "auto_polish", "--yes"}, 2},
+		{"擦亮", []string{"automation", "tasks", "run", cliSimAccount, "--task_type", "auto_polish", "--yes"}, 3},
 		{"商品全量同步", []string{"api", "POST", "/api/v1/items/get-all-from-account", "--file", s.syncBody, "--yes"}, 1},
 	}
 }
