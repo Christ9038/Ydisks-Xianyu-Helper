@@ -2,7 +2,6 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -380,10 +379,14 @@ func TestShipmentConfirmPlatformResults(t *testing.T) {
 		f.scan()
 		f.due()
 		f.scan()
-		// status 是执行后的任务状态，不确定结果必须结束任务。
+		// status 是执行后的任务状态，不确定结果必须转入异常列表。
 		status, _, _ := f.task()
-		if f.client.consignCalls != 1 || status != "" || f.notifier.manualCalls != 1 {
+		if f.client.consignCalls != 1 || status != "dead_letter" || f.notifier.manualCalls != 1 {
 			t.Fatalf("calls=%d status=%q notify=%d", f.client.consignCalls, status, f.notifier.manualCalls)
+		}
+		// againErr 是核对前重复请求的结果。
+		if againErr := f.request("o1"); !errors.Is(againErr, ErrShipmentNeedsReview) {
+			t.Fatalf("核对前必须拒绝重复请求: %v", againErr)
 		}
 	})
 	t.Run("风控后阻断账号且保留任务", func(t *testing.T) {
@@ -442,7 +445,8 @@ func TestShipmentConfirmWaitsForPaidDelivery(t *testing.T) {
 		wantNotify int
 	}{
 		{"尚未开始", "", 0, "pending", 0},
-		{"已取消待重领", "canceled", 0, "pending", 0},
+		{"用户已终止", "canceled", 1, "", 0},
+		{"系统取消待重领", "canceled',error_message='" + db.ObsoleteRunReasonMarker + "退款中", 0, "pending", 0},
 		{"执行中", "running", 0, "pending", 0},
 		{"失败待恢复", "failed", 0, "pending", 0},
 		{"待人工核对", "needs_review", 0, "", 1},
@@ -571,21 +575,112 @@ func TestShipmentConfirmStorageErrors(t *testing.T) {
 	}
 }
 
-// TestReplayConfirmsShipment 验证补发只在冻结计划含启用的确认动作时确认发货，快照不可用时保持原有行为。
-func TestReplayConfirmsShipment(t *testing.T) {
-	// snapshot 把动作计划编码为运行快照。
-	snapshot := func(actions ...db.AutomationAction) *db.AutomationRun {
-		// raw 是任务快照 JSON。
-		raw, _ := json.Marshal(Task{ActionPlan: actions})
-		return &db.AutomationRun{RawEventJSON: string(raw)}
+// TestManualDeliveryPlanConfirmsDespiteDeferredRule 验证规则停用确认动作时，自动流程不确认，人工完整发货仍确认。
+func TestManualDeliveryPlanConfirmsDespiteDeferredRule(t *testing.T) {
+	// actions 是选择了“交付后再确认发货”的规则动作。
+	actions := []db.AutomationAction{{ActionType: ActionSendCard, CardID: 1, ConfigJSON: "{}", Enabled: true}, {ActionType: ActionConfirmShipment, Enabled: false}}
+	// automatic、manual 分别是自动事件与人工完整发货的动作计划。
+	automatic, manual := (actionPlanner{}).plan(Task{TriggerType: TriggerOrderPaid}, actions), (actionPlanner{}).plan(Task{TriggerType: TriggerOrderPaid, ForceConfirmShipment: true}, actions)
+	if len(automatic) != 1 || len(manual) != 2 || manual[1].ActionType != ActionConfirmShipment || !manual[1].Enabled || actions[1].Enabled {
+		t.Fatalf("automatic=%+v manual=%+v", automatic, manual)
 	}
-	// card、confirm 是发卡与启用的确认动作。
-	card, confirm := db.AutomationAction{ActionType: ActionSendCard, Enabled: true}, db.AutomationAction{ActionType: ActionConfirmShipment, Enabled: true}
-	if !replayConfirmsShipment(snapshot(card, confirm)) || replayConfirmsShipment(snapshot(card)) {
-		t.Fatal("应按冻结计划中的确认动作决定")
+}
+
+// TestShipmentConfirmAfterRuleRecreated 验证引导发出后规则被删除重建时，独立发货事实允许确认；没有事实时仍等待。
+func TestShipmentConfirmAfterRuleRecreated(t *testing.T) {
+	// recorded 表示是否留有发货事实。
+	for _, recorded := range []bool{true, false} {
+		// f 是独立夹具，并开启自动发货。
+		f := newAgentShipFixture(t)
+		// autoDelivery 是开启的自动发货总开关。
+		autoDelivery := true
+		f.settings(db.AccountSettingsUpdate{AutoConfirm: &autoDelivery})
+		catchupRule(t, f.store, f.adminID, "cid", "item", []db.AutomationActionInput{{ActionType: ActionSendCard, CardID: catchupCard(t, f.store, f.adminID), DeliveryCount: 1, Enabled: true}})
+		f.order("o1", "pending_ship", "9.90", false)
+		if recorded {
+			execGapSQL(t, f.store, `INSERT INTO order_paid_deliveries(order_id,cookie_id) VALUES('o1','cid')`)
+		}
+		// requestErr 是登记结果。
+		if requestErr := f.request("o1"); requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		f.scan()
+		if (f.client.consignCalls == 1) != recorded {
+			t.Fatalf("recorded=%v calls=%d", recorded, f.client.consignCalls)
+		}
 	}
-	if !replayConfirmsShipment(&db.AutomationRun{RawEventJSON: "{"}) || !replayConfirmsShipment(snapshot()) {
-		t.Fatal("旧快照应保持继续确认")
+}
+
+// TestShipmentConfirmInterruptedRequestNotReplayed 验证服务在等待平台结果时中断后，重启只转人工、不再请求平台；
+// 本地已记录发货时直接结束，用户选择重新入队后才允许再次请求。
+func TestShipmentConfirmInterruptedRequestNotReplayed(t *testing.T) {
+	// interrupted 返回一条已发出请求但租约过期的任务；attempts 是已领取次数。
+	interrupted := func(attempts string) *agentShipFixture {
+		// f 是独立夹具。
+		f := newAgentShipFixture(t)
+		f.order("o1", "pending_ship", "9.90", false)
+		// requestErr 是登记结果。
+		if requestErr := f.request("o1"); requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		execGapSQL(t, f.store, `UPDATE automation_pending_tasks SET status='running',lease_expires_at=1,attempt_count=`+attempts)
+		// beginErr 是首次标记结果；againErr 是重复标记结果，必须被拒绝。
+		if beginErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1"); beginErr != nil {
+			t.Fatal(beginErr)
+		}
+		// againErr 是重复标记结果。
+		if againErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1"); !errors.Is(againErr, db.ErrDeferredTaskLeaseLost) {
+			t.Fatalf("已标记的任务不得再次请求: %v", againErr)
+		}
+		return f
+	}
+	// attempts 覆盖普通中断与最后一次执行中断。
+	for _, attempts := range []string{"1", "5"} {
+		// f 是中断后的夹具。
+		f := interrupted(attempts)
+		f.scan()
+		// status、message 是重启扫描后的任务状态与原因。
+		status, message, _ := f.task()
+		if f.client.consignCalls != 0 || status != "dead_letter" || !strings.HasPrefix(message, db.ShipmentUnverifiedMarker) || f.notifier.manualCalls != 1 {
+			t.Fatalf("attempts=%s calls=%d status=%q message=%q notify=%d", attempts, f.client.consignCalls, status, message, f.notifier.manualCalls)
+		}
+		// requestErr 是核对前再次登记的结果。
+		if requestErr := f.request("o1"); !errors.Is(requestErr, ErrShipmentNeedsReview) {
+			t.Fatalf("核对前必须拒绝: %v", requestErr)
+		}
+		// taskID 是待处理任务主键。
+		var taskID int64
+		// readErr 是主键读取错误。
+		if readErr := f.store.DB.QueryRowContext(f.ctx, `SELECT id FROM automation_pending_tasks`).Scan(&taskID); readErr != nil {
+			t.Fatal(readErr)
+		}
+		// resolveErr 是用户选择重新入队的结果。
+		if resolveErr := f.store.Automation.ResolveDeferredIssue(f.ctx, f.adminID, taskID, true); resolveErr != nil {
+			t.Fatal(resolveErr)
+		}
+		f.scan()
+		if f.client.consignCalls != 1 {
+			t.Fatalf("人工重新入队后应请求一次: %d", f.client.consignCalls)
+		}
+	}
+	// shipped 是上次请求其实已成功并写回本地的情况。
+	shipped := interrupted("1")
+	shipped.order("o1", "shipped", "9.90", false)
+	shipped.scan()
+	// status 是收口后的任务状态。
+	if status, _, _ := shipped.task(); status != "" || shipped.client.consignCalls != 0 || shipped.notifier.manualCalls != 0 {
+		t.Fatalf("已发货应直接结束: %q", status)
+	}
+	// broken 是标记不可读的夹具，不得请求平台。
+	broken := newAgentShipFixture(t)
+	execGapSQL(t, broken.store, `DROP TABLE automation_pending_tasks`)
+	// brokenErr 是执行错误。
+	if _, brokenErr := broken.center.handleAgentDelivered(broken.ctx, newShipmentConfirmTask("cid", "o1", ShipmentSourceAPI)); brokenErr == nil {
+		t.Fatal("标记不可读必须报错")
+	}
+	broken.center.parkUnverifiedShipment(broken.ctx, newShipmentConfirmTask("cid", "o1", ShipmentSourceAPI), "写入失败也要通知")
+	if broken.notifier.manualCalls != 1 || broken.client.consignCalls != 0 {
+		t.Fatalf("notify=%d calls=%d", broken.notifier.manualCalls, broken.client.consignCalls)
 	}
 }
 

@@ -7649,7 +7649,7 @@ paths:
     post:
       operationId: postApiV1OrdersByorder_idConfirmShipment
       summary: 交付后确认发货
-      description: 外部系统已经把内容交付给买家后，为已付款待发货的订单登记一次闲鱼确认发货。助手不会核实内容是否已送达，由调用方保证。接口只做本地校验并排队，不在请求内调用平台；202 只表示已登记，请稍后查询订单详情确认结果。重复请求不会重复确认。409 的错误码为 order_already_shipped、order_not_pending_shipment、order_amount_invalid、bargain_not_ready、auto_consign_disabled 或 account_disabled。需要登录会话或 orders:ship Bearer 权限。
+      description: 外部系统已经把内容交付给买家后，为已付款待发货的订单登记一次闲鱼确认发货。助手不会核实内容是否已送达，由调用方保证。接口只做本地校验并排队，不在请求内调用平台；202 只表示已登记，请稍后查询订单详情确认结果。重复请求不会重复确认。409 的错误码为 order_already_shipped、order_not_pending_shipment、order_amount_invalid、bargain_not_ready、auto_consign_disabled、account_disabled 或 shipment_needs_review（上次结果无法确定，须先人工核对）。需要登录会话或 orders:ship Bearer 权限。
       parameters:
           - name: order_id
             in: path

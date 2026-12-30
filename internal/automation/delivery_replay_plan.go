@@ -78,21 +78,3 @@ func deliveryReplayPlan(run *db.AutomationRun) (db.AutomationAction, error) {
 	}
 	return refillAction, nil
 }
-
-// replayConfirmsShipment 判断补发内容后是否应确认发货：运行创建时的冻结计划含启用的确认动作才确认。
-// 规则显式停用确认动作（由 Agent 或 API 交付后再确认）时计划中没有该动作，补发引导模板不得提前确认发货；
-// 其他规则在创建运行时都会补上隐式确认动作。快照无法解析时保持原有行为，继续确认。
-func replayConfirmsShipment(run *db.AutomationRun) bool {
-	// original 是运行创建时保存的任务快照。
-	var original Task
-	if json.Unmarshal([]byte(run.RawEventJSON), &original) != nil || len(original.ActionPlan) == 0 {
-		return true
-	}
-	// action 是冻结计划中的动作。
-	for _, action := range original.ActionPlan {
-		if action.ActionType == ActionConfirmShipment && action.Enabled {
-			return true
-		}
-	}
-	return false
-}

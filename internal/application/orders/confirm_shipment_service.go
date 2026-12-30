@@ -20,6 +20,8 @@ const (
 	ConfirmShipmentCodeConsignDisabled = "auto_consign_disabled"
 	// ConfirmShipmentCodeAccountDisabled 表示账号已停用。
 	ConfirmShipmentCodeAccountDisabled = "account_disabled"
+	// ConfirmShipmentCodeNeedsReview 表示上次确认结果无法确定，需要先人工核对。
+	ConfirmShipmentCodeNeedsReview = "shipment_needs_review"
 )
 
 // ConfirmShipmentRejection 表示订单或账号条件不满足，确认发货没有登记。

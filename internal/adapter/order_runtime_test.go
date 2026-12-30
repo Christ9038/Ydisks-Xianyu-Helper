@@ -313,6 +313,7 @@ func TestOrderRuntimeRequestShipmentConfirm(t *testing.T) {
 		automation.ErrShipmentAmountInvalid:   orderapp.ConfirmShipmentCodeAmountInvalid,
 		automation.ErrShipmentBargainNotReady: orderapp.ConfirmShipmentCodeBargainNotReady,
 		automation.ErrShipmentConsignDisabled: orderapp.ConfirmShipmentCodeConsignDisabled,
+		automation.ErrShipmentNeedsReview:     orderapp.ConfirmShipmentCodeNeedsReview,
 		automation.ErrShipmentAccountDisabled: orderapp.ConfirmShipmentCodeAccountDisabled,
 	} {
 		fake.confirmErr = cause

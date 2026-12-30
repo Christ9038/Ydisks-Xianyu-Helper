@@ -45,6 +45,7 @@ func requestShipmentConfirm(ctx context.Context, center OrderAutomation, cookieI
 		{automation.ErrShipmentBargainNotReady, orderapp.ConfirmShipmentCodeBargainNotReady},
 		{automation.ErrShipmentConsignDisabled, orderapp.ConfirmShipmentCodeConsignDisabled},
 		{automation.ErrShipmentAccountDisabled, orderapp.ConfirmShipmentCodeAccountDisabled},
+		{automation.ErrShipmentNeedsReview, orderapp.ConfirmShipmentCodeNeedsReview},
 	}
 	// pair 是当前核对的映射。
 	for _, pair := range mapping {

@@ -8,6 +8,13 @@ import (
 	"strings"
 )
 
+// ShipmentUnverifiedMarker 是确认发货任务错误文本的前缀，表示已向平台发出请求但结果尚未核实。
+// 带此前缀的任务不得自动再次请求平台，也不接受新的登记，直到用户在异常列表中选择重试或忽略。
+const ShipmentUnverifiedMarker = "[确认发货结果待核对]"
+
+// ErrShipmentUnverified 表示同一订单上次确认发货的平台结果尚未核对，不能再次登记。
+var ErrShipmentUnverified = errors.New("上次确认发货的结果尚未核对")
+
 // shipmentConfirmScanLimit 是单次查询买家待发货订单时最多读取的候选行数，避免异常数据造成大范围扫描。
 const shipmentConfirmScanLimit = 20
 
@@ -109,7 +116,7 @@ func (a *AutomationRules) BargainStage(ctx context.Context, orderID, cookieID st
 
 // DeferTaskOnce 仅在同键任务不处于等待或执行中时写入延期队列；queued 为 false 表示已有未完成的同键任务。
 // 重复请求因此不会重置正在执行的租约或重试次数；已转人工（dead_letter）的任务允许由新的请求重新开始。
-// 归属校验与 DeferTask 相同，账号行锁保证并发请求按顺序判断。
+// 但结果待核对的任务除外，此时返回 ErrShipmentUnverified。归属校验与 DeferTask 相同，账号行锁保证并发请求按顺序判断。
 func (a *AutomationRules) DeferTaskOnce(ctx context.Context, task DeferredAutomationTask, orderID string) (queued bool, err error) {
 	// transaction、beginErr 保存按账号、订单顺序锁定的写入事务。
 	transaction, beginErr := a.beginOwnershipWrite(ctx, task.CookieID, orderID)
@@ -117,15 +124,18 @@ func (a *AutomationRules) DeferTaskOnce(ctx context.Context, task DeferredAutoma
 		return false, beginErr
 	}
 	defer transaction.Rollback()
-	// status 是同键任务的当前状态，没有记录时为空串。
-	var status string
+	// status、message 是同键任务的当前状态和错误文本，没有记录时为空串。
+	var status, message string
 	// readErr 保存同键任务读取错误。
-	readErr := transaction.QueryRowContext(ctx, `SELECT status FROM automation_pending_tasks WHERE task_key=?`, task.TaskKey).Scan(&status)
+	readErr := transaction.QueryRowContext(ctx, `SELECT status,COALESCE(error_message,'') FROM automation_pending_tasks WHERE task_key=?`, task.TaskKey).Scan(&status, &message)
 	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
 		return false, readErr
 	}
 	if status == "pending" || status == "running" {
 		return false, nil
+	}
+	if strings.HasPrefix(message, ShipmentUnverifiedMarker) {
+		return false, ErrShipmentUnverified
 	}
 	// writeErr 保存延期任务写入错误，失败时整个事务回滚。
 	if writeErr := a.deferTask(ctx, transaction, task); writeErr != nil {
@@ -136,4 +146,45 @@ func (a *AutomationRules) DeferTaskOnce(ctx context.Context, task DeferredAutoma
 		return false, commitErr
 	}
 	return true, nil
+}
+
+// PaidDeliveryRecorded 判断订单是否留有独立的付款发货事实。该事实在首个发货动作开始前写入，规则及其运行被删除后仍保留；
+// 存在时自动入口不会再次发货，因此不能再等待付款运行出现。
+func (a *AutomationRules) PaidDeliveryRecorded(ctx context.Context, orderID, cookieID string) (bool, error) {
+	// count 是匹配的事实行数。
+	var count int
+	// readErr 是事实读取错误。
+	readErr := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM order_paid_deliveries WHERE order_id=? AND cookie_id=?`, orderID, cookieID).Scan(&count)
+	return count > 0, readErr
+}
+
+// ShipmentUnverified 判断 taskKey 对应的任务是否已发出过确认请求但没有保存结果，例如服务在请求途中退出。
+func (a *AutomationRules) ShipmentUnverified(ctx context.Context, taskKey string) (bool, error) {
+	// message 是任务当前错误文本。
+	var message string
+	// readErr 是任务读取错误；没有任务时视为没有待核对结果。
+	readErr := a.DB.QueryRowContext(ctx, `SELECT COALESCE(error_message,'') FROM automation_pending_tasks WHERE task_key=?`, taskKey).Scan(&message)
+	if errors.Is(readErr, sql.ErrNoRows) {
+		return false, nil
+	}
+	return strings.HasPrefix(message, ShipmentUnverifiedMarker), readErr
+}
+
+// BeginShipmentRequest 在请求平台前把执行中的任务标为结果待核对。平台明确成功或拒绝后，任务收口会删除或覆盖该标记；
+// 进程中途退出时标记保留。任务不在执行中或已有标记时返回 ErrDeferredTaskLeaseLost，调用方不得请求平台。
+func (a *AutomationRules) BeginShipmentRequest(ctx context.Context, taskKey string) error {
+	// result、err 是带状态守卫的标记结果。
+	result, err := a.DB.ExecContext(ctx, `UPDATE automation_pending_tasks SET error_message=?,updated_at=CURRENT_TIMESTAMP
+		WHERE task_key=? AND status='running' AND COALESCE(error_message,'') NOT LIKE ?`,
+		ShipmentUnverifiedMarker+"请求已发出，尚未保存平台结果", taskKey, ShipmentUnverifiedMarker+"%")
+	return requireDeferredTaskOwner(result, err)
+}
+
+// ParkUnverifiedShipment 把执行中的确认发货任务转入异常列表等待人工核对；reason 不得包含凭证。
+func (a *AutomationRules) ParkUnverifiedShipment(ctx context.Context, taskKey, reason string) error {
+	// result、err 是带状态守卫的转换结果。
+	result, err := a.DB.ExecContext(ctx, `UPDATE automation_pending_tasks
+		SET status='dead_letter',lease_expires_at=0,error_message=?,updated_at=CURRENT_TIMESTAMP
+		WHERE task_key=? AND status='running'`, ShipmentUnverifiedMarker+reason, taskKey)
+	return requireDeferredTaskOwner(result, err)
 }

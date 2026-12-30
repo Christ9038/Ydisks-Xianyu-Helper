@@ -168,14 +168,16 @@ func (actionPlanner) plan(task Task, actions []db.AutomationAction) []db.Automat
 				out = append(out, action)
 			}
 		}
-		// hasConfirmAction 表示规则是否显式配置过确认发货动作（无论启用与否）；显式停用代表规则作者的有意选择，必须尊重。
+		// hasConfirmAction 表示规则是否显式配置过确认发货动作（无论启用与否）；显式停用代表规则作者的有意选择，自动流程必须尊重；
+		// 人工“完整发货”明确要求同时改发货状态，此时仍执行确认。
 		hasConfirmAction := false
 		// action 表示当前遍历过程中的动作
 		for _, action := range actions {
 			if action.ActionType == ActionConfirmShipment {
 				hasConfirmAction = true
 			}
-			if action.Enabled && action.ActionType == ActionConfirmShipment {
+			if action.ActionType == ActionConfirmShipment && (action.Enabled || task.ForceConfirmShipment) {
+				action.Enabled = true
 				out = append(out, action)
 			}
 		}

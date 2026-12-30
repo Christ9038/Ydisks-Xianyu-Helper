@@ -82,7 +82,7 @@ Authorization is enforced by HTTP method and path. An endpoint not explicitly in
 ### Confirm shipment after delivery
 
 - `POST /api/v1/orders/{order_id}/confirm-shipment` (`orders:ship`, no request body): call it after your system has delivered the content to the buyer. Success returns `202` with `{"order_id":"…","status":"queued"}`, which only means the request was queued; check later with `GET /api/v1/orders/{order_id}` (needs `orders:read`) whether the order is shipped. Repeated calls do not confirm twice.
-- An order that does not exist or belongs to another user returns `404`. Unmet conditions return `409` with one of these codes: `order_already_shipped` (shipped or completed), `order_not_pending_shipment` (not paid and pending shipment), `order_amount_invalid` (amount missing or not above 0), `bargain_not_ready` (a bargain order has not reached pending shipment), `auto_consign_disabled` (Automatic Shipping Confirmation is off) or `account_disabled` (the account is disabled).
+- An order that does not exist or belongs to another user returns `404`. Unmet conditions return `409` with one of these codes: `order_already_shipped` (shipped or completed), `order_not_pending_shipment` (not paid and pending shipment), `order_amount_invalid` (amount missing or not above 0), `bargain_not_ready` (a bargain order has not reached pending shipment), `auto_consign_disabled` (Automatic Shipping Confirmation is off), `account_disabled` (the account is disabled) or `shipment_needs_review` (the previous result was uncertain; check it in the automation exceptions first).
 - For the matching rule setting and execution conditions see [Automated Delivery and Replies](Automated-Delivery-and-Replies).
 
 ```bash

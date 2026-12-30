@@ -35,6 +35,8 @@ var (
 	ErrShipmentConsignDisabled = errors.New("账号未开启自动确认发货")
 	// ErrShipmentAccountDisabled 表示账号已停用。
 	ErrShipmentAccountDisabled = errors.New("账号已停用，不能确认发货")
+	// ErrShipmentNeedsReview 表示上次确认发货的平台结果还没有人工核对，不能再次请求。
+	ErrShipmentNeedsReview = errors.New("上次确认发货的结果无法确定，请先在自动化异常中核对")
 	// ErrShipmentAmbiguous 表示同一买家在同一商品下有多笔待发货订单，或 Agent 指定的订单号不在其中，无法确定目标订单。
 	ErrShipmentAmbiguous = errors.New("无法确定要确认发货的订单")
 )
@@ -91,11 +93,15 @@ func (c *Center) RequestShipmentConfirm(ctx context.Context, request ShipmentCon
 	}
 	// queued、deferErr 表示本次是否新写入任务及写入错误。
 	queued, deferErr := c.store.Automation.DeferTaskOnce(ctx, db.DeferredAutomationTask{
-		TaskKey: task.AccountID + ":" + buildTriggerKey(task), CookieID: task.AccountID,
+		TaskKey: shipmentTaskKey(task), CookieID: task.AccountID,
 		TriggerType: task.TriggerType, TaskJSON: string(raw), DueAt: time.Now().UTC().Unix(),
 	}, task.OrderID)
 	if errors.Is(deferErr, db.ErrForbidden) {
 		return ErrShipmentOrderNotFound
+	}
+	if errors.Is(deferErr, db.ErrShipmentUnverified) {
+		c.audit.skipped(ctx, checked, ErrShipmentNeedsReview.Error())
+		return ErrShipmentNeedsReview
 	}
 	if deferErr != nil {
 		return fmt.Errorf("登记确认发货任务: %w", deferErr)
@@ -166,10 +172,15 @@ func newShipmentConfirmTask(accountID, orderID, source string) Task {
 	return Task{Source: source, AccountID: strings.TrimSpace(accountID), OrderRole: OrderRoleSeller, TriggerType: TriggerAgentDelivered, OrderID: strings.TrimSpace(orderID)}
 }
 
+// shipmentTaskKey 返回确认发货任务在延期队列中的唯一键，同一账号的同一订单只有一条。
+func shipmentTaskKey(task Task) string {
+	return task.AccountID + ":" + buildTriggerKey(task)
+}
+
 // isShipmentRejection 判断错误是否为订单或账号条件不满足；false 表示读取失败等可重试的内部错误。
 func isShipmentRejection(err error) bool {
 	// rejection 是当前核对的拒绝原因。
-	for _, rejection := range []error{ErrShipmentOrderNotFound, ErrShipmentAlreadyShipped, ErrShipmentNotPending, ErrShipmentAmountInvalid, ErrShipmentBargainNotReady, ErrShipmentConsignDisabled} {
+	for _, rejection := range []error{ErrShipmentOrderNotFound, ErrShipmentAlreadyShipped, ErrShipmentNotPending, ErrShipmentAmountInvalid, ErrShipmentBargainNotReady, ErrShipmentConsignDisabled, ErrShipmentNeedsReview} {
 		if errors.Is(err, rejection) {
 			return true
 		}
@@ -227,12 +238,28 @@ func (c *Center) checkShipmentConfirm(ctx context.Context, task Task) (Task, err
 	return task, nil
 }
 
-// handleAgentDelivered 执行一次已登记的确认发货；deferredAgain 为 true 表示账号暂停，任务已改期。
+// handleAgentDelivered 执行一次已登记的确认发货；deferredAgain 为 true 表示任务状态已在此保存（账号暂停改期，或结果待核对转人工），
+// 调用方不得再改写任务。
 // 返回错误表示可由延期队列退避重试；返回 (false, nil) 表示任务结束，包括已转人工处理的情况。
 func (c *Center) handleAgentDelivered(ctx context.Context, task Task) (deferredAgain bool, resultErr error) {
 	// identity 丢弃快照中除身份以外的字段，保证以下判断全部基于最新订单事实。
 	identity := newShipmentConfirmTask(task.AccountID, task.OrderID, task.Source)
 	identity.Raw = task.Raw
+	// unverified、unverifiedErr 表示上次执行是否在请求平台途中中断及读取错误；必须先于暂停改期判断，改期会覆盖标记。
+	unverified, unverifiedErr := c.store.Automation.ShipmentUnverified(ctx, shipmentTaskKey(identity))
+	if unverifiedErr != nil {
+		return false, fmt.Errorf("读取确认发货核对标记: %w", unverifiedErr)
+	}
+	if unverified {
+		// checked、checkErr 是最新订单事实；本地已记录发货说明上次请求成功，直接结束任务。
+		checked, checkErr := c.checkShipmentConfirm(ctx, identity)
+		if errors.Is(checkErr, ErrShipmentAlreadyShipped) {
+			c.audit.skipped(ctx, checked, checkErr.Error())
+			return false, nil
+		}
+		c.parkUnverifiedShipment(ctx, checked, "上次确认发货在等待平台结果时中断，无法确定是否成功，请核对闲鱼订单状态")
+		return true, nil
+	}
 	// paused、until、pausedErr 是账号暂停状态、恢复时间和读取错误。
 	paused, until, pausedErr := c.store.Cookies.IsPaused(ctx, identity.AccountID)
 	if pausedErr != nil {
@@ -276,51 +303,84 @@ func (c *Center) handleAgentDelivered(ctx context.Context, task Task) (deferredA
 		c.reportShipmentManual(ctx, checked, reviewReason, shipmentManualKey(checked))
 		return false, nil
 	}
-	return false, c.executeAgentShipment(ctx, checked)
+	return c.executeAgentShipment(ctx, checked)
 }
 
 // executeAgentShipment 调用普通确认发货接口并收口结果。凭证为空：Agent 正文可能含密钥，不进入任务快照，
 // 因此“发货内容”模式不携带凭证，“固定文字”与“不携带”模式不受影响。
-func (c *Center) executeAgentShipment(ctx context.Context, task Task) error {
+// 请求前先持久化“结果待核对”标记；parked 为 true 表示结果不确定，任务已转人工，调用方不得再改写。
+func (c *Center) executeAgentShipment(ctx context.Context, task Task) (parked bool, resultErr error) {
+	// beginErr 是标记写入错误；没有标记就不能请求平台。
+	if beginErr := c.store.Automation.BeginShipmentRequest(ctx, shipmentTaskKey(task)); beginErr != nil {
+		return false, fmt.Errorf("标记确认发货请求: %w", beginErr)
+	}
 	// result、confirmErr 是确认发货结果及错误；result.skippedReason 表示执行前开关刚被关闭。
 	result, confirmErr := c.actions.confirmShipmentResultWithProof(ctx, task, shipmentDeliveryProof{})
 	if confirmErr == nil {
 		if result.skippedReason != "" {
 			c.audit.skipped(ctx, task, result.skippedReason)
-			return nil
+			return false, nil
 		}
 		c.logger.InfoContext(ctx, "交付后确认发货成功", "account", task.AccountID, "order_id", task.OrderID)
 		c.audit.record(ctx, task, auditEvent{eventType: auditEventActionSucceeded, status: db.AuditStatusSuccess, actionType: ActionConfirmShipment, summary: agentShipmentActionLabel})
-		return nil
+		return false, nil
 	}
 	// uncertain 识别平台可能已执行的结果；风控、登录失效与 Token 耗尽由平台在执行前拦截，不属于此类。
 	var uncertain *uncertainActionError
 	if errors.As(confirmErr, &uncertain) && !isPlatformBlockErr(confirmErr) {
-		c.reportShipmentManual(ctx, task, "确认发货结果无法确定，已停止自动重试，请核对闲鱼订单状态："+confirmErr.Error(), shipmentManualKey(task))
-		return nil
+		c.parkUnverifiedShipment(ctx, task, "确认发货结果无法确定，已停止自动重试，请核对闲鱼订单状态："+confirmErr.Error())
+		return true, nil
 	}
 	c.audit.record(ctx, task, auditEvent{eventType: auditEventActionFailed, status: db.AuditStatusFailed, actionType: ActionConfirmShipment, summary: agentShipmentActionLabel, reason: confirmErr.Error()})
-	return confirmErr
+	return false, confirmErr
+}
+
+// parkUnverifiedShipment 把结果待核对的任务转入异常列表并通知人工。服务停止时 ctx 可能已取消，因此使用独立的短时上下文；
+// 写入失败时任务仍带待核对标记，租约到期后会再次进入本流程，不会重复请求平台。
+func (c *Center) parkUnverifiedShipment(ctx context.Context, task Task, reason string) {
+	// parkCtx、cancel 是脱离请求取消的写入上下文。
+	parkCtx, cancel := newAutomationRunCompensationContext(ctx)
+	defer cancel()
+	// parkErr 是任务转人工的写入错误。
+	if parkErr := c.store.Automation.ParkUnverifiedShipment(parkCtx, shipmentTaskKey(task), reason); parkErr != nil {
+		c.logger.ErrorContext(parkCtx, "保存确认发货待核对状态失败", "account", task.AccountID, "order_id", task.OrderID, "err", parkErr)
+	}
+	c.reportShipmentManual(parkCtx, task, reason, shipmentManualKey(task))
 }
 
 // paidDeliverySettled 核对该订单的付款自动发货是否已经结束，防止卡密或模板还没发出就确认发货。
 // 返回错误表示付款发货仍在执行、失败待恢复或尚未开始，应稍后重试；reviewReason 非空表示需要人工核对；
-// 两者皆空表示可以确认：付款发货已成功，或账号未开自动发货、没有适用规则。
+// 两者皆空表示可以确认：付款发货已成功、被用户终止、运行已随规则删除，或账号未开自动发货、没有适用规则。
 func (c *Center) paidDeliverySettled(ctx context.Context, task Task) (reviewReason string, err error) {
 	// run、runErr 是该订单最近一次付款发货运行及读取错误。
 	run, runErr := c.store.Automation.GetLatestOrderDeliveryRun(ctx, task.AccountID, task.OrderID)
 	if runErr != nil && !errors.Is(runErr, db.ErrNotFound) {
 		return "", fmt.Errorf("读取付款发货运行: %w", runErr)
 	}
-	if runErr == nil && run.Status != "canceled" {
+	if runErr == nil {
 		switch run.Status {
 		case "success":
 			return "", nil
+		case "canceled":
+			if !strings.HasPrefix(run.ErrorMessage, db.ObsoleteRunReasonMarker) {
+				// 用户已核对并终止的运行不会再自动开始，继续等待没有意义。
+				return "", nil
+			}
 		case "running", "failed":
 			// 失败的运行可能由恢复扫描自动补发，因此先退避；始终没有恢复时由队列在重试用尽后通知人工。
 			return "", errors.New("该订单的付款自动发货尚未完成，稍后再确认发货")
 		default:
 			return "该订单的付款自动发货需要人工核对，未自动确认发货", nil
+		}
+	}
+	if runErr != nil {
+		// recorded、recordErr 是独立发货事实及读取错误：运行已随规则删除时，自动入口不会再为该订单发货。
+		recorded, recordErr := c.store.Automation.PaidDeliveryRecorded(ctx, task.OrderID, task.AccountID)
+		if recordErr != nil {
+			return "", fmt.Errorf("读取付款发货事实: %w", recordErr)
+		}
+		if recorded {
+			return "", nil
 		}
 	}
 	// autoDelivery、autoErr 是账号自动发货总开关及读取错误。

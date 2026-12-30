@@ -139,7 +139,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 ### 交付后确认发货
 
 - `POST /api/v1/orders/{order_id}/confirm-shipment`（`orders:ship`，无请求体）：外部系统把内容交付给买家后调用。成功返回 `202` 和 `{"order_id":"…","status":"queued"}`，只表示已登记；稍后用 `GET /api/v1/orders/{order_id}`（需要 `orders:read`）查看订单是否已发货。重复调用不会重复确认。
-- 订单不存在或不属于当前用户时返回 `404`。条件不满足时返回 `409`，错误码为：`order_already_shipped`（已发货或已完成）、`order_not_pending_shipment`（不是已付款待发货）、`order_amount_invalid`（成交金额缺失或不大于 0）、`bargain_not_ready`（砍价订单未到待发货阶段）、`auto_consign_disabled`（账号未开启自动确认发货）、`account_disabled`（账号已停用）。
+- 订单不存在或不属于当前用户时返回 `404`。条件不满足时返回 `409`，错误码为：`order_already_shipped`（已发货或已完成）、`order_not_pending_shipment`（不是已付款待发货）、`order_amount_invalid`（成交金额缺失或不大于 0）、`bargain_not_ready`（砍价订单未到待发货阶段）、`auto_consign_disabled`（账号未开启自动确认发货）、`account_disabled`（账号已停用）、`shipment_needs_review`（上次确认的结果无法确定，请先在自动化异常中核对）。
 - 配套的规则设置和执行条件见[自动化发货与回复](自动化发货与回复.zh-CN)。
 
 ```bash
