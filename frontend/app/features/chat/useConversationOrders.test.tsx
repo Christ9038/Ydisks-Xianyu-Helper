@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { getConversationOrders } from './api';
+import { publishChatConnectionState, publishChatSessionOrders } from './liveEvents';
 import type { ChatSession, ConversationOrder, ConversationOrders } from './models';
 import { REFUND_POLL_INTERVAL_MS, useConversationOrders } from './useConversationOrders';
 
@@ -20,6 +21,8 @@ const makeOrder = (orderID: string): ConversationOrder => ({
 });
 
 beforeEach(/* 每个用例重置替身。 */ () => { vi.resetAllMocks(); });
+
+afterEach(/* 卸载用例中的 Hook，避免残留订阅响应后续用例的实时事件。 */ () => { cleanup(); });
 
 test('读取当前会话订单，默认选中第一笔并允许切换', /* 验证成功路径和多笔订单切换。 */ async () => {
   vi.mocked(getConversationOrders).mockResolvedValue({ orders: [makeOrder('a'), makeOrder('b')] });
@@ -96,4 +99,40 @@ test('我方是买家时不读取订单，切回卖家会话后正常读取', /*
   hook.rerender({ session: { ...makeSession('acc', 'chat'), account_role: 'buyer' } });
   expect(hook.result.current.data).toBeNull();
   expect(getConversationOrders).toHaveBeenCalledTimes(1);
+});
+
+test('reload 重新读取当前会话，切换会话后旧的重读结果不生效', /* 验证发货后的主动刷新与取消边界。 */ async () => {
+  // resolvers 按请求顺序保存完成函数。
+  const resolvers: Array<(value: ConversationOrders) => void> = [];
+  vi.mocked(getConversationOrders).mockImplementation(/* 每次请求都由测试控制完成时机。 */ () => new Promise(/* resolve 是本次请求的完成函数。 */ resolve => { resolvers.push(resolve); }));
+  // hook 是带可变会话的被测实例。
+  const hook = renderHook(/* props 是当前会话。 */ ({ session }) => useConversationOrders(session, 0), { initialProps: { session: makeSession('acc', 'old') } });
+  await act(/* 首次读取完成。 */ async () => { resolvers[0]({ orders: [makeOrder('a')] }); });
+  act(/* 发货后主动重读。 */ () => hook.result.current.reload());
+  expect(getConversationOrders).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.data?.orders[0].order_id).toBe('a');
+  hook.rerender({ session: makeSession('acc', 'new') });
+  await act(/* 新会话先返回，旧重读迟到。 */ async () => { resolvers[2]({ orders: [makeOrder('b')] }); resolvers[1]({ orders: [makeOrder('stale')] }); });
+  expect(hook.result.current.data?.orders[0].order_id).toBe('b');
+});
+
+test('当前会话的订单变化事件和断线恢复会重读订单，其他会话的事件不会', /* 验证实时事件的会话隔离与断线补读。 */ async () => {
+  vi.mocked(getConversationOrders).mockResolvedValue({ orders: [makeOrder('a')] });
+  // hook 是当前会话的被测实例。
+  const hook = renderHook(/* 当前会话固定。 */ () => useConversationOrders(makeSession('acc', 'chat'), 0));
+  await waitFor(/* 等待首次读取完成。 */ () => expect(hook.result.current.data?.orders).toHaveLength(1));
+  await act(/* 其他账号或会话的变化与普通在线状态都不应触发读取。 */ async () => {
+    publishChatSessionOrders({ account_id: 'acc', chat_id: 'other' });
+    publishChatSessionOrders({ account_id: 'other', chat_id: 'chat' });
+    publishChatConnectionState('online');
+  });
+  expect(getConversationOrders).toHaveBeenCalledTimes(1);
+  vi.mocked(getConversationOrders).mockResolvedValue({ orders: [{ ...makeOrder('a'), order_status: 'pending_ship' }] });
+  await act(/* 买家在已打开的会话中付款。 */ async () => publishChatSessionOrders({ account_id: 'acc', chat_id: 'chat' }));
+  await waitFor(/* 订单无需刷新页面即变为待发货。 */ () => expect(hook.result.current.data?.orders[0].order_status).toBe('pending_ship'));
+  await act(/* 断线后恢复，补读一次可能漏收的变化。 */ async () => { publishChatConnectionState('offline'); publishChatConnectionState('online'); });
+  await waitFor(/* 等待补读请求。 */ () => expect(getConversationOrders).toHaveBeenCalledTimes(3));
+  hook.unmount();
+  publishChatSessionOrders({ account_id: 'acc', chat_id: 'chat' });
+  expect(getConversationOrders).toHaveBeenCalledTimes(3);
 });

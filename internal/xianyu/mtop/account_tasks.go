@@ -16,10 +16,14 @@ import (
 
 // RateCreateAPI 用于本次流程后续判断的RateCreateAPI
 const (
-	RateCreateAPI       = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.rate.create/4.0/"
-	PendingRateListAPI  = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.merchant.rate.list/1.0/"
-	PolishItemAPI       = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.item.polish/2.0/"
-	PolishItemBackupAPI = "https://h5api.m.goofish.com/h5/mtop.idle.item.polish/1.0/"
+	RateCreateAPI      = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.rate.create/4.0/"
+	PendingRateListAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.merchant.rate.list/1.0/"
+	// PolishAccountAPI 是账号级“一键擦亮”端点，不指定商品，由平台决定擦亮哪些商品。
+	PolishAccountAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.item.polish/2.0/"
+	// SuperExposureAPI 读取账号类型与普通账号的当日擦亮状态。
+	SuperExposureAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.super.exposure/1.0/"
+	// ShopExposureAPI 读取鱼小铺账号的当日擦亮状态。
+	ShopExposureAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idle.shop.exposure/1.0/"
 	// RequireFlowerAPI 是卖家向买家索要小红花（求花）的端点；平台会在买家会话中推送一张求花卡片。
 	RequireFlowerAPI = "https://h5api.m.goofish.com/h5/mtop.taobao.idlemessage.red.flower/1.0/"
 )
@@ -183,41 +187,106 @@ func IsRateOrderNotRateableErr(err error) bool {
 	return rateBizRejected(err, "当前订单不能评价")
 }
 
-// PolishItem 封装Polish商品业务协调。
-func (c *ClientImpl) PolishItem(ctx context.Context, cookiesStr, itemID string) (*AccountTaskResult, error) {
-	// decoded、updated、err 用于本次流程后续判断的decoded、updated、err
-	decoded, updated, err := c.accountTaskRequest(ctx, cookiesStr, firstNonEmptyURL(c.PolishItemURL, PolishItemAPI),
-		"mtop.taobao.idle.item.polish", "2.0", map[string]any{"itemId": itemID}, "https://www.goofish.com/")
+// 平台用 headerType 区分账号类型，两种类型的擦亮参数和状态字段不同；其他取值表示账号没有擦亮入口。
+const (
+	// PolishAccountNormal 是普通账号：擦亮须带 doTask=true，否则返回成功但状态不变。
+	PolishAccountNormal = 2
+	// PolishAccountShop 是鱼小铺账号：擦亮带 doTask=false。
+	PolishAccountShop = 3
+)
+
+// ErrPolishUnsupported 表示平台没有把账号识别为普通账号或鱼小铺账号，调用方不应发送擦亮请求。
+var ErrPolishUnsupported = errors.New("平台未返回可识别的账号类型，无法擦亮")
+
+// PolishState 是账号当日的擦亮状态。
+type PolishState struct {
+	// AccountType 是 PolishAccountNormal 或 PolishAccountShop。
+	AccountType int
+	// Polished 表示平台记录当天已经擦亮。
+	Polished bool
+	// UpdatedCookies 是查询响应轮换后的最新扁平 Cookie。
+	UpdatedCookies string
+}
+
+// FetchPolishState 读取账号类型与当日擦亮状态。普通账号只请求一次；
+// 鱼小铺、首个接口不能识别账号或返回业务拒绝时再请求一次鱼小铺接口，最多两次。
+// 其他错误和 ctx 取消时不再请求第二个接口。
+func (c *ClientImpl) FetchPolishState(ctx context.Context, cookiesStr string) (*PolishState, error) {
+	// state、current、err 是普通账号接口的解析结果、最新 Cookie 和请求错误。
+	state, current, err := c.fetchExposure(ctx, cookiesStr, firstNonEmptyURL(c.SuperExposureURL, SuperExposureAPI),
+		"mtop.taobao.idle.super.exposure")
+	if state != nil {
+		return state, nil
+	}
+	// 只有平台明确的业务拒绝才可能是账号类型不适用；网络、HTTP、风控和会话错误直接结束。
+	if err != nil {
+		// kind、classified 是错误分类及其是否可识别。
+		if kind, classified := MTopErrorKindOf(err); !classified || kind != MTopErrorBusiness || ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	// shop、shopErr 是鱼小铺接口的解析结果和请求错误。
+	shop, _, shopErr := c.fetchExposure(ctx, current, firstNonEmptyURL(c.ShopExposureURL, ShopExposureAPI),
+		"mtop.taobao.idle.shop.exposure")
+	if shop != nil {
+		return shop, nil
+	}
+	if shopErr != nil {
+		return nil, fmt.Errorf("读取擦亮状态失败: %w", errors.Join(shopErr, err))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取擦亮状态失败: %w", err)
+	}
+	return nil, ErrPolishUnsupported
+}
+
+// fetchExposure 请求一个擦亮状态接口。响应无法识别账号类型时返回空状态和空错误；
+// 第二个返回值是后续请求应使用的 Cookie。
+func (c *ClientImpl) fetchExposure(ctx context.Context, cookiesStr, endpoint, api string) (*PolishState, string, error) {
+	// decoded、updated、err 是平台响应、轮换后的 Cookie 和调用错误。
+	decoded, updated, err := c.accountTaskRequest(ctx, cookiesStr, endpoint, api, "1.0", map[string]any{}, "https://www.goofish.com/")
+	if strings.TrimSpace(updated) == "" {
+		updated = cookiesStr
+	}
+	if err != nil {
+		return nil, updated, err
+	}
+	// headerType 是平台给出的账号类型，缺失时为零。
+	headerType, _ := decoded.Data["headerType"].(float64)
+	// field 是该账号类型对应的状态对象名。
+	field := map[int]string{PolishAccountNormal: "exposureCoin", PolishAccountShop: "exposureShop"}[int(headerType)]
+	// exposure、ok 是状态对象及其是否存在。
+	exposure, ok := decoded.Data[field].(map[string]any)
+	if !ok {
+		// ownType 是该接口本应携带状态对象的账号类型。
+		ownType := PolishAccountNormal
+		if api == "mtop.taobao.idle.shop.exposure" {
+			ownType = PolishAccountShop
+		}
+		if int(headerType) == ownType {
+			// 本接口对应的账号类型却没有状态对象时直接报错；另一种类型仍改读其专属接口。
+			return nil, updated, fmt.Errorf("%s 返回账号类型 %d 但缺少擦亮状态 %s", api, int(headerType), field)
+		}
+		return nil, updated, nil
+	}
+	// polished 是当日是否已擦亮，字段缺失按未擦亮处理。
+	polished, _ := exposure["hasPolish"].(bool)
+	return &PolishState{AccountType: int(headerType), Polished: polished, UpdatedCookies: updated}, updated, nil
+}
+
+// PolishAccount 发送一次账号级擦亮请求；doTask 按账号类型决定。
+// 返回成功只代表平台受理，是否生效须再用 FetchPolishState 核实。
+func (c *ClientImpl) PolishAccount(ctx context.Context, cookiesStr string, doTask bool) (*AccountTaskResult, error) {
+	// decoded、updated、err 是平台响应、轮换后的 Cookie 和调用错误。
+	decoded, updated, err := c.accountTaskRequest(ctx, cookiesStr, firstNonEmptyURL(c.PolishItemURL, PolishAccountAPI),
+		"mtop.taobao.idle.item.polish", "2.0", map[string]any{"doTask": doTask}, "https://www.goofish.com/")
 	if err == nil {
 		return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: updated}, nil
 	}
 	if duplicatePolishError(err) {
-		return &AccountTaskResult{Success: true, AlreadyDone: true, Message: "商品今天已经擦亮", UpdatedCookies: updated}, nil
+		return &AccountTaskResult{Success: true, AlreadyDone: true, Message: "今天已经擦亮", UpdatedCookies: updated}, nil
 	}
-	// 会话失效、风控验证或签名 Token 重试耗尽都与具体接口无关，备用接口必然同样失败，再请求只会加重平台压力。
-	if IsSessionExpiredErr(err) || IsRiskVerificationErr(err) || IsMTopTokenExpiredErr(err) {
-		return nil, err
-	}
-	// 调用方已取消时备用接口同样无法发出，直接返回主接口的取消原因。
-	if ctx.Err() != nil {
-		return nil, err
-	}
-	// primaryErr 用于本次流程后续判断的primaryErr
-	primaryErr := err
-	if strings.TrimSpace(updated) == "" {
-		updated = cookiesStr
-	}
-	// decoded、backupUpdated、backupErr 用于本次流程后续判断的decoded、backupUpdated、backupErr
-	decoded, backupUpdated, backupErr := c.accountTaskRequest(ctx, updated,
-		firstNonEmptyURL(c.PolishItemBackupURL, PolishItemBackupAPI), "mtop.idle.item.polish", "1.0",
-		map[string]any{"itemId": itemID}, "https://www.goofish.com/")
-	if backupErr == nil {
-		return &AccountTaskResult{Success: true, Message: firstRet(decoded.Ret), UpdatedCookies: backupUpdated}, nil
-	}
-	if duplicatePolishError(backupErr) {
-		return &AccountTaskResult{Success: true, AlreadyDone: true, Message: "商品今天已经擦亮", UpdatedCookies: backupUpdated}, nil
-	}
-	return nil, fmt.Errorf("擦亮主接口失败: %v；备用接口失败: %w", primaryErr, backupErr)
+	return nil, err
 }
 
 // DownShelfItem 将当前账号名下的指定商品从闲鱼在售状态下架，不执行删除操作。
@@ -366,7 +435,7 @@ func (c *ClientImpl) accountTaskRequestOnce(ctx context.Context, cookiesStr, end
 		query.Set("spm_pre", "a21ybx.home.sidebar.2.4c053da6MpVe1m")
 		query.Set("log_id", "4c053da6MpVe1m")
 	}
-	if api == "mtop.taobao.idle.item.polish" || api == "mtop.idle.item.polish" {
+	if api == "mtop.taobao.idle.item.polish" {
 		query.Set("spm_cnt", "a21ybx.item.0.0")
 		query.Set("spm_pre", "a21ybx.personal.feeds.1.42f86ac21eZ9zd")
 		query.Set("log_id", "42f86ac21eZ9zd")

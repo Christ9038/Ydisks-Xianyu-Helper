@@ -69,6 +69,9 @@ func TestHandleMessage_SystemEventDispatchedToHandler(t *testing.T) {
 	if h.tasks[0].TriggerType != automation.TriggerOrderPaid {
 		t.Errorf("TriggerType=%q want %q", h.tasks[0].TriggerType, automation.TriggerOrderPaid)
 	}
+	if h.tasks[0].ObservedAt <= 0 {
+		t.Error("系统事件应携带引擎接收时间")
+	}
 }
 
 // TestHandleMessage_PlainChatRoutesToDebounce 普通聊天消息进入防抖回复链。

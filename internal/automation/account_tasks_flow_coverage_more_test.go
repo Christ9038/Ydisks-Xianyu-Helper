@@ -50,9 +50,6 @@ type accountTaskFlowRepository struct {
 	runStatus    string
 	runStatusErr error
 	interruptErr error
-	// localItemID、localItemErr 是本地在售商品及读取错误。
-	localItemID  string
-	localItemErr error
 	// resumable、resumableErr 保存待续跑账号及查询错误。
 	resumable    []string
 	resumableErr error
@@ -120,11 +117,6 @@ func (repository *accountTaskFlowRepository) FinishRun(context.Context, string, 
 	return finishErr
 }
 
-// LatestActiveItemID 返回测试预置的本地商品。
-func (repository *accountTaskFlowRepository) LatestActiveItemID(context.Context, string) (string, error) {
-	return repository.localItemID, repository.localItemErr
-}
-
 // RunStatus 返回测试预置的运行状态。
 func (repository *accountTaskFlowRepository) RunStatus(context.Context, string) (string, error) {
 	return repository.runStatus, repository.runStatusErr
@@ -164,9 +156,15 @@ type accountTaskFlowClient struct {
 	// rateResult、rateErr 保存评价动作结果和错误。
 	rateResult *mtop.AccountTaskResult
 	rateErr    error
-	// itemResult、itemErr 保存商品列表结果和错误。
-	itemResult *mtop.ItemListResult
-	itemErr    error
+	// states、stateErrs 按查询次序预置状态与错误；用尽后按 polished 返回普通账号状态。
+	states    []*mtop.PolishState
+	stateErrs []error
+	// stateCalls、polishCalls 是状态查询与擦亮次数；polished 记录擦亮是否成功过。
+	stateCalls, polishCalls int
+	polished                bool
+	// list、listErr 是商品列表结果和错误；list 为空指针时返回一件在售商品。
+	list    *mtop.ItemListResult
+	listErr error
 	// polishResult、polishErr 保存擦亮动作结果和错误。
 	polishResult *mtop.AccountTaskResult
 	polishErr    error
@@ -236,22 +234,35 @@ func (client *accountTaskFlowClient) RateBuyer(context.Context, string, string, 
 	return client.rateResult, nil
 }
 
-// FetchItemsPage 返回测试预置的商品列表。
-func (client *accountTaskFlowClient) FetchItemsPage(context.Context, string, int, int) (*mtop.ItemListResult, error) {
-	if client.itemErr != nil {
-		return nil, client.itemErr
+// FetchPolishState 按调用次序返回预置错误或状态。
+func (client *accountTaskFlowClient) FetchPolishState(context.Context, string) (*mtop.PolishState, error) {
+	// index 是本次查询的序号。
+	index := client.stateCalls
+	client.stateCalls++
+	if index < len(client.stateErrs) && client.stateErrs[index] != nil {
+		return nil, client.stateErrs[index]
 	}
-	if client.itemResult == nil {
-		return &mtop.ItemListResult{}, nil
+	if index < len(client.states) {
+		return client.states[index], nil
 	}
-	return client.itemResult, nil
+	return &mtop.PolishState{AccountType: mtop.PolishAccountNormal, Polished: client.polished}, nil
 }
 
-// PolishItem 返回测试预置的擦亮结果。
-func (client *accountTaskFlowClient) PolishItem(context.Context, string, string) (*mtop.AccountTaskResult, error) {
+// FetchItemsPage 返回测试预置的商品列表。
+func (client *accountTaskFlowClient) FetchItemsPage(context.Context, string, int, int) (*mtop.ItemListResult, error) {
+	if client.listErr != nil || client.list != nil {
+		return client.list, client.listErr
+	}
+	return &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "item"}}}, nil
+}
+
+// PolishAccount 返回测试预置的擦亮结果。
+func (client *accountTaskFlowClient) PolishAccount(context.Context, string, bool) (*mtop.AccountTaskResult, error) {
+	client.polishCalls++
 	if client.polishErr != nil {
 		return client.polishResult, client.polishErr
 	}
+	client.polished = true
 	if client.polishResult == nil {
 		return &mtop.AccountTaskResult{Success: true}, nil
 	}
@@ -337,7 +348,7 @@ func TestAccountTaskRateCoversFailureAndCompensationBranches(t *testing.T) {
 	}
 }
 
-// TestAccountTaskPolishCoversClaimFetchAndOutcomeBranches 验证擦亮任务的抢占、商品查询、空列表和失败收口分支。
+// TestAccountTaskPolishCoversClaimFetchAndOutcomeBranches 验证擦亮任务的抢占、凭证读取和完成标记写入失败分支。
 func TestAccountTaskPolishCoversClaimFetchAndOutcomeBranches(t *testing.T) {
 	// settings 保存擦亮流程共用的账号任务配置。
 	settings := db.AccountTaskSettings{CookieID: "account"}
@@ -372,41 +383,13 @@ func TestAccountTaskPolishCoversClaimFetchAndOutcomeBranches(t *testing.T) {
 	if _, valueResultErr := valueCoordinator.runAutoPolish(context.Background(), settings, time.Now(), true); !errors.Is(valueResultErr, valueErr) {
 		t.Fatalf("擦亮 Cookie 读取错误=%v", valueResultErr)
 	}
-	// itemErr 是商品列表查询失败的底层错误。
-	itemErr := errors.New("item list failed")
-	// itemCoordinator 保存商品列表查询失败的擦亮协调器。
-	itemCoordinator := newAccountTaskFlowCoordinator(&accountTaskFlowRepository{immediateClaimed: true, value: "cookie"}, &accountTaskFlowClient{itemErr: itemErr})
-	// itemResultErr 保存商品列表查询错误。
-	if _, itemResultErr := itemCoordinator.runAutoPolish(context.Background(), settings, time.Now(), true); !errors.Is(itemResultErr, itemErr) {
-		t.Fatalf("商品列表查询错误=%v", itemResultErr)
-	}
-	// emptyRepository 保存空商品列表可以正常收口的仓储。
-	emptyRepository := &accountTaskFlowRepository{immediateClaimed: true, value: "cookie"}
-	// emptyCoordinator 保存空商品列表擦亮协调器。
-	emptyCoordinator := newAccountTaskFlowCoordinator(emptyRepository, &accountTaskFlowClient{itemResult: &mtop.ItemListResult{}})
-	// emptySummary、emptyErr 保存空商品列表结果。
-	emptySummary, emptyErr := emptyCoordinator.runAutoPolish(context.Background(), settings, time.Now(), true)
-	if emptyErr != nil || emptySummary.Found != 0 || emptySummary.Success != 0 || emptySummary.Failed != 0 || emptySummary.Message == "" || emptyRepository.markPolishCalls != 1 {
-		t.Fatalf("空商品列表结果=%+v err=%v", emptySummary, emptyErr)
-	}
-	// markPolishErr 是空列表成功态写入当日完成标记失败的底层错误。
+	// markPolishErr 是成功态写入当日完成标记失败的底层错误。
 	markPolishErr := errors.New("mark polish date failed")
 	// markErrorRepository 保存当日完成标记写入失败的仓储。
 	markErrorRepository := &accountTaskFlowRepository{immediateClaimed: true, value: "cookie", markPolishErr: markPolishErr}
-	// markErrorCoordinator 保存空列表完成标记写入失败的擦亮协调器。
-	markErrorCoordinator := newAccountTaskFlowCoordinator(markErrorRepository, &accountTaskFlowClient{itemResult: &mtop.ItemListResult{}})
-	// markResultErr 保存空列表完成标记写入错误。
-	if _, markResultErr := markErrorCoordinator.runAutoPolish(context.Background(), settings, time.Now(), true); !errors.Is(markResultErr, markPolishErr) {
-		t.Fatalf("空列表完成标记写入错误=%v", markResultErr)
-	}
-	// failedRepository 保存商品擦亮失败后正常记录 failed 状态的仓储。
-	failedRepository := &accountTaskFlowRepository{immediateClaimed: true, value: "cookie"}
-	// failedCoordinator 保存商品擦亮失败的协调器。
-	failedCoordinator := newAccountTaskFlowCoordinator(failedRepository, &accountTaskFlowClient{itemResult: &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "item"}}}, polishResult: &mtop.AccountTaskResult{Success: false, Message: "平台拒绝"}})
-	// failedSummary、failedErr 保存商品擦亮失败结果。
-	failedSummary, failedErr := failedCoordinator.runAutoPolish(context.Background(), settings, time.Now(), true)
-	if failedErr == nil || failedSummary.Failed != 1 {
-		t.Fatalf("擦亮失败结果=%+v err=%v", failedSummary, failedErr)
+	// markResultErr 保存完成标记写入错误。
+	if _, markResultErr := newAccountTaskFlowCoordinator(markErrorRepository, &accountTaskFlowClient{}).runAutoPolish(context.Background(), settings, time.Now(), true); !errors.Is(markResultErr, markPolishErr) {
+		t.Fatalf("完成标记写入错误=%v", markResultErr)
 	}
 }
 

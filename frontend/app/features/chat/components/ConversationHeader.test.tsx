@@ -50,6 +50,30 @@ describe('ConversationHeader', /* 验证商品卡、订单摘要、详情展开�
     expect(onSelectOrder).toHaveBeenCalledWith('b');
   });
 
+  test('只有卖家选中的待发货订单显示发货按钮，其余待发货订单可切换', /* 验证发货入口的显示条件。 */ () => {
+    // onShipOrder、onSelectOrder 记录发货与切换动作。
+    const onShipOrder = vi.fn(), onSelectOrder = vi.fn();
+    // pending 是待发货订单；shipped 是同一买家的已发货订单。
+    const pending = makeOrder({ order_id: 'p', order_status: 'pending_ship' }), shipped = makeOrder({ order_id: 's' });
+    /** header 按选中订单、身份与是否注入发货入口构造头部。 */
+    const header = (selected: string, role: ChatSession['account_role'], ship = true) => <ConversationHeader session={{ ...session, account_role: role }} data={{ orders: [shipped, pending] }} loading={false} error="" selectedOrderID={selected} onSelectOrder={onSelectOrder} onShipOrder={ship ? onShipOrder : undefined} peer={<span>对方</span>} />;
+    // view 是选中待发货订单时的渲染结果。
+    const view = render(header('p', 'seller'));
+    fireEvent.click(screen.getByRole('button', { name: '立即发货' }));
+    expect(onShipOrder).toHaveBeenCalledWith(pending);
+    expect(screen.queryByText(/另有/)).toBeNull();
+    view.rerender(header('s', 'seller'));
+    expect(screen.queryByRole('button', { name: '立即发货' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '另有 1 笔待发货' }));
+    expect(onSelectOrder).toHaveBeenCalledWith('p');
+    view.rerender(header('p', 'buyer'));
+    expect(screen.queryByText(/立即发货|另有/)).toBeNull();
+    for (const /* selected 是未注入入口时分别选中的订单。 */ selected of ['p', 's']) {
+      view.rerender(header(selected, 'seller', false));
+      expect(screen.queryByText(/立即发货|另有/)).toBeNull();
+    }
+  });
+
   test('卖家没有订单时写暂无订单，读取失败显示错误', /* 验证空状态与错误。 */ () => {
     // view 是空订单渲染结果。
     const view = render(<ConversationHeader session={session} data={{ orders: [] }} loading={false} error="" selectedOrderID="" onSelectOrder={vi.fn()} peer={<span>对方</span>} note={<button type="button">备注</button>} />);

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,13 +22,14 @@ type fakeAccountTaskClient struct {
 	pending      []mtop.PendingRateOrder
 	pendingErr   error
 	rateErr      error
-	items        []mtop.ItemListItem
-	// fetchItemsCalls 记录商品列表查询次数，用于确认空列表成功不会触发下一轮调度重试。
-	fetchItemsCalls int
-	fetchItemsErr   error
-	fetchPageSize   int
-	fetchPageNumber int
-	polishErr       error
+	polishErr    error
+	// stateCalls、stateErr 是擦亮状态查询次数和预置错误。
+	stateCalls int
+	stateErr   error
+	// shop 表示账号是鱼小铺；polished 是平台记录的当日已擦亮。
+	shop, polished bool
+	// doTasks 记录每次擦亮请求的任务开关。
+	doTasks []bool
 	// flowerCalls、flowerOrders 记录求小红花请求次数和请求订单，用于断言每单只请求一次且批次中止后不再请求。
 	flowerCalls  int
 	flowerOrders []string
@@ -79,22 +81,33 @@ func (f *fakeAccountTaskClient) RequireFlower(_ context.Context, _ string, trade
 	return &mtop.AccountTaskResult{Success: true, Message: "SUCCESS::调用成功"}, nil
 }
 
-// FetchItemsPage 记录请求的页码与每页条数，并返回预置商品。
-func (f *fakeAccountTaskClient) FetchItemsPage(_ context.Context, _ string, pageNumber, pageSize int) (*mtop.ItemListResult, error) {
-	f.fetchItemsCalls++
-	f.fetchPageSize, f.fetchPageNumber = pageSize, pageNumber
-	if f.fetchItemsErr != nil {
-		return nil, f.fetchItemsErr
+// FetchPolishState 返回按 shop 与 polished 构造的账号状态。
+func (f *fakeAccountTaskClient) FetchPolishState(context.Context, string) (*mtop.PolishState, error) {
+	f.stateCalls++
+	if f.stateErr != nil {
+		return nil, f.stateErr
 	}
-	return &mtop.ItemListResult{Items: f.items}, nil
+	// accountType 是账号类型。
+	accountType := mtop.PolishAccountNormal
+	if f.shop {
+		accountType = mtop.PolishAccountShop
+	}
+	return &mtop.PolishState{AccountType: accountType, Polished: f.polished}, nil
 }
 
-// PolishItem 封装Polish商品业务协调。
-func (f *fakeAccountTaskClient) PolishItem(context.Context, string, string) (*mtop.AccountTaskResult, error) {
+// FetchItemsPage 固定返回一件在售商品。
+func (f *fakeAccountTaskClient) FetchItemsPage(context.Context, string, int, int) (*mtop.ItemListResult, error) {
+	return &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "item"}}}, nil
+}
+
+// PolishAccount 记录任务开关；成功时把账号标记为已擦亮。
+func (f *fakeAccountTaskClient) PolishAccount(_ context.Context, _ string, doTask bool) (*mtop.AccountTaskResult, error) {
 	f.polishCalls++
+	f.doTasks = append(f.doTasks, doTask)
 	if f.polishErr != nil {
 		return nil, f.polishErr
 	}
+	f.polished = true
 	return &mtop.AccountTaskResult{Success: true, Message: "ok"}, nil
 }
 
@@ -113,37 +126,6 @@ func seedLocalCompletedOrders(t *testing.T, store *db.Store, ctx context.Context
 		if markErr != nil {
 			t.Fatalf("写入确认收货时间 %q: %v", orderID, markErr)
 		}
-	}
-}
-
-// TestScanAccountTasksTreatsEmptyItemListAsSuccess 验证调度扫描拿到空商品列表后完成当日任务且不会重复重试。
-func TestScanAccountTasksTreatsEmptyItemListAsSuccess(t *testing.T) {
-	// store、cleanup 保存扫描测试使用的 SQLite 存储及关闭责任。
-	store, cleanup := newAutomationTestStore(t)
-	defer cleanup()
-	// ctx 是扫描和任务仓储调用共用的上下文。
-	ctx := context.Background()
-	// client 返回成功但为空的商品列表，并记录查询调用次数。
-	client := &fakeAccountTaskClient{}
-	// center 是注入本地平台替身后的自动化中心。
-	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
-	// settings 是到达擦亮时间的启用任务配置。
-	settings := db.AccountTaskSettings{CookieID: "cid", AutoPolishEnabled: true, RateContent: "交易愉快", PolishTime: beijingNow().Format("15:04")}
-	// saveErr 保存任务配置写入错误。
-	if saveErr := store.AccountTasks.Upsert(ctx, settings); saveErr != nil {
-		t.Fatal(saveErr)
-	}
-	center.scanAccountTasks(ctx)
-	// firstSettings、firstSettingsErr 保存第一次空列表扫描后写入的当日完成状态。
-	firstSettings, firstSettingsErr := store.AccountTasks.Get(ctx, "cid")
-	if firstSettingsErr != nil || firstSettings.LastPolishDate != beijingNow().Format("2006-01-02") || client.fetchItemsCalls != 1 || client.polishCalls != 0 {
-		t.Fatalf("空列表首次扫描状态错误: settings=%+v fetch=%d polish=%d err=%v", firstSettings, client.fetchItemsCalls, client.polishCalls, firstSettingsErr)
-	}
-	center.scanAccountTasks(ctx)
-	// secondSettings、secondSettingsErr 保存第二次扫描后的状态，确认成功日期阻止重复商品列表请求。
-	secondSettings, secondSettingsErr := store.AccountTasks.Get(ctx, "cid")
-	if secondSettingsErr != nil || secondSettings.LastPolishDate != firstSettings.LastPolishDate || client.fetchItemsCalls != 1 || client.polishCalls != 0 {
-		t.Fatalf("空列表成功后不应重试: settings=%+v fetch=%d polish=%d err=%v", secondSettings, client.fetchItemsCalls, client.polishCalls, secondSettingsErr)
 	}
 }
 
@@ -471,7 +453,7 @@ func TestAccountTaskPolishMarkFailureQuarantinesExternalSuccess(t *testing.T) {
 		t.Fatal(triggerErr)
 	}
 	// client 记录远端擦亮调用次数，验证本地状态异常不会导致同一轮重复执行。
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "item-mark-failure"}}}
+	client := &fakeAccountTaskClient{}
 	// center 是待验证擦亮结果隔离逻辑的自动化中心。
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// runErr 保存外部擦亮成功但日期索引收口失败后的人工核对错误。
@@ -660,7 +642,7 @@ func TestAccountTaskPolishRunsOncePerBeijingDay(t *testing.T) {
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
 	// client 用于本次流程后续判断的client
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "item-1"}, {ID: "item-2"}}}
+	client := &fakeAccountTaskClient{}
 	// center 用于本次流程后续判断的center
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// ctx 用于本次流程后续判断的ctx
@@ -675,8 +657,8 @@ func TestAccountTaskPolishRunsOncePerBeijingDay(t *testing.T) {
 	if err != nil || first.Success != 1 || first.Message != polishDoneMessage || client.polishCalls != 1 {
 		t.Fatalf("first=%+v calls=%d err=%v", first, client.polishCalls, err)
 	}
-	if client.fetchPageSize != 20 || client.fetchPageNumber != 1 || client.fetchItemsCalls != 1 {
-		t.Fatalf("unexpected item pagination: pageSize=%d page=%d", client.fetchPageSize, client.fetchPageNumber)
+	if client.stateCalls != 2 || !reflect.DeepEqual(client.doTasks, []bool{true}) {
+		t.Fatalf("state=%d doTask=%v", client.stateCalls, client.doTasks)
 	}
 	// second、err 用于本次流程后续判断的second、err
 	second, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
@@ -696,7 +678,7 @@ func TestManualPolishReportsItemFailures(t *testing.T) {
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
 	// client 用于本次流程后续判断的client
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "item-1"}}, polishErr: errors.New("both polish APIs failed")}
+	client := &fakeAccountTaskClient{polishErr: errors.New("polish failed")}
 	// center 用于本次流程后续判断的center
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// ctx 用于本次流程后续判断的ctx
@@ -713,15 +695,15 @@ func TestManualPolishReportsItemFailures(t *testing.T) {
 	}
 }
 
-// TestPolishStopsRemainingItemsOnRiskVerification 验证擦亮遇到风控后立即停止，不再请求剩余商品。
-func TestPolishStopsRemainingItemsOnRiskVerification(t *testing.T) {
+// TestPolishStopsOnRiskVerification 验证擦亮遇到风控后立即停止，不再请求状态接口。
+func TestPolishStopsOnRiskVerification(t *testing.T) {
 	// store、cleanup 保存测试使用的 SQLite 存储及其释放函数。
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
-	// riskErr 模拟平台在擦亮第一件商品时要求安全验证。
+	// riskErr 模拟平台在擦亮时要求安全验证。
 	riskErr := &mtop.RiskVerificationError{API: "擦亮接口", Ret: []string{"FAIL_SYS_USER_VALIDATE::RGV587_ERROR"}}
 	// client 返回风控错误并统计擦亮调用次数。
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "item-1"}, {ID: "item-2"}, {ID: "item-3"}}, polishErr: riskErr}
+	client := &fakeAccountTaskClient{polishErr: riskErr}
 	// center 注入擦亮客户端。
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// ctx 是任务共用的上下文。
@@ -734,8 +716,8 @@ func TestPolishStopsRemainingItemsOnRiskVerification(t *testing.T) {
 	}
 	// summary、err 保存风控后的任务统计与原始错误。
 	summary, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
-	if !mtop.IsRiskVerificationErr(err) || summary.Failed != 1 || client.polishCalls != 1 {
-		t.Fatalf("风控后必须停止剩余商品: summary=%+v calls=%d err=%v", summary, client.polishCalls, err)
+	if !mtop.IsRiskVerificationErr(err) || summary.Failed != 1 || client.polishCalls != 1 || client.stateCalls != 1 {
+		t.Fatalf("风控后必须停止: summary=%+v calls=%d err=%v", summary, client.polishCalls, err)
 	}
 }
 
@@ -745,7 +727,7 @@ func TestManualPolishCanRetryImmediatelyAfterFailure(t *testing.T) {
 	store, cleanup := newAutomationTestStore(t)
 	defer cleanup()
 	// client 用于本次流程后续判断的client
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "item-1"}}, fetchItemsErr: errors.New("upstream 502")}
+	client := &fakeAccountTaskClient{stateErr: errors.New("upstream 502")}
 	// center 用于本次流程后续判断的center
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// ctx 用于本次流程后续判断的ctx
@@ -759,7 +741,7 @@ func TestManualPolishCanRetryImmediatelyAfterFailure(t *testing.T) {
 	_, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish); err == nil {
 		t.Fatal("first polish should expose the upstream failure")
 	}
-	client.fetchItemsErr = nil
+	client.stateErr = nil
 	// second、err 用于本次流程后续判断的second、err
 	second, err := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
 	if err != nil || second.Success != 1 || second.Skipped != 0 || client.polishCalls != 1 {
@@ -788,39 +770,5 @@ func TestPolishDueHonorsConfiguredTimeAndDate(t *testing.T) {
 	settings.LastPolishDate = now.Format("2006-01-02")
 	if polishDue(settings, now) {
 		t.Fatal("task must not run twice on the same Beijing date")
-	}
-}
-
-// TestAccountTaskPolishEmptyItemListCompletesDay 验证成功获取空商品列表时完成当日任务且不重复请求平台。
-func TestAccountTaskPolishEmptyItemListCompletesDay(t *testing.T) {
-	// store、cleanup 保存内存测试数据库及其清理函数。
-	store, cleanup := newAutomationTestStore(t)
-	defer cleanup()
-	// client 初始返回空商品列表，随后模拟商品列表恢复。
-	client := &fakeAccountTaskClient{}
-	// center 是注入商品列表替身的自动化中心。
-	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
-	// ctx 是两次手动擦亮共用的测试上下文。
-	ctx := context.Background()
-	// err 是启用自动擦亮设置时不应出现的存储错误。
-	if err := store.AccountTasks.Upsert(ctx, db.AccountTaskSettings{CookieID: "cid", AutoPolishEnabled: true, RateContent: "交易愉快", PolishTime: "00:00"}); err != nil {
-		t.Fatal(err)
-	}
-	// first、firstErr 分别是空商品列表时的运行摘要和不应出现的业务错误。
-	first, firstErr := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
-	if firstErr != nil || first.Found != 0 || first.Success != 0 || first.Failed != 0 || first.Skipped != 0 || client.polishCalls != 0 || first.Message == "" {
-		t.Fatalf("first=%+v calls=%d err=%v", first, client.polishCalls, firstErr)
-	}
-	// settings、settingsErr 分别是空列表运行后的账号任务设置和读取错误；当天日期必须已经标记完成。
-	settings, settingsErr := store.AccountTasks.Get(ctx, "cid")
-	if settingsErr != nil || settings.LastPolishDate != beijingNow().Format("2006-01-02") || settings.LastPolishAt <= 0 {
-		t.Fatalf("空商品运行必须写入擦亮日期: settings=%+v err=%v", settings, settingsErr)
-	}
-	// client.items 模拟商品列表恢复；同日再次执行必须被成功运行记录跳过，而不是重复擦亮。
-	client.items = []mtop.ItemListItem{{ID: "item-1"}}
-	// second、secondErr 分别是同日重复运行的摘要和不应出现的错误。
-	second, secondErr := center.RunAccountTask(ctx, "cid", TaskAutoPolish)
-	if secondErr != nil || second.Skipped != 1 || client.polishCalls != 0 {
-		t.Fatalf("second=%+v calls=%d err=%v", second, client.polishCalls, secondErr)
 	}
 }

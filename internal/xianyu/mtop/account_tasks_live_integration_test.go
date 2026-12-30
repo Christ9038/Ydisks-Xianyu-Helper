@@ -41,26 +41,22 @@ func TestLivePolishAccount(t *testing.T) {
 	}
 	// client 用于本次流程后续判断的client
 	client := &ClientImpl{}
-	// items、err 用于本次流程后续判断的items、err
-	items, err := client.FetchAllItems(ctx, cookies, 20, 20)
+	// before、err 是擦亮前的账号状态。
+	before, err := client.FetchPolishState(ctx, cookies)
 	if err != nil {
-		t.Fatalf("fetch live items: %v", err)
+		t.Fatalf("read polish state: %v", err)
 	}
-	// current 用于本次流程后续判断的current
-	current := cookies
-	if items.UpdatedCookies != "" {
-		current = items.UpdatedCookies
+	if before.Polished {
+		t.Skip("账号今天已经擦亮")
 	}
-	// item 表示当前遍历过程中的商品
-	for _, item := range items.Items {
-		// result、polishErr 用于本次流程后续判断的result、polishErr
-		result, polishErr := client.PolishItem(ctx, current, item.ID)
-		if polishErr != nil || result == nil || !result.Success {
-			t.Fatalf("polish item %s: result=%+v err=%v", item.ID, result, polishErr)
-		}
-		if result.UpdatedCookies != "" {
-			current = result.UpdatedCookies
-		}
+	// result、err 是擦亮受理结果。
+	result, err := client.PolishAccount(ctx, before.UpdatedCookies, before.AccountType == PolishAccountNormal)
+	if err != nil {
+		t.Fatalf("polish account: %v", err)
 	}
-	t.Logf("live polish responses accepted for %d items", len(items.Items))
+	// after、err 是擦亮后的账号状态。
+	after, err := client.FetchPolishState(ctx, result.UpdatedCookies)
+	if err != nil || !after.Polished {
+		t.Fatalf("polish not effective: state=%+v err=%v", after, err)
+	}
 }
