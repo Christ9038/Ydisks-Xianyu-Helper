@@ -200,6 +200,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   const sessionsByAccountRef = useRef<SessionsByAccount>({});
   // messagesRef 保存最近一次提交的当前会话消息，供重连补齐判断是否存在缺口。
   const messagesRef = useRef<ChatMessage[]>([]);
+  // hasOlderRef 保存最近一次提交的历史分页状态，供实时卡片判断能否插到首位。
+  const hasOlderRef = useRef(false);
   // scrollRef 指向消息滚动容器。
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // scrollContextRef 保存滚动上下文。
@@ -277,6 +279,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
   }, [activeAccountID, activeChatID]);
   useLayoutEffect(/* 当前回调在浏览器处理下一条实时事件前同步已经提交的会话列表快照。 */ () => { sessionsByAccountRef.current = sessionsByAccount; }, [sessionsByAccount]);
   useLayoutEffect(/* 当前回调同步已提交的消息快照。 */ () => { messagesRef.current = messages; }, [messages]);
+  useLayoutEffect(/* 当前回调同步已提交的历史分页状态。 */ () => { hasOlderRef.current = hasOlder; }, [hasOlder]);
   useEffect(/* 当前副作用仅在账号或会话切换时清空草稿、重试来源和错误，防止旧上下文的内容或重试动作被发送到新会话。 */ () => {
     setDraft('');
     setRetryText(null);
@@ -657,7 +660,7 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
       } : row).sort(/* a、b 保存参与时间倒序比较的两条会话行。 */ (a, b) => b.last_message_at - a.last_message_at) };
     });
     if (activeAccountRef.current === accountID && activeChatRef.current === message.chat_id) {
-      setMessages(/* 当前回调合并实时消息并同步后续入站消息确认的出站已读状态。 */ current => markOutgoingMessagesReadByIncoming(mergeLiveMessage(current, message), message));
+      setMessages(/* 当前回调合并实时消息并同步后续入站消息确认的出站已读状态。 */ current => markOutgoingMessagesReadByIncoming(mergeLiveMessage(current, message, hasOlderRef.current), message));
       if (message.direction === 'incoming' && message.message_type !== 'system') {
         // readReceipts 为当前实时消息生成平台要求的会话读取回执。
         const readReceipts = collectChatReadReceipts([message], message.chat_id);

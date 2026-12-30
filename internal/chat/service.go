@@ -300,6 +300,10 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	if sentAt == 0 {
 		sentAt = time.Now().UTC().UnixMilli()
 	}
+	if in.System && in.SentAt > 0 {
+		// 系统卡片会在重连后补推；有平台时间时按历史消息判断，早于用户删除水位的旧卡片不得让已删除会话重新出现。
+		observedAt = 0
+	}
 	// key 优先使用引擎提供的稳定平台消息 ID，缺失时再从原始消息递归提取。
 	key := strings.TrimSpace(in.MessageID)
 	if key == "" {

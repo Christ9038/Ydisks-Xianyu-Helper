@@ -229,6 +229,7 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 	}
 	// 系统卡片和平台通知优先进入自动化中心，永远不进入 AI 回复范围。
 	if task := automation.ExtractTaskFromWS(d.cookieID, d.currentCookie(), decrypted); task != nil {
+		task.ObservedAt = observedAt
 		ctx = logging.With(ctx, slog.String("order_id", task.OrderID), slog.String("trigger", task.TriggerType))
 		if // handler 用于本次流程后续判断的handler
 		handler := d.currentHandler(); handler != nil {

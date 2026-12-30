@@ -154,3 +154,91 @@ func TestRecordSystemCardBoundaries(t *testing.T) {
 		t.Fatal("通知写入失败应返回给引擎记录")
 	}
 }
+
+// TestSystemCardDoesNotReviveDeletedConversation 验证补推的旧卡片不会让已删除会话重新出现，删除后的新卡片仍会显示。
+func TestSystemCardDoesNotReviveDeletedConversation(t *testing.T) {
+	// ctx 是本用例的上下文。
+	ctx := context.Background()
+	// store、cleanup 是测试库及其清理函数。
+	store, cleanup, _ := refundFixture(t, "")
+	defer cleanup()
+	// adapter 只装配聊天服务。
+	adapter := New(store, nil, nil)
+	adapter.SetChatService(chat.New(store))
+	// card 是平台时间固定的付款卡片。
+	card := automation.Task{AccountID: "cid", TriggerType: automation.TriggerOrderPaid, ChatID: "chat-del", BuyerID: "buyer-1", Raw: systemCardRaw("pnm-del", "buyer-1", "buyer-1", "[我已付款]")}
+	adapter.recordSystemCard(ctx, card)
+	// ownerID、ownerErr 是账号归属用户及读取错误。
+	ownerID, ownerErr := store.Cookies.GetOwnerID(ctx, "cid")
+	if ownerErr != nil {
+		t.Fatal(ownerErr)
+	}
+	// cleared、err 是删除会话的结果与错误。
+	if cleared, err := store.Chats.HideAndClearSession(ctx, ownerID, "cid", "chat-del", 0); err != nil || !cleared {
+		t.Fatalf("删除会话失败: %v %v", cleared, err)
+	}
+	// state 读取会话隐藏时间与消息数。
+	state := func() (hiddenAt int64, count int) {
+		t.Helper()
+		// err 是状态查询错误。
+		if err := store.DB.QueryRowContext(ctx, `SELECT user_hidden_at,(SELECT COUNT(*) FROM chat_messages WHERE chat_id='chat-del') FROM chat_sessions WHERE chat_id='chat-del'`).Scan(&hiddenAt, &count); err != nil {
+			t.Fatal(err)
+		}
+		return hiddenAt, count
+	}
+	adapter.recordSystemCard(ctx, card)
+	// hiddenAt、count 是补推旧卡片后的会话状态。
+	if hiddenAt, count := state(); hiddenAt == 0 || count != 0 {
+		t.Fatalf("旧卡片不得恢复已删除会话: hidden=%d count=%d", hiddenAt, count)
+	}
+	// untimed 是没有平台时间、且在删除之前已到达引擎的卡片。
+	untimed := card
+	untimed.Raw = systemCardRaw("pnm-untimed", "buyer-1", "buyer-1", "[我已付款]")
+	delete(untimed.Raw["1"].(map[string]any), "5")
+	untimed.ObservedAt = 1
+	adapter.recordSystemCard(ctx, untimed)
+	// hiddenAt、count 是删除前到达的卡片处理后的状态。
+	if hiddenAt, count := state(); hiddenAt == 0 || count != 0 {
+		t.Fatalf("删除前到达的卡片不得恢复会话: hidden=%d count=%d", hiddenAt, count)
+	}
+	// fresh 是删除之后产生的新卡片。
+	fresh := card
+	fresh.Raw = systemCardRaw("pnm-fresh", "buyer-1", "buyer-1", "[我完成了评价]")
+	fresh.Raw["1"].(map[string]any)["5"] = float64(1786945729929)
+	adapter.recordSystemCard(ctx, fresh)
+	// hiddenAt、count 是新卡片写入后的状态。
+	if hiddenAt, count := state(); hiddenAt != 0 || count != 1 {
+		t.Fatalf("新卡片应恢复会话: hidden=%d count=%d", hiddenAt, count)
+	}
+}
+
+// TestSystemCardPeerAndEvidence 验证没有对端时不新建会话，以及没有平台卡片证据的买家文字不会写成系统消息。
+func TestSystemCardPeerAndEvidence(t *testing.T) {
+	// ctx 是本用例的上下文。
+	ctx := context.Background()
+	// store、cleanup 是测试库及其清理函数。
+	store, cleanup, _ := refundFixture(t, "")
+	defer cleanup()
+	// adapter 只装配聊天服务。
+	adapter := New(store, nil, nil)
+	adapter.SetChatService(chat.New(store))
+	// text 是缺少方向字段、contentType 为普通文本的买家手写消息。
+	text := systemCardRaw("pnm-text", "buyer-1", "buyer-1", "我已拍下，麻烦发货")
+	text["1"].(map[string]any)["10"].(map[string]any)["extJson"] = `{"contentType":"1"}`
+	adapter.recordSystemCard(ctx, automation.Task{AccountID: "cid", TriggerType: automation.TriggerOrderCreated, ChatID: "chat-text", BuyerID: "buyer-1", Raw: text})
+	// buyer 是没有深链对端时事件给出的不可信买家。
+	for _, buyer := range []string{"", "0", "1400", "self-1@goofish"} {
+		adapter.recordSystemCard(ctx, automation.Task{AccountID: "cid", CookieStr: "unb=self-1", TriggerType: automation.TriggerOrderPaid, ChatID: "chat-none", BuyerID: buyer, Raw: systemCardRaw("pnm-none", "100", "", "[我已付款]")})
+	}
+	// count 是不应出现的会话数。
+	var count int
+	// err 是会话统计错误。
+	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chat_sessions WHERE chat_id IN ('chat-text','chat-none')`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("不应写入无对端或无平台证据的消息: count=%d err=%v", count, err)
+	}
+	adapter.recordSystemCard(ctx, automation.Task{AccountID: "cid", CookieStr: "unb=self-1", TriggerType: automation.TriggerOrderPaid, ChatID: "chat-event", BuyerID: "buyer-9", Raw: systemCardRaw("pnm-event", "buyer-9", "", "[我已付款]")})
+	// session、err 是使用事件买家新建的会话及读取错误。
+	if session, err := store.Chats.AccountSessionIdentity(ctx, "cid", "chat-event"); err != nil || session.BuyerID != "buyer-9" {
+		t.Fatalf("应使用事件买家建立会话: %+v err=%v", session, err)
+	}
+}

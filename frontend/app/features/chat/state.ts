@@ -55,12 +55,14 @@ export const mergeOlderMessages = (current: ChatMessage[], older: ChatMessage[])
   return [...older.filter(/* 当前回调处理集合中的单个元素。 */ message => !keys.has(message.message_key)), ...current];
 };
 
-/** 合并实时消息并替换同消息键的临时记录。 */
-export const mergeLiveMessage = (current: ChatMessage[], incoming: ChatMessage): ChatMessage[] => {
+/** 合并实时消息并替换同消息键的临时记录；hasOlder 表示还有更早历史未加载。 */
+export const mergeLiveMessage = (current: ChatMessage[], incoming: ChatMessage, hasOlder = false): ChatMessage[] => {
   // index 当前索引。
   const index = current.findIndex(/* 当前回调处理用户交互或异步状态变化。 */ message => message.message_key === incoming.message_key);
   // later 是首条晚于迟到系统卡片的消息下标；断线后补推的旧卡片按平台时间插入，普通消息保持追加。
   const later = index < 0 && incoming.message_type === 'system' ? current.findIndex(/* message 是当前比较时间的消息。 */ message => message.sent_at > incoming.sent_at) : -1;
+  // 早于首条消息的卡片留给历史分页带出；放到首位会改变翻页起点，使中间的消息被跳过。
+  if (later === 0 && hasOlder) return current;
   if (later >= 0) return [...current.slice(0, later), incoming, ...current.slice(later)];
   if (index < 0) return [...current, incoming];
   return current.map(/* 当前回调处理集合中的单个元素。 */ (message, currentIndex) => currentIndex === index ? incoming : message);
@@ -94,7 +96,7 @@ export const mergeResyncedMessages = (current: ChatMessage[], latest: ChatMessag
   // known 是当前已展示消息的去重键。
   const known = new Set(current.map(/* message 是当前已展示消息。 */ message => message.message_key));
   if (!latest.some(/* message 是最新一页中的消息。 */ message => known.has(message.message_key))) return null;
-  return latest.reduce(mergeLiveMessage, current).slice().sort(/* left、right 按发送时间升序排列；同时间保持原顺序。 */ (left, right) => left.sent_at - right.sent_at);
+  return latest.reduce(/* merged、message 是累积结果与待并入消息；不透传下标，避免被当成分页状态。 */ (merged, message) => mergeLiveMessage(merged, message), current).slice().sort(/* left、right 按发送时间升序排列；同时间保持原顺序。 */ (left, right) => left.sent_at - right.sent_at);
 };
 
 /** 对端普通入站消息到达时，把此前同会话的已发送出站消息同步为已读。 */
