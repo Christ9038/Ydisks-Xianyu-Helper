@@ -58,8 +58,8 @@ func TestAccountTaskEndpointsAndParsing(t *testing.T) {
 		t.Fatalf("rate=%+v received=%+v err=%v", rate, received, err)
 	}
 	// polish、err 用于本次流程后续判断的polish、err
-	polish, err := client.PolishItem(context.Background(), cookies, "item-1")
-	if err != nil || !polish.Success || received["itemId"] != "item-1" {
+	polish, err := client.PolishAccount(context.Background(), cookies, true)
+	if err != nil || !polish.Success || received["doTask"] != true || received["itemId"] != nil {
 		t.Fatalf("polish=%+v received=%+v err=%v", polish, received, err)
 	}
 }
@@ -141,8 +141,8 @@ func TestAccountTaskRequestUsesSignedForm(t *testing.T) {
 	// client 用于本次流程后续判断的client
 	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL}
 	// result、err 用于本次流程后续判断的result、err
-	result, err := client.PolishItem(context.Background(), "unb=123; _m_h5_tk=token_1", "item-1")
-	if err != nil || !result.Success {
+	result, err := client.PolishAccount(context.Background(), "unb=123; _m_h5_tk=token_1", true)
+	if err != nil || !result.Success || !result.AlreadyDone {
 		t.Fatalf("duplicate polish should be success: result=%+v err=%v", result, err)
 	}
 }
@@ -233,7 +233,7 @@ func TestPolishItemSendsItemPageSpmContext(t *testing.T) {
 	// client 使用本地服务替代平台端点，以便断言原始查询参数。
 	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL}
 	// result、err 分别是擦亮结果和不应出现的请求错误。
-	result, err := client.PolishItem(context.Background(), "unb=123; _m_h5_tk=token_1", "item-1")
+	result, err := client.PolishAccount(context.Background(), "unb=123; _m_h5_tk=token_1", false)
 	if err != nil || result == nil || !result.Success {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -242,77 +242,105 @@ func TestPolishItemSendsItemPageSpmContext(t *testing.T) {
 // TestPolishItemDefaultEndpointUsesVersionTwoPath 验证未覆盖端点时主擦亮接口路径与协议版本均为 2.0。
 func TestPolishItemDefaultEndpointUsesVersionTwoPath(t *testing.T) {
 	// endpoint 是默认擦亮端点，必须避免路径 1.0 与查询版本 2.0 的不一致请求。
-	endpoint := PolishItemAPI
+	endpoint := PolishAccountAPI
 	if !strings.HasSuffix(endpoint, "/mtop.taobao.idle.item.polish/2.0/") {
 		t.Fatalf("默认擦亮端点错误: %q", endpoint)
 	}
 }
 
-// TestPolishItemFallsBackToAlternateAPI 封装TestPolish商品FallsBackToAlternateAPI业务协调。
-func TestPolishItemFallsBackToAlternateAPI(t *testing.T) {
-	// calls 用于本次流程后续判断的calls
-	var calls []string
-	// server 用于本次流程后续判断的server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// api 用于本次流程后续判断的api
-		api := r.URL.Query().Get("api")
-		calls = append(calls, api)
-		w.Header().Set("Content-Type", "application/json")
-		if api == "mtop.taobao.idle.item.polish" {
-			_, _ = w.Write([]byte(`{"ret":["FAIL_BIZ_FORBIDDEN::主接口暂不可用"],"data":{}}`))
-			return
-		}
-		if api != "mtop.idle.item.polish" || r.URL.Query().Get("v") != "1.0" {
-			t.Fatalf("unexpected backup request: api=%s version=%s", api, r.URL.Query().Get("v"))
-		}
-		if // err 用于本次流程后续判断的err
-		err := r.ParseForm(); err != nil {
-			t.Fatal(err)
-		}
-		// data 用于本次流程后续判断的数据
-		var data map[string]any
-		if // err 用于本次流程后续判断的err
-		err := json.Unmarshal([]byte(r.Form.Get("data")), &data); err != nil || data["itemId"] != "item-1" {
-			t.Fatalf("backup data=%v err=%v", data, err)
-		}
-		_, _ = w.Write([]byte(`{"ret":["SUCCESS::调用成功"],"data":{}}`))
+// TestPolishAccountFailureHasNoFallback 验证擦亮失败时只请求一次，不再改调其他接口。
+func TestPolishAccountFailureHasNoFallback(t *testing.T) {
+	// calls 统计平台请求数。
+	calls := 0
+	// server 固定返回业务失败。
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		_, _ = w.Write([]byte(`{"ret":["FAIL_BIZ_FORBIDDEN::暂不可用"],"data":{}}`))
 	}))
 	defer server.Close()
-	// client 用于本次流程后续判断的client
-	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL, PolishItemBackupURL: server.URL}
-	// result、err 用于本次流程后续判断的result、err
-	result, err := client.PolishItem(context.Background(), "unb=123; _m_h5_tk=token_1", "item-1")
-	if err != nil || result == nil || !result.Success {
-		t.Fatalf("result=%+v err=%v", result, err)
-	}
-	// want 用于本次流程后续判断的want
-	want := []string{"mtop.taobao.idle.item.polish", "mtop.idle.item.polish"}
-	if len(calls) != len(want) || calls[0] != want[0] || calls[1] != want[1] {
-		t.Fatalf("calls=%v want=%v", calls, want)
+	// client 指向本地替身。
+	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL}
+	// err 是业务失败。
+	if _, err := client.PolishAccount(context.Background(), "unb=1; _m_h5_tk=token_1", true); err == nil || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
 
-// TestPolishItemSessionExpiredDoesNotCallBackupOrTokenAPI 封装TestPolish商品会话ExpiredDoesNotCallBackupOr令牌API业务协调。
-func TestPolishItemSessionExpiredDoesNotCallBackupOrTokenAPI(t *testing.T) {
-	// calls 用于本次流程后续判断的calls
+// TestFetchPolishState 验证按账号类型读取擦亮状态：普通账号只请求一次，无法识别时再查鱼小铺接口，风控与会话失效立即停止。
+func TestFetchPolishState(t *testing.T) {
+	// risk、expired、business 是三类失败响应。
+	const risk, expired, business = `{"ret":["FAIL_SYS_USER_VALIDATE::RGV587_ERROR"],"data":{}}`,
+		`{"ret":["FAIL_SYS_SESSION_EXPIRED::Session过期"],"data":{}}`, `{"ret":["FAIL_BIZ_NO::不支持"],"data":{}}`
+	// ok 把 data 包装为成功响应。
+	ok := func(data string) string { return `{"ret":["SUCCESS::调用成功"],"data":` + data + `}` }
+	// scenario 是两个接口的一种响应组合。
+	for _, scenario := range []struct {
+		// name 是场景；super、shop 是两个接口的响应体。
+		name, super, shop string
+		// accountType、polished 是期望状态；calls 是期望请求数。
+		accountType int
+		polished    bool
+		calls       int
+		// wantErr 表示期望失败，unsupported 表示期望账号类型无法识别。
+		wantErr, unsupported bool
+	}{
+		{name: "普通账号已擦亮", super: ok(`{"headerType":2,"exposureCoin":{"hasPolish":true}}`), accountType: 2, polished: true, calls: 1},
+		{name: "普通账号未擦亮", super: ok(`{"headerType":2,"exposureCoin":{}}`), accountType: 2, calls: 1},
+		{name: "鱼小铺", super: ok(`{"headerType":3}`), shop: ok(`{"headerType":3,"exposureShop":{"hasPolish":true}}`), accountType: 3, polished: true, calls: 2},
+		{name: "首个接口直接给出鱼小铺状态", super: ok(`{"headerType":3,"exposureShop":{"hasPolish":false}}`), accountType: 3, calls: 1},
+		{name: "首个接口业务失败", super: business, shop: ok(`{"headerType":3,"exposureShop":{}}`), accountType: 3, calls: 2},
+		{name: "没有擦亮入口", super: ok(`{"headerType":0}`), shop: ok(`{"headerType":0}`), calls: 2, wantErr: true, unsupported: true},
+		{name: "两个接口都失败", super: business, shop: business, calls: 2, wantErr: true},
+		{name: "首个失败且另一个不识别", super: business, shop: ok(`{}`), calls: 2, wantErr: true},
+		{name: "风控立即停止", super: risk, calls: 1, wantErr: true},
+		{name: "类型已知但缺少状态", super: `{"ret":["SUCCESS::调用成功"],"data":{"headerType":2}}`, calls: 1, wantErr: true},
+		{name: "非业务错误立即停止", super: "<html>502</html>", calls: 1, wantErr: true},
+		{name: "会话失效立即停止", super: expired, calls: 1, wantErr: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			// calls 统计请求数。
+			calls := 0
+			// server 按接口名返回场景响应。
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				// body 是当前接口的响应体。
+				body := scenario.super
+				if r.URL.Query().Get("api") == "mtop.taobao.idle.shop.exposure" {
+					body = scenario.shop
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			// client 的两个状态端点都指向本地替身。
+			client := &ClientImpl{HTTPClient: server.Client(), SuperExposureURL: server.URL, ShopExposureURL: server.URL, TokenURL: server.URL}
+			// state、err 是查询结果。
+			state, err := client.FetchPolishState(context.Background(), "unb=1; _m_h5_tk=token_1")
+			if (err != nil) != scenario.wantErr || errors.Is(err, ErrPolishUnsupported) != scenario.unsupported || calls != scenario.calls {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+			if err == nil && (state.AccountType != scenario.accountType || state.Polished != scenario.polished) {
+				t.Fatalf("state=%+v", state)
+			}
+		})
+	}
+}
+
+// TestPolishAccountSessionExpiredDoesNotCallTokenAPI 验证会话失效时只请求一次，不尝试刷新令牌。
+func TestPolishAccountSessionExpiredDoesNotCallTokenAPI(t *testing.T) {
+	// calls 统计平台请求数。
 	calls := 0
-	// server 用于本次流程后续判断的server
+	// server 固定返回会话失效。
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
 		_, _ = w.Write([]byte(`{"ret":["FAIL_SYS_SESSION_EXPIRED::Session过期"],"data":{}}`))
 	}))
 	defer server.Close()
-	// client 用于本次流程后续判断的client
-	client := &ClientImpl{
-		HTTPClient: server.Client(), PolishItemURL: server.URL, PolishItemBackupURL: server.URL, TokenURL: server.URL,
-	}
-	// err 用于本次流程后续判断的err
-	_, err := client.PolishItem(context.Background(), "unb=123; _m_h5_tk=token_1", "item-1")
-	if err == nil || !IsSessionExpiredErr(err) {
-		t.Fatalf("err=%v want session expired", err)
-	}
-	if calls != 1 {
-		t.Fatalf("session expiry must stop all fallback/retry requests, calls=%d", calls)
+	// client 的擦亮与令牌端点都指向本地替身。
+	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL, TokenURL: server.URL}
+	// err 是会话失效错误。
+	_, err := client.PolishAccount(context.Background(), "unb=123; _m_h5_tk=token_1", true)
+	if !IsSessionExpiredErr(err) || calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, calls)
 	}
 }
 
@@ -344,24 +372,42 @@ func TestIsRequireFlowerRejectedErrOnlyMatchesBusinessErrors(t *testing.T) {
 	}
 }
 
-// TestPolishItemCanceledSkipsBackup 验证调用方取消后不再尝试备用接口，且错误可识别为取消。
-func TestPolishItemCanceledSkipsBackup(t *testing.T) {
-	// ctx、cancel 在主接口收到请求后取消。
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	// server 是主接口替身，取消调用方后保持请求直到断开。
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		// 读完请求体后服务端才能感知客户端断开。
-		_, _ = io.Copy(io.Discard, r.Body)
-		cancel()
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-	// client 的主备接口都指向本地替身。
-	client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL, PolishItemBackupURL: server.URL}
-	// err 是取消后的返回错误。
-	_, err := client.PolishItem(ctx, "_m_h5_tk=token_1; unb=1", "item")
-	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "备用接口") {
-		t.Fatalf("err=%v", err)
+// TestPolishCanceled 验证调用方取消后擦亮与状态查询都返回可识别的取消错误，状态查询不再请求第二个接口。
+func TestPolishCanceled(t *testing.T) {
+	// call 是被测调用。
+	for name, call := range map[string]func(context.Context, *ClientImpl) error{
+		"擦亮": func(ctx context.Context, c *ClientImpl) error {
+			// err 是调用错误。
+			_, err := c.PolishAccount(ctx, "_m_h5_tk=token_1; unb=1", true)
+			return err
+		},
+		"状态": func(ctx context.Context, c *ClientImpl) error {
+			// err 是调用错误。
+			_, err := c.FetchPolishState(ctx, "_m_h5_tk=token_1; unb=1")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// ctx、cancel 在服务端收到请求后取消。
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// calls 统计请求数。
+			calls := 0
+			// server 取消调用方后保持请求直到断开。
+			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				calls++
+				// 读完请求体后服务端才能感知客户端断开。
+				_, _ = io.Copy(io.Discard, r.Body)
+				cancel()
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			// client 的端点都指向本地替身。
+			client := &ClientImpl{HTTPClient: server.Client(), PolishItemURL: server.URL, SuperExposureURL: server.URL, ShopExposureURL: server.URL}
+			// err 是取消后的返回错误。
+			if err := call(ctx, client); !errors.Is(err, context.Canceled) || calls != 1 {
+				t.Fatalf("err=%v calls=%d", err, calls)
+			}
+		})
 	}
 }

@@ -80,7 +80,12 @@ func faultOperations() []faultOperation {
 		}},
 		{"polish", func(ctx context.Context, c *ClientImpl) error {
 			// err 保存被测调用返回的错误，用于断言失败路径或成功路径是否符合预期。
-			_, err := c.PolishItem(ctx, faultCookies, "i1")
+			_, err := c.PolishAccount(ctx, faultCookies, true)
+			return err
+		}},
+		{"polish-state", func(ctx context.Context, c *ClientImpl) error {
+			// err 保存被测调用返回的错误，用于断言失败路径或成功路径是否符合预期。
+			_, err := c.FetchPolishState(ctx, faultCookies)
 			return err
 		}},
 		{"profile", func(ctx context.Context, c *ClientImpl) error {
@@ -113,7 +118,7 @@ func faultClient(server *httptest.Server) *ClientImpl {
 	return &ClientImpl{
 		HTTPClient: server.Client(), TokenURL: base, ConsignURL: base, FreeShippingURL: base, AdjustPriceURL: base,
 		OrderDetailURL: base, SoldOrdersURL: base, LoginUserURL: base, RateCreateURL: base, RateListURL: base,
-		PolishItemURL: base, PolishItemBackupURL: base, ChatUserQueryURL: base, ChatItemSearchURL: base,
+		PolishItemURL: base, SuperExposureURL: base, ShopExposureURL: base, ChatUserQueryURL: base, ChatItemSearchURL: base,
 	}
 }
 

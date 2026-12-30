@@ -72,7 +72,7 @@ export const accountTaskState = (response: AccountTaskRunsResponse, taskType: Ac
 
 /**
  * 生成任务结束后的说明，没有可展示的内容时返回空文本。
- * 擦亮一次对账号全部商品生效，只展示结果说明，失败原因由错误提示展示；评价和求花按订单展示统计。
+ * 擦亮是账号级操作，只展示结果说明，失败原因由错误提示展示；评价和求花按订单展示统计。
  */
 export const accountTaskSummaryText = (summary: AccountTaskSummary | null): string => {
   if (!summary) return '';

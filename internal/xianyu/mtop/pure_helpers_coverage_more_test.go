@@ -60,7 +60,7 @@ func TestAccountTaskRequestsRejectMissingPlatformToken(t *testing.T) {
 		t.Fatal("missing token should reject rate request")
 	}
 	// polishErr 保存商品擦亮请求因缺少令牌返回的错误。
-	if _, polishErr := client.PolishItem(context.Background(), "unb=1", "item"); polishErr == nil {
+	if _, polishErr := client.PolishAccount(context.Background(), "unb=1", true); polishErr == nil {
 		t.Fatal("missing token should reject polish request")
 	}
 }

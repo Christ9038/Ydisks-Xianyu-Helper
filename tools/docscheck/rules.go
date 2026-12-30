@@ -183,11 +183,6 @@ var numberRules = []numberRule{
 		docs:    []docKeyword{{"系统设置.zh-CN.md", "登录"}, {"System-and-AI.md", "login"}},
 	},
 	{
-		name: "每日擦亮最多尝试商品数", source: "internal/automation/account_polish.go",
-		pattern: regexp.MustCompile(`polishMaxCandidates\s*=\s*(\d+)`),
-		docs:    []docKeyword{{"在线聊天与账号自动任务.zh-CN.md", "擦亮"}, {"Chat-and-Account-Automation.md", "up to"}},
-	},
-	{
 		name: "待发货兜底冷却与观察窗口", source: "internal/automation/scheduler.go",
 		pattern: regexp.MustCompile(`defaultPendingShipCooldown = (\d+) \* time\.Minute`),
 		docs:    []docKeyword{{"自动化发货与回复.zh-CN.md", "兜底"}, {"Automated-Delivery-and-Replies.md", "fallback"}},

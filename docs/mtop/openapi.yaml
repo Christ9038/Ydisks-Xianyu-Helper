@@ -707,13 +707,12 @@ paths:
     post:
       tags: [商品]
       operationId: itemPolish
-      summary: 擦亮商品·主接口（mtop.taobao.idle.item.polish）
+      summary: 账号一键擦亮（mtop.taobao.idle.item.polish）
       description: |
-        请求任一在售商品即擦亮该账号的全部商品（2026-12-28 真机核实，`data.exposureItems` 列出这些商品），不要逐个商品请求。
-        **后台任务**，必须标记后台节流（≥5s），遇风控 / Session 失效立即终止。
-        主接口失败（非"今天已擦亮"、非风控 / Session 失效）时改调备用接口
-        `/h5/mtop.idle.item.polish/1.0/`。以下情形视为成功："商品今天已经擦亮"类重复擦亮码
-        （`IDLEITEM_POLISH_AGAIN`、`POLISH_DUPLICATE`、文案含"已经擦亮"/"一天只能擦亮一次"）。
+        账号级“一键擦亮”，不指定商品。普通账号传 `doTask: true`，鱼小铺传 `doTask: false`。
+        参数不符时同样返回成功但状态不变，必须用擦亮状态接口的 `hasPolish` 核实（普通账号 2026-12-30 真机核实，鱼小铺未核实）。
+        定时与续跑标记后台节流（≥5s），用户点击的立即擦亮按交互节流（≥2s）；任一失败即结束本次运行。
+        "商品今天已经擦亮"类重复擦亮码（`IDLEITEM_POLISH_AGAIN`、`POLISH_DUPLICATE`、文案含"已经擦亮"/"一天只能擦亮一次"）视为成功。
         Referer / Origin: `https://www.goofish.com/`。
       parameters:
         - $ref: '#/components/parameters/Jsv'
@@ -743,20 +742,22 @@ paths:
               data: { contentType: application/json }
       responses:
         '200':
-          description: 业务结果以 `ret` 判定，无需解析 `data`。
+          description: '`ret` 只表示受理，是否生效以状态接口为准。'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MtopEnvelope' }
         default: { $ref: '#/components/responses/GatewayError' }
       security: [{ cookieAuth: [] }]
-      x-rate-limit: 后台节流 ≥5s；每个商品最多主 + 备各一次；Token 过期最多 3 次尝试。
+      x-rate-limit: 定时 ≥5s、手动 ≥2s；每次运行最多一次；Token 过期最多 3 次尝试。
 
-  /h5/mtop.idle.item.polish/1.0/:
+  /h5/mtop.taobao.idle.super.exposure/1.0/:
     post:
       tags: [商品]
-      operationId: itemPolishBackup
-      summary: 擦亮商品·备用接口（mtop.idle.item.polish）
-      description: 仅在主擦亮接口失败后调用，请求体与语义同主接口。其余约束见 `itemPolish`。
+      operationId: superExposure
+      summary: 读取账号类型与普通账号擦亮状态（mtop.taobao.idle.super.exposure）
+      description: |
+        普通账号的状态在 `data.exposureCoin`。
+        定时节流 ≥5s、手动擦亮 ≥2s，遇风控 / Session 失效立即终止。Referer / Origin: `https://www.goofish.com/`。
       parameters:
         - $ref: '#/components/parameters/Jsv'
         - $ref: '#/components/parameters/AppKey'
@@ -768,10 +769,7 @@ paths:
         - $ref: '#/components/parameters/SessionOptionAutoLoginOnly'
         - { name: v, in: query, required: true, schema: { type: string, enum: ['1.0'] } }
         - { name: type, in: query, required: true, schema: { type: string, enum: [originaljson] } }
-        - { name: api, in: query, required: true, schema: { type: string, enum: [mtop.idle.item.polish] } }
-        - { name: spm_cnt, in: query, required: true, schema: { type: string, enum: [a21ybx.item.0.0] } }
-        - { name: spm_pre, in: query, required: true, schema: { type: string, enum: [a21ybx.personal.feeds.1.42f86ac21eZ9zd] } }
-        - { name: log_id, in: query, required: true, schema: { type: string, enum: [42f86ac21eZ9zd] } }
+        - { name: api, in: query, required: true, schema: { type: string, enum: [mtop.taobao.idle.super.exposure] } }
       requestBody:
         required: true
         content:
@@ -780,18 +778,59 @@ paths:
               type: object
               required: [data]
               properties:
-                data: { $ref: '#/components/schemas/PolishRequestData' }
+                data: { type: object, additionalProperties: false }
             encoding:
               data: { contentType: application/json }
       responses:
         '200':
-          description: 业务结果以 `ret` 判定，无需解析 `data`。
+          description: '`data.headerType` 为账号类型（2 普通账号，3 鱼小铺），对应状态对象的 `hasPolish` 表示当天是否已擦亮。'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MtopEnvelope' }
         default: { $ref: '#/components/responses/GatewayError' }
       security: [{ cookieAuth: [] }]
-      x-rate-limit: 后台节流 ≥5s。
+      x-rate-limit: 定时 ≥5s、手动 ≥2s；每次运行最多两次。
+
+  /h5/mtop.taobao.idle.shop.exposure/1.0/:
+    post:
+      tags: [商品]
+      operationId: shopExposure
+      summary: 读取鱼小铺擦亮状态（mtop.taobao.idle.shop.exposure）
+      description: |
+        鱼小铺的状态在 `data.exposureShop`，仅在账号不是普通账号时请求；依据客户端分析，未经真实账号核实。
+        定时节流 ≥5s、手动擦亮 ≥2s，遇风控 / Session 失效立即终止。Referer / Origin: `https://www.goofish.com/`。
+      parameters:
+        - $ref: '#/components/parameters/Jsv'
+        - $ref: '#/components/parameters/AppKey'
+        - $ref: '#/components/parameters/Timestamp'
+        - $ref: '#/components/parameters/Sign'
+        - $ref: '#/components/parameters/AccountSite'
+        - $ref: '#/components/parameters/DataType'
+        - $ref: '#/components/parameters/Timeout20000'
+        - $ref: '#/components/parameters/SessionOptionAutoLoginOnly'
+        - { name: v, in: query, required: true, schema: { type: string, enum: ['1.0'] } }
+        - { name: type, in: query, required: true, schema: { type: string, enum: [originaljson] } }
+        - { name: api, in: query, required: true, schema: { type: string, enum: [mtop.taobao.idle.shop.exposure] } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data: { type: object, additionalProperties: false }
+            encoding:
+              data: { contentType: application/json }
+      responses:
+        '200':
+          description: '`data.headerType` 为账号类型（2 普通账号，3 鱼小铺），对应状态对象的 `hasPolish` 表示当天是否已擦亮。'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MtopEnvelope' }
+        default: { $ref: '#/components/responses/GatewayError' }
+      security: [{ cookieAuth: [] }]
+      x-rate-limit: 定时 ≥5s、手动 ≥2s；每次运行最多两次。
 
   /h5/mtop.taobao.idle.merchant.rate.list/1.0/:
     post:
@@ -1488,9 +1527,9 @@ components:
 
     PolishRequestData:
       type: object
-      required: [itemId]
+      required: [doTask]
       properties:
-        itemId: { type: string }
+        doTask: { type: boolean, description: 普通账号 true，鱼小铺 false }
       additionalProperties: false
 
     RateListRequestData:

@@ -85,13 +85,13 @@ Daily Refresh is also account-level but differs from automatic reviews:
 - Execution time uses Beijing Time.
 - Each account runs at most once per day.
 - The default time is `03:00`; adjust it in `HH:mm` format.
-- Xianyu refreshes the whole account at once: refreshing any one listed product refreshes all of them. The backend therefore refreshes one locally synced product directly. Only when there is no local product, or that product fails (for example it was sold or taken down), does it read the first page of the product list from Xianyu and try other products, up to 3 more.
+- Refreshing uses Xianyu's account-level one-click refresh: no product is specified and the platform decides which listings are refreshed. The backend first reads the account type (regular or Xiaoyupu shop) and today's state. If the account is already refreshed today the run ends; otherwise it sends one refresh request matching the account type and reads the state again, and only counts success when the platform reports the account as refreshed. Regular accounts are verified against the live platform; Xiaoyupu shop accounts are not yet.
 - Refresh Now triggers a manual run, but idempotency skips it when that account has already succeeded today.
-- A run usually needs one request and finishes within seconds; when more are needed they are 5–6 seconds apart. A platform security check or an expired login stops the run immediately, without reading the product list.
+- A run needs at most six requests (one or two when the account is already refreshed). Scheduled runs space them 5–6 seconds apart; Refresh Now spaces them about 2 seconds apart. Other requests of the same account make them queue longer. Any failed request ends the run, except that a business rejection from the state endpoint is followed by the other account type's state endpoint. An account with no listings counts as done for the day.
 - If the service stops, restarts or crashes during a run, the run is retried automatically the same day; a normal stop does not use up a retry. A manual run that fails for an ordinary reason is also retried automatically once its retry time arrives, until it succeeds or reaches the attempt limit. A run is not continued after midnight Beijing Time.
-- The page shows the last completion time. After a manual run it shows `已擦亮账号全部商品` (all products of the account refreshed), or the reason for the failure.
+- The page shows the last completion time. After a manual run it shows `已擦亮，平台状态已确认` (refreshed and confirmed by the platform) or `平台显示今天已经擦亮` (already refreshed today), or the reason for the failure. A request the platform accepts without changing the state counts as a failure; check on your phone.
 
-To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply to the product-list and refresh requests (credentials removed, long replies truncated), and `商品擦亮结果` says whether the requested product was refreshed now (`本次擦亮`), had already been refreshed today (`今天已擦亮`) or failed (`失败`).
+To troubleshoot a refresh, check the runtime log: `MTOP 响应内容` holds the platform's reply to the state, refresh and product-list requests (credentials removed, long replies truncated), and `账号擦亮结果` records the account type (2 regular, 3 Xiaoyupu shop) and the outcome.
 
 Failures record their reasons and become retryable. The button response only means the run has started; check the run result.
 
