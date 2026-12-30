@@ -245,7 +245,9 @@ type Incoming struct {
 	ItemID        string
 	// ObservedAt 是引擎首次接纳实时消息的 Unix 毫秒时间；零值时由聊天服务在入口处补齐。
 	ObservedAt int64
-	Raw        map[string]any
+	// System 表示引擎已确认这是平台系统卡片或通知；为 true 时必定按系统消息保存，不计未读，也不触发新消息通知。
+	System bool
+	Raw    map[string]any
 }
 
 // Event 用于本次流程后续判断的Event
@@ -319,7 +321,9 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 	messageType, content := extractMessageContent(in.Raw, in.Text)
 	// mediaDuration 保存平台语音载荷的秒级时长；非语音或缺失时保持零值。
 	mediaDuration := extractMediaDuration(in.Raw, messageType)
-	if isOfficialSystemMessage(in.Raw, in.BuyerID, in.Text) {
+	if in.System || isOfficialSystemMessage(in.Raw, in.BuyerID, in.Text) {
+		// 卡片载荷的通用 title 是卡片标题而非商品标题，只接受明确的商品标题字段，避免覆盖会话商品。
+		session.ItemTitle = extractString(in.Raw, "itemTitle")
 		messageType = "system"
 		// 卡片标题与昵称使用同一平台字段，不能写入会话昵称。
 		session.BuyerName = ""
@@ -353,6 +357,14 @@ func (s *Service) RecordIncoming(ctx context.Context, in Incoming) (*db.ChatMess
 		s.PublishContext(ctx, in.AccountID, Event{Type: "message.created", Message: stored, Session: &session})
 	}
 	return stored, inserted, roleErr
+}
+
+// PublishOrdersChanged 通知已打开的聊天页重新读取指定会话的本地订单；事件只含账号与会话标识，不含订单内容。
+func (s *Service) PublishOrdersChanged(ctx context.Context, accountID, chatID string) {
+	if s == nil || strings.TrimSpace(accountID) == "" || strings.TrimSpace(chatID) == "" {
+		return
+	}
+	s.PublishContext(ctx, accountID, Event{Type: "session.orders", Session: &db.ChatSession{CookieID: accountID, ChatID: chatID}})
 }
 
 // RecordHistoryPage normalizes official IM history and stores it idempotently.

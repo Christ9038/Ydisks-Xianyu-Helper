@@ -281,6 +281,18 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 			// 消息没有落库成功：撤销去重标记，平台重推同一消息时仍能补录，而不是被静默跳过。
 			d.forgetDedup(dedupMessageID(decrypted, chat))
 		}
+		return
+	}
+	// notice 是只需要在聊天页显示的平台通知；不登记去重和回复批次，落库按平台消息 ID 幂等。
+	if notice := extractSystemNotice(decrypted, d.cookieID, d.currentCookie()); notice != nil {
+		notice.ObservedAt = observedAt
+		// recorder、supported 是可选展示端口及当前处理器是否实现。
+		if recorder, supported := d.currentHandler().(SystemNoticeHandler); supported {
+			// err 是写入失败原因；失败后仍可由历史同步补齐，不影响消息循环。
+			if err := recorder.HandleSystemNotice(ctx, *notice); err != nil {
+				d.logger.WarnContext(ctx, "保存平台通知失败", "err", err, "chat_id", notice.ChatID)
+			}
+		}
 	}
 }
 

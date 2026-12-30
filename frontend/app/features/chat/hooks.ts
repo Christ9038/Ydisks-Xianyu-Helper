@@ -641,8 +641,9 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
         reportChatRead(accountID, message.chat_id, readReceipts);
       }
     }
-    if (!knownInLoadedSessions) void reloadSessions(accountID);
-  }, [reloadSessions]);
+    // 系统卡片推送前已写入本地库，只读本地列表即可，不为它触发平台联系人刷新。
+    if (!knownInLoadedSessions) void (message.message_type === 'system' ? reloadLocalSessions : reloadSessions)(accountID);
+  }, [reloadLocalSessions, reloadSessions]);
 
   /** resyncAfterReconnect 补齐断线期间漏收的内容：各账号只读一次本地会话首页，仅对正在打开的会话读取一次最新消息。 */
   const resyncAfterReconnect = useCallback(/* signal 在页面卸载或下一轮补齐开始时取消。 */ async (signal: AbortSignal): Promise<void> => {
@@ -715,7 +716,8 @@ export const useChat = (initialChatLink?: ChatDeepLink): UseChatResult => {
         });
         return;
       }
-      handleLiveMessage(event.message);
+      // 订单变化由会话订单 Hook 处理，这里只合并聊天消息。
+      if (event.type === 'message') handleLiveMessage(event.message);
     };
     // unsubscribe 取消实时事件订阅。
     const unsubscribe = subscribeToChatLiveEvents(handleLiveEvent);

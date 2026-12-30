@@ -5,7 +5,7 @@ import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { useChat } from './hooks';
 import { transferChatConversation } from './api';
-import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity } from './liveEvents';
+import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity,publishChatSessionOrders } from './liveEvents';
 import { requestChatAccount } from '../../../shared/browser/chatAccountTarget';
 import type { ChatDeepLink } from '../../router/routes';
 
@@ -750,6 +750,22 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
       // offlineAction 触发全局连接断开状态并保持消息列表稳定。
       () => publishChatConnectionState('offline'),
     );
+    hook.unmount();
+  });
+
+  test('评价卡片实时出现在已打开的会话，未加载会话的卡片只读本地列表', /* 当前回调验证系统卡片无需刷新页面、不计未读且不触发平台联系人刷新。 */ async () => {
+    // hook 是已打开默认会话的聊天 Hook。
+    const hook = renderHook(/* 创建被测 Hook。 */ () => useChat());
+    await waitFor(/* 等待默认会话消息加载完成。 */ () => { expect(hook.result.current.activeChatID).toBe('chat-1'); expect(hook.result.current.messagesLoading).toBe(false); });
+    // card 是买家完成评价后推送的平台卡片。
+    const card = { ...messageFixture, id: 9, message_key: 'review-card', message_type: 'system' as const, content: '[我完成了评价]', sent_at: 9 };
+    await act(/* 推送当前会话的评价卡片与订单变化。 */ async () => { publishChatLiveMessage(card); publishChatSessionOrders({ account_id: 'account-1', chat_id: 'chat-1' }); });
+    expect(hook.result.current.messages.at(-1)).toEqual(card);
+    expect(hook.result.current.activeSessions.find(/* row 是当前比较的会话。 */ row => row.chat_id === 'chat-1')?.unread_count).toBe(0);
+    getSessionPageMock.mockClear();
+    await act(/* 推送尚未加载会话的卡片。 */ async () => publishChatLiveMessage({ ...card, chat_id: 'chat-new', message_key: 'review-card-2' }));
+    await waitFor(/* 等待本地会话列表读取。 */ () => expect(getSessionPageMock).toHaveBeenCalled());
+    expect(getSessionPageMock.mock.calls.some(/* call 的第四个参数为 true 表示平台刷新。 */ call => call[3] === true)).toBe(false);
     hook.unmount();
   });
 

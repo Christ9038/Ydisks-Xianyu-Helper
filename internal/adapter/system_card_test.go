@@ -1,0 +1,149 @@
+package adapter
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"xianyu-go/internal/automation"
+	"xianyu-go/internal/chat"
+	"xianyu-go/internal/engine"
+)
+
+// systemCardRaw 构造带平台消息 ID 的卡片原始消息；messageID 是消息 ID，sender 是发送者标识，text 是卡片文案。
+func systemCardRaw(messageID, sender, text string) map[string]any {
+	return map[string]any{"1": map[string]any{"3": messageID, "10": map[string]any{
+		"reminderContent": text, "senderUserId": sender, "senderNick": "买家昵称", "title": "卡片标题", "extJson": `{"contentType":"6"}`,
+	}}}
+}
+
+// nextChatEvent 读取下一条实时事件；events 是订阅通道，超时即判定页面收不到推送。
+func nextChatEvent(t *testing.T, events <-chan chat.Event) chat.Event {
+	t.Helper()
+	select {
+	// event 是收到的实时事件。
+	case event := <-events:
+		return event
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待聊天实时事件超时")
+		return chat.Event{}
+	}
+}
+
+// TestHandleSystemEventPushesEveryCardLive 验证所有自动化卡片都实时入库并推送、不计未读，随后通知页面重读订单，重复推送不会多出一条。
+func TestHandleSystemEventPushesEveryCardLive(t *testing.T) {
+	// trigger 是当前验证的卡片触发类型。
+	for _, trigger := range []string{automation.TriggerOrderCreated, automation.TriggerOrderPaid, automation.TriggerBargainPending,
+		automation.TriggerOrderCompleted, automation.TriggerBuyerReviewed, automation.TriggerRefundRequested} {
+		t.Run(trigger, func(t *testing.T) {
+			// ctx 是本用例的上下文。
+			ctx := context.Background()
+			// store、cleanup 是带账号 cid 的测试库及其清理函数。
+			store, cleanup, _ := refundFixture(t, "")
+			defer cleanup()
+			// service 是真实聊天服务。
+			service := chat.New(store)
+			// adapter 装配真实自动化中心；没有匹配规则，因此不会执行外部动作。
+			adapter := New(store, nil, nil)
+			adapter.SetChatService(service)
+			adapter.automation = automation.New(store, nil, nil)
+			// ownerID、ownerErr 是账号归属用户及读取错误。
+			ownerID, ownerErr := store.Cookies.GetOwnerID(ctx, "cid")
+			if ownerErr != nil {
+				t.Fatal(ownerErr)
+			}
+			// events、cancel、subErr 是实时订阅、取消函数及订阅错误。
+			events, cancel, subErr := service.Subscribe(ctx, ownerID)
+			if subErr != nil {
+				t.Fatal(subErr)
+			}
+			defer cancel()
+			// task 是 contentType 不属于系统类型的卡片事件，用于证明分类由引擎结论决定。
+			task := automation.Task{Source: "ws", AccountID: "cid", TriggerType: trigger, OrderID: "order-live", ChatID: "chat-live", BuyerID: "buyer-1", Raw: systemCardRaw("pnm-live", "buyer-1", "[平台卡片]")}
+			// 自动化自身的结果不是本用例关注点，出错时也必须推送。
+			_ = adapter.HandleSystemEvent(ctx, task)
+			// created 是卡片消息事件。
+			created := nextChatEvent(t, events)
+			if created.Type != "message.created" || created.Message == nil || created.Message.MessageType != "system" || created.Message.Content != "[平台卡片]" {
+				t.Fatalf("卡片应先以系统消息推送: %+v", created)
+			}
+			if created.Session == nil || created.Session.UnreadCount != 0 || created.Session.ItemTitle != "" {
+				t.Fatalf("卡片不应计未读或把卡片标题写成商品标题: %+v", created.Session)
+			}
+			// changed 是订单变化事件。
+			changed := nextChatEvent(t, events)
+			if changed.Type != "session.orders" || changed.Session == nil || changed.Session.CookieID != "cid" || changed.Session.ChatID != "chat-live" {
+				t.Fatalf("处理结束后应通知重读订单: %+v", changed)
+			}
+			_ = adapter.HandleSystemEvent(ctx, task)
+			// repeated 是重复推送产生的下一个事件；不得再次出现卡片消息。
+			if repeated := nextChatEvent(t, events); repeated.Type != "session.orders" {
+				t.Fatalf("重复卡片不应再次推送消息: %+v", repeated)
+			}
+		})
+	}
+}
+
+// TestRecordSystemCardBoundaries 验证无消息 ID 时跳过、本账号触发的卡片不改写会话买家、写入失败与未装配聊天服务都不影响调用方。
+func TestRecordSystemCardBoundaries(t *testing.T) {
+	// ctx 是本用例的上下文。
+	ctx := context.Background()
+	// store、cleanup 是测试库及其清理函数。
+	store, cleanup, _ := refundFixture(t, "")
+	defer cleanup()
+	// adapter 只装配聊天服务。
+	adapter := New(store, nil, nil)
+	// base 是由买家触发的首张卡片。
+	base := automation.Task{Source: "ws", AccountID: "cid", CookieStr: "unb=self-1", TriggerType: automation.TriggerOrderPaid, OrderID: "order-b", ChatID: "chat-b", BuyerID: "buyer-1", Raw: systemCardRaw("pnm-b1", "buyer-1", "[我已付款]")}
+	adapter.recordSystemCard(ctx, base)
+	// err 是未装配聊天服务时的通知写入结果。
+	if err := adapter.HandleSystemNotice(ctx, engine.ChatMessage{AccountID: "cid"}); err != nil {
+		t.Fatalf("未装配聊天服务应直接返回: %v", err)
+	}
+	adapter.SetChatService(chat.New(store))
+	adapter.recordSystemCard(ctx, base)
+	// self 是发送者为本账号的卡片。
+	self := base
+	self.BuyerID = "self-1@goofish"
+	self.Raw = systemCardRaw("pnm-b2", "self-1", "[我已发货]")
+	adapter.recordSystemCard(ctx, self)
+	// buyerID 是会话中保存的对端标识。
+	var buyerID string
+	// err 是会话读取错误。
+	if err := store.DB.QueryRowContext(ctx, `SELECT buyer_id FROM chat_sessions WHERE cookie_id='cid' AND chat_id='chat-b'`).Scan(&buyerID); err != nil || buyerID != "buyer-1" {
+		t.Fatalf("本账号触发的卡片不得改写会话买家: %q err=%v", buyerID, err)
+	}
+	// missing 是没有平台消息 ID 的简化帧。
+	missing := base
+	missing.Raw = map[string]any{"1": "simple"}
+	adapter.recordSystemCard(ctx, missing)
+	// blank 是没有文案的通知。
+	blank := engine.ChatMessage{AccountID: "cid", ChatID: "chat-b", MessageID: "pnm-blank", Text: " "}
+	// err 是空文案通知的写入结果。
+	if err := adapter.HandleSystemNotice(ctx, blank); err != nil {
+		t.Fatal(err)
+	}
+	// notice 是不触发自动化的平台通知。
+	notice := engine.ChatMessage{AccountID: "cid", ChatID: "chat-b", SenderUserID: "buyer-1", MessageID: "pnm-notice", Text: "[退款成功]"}
+	// err 是通知写入结果。
+	if err := adapter.HandleSystemNotice(ctx, notice); err != nil {
+		t.Fatal(err)
+	}
+	// total、system 是会话消息总数与系统消息数。
+	var total, system int
+	// err 是消息统计错误。
+	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*),SUM(CASE WHEN message_type='system' THEN 1 ELSE 0 END) FROM chat_messages WHERE chat_id='chat-b'`).Scan(&total, &system); err != nil || total != 3 || system != 3 {
+		t.Fatalf("应只有两张卡片与一条通知且均为系统消息: total=%d system=%d err=%v", total, system, err)
+	}
+	// canceled、cancel 是已取消的上下文，用于制造写入失败。
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	// failed 是写入会失败的新卡片；函数只记日志并正常返回。
+	failed := base
+	failed.Raw = systemCardRaw("pnm-failed", "buyer-1", "[我已付款]")
+	adapter.recordSystemCard(canceled, failed)
+	notice.MessageID = "pnm-failed-notice"
+	if adapter.HandleSystemNotice(canceled, notice) == nil {
+		t.Fatal("通知写入失败应返回给引擎记录")
+	}
+}

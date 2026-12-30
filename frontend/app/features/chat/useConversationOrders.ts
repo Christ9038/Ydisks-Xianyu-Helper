@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getConversationOrders } from './api';
+import { subscribeToChatLiveEvents } from './liveEvents';
 import type { ChatSession, ConversationOrders } from './models';
 import { resolveSelectedOrderID } from './orderSummary';
 
@@ -68,6 +69,23 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
       });
     return /* 会话切换或卸载时取消本次读取。 */ () => request.abort();
   }, [key, accountID, chatID, buyerID, itemID, refreshKey, pollTick, reloadTick]);
+
+  useEffect(/* 订阅当前会话的订单变化；断线期间可能漏收事件，恢复连接后补读一次。 */ () => {
+    if (!key) return undefined;
+    // disconnected 表示订阅期间连接曾经断开。
+    let disconnected = false;
+    // unsubscribe 在会话切换或卸载时取消订阅。
+    const unsubscribe = subscribeToChatLiveEvents(/* event 是应用壳发布的实时事件。 */ event => {
+      if (event.type === 'orders' && event.session.account_id === accountID && event.session.chat_id === chatID) reload();
+      if (event.type !== 'connection') return;
+      if (event.state === 'offline') disconnected = true;
+      else if (event.state === 'online' && disconnected) {
+        disconnected = false;
+        reload();
+      }
+    });
+    return /* 取消订阅，不关闭应用壳的连接。 */ () => { unsubscribe(); };
+  }, [key, accountID, chatID, reload]);
 
   // current 是当前会话的结果；会话键不匹配时视为空。
   const current = result.key === key ? result : { key, data: null, error: '' };

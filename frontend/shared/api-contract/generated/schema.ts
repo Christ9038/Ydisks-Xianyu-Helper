@@ -4688,7 +4688,7 @@ export interface components {
         };
         ChatEvent: {
             /** @enum {string} */
-            type: "message.created" | "message.updated" | "session.identity";
+            type: "message.created" | "message.updated" | "session.identity" | "session.orders";
             message?: components["schemas"]["ChatMessage"];
             session?: components["schemas"]["ChatSession"];
         };
