@@ -757,32 +757,7 @@ func (c *Conn) ReceiveLoop(ctx context.Context, onMessage func(decrypted map[str
 			continue
 		}
 		// decodedMessages 保存当前帧中成功解码的全部业务消息，保持平台条目的原始分发顺序。
-		decodedMessages := make([]map[string]any, 0, len(syncPayloads))
-		// payload 表示当前待校验及解码的同步包条目。
-		for _, payload := range syncPayloads {
-			if !payload.valid {
-				c.logger.Warn("同步推送条目格式无效", "entry_index", payload.index, "reason", payload.invalidReason)
-				continue
-			}
-			// decoded 和 err 分别保存当前条目的业务对象及单条解密失败原因。
-			decoded, err := decodeSyncData(payload.data)
-			if err != nil {
-				if // recorder 用于本次流程后续判断的recorder
-				recorder := c.recorderSnapshot(); recorder != nil {
-					recorder("in", rawText, "", "decrypt_failed", err.Error())
-				}
-				c.logger.Warn("同步推送条目解密失败", "entry_index", payload.index, "err", err)
-				continue
-			}
-			if // recorder 用于本次流程后续判断的recorder
-			recorder := c.recorderSnapshot(); recorder != nil {
-				if // b、e 用于本次流程后续判断的b、e
-				b, e := json.Marshal(decoded); e == nil {
-					recorder("in", rawText, string(b), "decrypted", "")
-				}
-			}
-			decodedMessages = append(decodedMessages, decoded)
-		}
+		decodedMessages, _ := c.decodeSyncPayloads(syncPayloads, rawText)
 		c.sendACK(ctx, raw)
 		if onMessage == nil {
 			continue

@@ -322,6 +322,127 @@ func TestHeartbeatLoop_ContextCancel(t *testing.T) {
 	}
 }
 
+// TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads 验证同帧多条同步数据只记录一次整帧原文，
+// 避免诊断表按 payload 数重复写入大帧；单条解密失败原因也只汇总一次。
+func TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads(t *testing.T) {
+	// first 是第一条有效同步数据的 base64 密文。
+	first := base64.StdEncoding.EncodeToString([]byte(`{"event":"state_changed","order_id":"o1"}`))
+	// second 是第二条有效同步数据的 base64 密文。
+	second := base64.StdEncoding.EncodeToString([]byte(`{"event":"paid","order_id":"o1"}`))
+	// third 是第三条有效同步数据的 base64 密文。
+	third := base64.StdEncoding.EncodeToString([]byte(`{"event":"paid","order_id":"o2"}`))
+	// frame 构造包含三条有效数据与一条坏数据的同步帧。
+	frame := map[string]any{
+		"lwp":     "/s/sync",
+		"headers": map[string]any{"mid": "m-rec", "sid": "s-rec"},
+		"body": map[string]any{"syncPushPackage": map[string]any{
+			"data": []any{
+				map[string]any{"data": first},
+				map[string]any{"data": "not-base64"},
+				map[string]any{"data": second},
+				map[string]any{"data": third},
+			},
+		}},
+	}
+	// raw 保存服务端发送的整帧原文，用于比对诊断记录不重复。
+	raw, marshalErr := json.Marshal(frame)
+	if marshalErr != nil {
+		t.Fatalf("marshal frame: %v", marshalErr)
+	}
+	// srv 启动本地 WebSocket，发送一帧后读掉 ACK 并关闭。
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// c、acceptErr 保存升级后的连接及升级错误。
+		c, acceptErr := websocket.Accept(w, r, nil)
+		if acceptErr != nil {
+			return
+		}
+		defer c.Close(websocket.StatusNormalClosure, "")
+		// writeErr 保存发送同步帧的写入错误。
+		if writeErr := c.Write(r.Context(), websocket.MessageText, raw); writeErr != nil {
+			return
+		}
+		// ackCtx、ackCancel 限制等待帧级 ACK 的时间。
+		ackCtx, ackCancel := context.WithTimeout(r.Context(), time.Second)
+		defer ackCancel()
+		_, _, _ = c.Read(ackCtx)
+	}))
+	defer srv.Close()
+
+	// dialCtx、dialCancel 限制本地建连时间。
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer dialCancel()
+	// dialed、dialErr 保存客户端连接及建连错误。
+	dialed, _, dialErr := websocket.Dial(dialCtx, wsURL(srv), nil)
+	if dialErr != nil {
+		t.Fatalf("dial: %v", dialErr)
+	}
+	defer dialed.CloseNow()
+	dialed.SetReadLimit(8 << 20)
+
+	// records 汇总 recorder 收到的所有入站诊断帧。
+	var records []struct {
+		rawText, parsedJSON, status string
+	}
+	// conn 挂载 recorder，记录整帧原文与解码 JSON。
+	conn := newConn(dialed, Config{Recorder: func(direction, rawText, parsedJSON, parseStatus, errMsg string) {
+		if direction == "in" {
+			records = append(records, struct {
+				rawText, parsedJSON, status string
+			}{rawText, parsedJSON, parseStatus})
+		}
+	}}, nilLogger())
+
+	// receiveCtx、receiveCancel 限制整个分发测试的生命周期。
+	receiveCtx, receiveCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer receiveCancel()
+	// loopDone 接收 ReceiveLoop 退出结果。
+	loopDone := make(chan error, 1)
+	// eventCount 统计分发给业务层的解码消息数量。
+	eventCount := 0
+	go func() {
+		loopDone <- conn.ReceiveLoop(receiveCtx, func(map[string]any) { eventCount++ })
+	}()
+	select {
+	case <-loopDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ReceiveLoop 未在超时内退出")
+	}
+	if eventCount != 3 {
+		t.Fatalf("分发消息数 = %d, 期望 3", eventCount)
+	}
+	// decrypted 统计成功解码诊断记录的数量。
+	decrypted := 0
+	// failed 统计解密失败诊断记录的数量。
+	failed := 0
+	// rec 遍历全部诊断记录验证整帧原文与解析内容。
+	for _, rec := range records {
+		switch rec.status {
+		case "decrypted":
+			decrypted++
+			if rec.rawText != string(raw) {
+				t.Fatal("decrypted 诊断帧原文与整帧不一致")
+			}
+			// decoded 保存当前诊断帧解出的全部业务消息。
+			var decoded []map[string]any
+			// unmarshalErr 保存诊断 JSON 反序列化错误。
+			if unmarshalErr := json.Unmarshal([]byte(rec.parsedJSON), &decoded); unmarshalErr != nil {
+				t.Fatalf("decrypted parsed_json 不是有效数组: %v", unmarshalErr)
+			}
+			if len(decoded) != 3 || decoded[0]["event"] != "state_changed" || decoded[1]["event"] != "paid" || decoded[2]["event"] != "paid" {
+				t.Fatalf("decrypted parsed_json 内容不完整: %#v", decoded)
+			}
+		case "decrypt_failed":
+			failed++
+		}
+	}
+	if decrypted != 1 {
+		t.Fatalf("decrypted 诊断记录数 = %d, 期望 1", decrypted)
+	}
+	if failed != 1 {
+		t.Fatalf("decrypt_failed 诊断记录数 = %d, 期望 1", failed)
+	}
+}
+
 // nilLogger 返回一个丢弃所有输出的 slog.Logger，避免测试输出刷屏。
 func nilLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
