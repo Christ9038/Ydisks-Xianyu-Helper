@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"xianyu-go/internal/db"
 )
@@ -59,8 +60,8 @@ func (r *wsRecorder) callback() func(direction, rawText, parsedJSON, parseStatus
 		message := db.WSMessage{
 			CookieID:    r.cookieID,
 			Direction:   direction,
-			RawText:     rawText,
-			ParsedJSON:  parsedJSON,
+			RawText:     truncateWSRecord(rawText, WSRecordMaxRawText),
+			ParsedJSON:  truncateWSRecord(parsedJSON, WSRecordMaxParsedJSON),
 			MessageKind: "",
 			ParseStatus: parseStatus,
 			Error:       errMsg,
@@ -178,4 +179,19 @@ func (r *wsRecorder) cleanupExpired(ctx context.Context) {
 	if deleted > 0 {
 		r.logger.Debug("已清理过期 WS 报文", "cookie_id", r.cookieID, "deleted", deleted)
 	}
+}
+
+// truncateWSRecord 按字节上限截断诊断文本，保留 UTF-8 字符边界并标记截断，
+// 避免平台推送的超大同步帧长期占满诊断表。
+func truncateWSRecord(text string, limit int) string {
+	// len(text) 超过上限时才截断，短文本原样返回。
+	if limit <= 0 || len(text) <= limit {
+		return text
+	}
+	// end 回退到合法 UTF-8 字符起点，避免截断产生非法编码。
+	end := limit
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end] + "...[truncated]"
 }
