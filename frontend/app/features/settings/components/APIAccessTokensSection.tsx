@@ -26,6 +26,7 @@ const scopeOptions: APIAccessScopeOption[] = [
   { value: 'items:publish', label: '商品发布', description: '单品发布、批量发布、取消任务与失败重试' },
   { value: 'items:unpublish', label: '商品平台下架', description: '在闲鱼平台下架当前用户拥有的商品，不删除商品' },
   { value: 'orders:read', label: '订单读取', description: '读取订单列表和详情（包含收件人姓名、电话和地址），已发卡密接口需另授卡密读取权限（聊天读取权限也可从消息记录看到已发卡密）' },
+  { value: 'orders:ship', label: '交付后确认发货', description: '内容已交付买家后，为待发货订单登记闲鱼确认发货；助手无法核实内容是否已送达，由调用方保证。不含手动发货、改价和删除订单' },
   { value: 'chat:read', label: '聊天读取', description: '读取聊天会话、消息、商品上下文、快捷回复与买家备注；消息记录包含已发给买家的卡密与发货内容' },
   { value: 'chat:send', label: '发送客服消息', description: '通过现有聊天接口向买家发送文本消息；发送后沿用现有人工介入识别' },
   { value: 'chat:takeover', label: '人工介入设置', description: '调整人工回复后暂停自动回复的时长和范围，不允许修改账号凭据' },

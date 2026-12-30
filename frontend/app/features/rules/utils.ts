@@ -277,6 +277,21 @@ export const withAllItemsConfirmation = (raw: string | undefined, confirmed: boo
 export const withBuyerDailyOnce = (raw: string | undefined, enabled: boolean): string =>
   JSON.stringify({ ...parseJSONObject(raw), buyer_daily_once: enabled || undefined });
 
+/** confirmsAfterDelivery 判断付款规则是否选择“交付后再确认发货”：只有明确停用的确认动作才算，缺少动作时仍按默认确认。 */
+export const confirmsAfterDelivery = (actions?: AutomationAction[]): boolean =>
+  (actions || []).some(/* action 是待核对的规则动作。 */ action => action.action_type === 'confirm_shipment' && action.enabled === false);
+
+/** withConfirmAfterDelivery 写入“交付后再确认发货”选择并保留其他动作；actions 为空时先补上付款规则的默认动作。 */
+export const withConfirmAfterDelivery = (actions: AutomationAction[] | undefined, deferred: boolean): AutomationAction[] => {
+  // base 是现有动作；规则尚无动作时使用付款规则默认动作，避免只剩确认动作而丢失发货配置。
+  const base = actions?.length ? actions : cardActionsForTrigger('order_paid');
+  // hasConfirm 表示规则已有确认发货动作，可直接改写启用状态。
+  const hasConfirm = base.some(/* action 是待核对的规则动作。 */ action => action.action_type === 'confirm_shipment');
+  // complete 是保证含有确认发货动作的列表。
+  const complete: AutomationAction[] = hasConfirm ? base : [...base, { action_type: 'confirm_shipment', enabled: true, sort_order: base.length + 1 }];
+  return complete.map(/* action 是当前动作，只改写确认发货。 */ action => action.action_type === 'confirm_shipment' ? { ...action, enabled: !deferred } : action);
+};
+
 /** needsAllItemsConfirmation 判断 rule 是否为尚未确认的账号级付款发货规则，用于列表提示和避免误认已启用。 */
 export const needsAllItemsConfirmation = (rule: Partial<ShippingRule>): boolean =>
   (rule.trigger_type || 'order_paid') === 'order_paid' && !rule.item_id && parseJSONObject(rule.config_json).product_match_mode !== 'name' && parseJSONObject(rule.config_json).allow_all_items !== true;

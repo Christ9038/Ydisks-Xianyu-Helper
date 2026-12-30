@@ -12,7 +12,7 @@ Automatic delivery is driven by Xianyu's **WebSocket system messages**. The orde
 | Auto confirm shipment | After the card or template is sent successfully, call the normal "confirm shipment" API. |
 | Auto skip group-buy ("自动免拼") | Independent switch, read only when the "bargain waiting" message arrives. |
 
-## The four paths
+## The five paths
 
 | # | Scenario | Order of events |
 | --- | --- | --- |
@@ -20,11 +20,13 @@ Automatic delivery is driven by Xianyu's **WebSocket system messages**. The orde
 | 2 | Multi-spec order | Payment message → read the **complete** SKU combination → run only the rule matching that exact combination → send card → confirm shipment if enabled. Partial specs or guessed amounts are never used. |
 | 3 | Bargain order, auto skip off | "Waiting for bargain" message is ignored → on "bargain succeeded, waiting for shipment" send card/template → confirm shipment if enabled. |
 | 4 | Bargain order, auto skip on | "Waiting for bargain" message → call skip-group-buy **once** → wait for "bargain succeeded, waiting for shipment" → send card → confirm shipment if enabled. |
+| 5 | Confirm after delivery | Send the guide template as in 1–4, with the rule set not to confirm shipment yet → an agent or the API delivers and requests confirmation → check the order again → confirm shipment if enabled. |
 
 Hard rules:
 
 - Nothing is sent and nothing is confirmed while the order is only at "waiting for bargain".
 - Sending the card is always the last step before confirming shipment. Skip-group-buy is never a substitute for confirming shipment, and bargain orders still use the normal confirm API.
+- Confirming after delivery also requires a bargain order to have reached "waiting for shipment", and it never calls skip-group-buy. See [Automated Delivery and Replies](Automated-Delivery-and-Replies) for setup.
 - Turning auto skip off does not block orders that have already reached "waiting for shipment".
 
 ## Safety gates

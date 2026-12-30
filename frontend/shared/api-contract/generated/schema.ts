@@ -2189,6 +2189,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{order_id}/confirm-shipment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 交付后确认发货
+         * @description 外部系统已经把内容交付给买家后，为已付款待发货的订单登记一次闲鱼确认发货。助手不会核实内容是否已送达，由调用方保证。接口只做本地校验并排队，不在请求内调用平台；202 只表示已登记，请稍后查询订单详情确认结果。重复请求不会重复确认。409 的错误码为 order_already_shipped、order_not_pending_shipment、order_amount_invalid、bargain_not_ready、auto_consign_disabled、account_disabled 或 shipment_needs_review（上次结果无法确定，须先人工核对）。需要登录会话或 orders:ship Bearer 权限。
+         */
+        post: operations["postApiV1OrdersByorder_idConfirmShipment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders/{order_id}/review-gift": {
         parameters: {
             query?: never;
@@ -4812,6 +4832,11 @@ export interface components {
             success: boolean;
             data: components["schemas"]["OrderOwnershipApproval"];
         };
+        OrderConfirmShipmentResponse: {
+            order_id: string;
+            /** @enum {string} */
+            status: "queued";
+        };
         OrderReviewGiftResponse: {
             success: boolean;
             data: {
@@ -5481,7 +5506,7 @@ export interface components {
         };
         APIAccessTokenCreateRequest: {
             name: string;
-            scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage" | "cards:read" | "cards:manage" | "library:read" | "library:manage" | "accounts:manage" | "items:manage" | "chat:manage" | "analytics:read" | "notifications:read" | "violations:read")[];
+            scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "orders:ship" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage" | "cards:read" | "cards:manage" | "library:read" | "library:manage" | "accounts:manage" | "items:manage" | "chat:manage" | "analytics:read" | "notifications:read" | "violations:read")[];
             /** @default 90 */
             expires_in_days: number;
             /** @description 每小时写请求上限。未启用不限时，0 或省略使用默认值 60 */
@@ -5516,7 +5541,7 @@ export interface components {
             id: string;
             name: string;
             prefix: string;
-            scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage" | "cards:read" | "cards:manage" | "library:read" | "library:manage" | "accounts:manage" | "items:manage" | "chat:manage" | "analytics:read" | "notifications:read" | "violations:read")[];
+            scopes: ("accounts:read" | "items:read" | "items:publish" | "items:unpublish" | "orders:read" | "orders:ship" | "chat:read" | "chat:send" | "chat:takeover" | "replies:manage" | "automation:read" | "automation:manage" | "cards:read" | "cards:manage" | "library:read" | "library:manage" | "accounts:manage" | "items:manage" | "chat:manage" | "analytics:read" | "notifications:read" | "violations:read")[];
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */
@@ -16707,6 +16732,91 @@ export interface operations {
             };
             /** @description 统一错误响应 */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    postApiV1OrdersByorder_idConfirmShipment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已登记，等待执行 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderConfirmShipmentResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 令牌缺少 orders:ship 权限 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单不存在或不属于当前用户 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 订单状态、金额、砍价阶段或账号开关不满足确认发货条件 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 令牌写请求超过每小时上限 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 统一错误响应 */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

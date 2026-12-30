@@ -70,8 +70,7 @@ type OrdersPort interface {
 	ApproveOwnership(ctx context.Context, userID int64, orderID, targetCookieID string) (orderapp.OwnershipApproval, error)
 	// RevokeOwnership 撤销用户对订单的改挂确认，没有确认时幂等成功。
 	RevokeOwnership(ctx context.Context, userID int64, orderID string) error
-	// SendReviewGift 在评价卡片漏收时为订单补发一次评价赠品，与评价卡片共用防重。
-	SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error)
+	orderFulfillmentPort
 	// ConversationOrders 只读返回聊天会话关联的本地订单及退款 API 结论，账号必须属于当前用户。
 	ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error)
 }

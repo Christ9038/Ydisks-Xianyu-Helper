@@ -67,7 +67,7 @@ func TestGlobalAgentImageEndToEnd(t *testing.T) {
 	chatService := chatapp.NewWithSendingAndDownloader(NewChatRepository(store), NewChatOutgoingRepository(domainchat.New(store)),
 		staticChatSenderProvider{sender: chatSender{sender: runtimeSender}}, NewChatImageUploader(store /* 返回唯一测试上传能力，不发起其他 MTOP 调用。 */, func() mtop.Client { return uploader }, nil), downloadAutomationImage)
 	// replier 是生产使用的同一 Agent 回复器，实际账号仍为 cid。
-	replier := engine.NewAgentReplier("cid", store, NewChatReplyDelivery(chatService), nil)
+	replier := engine.NewAgentReplier("cid", store, NewChatReplyDelivery(chatService), nil, nil)
 	// result、err 是完整 Agent 轮次结果，Skip 表示已接手，禁止后续 AI 重复回复。
 	result, err := replier.Reply(t.Context(), engine.ChatMessage{ChatID: "fixture-chat", SenderUserID: "fixture-buyer", Text: "请发图"})
 	if err != nil || result == nil || !result.Skip {

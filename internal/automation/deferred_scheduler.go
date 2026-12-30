@@ -122,8 +122,8 @@ func (s *Scheduler) runDeferredTasks(ctx context.Context) error {
 			s.center.taskRunner.noteDeferredPlatformBlock(ctx, pending.CookieID, startedAt, runErr)
 		}
 		if deferredAgain {
-			// handleTask 已按新的 paused_until 重置同一任务；当前 claim 不再删除。
-			s.center.logger.Info("暂停期间自动化事件重放再次延期", "task_id", pending.ID, "account", task.AccountID, "trigger", task.TriggerType)
+			// handleTask 已自行保存任务状态（按新的 paused_until 改期，或转入人工核对）；当前 claim 不再删除。
+			s.center.logger.Info("延期任务状态已由处理流程保存", "task_id", pending.ID, "account", task.AccountID, "trigger", task.TriggerType)
 			continue
 		}
 		// finishErr 保存暂停事件重放终态的持久化错误；只有它成功后才记录重放成功或失败。

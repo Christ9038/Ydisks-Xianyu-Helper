@@ -89,6 +89,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 | `items:publish` | 单商品发布、批量发布预检/启动、取消批次和重试失败行。批量里的远程图片 URL 由服务端下载，出站范围遵循“限制出站请求只能访问公网”开关（默认关闭）；把该权限交给不可信方时建议开启。 |
 | `items:unpublish` | 将当前用户拥有的商品从闲鱼平台下架；不删除平台商品或本地记录。 |
 | `orders:read` | 读取订单列表和详情，**包含订单已有的收件人姓名、电话和地址**；已发卡密接口需要 `cards:read`。 |
+| `orders:ship` | 仅用于 `POST /api/v1/orders/{order_id}/confirm-shipment`：内容已交付买家后登记确认发货。**助手无法核实内容是否已送达，由调用方保证。** 不含手动发货、改价和删除订单。 |
 | `chat:read` | 读取聊天会话、消息正文、商品上下文、快捷回复和买家备注。**消息正文包含已发给买家的卡密和发货内容。** |
 | `chat:send` | 通过现有聊天应用发送普通文本消息。 |
 | `chat:takeover` | 仅修改人工回复后的暂停时长和范围，不允许写入账号凭据或 Cookie。 |
@@ -134,6 +135,16 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 - `POST /api/v1/agent-replies/{cookie_id}/test`：按提交的地址和令牌草稿测试 Agent 连接。令牌写入支持 `retain`、`replace`、`clear`；读取响应只返回 `token_configured`，不会返回令牌明文。
 - 商品分组（仅登录会话，不接受访问令牌）：`GET/POST /api/v1/item-groups`、`PUT/DELETE /api/v1/item-groups/{group_id}`、`PUT /api/v1/item-groups/{group_id}/name`、`PUT /api/v1/items/{cookie_id}/{item_id}/group`、`PUT /api/v1/items/group/batch`。只能访问当前用户的分组与账号，读取响应只返回 `token_configured`。
 - 现有回复优先级和 Agent 协议见[自动化发货与回复](自动化发货与回复.zh-CN)。本次只通过 API 暴露现有 AI/关键词/Agent 能力，不创建第二套回复 Worker。
+
+### 交付后确认发货
+
+- `POST /api/v1/orders/{order_id}/confirm-shipment`（`orders:ship`，无请求体）：外部系统把内容交付给买家后调用。成功返回 `202` 和 `{"order_id":"…","status":"queued"}`，只表示已登记；稍后用 `GET /api/v1/orders/{order_id}`（需要 `orders:read`）查看订单是否已发货。重复调用不会重复确认。
+- 订单不存在或不属于当前用户时返回 `404`。条件不满足时返回 `409`，错误码为：`order_already_shipped`（已发货或已完成）、`order_not_pending_shipment`（不是已付款待发货）、`order_amount_invalid`（成交金额缺失或不大于 0）、`bargain_not_ready`（砍价订单未到待发货阶段）、`auto_consign_disabled`（账号未开启自动确认发货）、`account_disabled`（账号已停用）、`shipment_needs_review`（上次确认的结果无法确定，请先在自动化异常中核对）。
+- 配套的规则设置和执行条件见[自动化发货与回复](自动化发货与回复.zh-CN)。
+
+```bash
+curl -fsS -X POST "$YDISKS_BASE_URL/api/v1/orders/your-order-id/confirm-shipment" -H "Authorization: Bearer $YDISKS_API_TOKEN"
+```
 
 ### 消息查询、发送与人工接管
 

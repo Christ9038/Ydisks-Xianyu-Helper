@@ -28,7 +28,7 @@ func newModelAgentFixture(t *testing.T, serverURL, protocol, model, prompt strin
 	}
 	// delivery 是记录发出回复的替身投递器。
 	delivery := &recordingDelivery{}
-	return NewAgentReplier("cid", store, delivery, nil), delivery, store
+	return NewAgentReplier("cid", store, delivery, nil, nil), delivery, store
 }
 
 // TestAgentReplyViaOpenAIModel 验证 OpenAI 协议模式单次请求、使用自定义系统提示词、只发一条文字且不泄露会话标识原文。

@@ -17,7 +17,7 @@ hasCompleteTemplateBindings,
 isValidAdjustPrice,needsAllItemsConfirmation,
 parseJSONObject,
 shouldReplaceGeneratedName,
-statusPill,withAllItemsConfirmation,withBuyerDailyOnce,
+statusPill,withAllItemsConfirmation,withBuyerDailyOnce,confirmsAfterDelivery,withConfirmAfterDelivery,
 } from './utils';
 
 // rule 是规则工具测试使用的最小规则对象。
@@ -111,6 +111,21 @@ describe('规则工具函数', /* 当前回调处理规则配置和展示状态�
     expect(cardActionsForTrigger('buyer_reviewed', 8)).toEqual([
       { action_type: 'send_card', card_id: 8, delivery_count: 1, enabled: true, sort_order: 1 },
     ]);
+  });
+
+  test('交付后再确认发货只改写确认动作', /* 当前回调验证开关读写与默认动作补齐。 */ () => {
+    expect(confirmsAfterDelivery()).toBe(false);
+    expect(confirmsAfterDelivery(cardActionsForTrigger('order_paid', 7))).toBe(false);
+    // deferred 是勾选开关后的动作列表。
+    const deferred = withConfirmAfterDelivery(cardActionsForTrigger('order_paid', 7), true);
+    expect(deferred).toEqual([
+      { action_type: 'send_card', card_id: 7, delivery_count: 1, enabled: true, sort_order: 1 },
+      { action_type: 'confirm_shipment', enabled: false, sort_order: 2 },
+    ]);
+    expect(confirmsAfterDelivery(deferred)).toBe(true);
+    expect(confirmsAfterDelivery(withConfirmAfterDelivery(deferred, false))).toBe(false);
+    expect(withConfirmAfterDelivery([{ action_type: 'send_text', message_template: 'x', enabled: true }], true).map(/* action 是补齐后的动作。 */ action => [action.action_type, action.enabled])).toEqual([['send_text', true], ['confirm_shipment', false]]);
+    expect(withConfirmAfterDelivery([], true).map(/* action 是补齐的默认动作。 */ action => action.action_type)).toEqual(['send_card', 'confirm_shipment']);
   });
 
   test('校验并读取拍下改价的目标价格', /* 当前回调处理规则配置和展示状态。 */ () => {
