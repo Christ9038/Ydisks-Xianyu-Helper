@@ -48,6 +48,8 @@ type SoldOrder struct {
 	ReceiverCity   string
 	IsBargain      bool
 	PlatformStatus string
+	// HasRefund 表示列表文案为“交易成功，有退款”；列表不提供已退金额。
+	HasRefund bool
 }
 
 var _ SoldOrderFetcher = (*ClientImpl)(nil)
@@ -336,6 +338,7 @@ func parseSoldOrder(raw any) (SoldOrder, bool) {
 		ReceiverCity:   firstMTopString(buyer, "city", "receiverCity"),
 		IsBargain:      isBargain,
 		PlatformStatus: rawStatus,
+		HasRefund:      status == "completed" && isCompletedWithRefundTitle(rawStatus),
 	}, true
 }
 
@@ -415,6 +418,9 @@ func normalizeSoldOrderTime(raw string) string {
 func normalizeSoldOrderStatus(raw string, inRefund bool) string {
 	if inRefund {
 		return "refunding"
+	}
+	if isCompletedWithRefundTitle(raw) {
+		return "completed"
 	}
 	switch strings.TrimSpace(raw) {
 	case "待付款", "处理中":

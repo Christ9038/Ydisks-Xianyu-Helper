@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	orderapp "xianyu-go/internal/application/orders"
 )
@@ -189,7 +190,16 @@ func orderDTOFromRow(row orderapp.OrderRow) orderDTO {
 		ReceiverName: row.ReceiverName, ReceiverPhone: row.ReceiverPhone,
 		ReceiverAddress: row.ReceiverAddr, ReceiverCity: row.ReceiverCity,
 		CreatedAt: normalizeOrderTimestamp(row.CreatedAt), UpdatedAt: normalizeOrderTimestamp(row.UpdatedAt),
+		HasRefund: row.HasRefund, RefundedAmount: refundedAmountText(row.RefundedCents),
 	}
+}
+
+// refundedAmountText 把已退金额 cents（分）格式化为两位小数的元；0 表示没有退款或金额未知，返回空串使字段省略。
+func refundedAmountText(cents int64) string {
+	if cents <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
 }
 
 // orderDTOFromOrder 把订单实体和关联商品信息转换为详情响应视图。
@@ -210,6 +220,7 @@ func orderDTOFromOrder(order *orderapp.Order, item *orderapp.ItemInfo) orderDTO 
 		ReceiverName: order.ReceiverName, ReceiverPhone: order.ReceiverPhone,
 		ReceiverAddress: order.ReceiverAddress, ReceiverCity: order.ReceiverCity,
 		CreatedAt: normalizeOrderTimestamp(order.CreatedAt), UpdatedAt: normalizeOrderTimestamp(order.UpdatedAt),
+		HasRefund: order.HasRefund, RefundedAmount: refundedAmountText(order.RefundedCents),
 	}
 }
 

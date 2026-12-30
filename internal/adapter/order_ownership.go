@@ -95,5 +95,5 @@ func dbSoldUpsertOptions(cookieID string, options orderapp.UpsertOptions) db.Ord
 	return db.OrderUpsertOpts{CookieID: cookieID, ItemID: options.ItemID, BuyerID: options.BuyerID, CreatedAt: options.CreatedAt, CompletedAt: options.CompletedAt,
 		OrderStatus: options.OrderStatus, Quantity: options.Quantity, Amount: options.Amount, ReceiverName: options.ReceiverName,
 		ReceiverPhone: options.ReceiverPhone, ReceiverAddr: options.ReceiverAddress, ReceiverCity: options.ReceiverCity, IsBargain: options.IsBargain,
-		PlatformSnapshot: options.PlatformSnapshot}
+		PlatformSnapshot: options.PlatformSnapshot, HasRefund: options.HasRefund, RefundedCents: options.RefundedCents}
 }

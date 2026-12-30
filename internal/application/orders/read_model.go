@@ -44,6 +44,10 @@ type OrderRow struct {
 	CreatedAt string
 	// UpdatedAt 是订单更新时间。
 	UpdatedAt string
+	// HasRefund 表示平台标注交易成功后有退款，订单状态仍为已完成。
+	HasRefund bool
+	// RefundedCents 是已退金额（分）；HasRefund 为真而本字段为 0 表示平台未给出金额。
+	RefundedCents int64
 }
 
 // Order 是订单详情和发货用例使用的纯业务实体。
@@ -98,6 +102,10 @@ type Order struct {
 	CreatedAt string
 	// UpdatedAt 是订单更新时间。
 	UpdatedAt string
+	// HasRefund 表示平台标注交易成功后有退款，订单状态仍为已完成。
+	HasRefund bool
+	// RefundedCents 是已退金额（分）；HasRefund 为真而本字段为 0 表示平台未给出金额。
+	RefundedCents int64
 }
 
 // ItemInfo 是订单详情需要的纯商品信息。

@@ -34,5 +34,6 @@ func OrderForAutomation(order *orderapp.Order) *db.Order {
 		CompletedAt: order.CompletedAt, BuyerReviewedAt: order.BuyerReviewedAt,
 		LastReviewRequestAt: order.LastReviewRequestAt, ReviewRequestCount: order.ReviewRequestCount,
 		CreatedAt: order.CreatedAt, UpdatedAt: order.UpdatedAt,
+		HasRefund: order.HasRefund, RefundedCents: order.RefundedCents,
 	}
 }

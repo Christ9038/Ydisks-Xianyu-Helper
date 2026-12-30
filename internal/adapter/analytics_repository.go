@@ -103,7 +103,7 @@ func (r *AnalyticsRepository) QueryDaily(ctx context.Context, filter analyticsap
 	// where、args、cents 和 amountFilter 是当前方言的订单范围条件。
 	where, args, _, amountFilter := r.orderScope(filter, "amount")
 	// rows、err 是日期聚合查询结果及错误。
-	rows, err := r.store.Analytics.QueryContext(ctx, `SELECT order_id,amount,created_at FROM orders `+where+amountFilter, args...)
+	rows, err := r.store.Analytics.QueryContext(ctx, `SELECT order_id,amount,created_at,refunded_cents FROM orders `+where+amountFilter, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (r *AnalyticsRepository) QueryDaily(ctx context.Context, filter analyticsap
 		// record 是当前订单的原始统计字段。
 		var record analyticsapp.DailyRecord
 		if // err 是当前日期记录读取错误。
-		err := rows.Scan(&record.OrderID, &record.Amount, &record.CreatedAt); err != nil {
+		err := rows.Scan(&record.OrderID, &record.Amount, &record.CreatedAt, &record.RefundedCents); err != nil {
 			return nil, err
 		}
 		records = append(records, record)
@@ -253,7 +253,8 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 	// rows、err 是销售订单原始记录查询结果及错误。
 	rows, err := r.store.Analytics.QueryContext(ctx, `
 		SELECT orders.order_id, orders.amount, COALESCE(orders.order_status,'unknown'), orders.created_at,
-		       COALESCE(orders.cookie_id,''), COALESCE(NULLIF(TRIM(c.remark),''), NULLIF(TRIM(c.nickname),''), orders.cookie_id,'')
+		       COALESCE(orders.cookie_id,''), COALESCE(NULLIF(TRIM(c.remark),''), NULLIF(TRIM(c.nickname),''), orders.cookie_id,''),
+		       orders.refunded_cents
 		FROM orders LEFT JOIN cookies c ON c.id=orders.cookie_id `+where+amountFilter, args...)
 	if err != nil {
 		return nil, err
@@ -265,7 +266,7 @@ func (r *AnalyticsRepository) QuerySalesDaily(ctx context.Context, filter analyt
 		// record 是当前订单的原始统计字段。
 		var record analyticsapp.SalesDailyRecord
 		if // err 是当前销售订单记录读取错误。
-		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt, &record.AccountID, &record.AccountName); err != nil {
+		err := rows.Scan(&record.OrderID, &record.Amount, &record.Status, &record.CreatedAt, &record.AccountID, &record.AccountName, &record.RefundedCents); err != nil {
 			return nil, err
 		}
 		records = append(records, record)
@@ -313,7 +314,7 @@ func (r *AnalyticsRepository) QuerySaleCosts(ctx context.Context, filter analyti
 	return costs, rows.Err()
 }
 
-// orderScope 构造订单查询的用户、日期、状态和金额过滤条件。
+// orderScope 构造订单查询的用户、日期、状态和金额过滤条件；第三个返回值是扣除已退金额后的整数分净额表达式。
 func (r *AnalyticsRepository) orderScope(filter analyticsapp.Filter, amountColumn string) (string, []any, string, string) {
 	// conditions 保存 SQL WHERE 条件片段。
 	conditions := []string{"orders.deleted_at IS NULL"}
@@ -345,7 +346,9 @@ func (r *AnalyticsRepository) orderScope(filter analyticsapp.Filter, amountColum
 	where := "WHERE " + strings.Join(conditions, " AND ") + " "
 	// cents 是当前方言的整数分金额表达式；格式非法或超过 money.MaxOrderAmountCents 的金额为 NULL，被 amountFilter 整单排除。
 	cents := amountCentsExpression(r.store.Orders.Dialect, amountColumn)
-	return where, args, cents, " AND " + cents + " IS NOT NULL"
+	// netCents 是扣除已退金额后的净额，已退金额超过实付时按实付扣除；是否排除整单仍只看原始金额。
+	netCents := `(` + cents + ` - CASE WHEN orders.refunded_cents > ` + cents + ` THEN ` + cents + ` ELSE orders.refunded_cents END)`
+	return where, args, netCents, " AND " + cents + " IS NOT NULL"
 }
 
 // amountCentsExpression 返回当前数据库方言的整数分金额表达式：先用安全金额表达式得到元，再乘 100 四舍五入为整数，

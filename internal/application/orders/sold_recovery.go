@@ -53,7 +53,7 @@ func soldRecoveryOptions(cookieID string, remote RefreshSoldOrder) UpsertOptions
 	options := UpsertOptions{CookieID: cookieID, ItemID: remote.ItemID, BuyerID: remote.BuyerID,
 		CreatedAt: remote.CreatedAt, CompletedAt: remote.CompletedAt, OrderStatus: remote.OrderStatus, Quantity: remote.Quantity, Amount: remote.Amount,
 		ReceiverName: remote.ReceiverName, ReceiverPhone: remote.ReceiverPhone, ReceiverAddress: remote.ReceiverAddr, ReceiverCity: remote.ReceiverCity,
-		PlatformSnapshot: true}
+		PlatformSnapshot: true, HasRefund: remote.HasRefund}
 	if options.OrderStatus == "unknown" {
 		options.OrderStatus = ""
 	}

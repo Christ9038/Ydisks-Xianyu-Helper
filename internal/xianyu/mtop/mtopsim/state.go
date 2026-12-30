@@ -103,8 +103,18 @@ type ItemSKU struct {
 	Quantity int
 }
 
+// statusTitle 返回订单详情的主标题；交易成功后退过款的订单与平台一致地标注“有退款”。
+func (o *Order) statusTitle() string {
+	if o.Status == OrderCompleted && o.RefundedAmount != "" {
+		return "交易成功，有退款"
+	}
+	return o.Status.soldLabel()
+}
+
 // Order 是平台上的一笔交易订单。测试通过 Gateway 的订单方法推进阶段，通过 Gateway.Order 读取副本。
 type Order struct {
+	// RefundedAmount 是交易成功后已退给买家的金额（元）；空串表示没有退款。只影响详情接口，列表接口是否标注退款尚无真实样例。
+	RefundedAmount string
 	// ID 是平台订单号，19 位纯数字字符串。
 	ID string
 	// SellerID 是卖家账号标识。
@@ -292,6 +302,16 @@ func (g *Gateway) SetOrderInRefund(orderID string, inRefund bool) {
 	// order、exists 是目标订单及其是否存在。
 	if order, exists := g.orders[orderID]; exists {
 		order.InRefund = inRefund
+	}
+}
+
+// SetOrderRefunded 记录订单交易成功后退给买家的金额 amount（元），交易状态保持不变。
+func (g *Gateway) SetOrderRefunded(orderID, amount string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// order、exists 是目标订单及其是否存在。
+	if order, exists := g.orders[orderID]; exists {
+		order.RefundedAmount = amount
 	}
 }
 

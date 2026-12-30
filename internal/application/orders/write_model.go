@@ -85,6 +85,10 @@ type UpsertOptions struct {
 	// PlatformSnapshot 表示 OrderStatus 来自刚读取的闲鱼订单列表或详情，可把“退款中”恢复为“待发货”；
 	// 事件推断或人工输入的状态必须保持 false。
 	PlatformSnapshot bool
+	// HasRefund 表示平台标注交易成功后有退款，订单状态仍为已完成。
+	HasRefund bool
+	// RefundedCents 是已退金额（分）；HasRefund 为真而本字段为 0 表示平台未给出金额。
+	RefundedCents int64
 }
 
 // Writer 定义订单事务内的持久化写入能力，不暴露数据库事务类型。
