@@ -647,7 +647,7 @@ func TestAgentReplyTurnDeadlineBeforeEngagedFallsBack(t *testing.T) {
 	}
 }
 
-// TestAgentReplyStopsPollingAfterReplyCap 验证回复条数达到单轮上限后立即结束本轮，不再继续轮询外部 Agent。
+// TestAgentReplyStopsPollingAfterReplyCap 验证回复条数达到单轮上限后只为等待确认发货继续轮询；Agent 再返回回复时丢弃并立即结束本轮。
 func TestAgentReplyStopsPollingAfterReplyCap(t *testing.T) {
 	// replies 是一次响应携带的恰好达到上限的文字回复。
 	replies := make([]string, 0, agentMaxRepliesPerTurn)
@@ -655,15 +655,15 @@ func TestAgentReplyStopsPollingAfterReplyCap(t *testing.T) {
 	for i := 0; i < agentMaxRepliesPerTurn; i++ {
 		replies = append(replies, fmt.Sprintf(`{"text":"t%d"}`, i))
 	}
-	// f 是每次都返回满额回复且仍在处理的 Agent 夹具；修复前会一直轮询到 60 次请求上限。
+	// f 是每次都返回满额回复且仍在处理的 Agent 夹具；第二次响应的回复被丢弃，轮次随即结束。
 	f := newAgentFixture(t, scriptedResponse{body: `{"working":true,"replies":[` + strings.Join(replies, ",") + `]}`})
 	// res、err 保存达到回复上限的对话结果。
 	res, err := f.replier.Reply(context.Background(), chatMsg("x", "", "chat"))
 	if err != nil || res == nil || !res.Skip {
 		t.Fatalf("应已接手并结束: %+v %v", res, err)
 	}
-	if f.delivery.count() != agentMaxRepliesPerTurn || len(f.agent.seen()) != 1 || len(f.sleeps) != 0 {
-		t.Fatalf("达到回复上限后不应继续轮询: sent=%d requests=%d sleeps=%d", f.delivery.count(), len(f.agent.seen()), len(f.sleeps))
+	if f.delivery.count() != agentMaxRepliesPerTurn || len(f.agent.seen()) != 2 || len(f.sleeps) != 1 {
+		t.Fatalf("达到回复上限后只应再轮询一次: sent=%d requests=%d sleeps=%d", f.delivery.count(), len(f.agent.seen()), len(f.sleeps))
 	}
 	// partial 是只返回 3 条回复且仍在处理的 Agent 夹具，未达上限时必须继续轮询。
 	partial := newAgentFixture(t, scriptedResponse{body: `{"working":true,"replies":[{"text":"a"},{"text":"b"},{"text":"c"}]}`})

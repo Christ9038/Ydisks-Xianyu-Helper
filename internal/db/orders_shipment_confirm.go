@@ -170,13 +170,23 @@ func (a *AutomationRules) ShipmentUnverified(ctx context.Context, taskKey string
 	return strings.HasPrefix(message, ShipmentUnverifiedMarker), readErr
 }
 
-// BeginShipmentRequest 在请求平台前把执行中的任务标为结果待核对。平台明确成功或拒绝后，任务收口会删除或覆盖该标记；
+// PostponeShipment 把执行中的确认发货任务退回等待并归还本次领取次数，dueAt（Unix 秒）后可再次领取；同时清除待核对标记。
+// 只能在确定没有请求平台、或平台已明确拒绝时调用。任务不在执行中时返回 ErrDeferredTaskLeaseLost。
+func (a *AutomationRules) PostponeShipment(ctx context.Context, taskKey string, dueAt int64, reason string) error {
+	// result、err 是带状态守卫的改期结果。
+	result, err := a.DB.ExecContext(ctx, `UPDATE automation_pending_tasks
+		SET status='pending',attempt_count=attempt_count-1,due_at=?,lease_expires_at=0,error_message=?,updated_at=CURRENT_TIMESTAMP
+		WHERE task_key=? AND status='running'`, dueAt, reason, taskKey)
+	return requireDeferredTaskOwner(result, err)
+}
+
+// BeginShipmentRequest 在请求平台前把 orderID 对应的执行中任务标为结果待核对。平台明确成功或拒绝后，任务收口会删除或覆盖该标记；
 // 进程中途退出时标记保留。任务不在执行中或已有标记时返回 ErrDeferredTaskLeaseLost，调用方不得请求平台。
-func (a *AutomationRules) BeginShipmentRequest(ctx context.Context, taskKey string) error {
+func (a *AutomationRules) BeginShipmentRequest(ctx context.Context, taskKey, orderID string) error {
 	// result、err 是带状态守卫的标记结果。
 	result, err := a.DB.ExecContext(ctx, `UPDATE automation_pending_tasks SET error_message=?,updated_at=CURRENT_TIMESTAMP
 		WHERE task_key=? AND status='running' AND COALESCE(error_message,'') NOT LIKE ?`,
-		ShipmentUnverifiedMarker+"请求已发出，尚未保存平台结果", taskKey, ShipmentUnverifiedMarker+"%")
+		ShipmentUnverifiedMarker+"订单 "+orderID+"：请求已发出，尚未保存平台结果", taskKey, ShipmentUnverifiedMarker+"%")
 	return requireDeferredTaskOwner(result, err)
 }
 

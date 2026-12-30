@@ -165,16 +165,19 @@ type Response struct {
 	ConfirmShipment bool
 	// OrderID 是 ConfirmShipment 对应的可选订单号，已去除首尾空白；为空时由助手按会话匹配唯一的待发货订单。
 	OrderID string
+	// ConfirmShipmentInvalid 表示响应带有格式无效的确认字段；此时 ConfirmShipment 为 false，回复仍正常发送。
+	ConfirmShipmentInvalid bool
 }
 
-// wireResponse 是响应 JSON 的原始形态，Handled 用指针区分“缺省”和“显式 false”。
+// wireResponse 是响应 JSON 的原始形态，Handled 用指针区分“缺省”和“显式 false”；
+// 两个确认字段保留原文单独解析，格式错误不会使整个响应作废。
 type wireResponse struct {
-	Handled         *bool   `json:"handled"`
-	Working         bool    `json:"working"`
-	Replies         []Reply `json:"replies"`
-	PollAfterMS     int     `json:"poll_after_ms"`
-	ConfirmShipment bool    `json:"confirm_shipment"`
-	OrderID         string  `json:"order_id"`
+	Handled         *bool           `json:"handled"`
+	Working         bool            `json:"working"`
+	Replies         []Reply         `json:"replies"`
+	PollAfterMS     int             `json:"poll_after_ms"`
+	ConfirmShipment json.RawMessage `json:"confirm_shipment"`
+	OrderID         json.RawMessage `json:"order_id"`
 }
 
 // Endpoint 描述一次出站调用的目标，Token 是敏感值，不得写入日志或错误。
@@ -322,7 +325,8 @@ func decodeResponse(reader io.Reader) (Response, error) {
 		return Response{}, ErrInvalidResponse
 	}
 	// result 保存规范化响应；handled 缺省视为接手。
-	result := Response{Handled: wire.Handled == nil || *wire.Handled, Working: wire.Working, ConfirmShipment: wire.ConfirmShipment, OrderID: strings.TrimSpace(wire.OrderID)}
+	result := Response{Handled: wire.Handled == nil || *wire.Handled, Working: wire.Working}
+	result.ConfirmShipment, result.OrderID, result.ConfirmShipmentInvalid = decodeShipmentFields(wire.ConfirmShipment, wire.OrderID)
 	if wire.PollAfterMS > 0 {
 		result.PollAfter = time.Duration(wire.PollAfterMS) * time.Millisecond
 	}
@@ -336,6 +340,36 @@ func decodeResponse(reader io.Reader) (Response, error) {
 		result.Replies = append(result.Replies, reply)
 	}
 	return result, nil
+}
+
+// decodeShipmentFields 解析可选的确认标记和订单号：订单号接受字符串或非负整数，缺省与 null 视为未提供。
+// 没有请求确认时忽略订单号；任一字段格式无效时不确认并返回 invalid，避免把无法识别的订单号当作“未指定”。
+func decodeShipmentFields(rawConfirm, rawOrderID json.RawMessage) (confirm bool, orderID string, invalid bool) {
+	// err 是确认标记的类型错误。
+	if err := decodeOptional(rawConfirm, &confirm); err != nil {
+		return false, "", true
+	}
+	if !confirm {
+		return false, "", false
+	}
+	// number 是按数字原文保存的订单号，不经过浮点转换，长订单号不会丢失精度。
+	number := strings.TrimSpace(string(rawOrderID))
+	if number != "" && strings.Trim(number, "0123456789") == "" {
+		return true, number, false
+	}
+	// err 是订单号的类型错误。
+	if err := decodeOptional(rawOrderID, &orderID); err != nil {
+		return false, "", true
+	}
+	return true, strings.TrimSpace(orderID), false
+}
+
+// decodeOptional 把 raw 解析到 target；字段缺省时保持 target 不变。
+func decodeOptional(raw json.RawMessage, target any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, target)
 }
 
 // NewTurnID 生成一轮对话的随机标识；随机源失败时退回时间戳，不影响协议正确性。

@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -258,8 +259,7 @@ func TestShipmentConfirmRevalidatesAtExecution(t *testing.T) {
 	}{
 		{"买家退款", `UPDATE orders SET order_status='refunding'`, false},
 		{"已在别处发货", `UPDATE orders SET order_status='shipped'`, false},
-		{"关闭自动确认发货", `UPDATE cookies SET auto_consign=0`, false},
-		{"账号停用", `UPDATE cookie_status SET enabled=0`, false},
+		{"关闭自动确认发货", `UPDATE cookies SET auto_consign=0`, true},
 		{"金额变为零", `UPDATE orders SET amount='0'`, true},
 	}
 	// tc 是当前变化。
@@ -284,6 +284,101 @@ func TestShipmentConfirmRevalidatesAtExecution(t *testing.T) {
 				t.Fatalf("calls=%d status=%q notify=%d", f.client.consignCalls, status, f.notifier.manualCalls)
 			}
 		})
+	}
+}
+
+// TestShipmentConfirmWaitsWithoutUsingAttempts 验证账号停用或付款发货仍在执行时只改期、不消耗重试次数，条件恢复后确认一次。
+func TestShipmentConfirmWaitsWithoutUsingAttempts(t *testing.T) {
+	// cases 是等待条件的开始与结束语句。
+	cases := []struct {
+		// name 是子测试名称；block、resume 是进入与解除等待的夹具语句。
+		name, block, resume string
+	}{
+		{"账号停用", `UPDATE cookie_status SET enabled=0`, `UPDATE cookie_status SET enabled=1`},
+		{"付款发货执行中", `UPDATE automation_runs SET status='running'`, `UPDATE automation_runs SET status='success'`},
+	}
+	// tc 是当前等待条件。
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// f 是独立夹具。
+			f := newAgentShipFixture(t)
+			f.order("o1", "pending_ship", "9.90", false)
+			// statusErr 保证账号状态行存在。
+			if statusErr := f.store.Cookies.SetStatus(f.ctx, "cid", true); statusErr != nil {
+				t.Fatal(statusErr)
+			}
+			// ruleID 是付款运行所属规则。
+			ruleID := catchupRule(t, f.store, f.adminID, "cid", "item", []db.AutomationActionInput{{ActionType: ActionSendCard, CardID: catchupCard(t, f.store, f.adminID), DeliveryCount: 1, Enabled: true}})
+			// startErr 是付款运行写入错误。
+			if _, _, startErr := f.store.Automation.TryStartRun(f.ctx, db.AutomationRun{RuleID: ruleID, CookieID: "cid", ItemID: "item", OrderID: "o1", BuyerID: "buyer", ChatID: "chat", TriggerType: TriggerOrderPaid, TriggerKey: "order_paid:o1", RawEventJSON: "{}", LeaseExpiresAt: time.Now().Add(time.Hour).Unix()}); startErr != nil {
+				t.Fatal(startErr)
+			}
+			execGapSQL(t, f.store, `UPDATE automation_runs SET status='success'`)
+			// requestErr 是登记结果。
+			if requestErr := f.request("o1"); requestErr != nil {
+				t.Fatal(requestErr)
+			}
+			execGapSQL(t, f.store, tc.block)
+			// 扫描次数超过重试上限，任务仍须保留。
+			for range 7 {
+				f.due()
+				f.scan()
+			}
+			// attempts 是已消耗的领取次数。
+			var attempts int
+			// readErr 是次数读取错误。
+			if readErr := f.store.DB.QueryRowContext(f.ctx, `SELECT attempt_count FROM automation_pending_tasks`).Scan(&attempts); readErr != nil {
+				t.Fatal(readErr)
+			}
+			// status 是等待期间的任务状态。
+			if status, _, _ := f.task(); status != "pending" || attempts != 0 || f.client.consignCalls != 0 || f.notifier.manualCalls != 0 {
+				t.Fatalf("status=%q attempts=%d calls=%d notify=%d", status, attempts, f.client.consignCalls, f.notifier.manualCalls)
+			}
+			execGapSQL(t, f.store, tc.resume)
+			f.due()
+			f.scan()
+			if f.client.consignCalls != 1 {
+				t.Fatalf("恢复后应确认一次: %d", f.client.consignCalls)
+			}
+		})
+	}
+}
+
+// TestShipmentConfirmUnsentRequestRetries 验证请求在节流排队时被取消（没有发往平台）时改期重试而不转人工；
+// 改期写入失败时返回错误并保留待核对标记。
+func TestShipmentConfirmUnsentRequestRetries(t *testing.T) {
+	// f 是独立夹具。
+	f := newAgentShipFixture(t)
+	f.client.consignErr = fmt.Errorf("%w: %w", mtop.ErrRequestNotSent, context.Canceled)
+	f.order("o1", "pending_ship", "9.90", false)
+	// requestErr 是登记结果。
+	if requestErr := f.request("o1"); requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	f.scan()
+	// status、message 是改期后的任务状态和原因。
+	status, message, _ := f.task()
+	if status != "pending" || strings.HasPrefix(message, db.ShipmentUnverifiedMarker) || f.notifier.manualCalls != 0 {
+		t.Fatalf("status=%q message=%q notify=%d", status, message, f.notifier.manualCalls)
+	}
+	// stopped、stop 模拟服务停止：上下文已取消时改期仍须写入并清除待核对标记。
+	stopped, stop := context.WithCancel(f.ctx)
+	stop()
+	execGapSQL(t, f.store, `UPDATE automation_pending_tasks SET status='running',attempt_count=1,error_message='`+db.ShipmentUnverifiedMarker+`x'`)
+	// saved、saveErr 是取消后的改期结果。
+	if saved, saveErr := f.center.postponeShipment(stopped, newShipmentConfirmTask("cid", "o1", ShipmentSourceAPI), "服务停止"); !saved || saveErr != nil {
+		t.Fatalf("saved=%v err=%v", saved, saveErr)
+	}
+	f.client.consignErr = nil
+	f.due()
+	f.scan()
+	// order 是重试后的本地订单。
+	if order, _ := f.store.Orders.Get(f.ctx, "o1"); order.OrderStatus != "shipped" || f.client.consignCalls != 2 {
+		t.Fatalf("重试后应确认成功: %+v calls=%d", order, f.client.consignCalls)
+	}
+	// postponed、postponeErr 是任务已不在执行中时的改期结果。
+	if postponed, postponeErr := f.center.postponeShipment(f.ctx, newShipmentConfirmTask("cid", "o1", ShipmentSourceAPI), "x"); postponed || !errors.Is(postponeErr, db.ErrDeferredTaskLeaseLost) {
+		t.Fatalf("postponed=%v err=%v", postponed, postponeErr)
 	}
 }
 
@@ -335,9 +430,9 @@ func TestShipmentConfirmPlatformResults(t *testing.T) {
 				t.Fatalf("第 %d 次扫描后确认次数=%d", attempt, f.client.consignCalls)
 			}
 		}
-		// status 是用尽重试后的状态。
-		status, _, _ := f.task()
-		if status != "dead_letter" || f.notifier.manualCalls != 1 {
+		// status、message 是用尽重试后的状态和原因，原因须写明订单号。
+		status, message, _ := f.task()
+		if status != "dead_letter" || !strings.HasPrefix(message, "订单 o1：") || f.notifier.manualCalls != 1 {
 			t.Fatalf("用尽重试应转人工: %q notify=%d", status, f.notifier.manualCalls)
 		}
 		// 人工处理后重新请求，应从头开始执行。
@@ -671,11 +766,11 @@ func TestShipmentConfirmInterruptedRequestNotReplayed(t *testing.T) {
 		}
 		execGapSQL(t, f.store, `UPDATE automation_pending_tasks SET status='running',lease_expires_at=1,attempt_count=`+attempts)
 		// beginErr 是首次标记结果；againErr 是重复标记结果，必须被拒绝。
-		if beginErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1"); beginErr != nil {
+		if beginErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1", "o1"); beginErr != nil {
 			t.Fatal(beginErr)
 		}
 		// againErr 是重复标记结果。
-		if againErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1"); !errors.Is(againErr, db.ErrDeferredTaskLeaseLost) {
+		if againErr := f.store.Automation.BeginShipmentRequest(f.ctx, "cid:agent_delivered:o1", "o1"); !errors.Is(againErr, db.ErrDeferredTaskLeaseLost) {
 			t.Fatalf("已标记的任务不得再次请求: %v", againErr)
 		}
 		return f
@@ -687,7 +782,7 @@ func TestShipmentConfirmInterruptedRequestNotReplayed(t *testing.T) {
 		f.scan()
 		// status、message 是重启扫描后的任务状态与原因。
 		status, message, _ := f.task()
-		if f.client.consignCalls != 0 || status != "dead_letter" || !strings.HasPrefix(message, db.ShipmentUnverifiedMarker) || f.notifier.manualCalls != 1 {
+		if f.client.consignCalls != 0 || status != "dead_letter" || !strings.HasPrefix(message, db.ShipmentUnverifiedMarker+"订单 o1：") || f.notifier.manualCalls != 1 {
 			t.Fatalf("attempts=%s calls=%d status=%q message=%q notify=%d", attempts, f.client.consignCalls, status, message, f.notifier.manualCalls)
 		}
 		// requestErr 是核对前再次登记的结果。

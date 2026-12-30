@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"xianyu-go/internal/db"
 )
@@ -49,6 +50,8 @@ func TestAgentConfirmShipmentRegistration(t *testing.T) {
 	manyReplies := strings.TrimSuffix(strings.Repeat(`{"text":"x"},`, agentMaxRepliesPerTurn+1), ",")
 	// manyImages 是超过单轮图片上限的回复列表。
 	manyImages := strings.TrimSuffix(strings.Repeat(`{"text":"x","image_url":"https://e.com/a.png"},`, agentMaxImagesPerTurn+1), ",")
+	// fullReplies 是恰好达到单轮条数上限的回复。
+	fullReplies := strings.TrimSuffix(strings.Repeat(`{"text":"x"},`, agentMaxRepliesPerTurn), ",")
 	// cases 是响应脚本与期望登记的订单号；want 为 nil 表示不登记。
 	cases := []struct {
 		// name 是子测试名称。
@@ -65,6 +68,9 @@ func TestAgentConfirmShipmentRegistration(t *testing.T) {
 		{"每轮最多一次", []string{`{"working":true,"replies":[{"text":"成品"}],"confirm_shipment":true}`, `{"replies":[{"text":"再见"}],"confirm_shipment":true}`}, []string{""}},
 		{"没有送达内容", []string{`{"confirm_shipment":true}`}, nil},
 		{"未接手", []string{`{"handled":false,"confirm_shipment":true}`}, nil},
+		{"发满后轮询确认", []string{`{"working":true,"replies":[` + fullReplies + `]}`, `{"working":true}`, `{"confirm_shipment":true}`}, []string{""}},
+		{"发满后又有回复", []string{`{"working":true,"replies":[` + fullReplies + `]}`, `{"replies":[{"text":"多余"}],"confirm_shipment":true}`}, nil},
+		{"确认字段无效", []string{`{"replies":[{"text":"成品"}],"confirm_shipment":true,"order_id":[]}`}, nil},
 		{"条数超限", []string{`{"replies":[` + manyReplies + `],"confirm_shipment":true}`}, nil},
 		{"图片超限", []string{`{"replies":[` + manyImages + `],"confirm_shipment":true}`}, nil},
 		{"图片地址无效", []string{`{"replies":[{"text":"成品","image_url":"file:///a"}],"confirm_shipment":true}`}, nil},
@@ -181,6 +187,98 @@ func TestAgentConfirmShipmentSurvivesSupersede(t *testing.T) {
 		if len(recorder.requests) != want || (want == 1 && recorder.ctxErrs[0] != nil) {
 			t.Fatalf("登记次数=%d want=%d ctx=%v", len(recorder.requests), want, recorder.ctxErrs)
 		}
+	}
+}
+
+// TestAgentConfirmShipmentCarriedToNextTurn 验证内容送达后、确认前被买家新消息中断时，下一轮可以补确认；
+// 买家或商品不同、内容不完整、记录过期或上一轮正常结束时不能沿用。
+func TestAgentConfirmShipmentCarriedToNextTurn(t *testing.T) {
+	// cases 是中断轮次的响应、下一轮的商品和期望登记次数。
+	cases := []struct {
+		// name 是子测试名称；first 是中断轮次的响应；item 是下一轮的商品。
+		name, first, item string
+		// want 是期望登记次数。
+		want int
+	}{
+		{"补确认", `{"working":true,"replies":[{"text":"成品"}]}`, "item", 1},
+		{"商品不同", `{"working":true,"replies":[{"text":"成品"}]}`, "other", 0},
+		{"内容没有发完", `{"working":true,"replies":[{"text":"上"},{"text":"下"}]}`, "item", 0},
+	}
+	// tc 是当前场景。
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// f、recorder 是夹具与登记记录器；第二个响应属于下一轮。
+			f, recorder := newShipmentFixture(t, tc.first, `{"confirm_shipment":true}`)
+			f.replier.pollSleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+			// coordinator 是本轮协调器，发送期间会登记买家新消息。
+			coordinator := &replyTurnCoordinator{}
+			f.replier.delivery = supersedingDelivery{coordinator: coordinator}
+			coordinator.enqueue(chatMsg("需求", "item", "chat-c"))
+			// turn、parts 是被中断的轮次与消息。
+			turn, parts := mustBegin(t, coordinator, context.Background(), "chat-c")
+			// firstErr 是中断轮次的错误。
+			if _, firstErr := f.replier.Reply(context.Background(), mergeChatMessages(parts, turn)); firstErr != nil || len(recorder.requests) != 0 {
+				t.Fatalf("中断轮次不应登记: %v %v", recorder.requests, firstErr)
+			}
+			// nextErr 是下一轮的错误。
+			if _, nextErr := f.replier.Reply(context.Background(), chatMsg("收到", tc.item, "chat-c")); nextErr != nil {
+				t.Fatal(nextErr)
+			}
+			if len(recorder.requests) != tc.want {
+				t.Fatalf("登记次数=%d want=%d", len(recorder.requests), tc.want)
+			}
+		})
+	}
+	// finished、finishedRecorder 验证正常结束的轮次不留给下一轮。
+	finished, finishedRecorder := newShipmentFixture(t, `{"replies":[{"text":"请描述需求"}]}`, `{"confirm_shipment":true}`)
+	// text 是依次到达的买家消息。
+	for _, text := range []string{"在吗", "好的"} {
+		// err 是回复错误。
+		if _, err := finished.replier.Reply(context.Background(), chatMsg(text, "item", "chat")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(finishedRecorder.requests) != 0 {
+		t.Fatalf("正常结束的轮次不应沿用: %v", finishedRecorder.requests)
+	}
+	// declined、declinedRecorder 验证中间一轮没有接手时归还记录。
+	declined, declinedRecorder := newShipmentFixture(t, `{"handled":false}`, `{"confirm_shipment":true}`)
+	declined.replier.delivered.remember(chatMsg("需求", "item", "chat"), time.Now())
+	for range 2 {
+		// err 是回复错误。
+		if _, err := declined.replier.Reply(context.Background(), chatMsg("收到", "item", "chat")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(declinedRecorder.requests) != 1 {
+		t.Fatalf("未接手时应归还记录: %v", declinedRecorder.requests)
+	}
+}
+
+// TestAgentDeliveredTurnsBounds 验证中断记录一次性取出、按时过期并限制数量。
+func TestAgentDeliveredTurnsBounds(t *testing.T) {
+	// turns 是被测记录；now 是固定起始时刻。
+	turns, now := &agentDeliveredTurns{}, time.Now()
+	// message 是登记所用的消息。
+	message := chatMsg("x", "item", "chat")
+	turns.remember(message, now)
+	if turns.take(message, now.Add(agentDeliveredRetention+time.Second)) {
+		t.Fatal("过期记录不得使用")
+	}
+	turns.remember(message, now)
+	if !turns.take(message, now) || turns.take(message, now) {
+		t.Fatal("记录只能使用一次")
+	}
+	// index 是会话序号，越大登记越晚。
+	for index := 0; index <= maxAgentDeliveredChats; index++ {
+		turns.remember(chatMsg("x", "item", fmt.Sprint("c", index)), now.Add(time.Duration(index)))
+	}
+	if len(turns.chats) != maxAgentDeliveredChats || turns.take(chatMsg("x", "item", "c0"), now) {
+		t.Fatalf("应淘汰最早的记录: %d", len(turns.chats))
+	}
+	turns.remember(message, now.Add(2*agentDeliveredRetention))
+	if len(turns.chats) != 1 {
+		t.Fatalf("登记时应清理过期记录: %d", len(turns.chats))
 	}
 }
 

@@ -54,6 +54,8 @@ type AgentReplier struct {
 	delivery ReplyDelivery
 	// handler 返回账号当前的业务处理器，用于登记交付后的确认发货；为 nil 或处理器未实现端口时忽略确认标记。
 	handler func() Handler
+	// delivered 保存内容已送达、但在确认发货前被买家新消息中断的轮次，供下一轮补确认。
+	delivered agentDeliveredTurns
 	// logger 带账号字段；不得记录 Agent 地址、令牌和消息正文。
 	logger *slog.Logger
 	// pollSleep 是轮询等待函数，遵守 ctx 取消；测试可替换以免真实等待。
@@ -241,6 +243,8 @@ type agentTurnState struct {
 	sent, images int
 	// incomplete 表示本轮有回复内容因上限、图片地址无效或只送达一部分而没有完整到达买家；一旦置位不再确认发货。
 	incomplete bool
+	// carried 表示上一轮内容已完整送达、但被买家新消息中断，本轮可以为它补确认发货。
+	carried bool
 	// shipmentHandled 表示本轮已处理过确认发货标记，保证每轮最多登记一次。
 	shipmentHandled bool
 }
@@ -268,7 +272,9 @@ func (a *AgentReplier) runTurn(ctx context.Context, m ChatMessage, cfg db.AgentR
 	}
 	// started 是对话开始时刻，用于输出耗时摘要。
 	started := time.Now()
+	state.carried = a.delivered.take(m, started)
 	defer func() {
+		a.keepDelivered(ctx, m, state)
 		if state.engaged {
 			a.logger.InfoContext(ctx, "Agent 回复轮次结束", "requests", state.requests, "replies_sent", state.sent, "duration", time.Since(started).Round(time.Millisecond))
 		}
@@ -300,13 +306,19 @@ func (a *AgentReplier) runTurn(ctx context.Context, m ChatMessage, cfg db.AgentR
 		}
 		// stop 为 true 表示发送失败、结果不确定或上下文被取消，本轮必须立即结束。
 		if stop := a.deliverReplies(ctx, m, response.Replies, state); stop {
+			// 本响应的回复没有全部发出，不能再为本轮或上一轮内容确认发货。
+			state.incomplete = true
 			return a.finishedResult(), nil
+		}
+		if response.ConfirmShipmentInvalid {
+			a.logger.WarnContext(ctx, "Agent 返回的 confirm_shipment 或 order_id 格式无效，已忽略本次确认发货")
 		}
 		if response.ConfirmShipment {
 			a.confirmShipment(ctx, m, response.OrderID, state)
 		}
-		if state.sent >= agentMaxRepliesPerTurn {
-			// 回复条数已达上限：之后到达的回复一律被丢弃，继续轮询只会白白占用外部 Agent，直接结束本轮。
+		if state.sent >= agentMaxRepliesPerTurn && (state.incomplete || state.shipmentHandled || !response.Working) {
+			// 回复条数已达上限且不会再有可用的确认：继续轮询只会白白占用外部 Agent，直接结束本轮。
+			// 内容恰好发满且尚未确认时继续轮询等待确认；此后再返回回复会被丢弃并置位 incomplete，随即结束。
 			if response.Working {
 				a.logger.WarnContext(ctx, "Agent 回复条数已达单轮上限，不再继续轮询", "max_replies", agentMaxRepliesPerTurn)
 			}
@@ -325,13 +337,13 @@ func (a *AgentReplier) runTurn(ctx context.Context, m ChatMessage, cfg db.AgentR
 	return a.finishedResult(), nil
 }
 
-// confirmShipment 在本响应的回复送达后登记一次确认发货。本轮至少要有一条回复送达且没有内容被丢弃，否则只记录日志；
+// confirmShipment 在本响应的回复送达后登记一次确认发货。本轮（或被买家新消息中断的上一轮）至少要有一条回复送达，且没有内容被丢弃，否则只记录日志；
 // 登记脱离“买家新消息”取消，避免内容已送达却因买家又发话而漏掉确认。登记失败不影响已发送的回复。
 func (a *AgentReplier) confirmShipment(ctx context.Context, m ChatMessage, orderID string, state *agentTurnState) {
 	if state.shipmentHandled {
 		return
 	}
-	if state.sent == 0 || state.incomplete {
+	if (state.sent == 0 && !state.carried) || state.incomplete {
 		a.logger.WarnContext(ctx, "Agent 请求确认发货，但本轮回复没有完整送达，已忽略", "replies_sent", state.sent, "incomplete", state.incomplete)
 		return
 	}
@@ -356,6 +368,23 @@ func (a *AgentReplier) confirmShipment(ctx context.Context, m ChatMessage, order
 		return
 	}
 	a.logger.InfoContext(ctx, "Agent 内容已送达，已登记确认发货")
+}
+
+// keepDelivered 在一轮结束时决定是否为下一轮保留“内容已送达、尚未确认”的事实：被买家新消息中断时保留；
+// 本轮没有接手（例如改由个人全局 Agent 处理）时归还从上一轮取出的记录。正常结束的轮次不保留，Agent 已有机会确认。
+func (a *AgentReplier) keepDelivered(ctx context.Context, m ChatMessage, state *agentTurnState) {
+	if state.incomplete || state.shipmentHandled || (state.sent == 0 && !state.carried) {
+		return
+	}
+	// interrupted 表示本轮因买家新消息（或账号停止）被取消，而不是自然结束或总时长到期。
+	interrupted := errors.Is(ctx.Err(), context.Canceled)
+	if !interrupted && state.engaged {
+		return
+	}
+	a.delivered.remember(m, time.Now())
+	if interrupted {
+		a.logger.WarnContext(ctx, "Agent 内容已送达，但确认发货前本轮被中断；Agent 可在下一轮返回 confirm_shipment", "replies_sent", state.sent)
+	}
 }
 
 // failTurn 处理 Agent 请求失败：接手前的失败降级到后续规则；上下文被取消（被新消息顶替或账号停止）抑制回复；
