@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getConversationOrders } from './api';
 import type { ChatSession, ConversationOrders } from './models';
 import { resolveSelectedOrderID } from './orderSummary';
@@ -10,6 +10,7 @@ export interface ConversationOrdersState {
   /** 读取失败的提示，成功后清空。 */ error: string;
   /** 当前选中的订单号；同一买家多笔订单时由用户切换。 */ selectedOrderID: string;
   /** 切换当前订单。 */ selectOrder: (orderID: string) => void;
+  /** 重新读取当前会话的本地订单，不请求平台；没有可读会话时不产生请求。 */ reload: () => void;
 }
 
 /** 退款回调仍在进行时重新读取订单的间隔（毫秒）。 */
@@ -43,6 +44,10 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
   const key = accountID && chatID && !buying ? JSON.stringify([accountID, chatID, buyerID, itemID]) : '';
   // pollTick/setPollTick 是退款回调进行中时的自动重读信号。
   const [pollTick, setPollTick] = useState(0);
+  // reloadTick/setReloadTick 是发货等用户操作后的重读信号，不计入退款自动重读次数。
+  const [reloadTick, setReloadTick] = useState(0);
+  // reload 触发一次重读，引用稳定以便传给在途发货结束后的回调。
+  const reload = useCallback(/* 递增信号以重新读取当前会话订单。 */ () => setReloadTick(/* tick 是上一次重读信号。 */ tick => tick + 1), []);
   // pollCountRef 记录当前会话已自动重读的次数及所属会话键。
   const pollCountRef = useRef<{ /** 计数所属会话键。 */ key: string; /** 已重读次数。 */ count: number }>({ key: '', count: 0 });
 
@@ -62,7 +67,7 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
         if (!request.signal.aborted) setLoadingKey(/* current 是当前在途读取键。 */ current => (current === key ? '' : current));
       });
     return /* 会话切换或卸载时取消本次读取。 */ () => request.abort();
-  }, [key, accountID, chatID, buyerID, itemID, refreshKey, pollTick]);
+  }, [key, accountID, chatID, buyerID, itemID, refreshKey, pollTick, reloadTick]);
 
   // current 是当前会话的结果；会话键不匹配时视为空。
   const current = result.key === key ? result : { key, data: null, error: '' };
@@ -94,5 +99,6 @@ export const useConversationOrders = (session: ChatSession | undefined, refreshK
     error: current.error,
     selectedOrderID: resolveSelectedOrderID(orders, selection.key === key ? selection.orderID : ''),
     selectOrder: /* orderID 是用户选中的订单号。 */ (orderID: string) => setSelection({ key, orderID }),
+    reload,
   };
 };

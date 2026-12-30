@@ -1,20 +1,10 @@
 import { useCallback,useEffect,useRef,useState,type Dispatch,type SetStateAction } from 'react';
 import type { Order } from './api';
-import { adjustOrderPrice,deleteOrder,manualShipOrder,syncOrders,syncSingleOrder,updateOrder } from './api';
+import { adjustOrderPrice,deleteOrder,syncOrders,syncSingleOrder,updateOrder } from './api';
+import { orderErrorMessage,useClosedDialogReporter,useOrderShip,type OrderShipMode,type OrderShipResult } from './orderShip';
 import { parseAdjustPriceInput } from './priceInput';
 import { OrderRefreshStillRunningError } from './refreshErrors';
 import { formatOrderSyncResult } from './syncResult';
-
-// OrderShipMode 表示订单发货操作的两种业务模式。
-export type OrderShipMode = 'status_only' | 'full_delivery';
-
-// OrderShipResult 描述订单发货弹窗展示的结果信息。
-export interface OrderShipResult {
-  // success 表示发货操作是否成功。
-  success: boolean;
-  // message 保存发货操作的用户可见说明。
-  message: string;
-}
 
 // OrderPriceResult 描述改价弹窗展示的结果信息。
 export interface OrderPriceResult {
@@ -110,9 +100,6 @@ export interface OrderActionsState {
   closeShipModal: () => void;
 }
 
-// orderErrorMessage 将未知异常转换为稳定的订单动作提示。
-const orderErrorMessage = (error: unknown, fallback: string): string => error instanceof Error ? error.message : fallback;
-
 // useOrderActions 集中管理订单同步、发货、编辑、删除和弹窗生命周期。
 export const useOrderActions = ({ orders, page, accountFilter, filter, searchText = '', setPage, loadOrders }: OrderActionsOptions): OrderActionsState => {
   // showDetailModal 表示订单详情弹窗是否打开。
@@ -123,14 +110,6 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const [showEditModal, setShowEditModal] = useState(false);
   // editingOrder 保存当前编辑中的订单草稿。
   const [editingOrder, setEditingOrder] = useState<Partial<Order> | null>(null);
-  // showShipModal 表示订单发货弹窗是否打开。
-  const [showShipModal, setShowShipModal] = useState(false);
-  // shipOrderId 保存当前待发货订单号。
-  const [shipOrderId, setShipOrderId] = useState('');
-  // shipLoading 表示发货请求是否正在执行。
-  const [shipLoading, setShipLoading] = useState(false);
-  // shipResult 保存最近一次发货操作结果。
-  const [shipResult, setShipResult] = useState<OrderShipResult | null>(null);
   // showPriceModal 表示订单改价弹窗是否打开。
   const [showPriceModal, setShowPriceModal] = useState(false);
   // priceOrder 保存当前正在改价的订单。
@@ -159,26 +138,19 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   // reloadOrders 按当前页面条件刷新订单列表。
   const reloadOrders = useCallback(/* 当前回调转交给最新的列表刷新函数。 */ (): Promise<void> => latestLoadOrders.current(), []);
 
-  // shipGeneration 绑定当前发货弹窗；关闭、换单或卸载会使旧结果失效，平台动作本身继续完成。
-  const shipGeneration = useRef(0);
-  // shipBusy 防止同一 Hook 在发货未收束前重复提交；弹窗切换不会取消外部发货。
-  const shipBusy = useRef(false);
+  // 以下解构保存发货弹窗状态、动作与重复提交保护，发货后按当前页面条件刷新列表。
+  const { showShipModal, shipOrderId, shipLoading, shipResult, handleShip, executeShip, closeShipModal } = useOrderShip({ onChanged: reloadOrders });
+  // mounted、reportClosedDialogResult 供改价动作判断页面是否仍挂载，并处理弹窗关闭后才返回的结果。
+  const { mounted, reportClosedDialogResult } = useClosedDialogReporter(reloadOrders);
   // priceGeneration 绑定当前改价弹窗；关闭、换单或卸载使旧结果失效，已提交的平台改价不会被撤销。
   const priceGeneration = useRef(0);
   // priceBusy 防止同一 Hook 在改价未收束前重复提交，避免对平台发出第二次改价请求。
   const priceBusy = useRef(false);
-  // mounted 防止外部发货完成后写入已卸载页面。
-  const mounted = useRef(true);
   // deleteGeneration 隔离不同页面和连续删除请求的迟到结果。
   const deleteGeneration = useRef(0);
 
-  useEffect(/* 挂载周期只控制本地展示，清理时不假装撤销已提交的发货。 */ () => {
-    mounted.current = true;
-    return /* 卸载使弹窗结果失效；在途动作仍由服务端负责完成。 */ () => {
-      mounted.current = false;
-      shipGeneration.current += 1;
-      priceGeneration.current += 1;
-    };
+  useEffect(/* 挂载周期只控制改价弹窗的结果归属，不假装撤销已提交的改价。 */ () => {
+    return /* 卸载使改价弹窗结果失效；在途动作仍由服务端负责完成。 */ () => { priceGeneration.current += 1; };
   }, []);
 
   useEffect(/* 当前查询条件拥有删除后的分页变化，切换时清除旧页面忙碌状态。 */ () => {
@@ -230,71 +202,6 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
     }
   }, [accountFilter, filter, reloadOrders]);
 
-  // reportClosedDialogResult 处理弹窗关闭或换单后才返回的平台动作：动作本身已经生效，因此仍刷新列表，失败时单独提示。
-  const reportClosedDialogResult = useCallback(/* succeeded 是动作是否成功；message 是带订单号的结果说明。 */ (succeeded: boolean, message: string): void => {
-    if (!mounted.current) return;
-    void reloadOrders();
-    if (!succeeded) alert(message);
-  }, [reloadOrders]);
-
-  // handleShip 打开发货弹窗并选择待发货订单。
-  const handleShip = useCallback(/* shipAction 打开发货弹窗并保存订单号。 */ (orderId: string) => {
-    shipGeneration.current += 1;
-    setShipOrderId(orderId);
-    setShipResult(null);
-    setShowShipModal(true);
-  }, []);
-
-  // executeShip 执行指定模式的订单发货并更新结果。
-  const executeShip = useCallback(/* executeShipAction 执行指定模式的订单发货。 */ async (mode: OrderShipMode) => {
-    if (shipBusy.current) return;
-    shipBusy.current = true;
-    // generation 是提交时弹窗代次，只有同一弹窗可展示结果。
-    const generation = shipGeneration.current;
-    setShipLoading(true);
-    setShipResult(null);
-    try {
-      // response 保存订单批量发货接口响应。
-      let response = await manualShipOrder([shipOrderId], mode);
-      // result 保存当前订单的发货结果行。
-      let result = response.results?.[0];
-      if (generation !== shipGeneration.current) {
-        reportClosedDialogResult(result?.success === true, `订单 ${shipOrderId}：${result?.message || '发货失败'}`);
-        return;
-      }
-      if (result?.status === 'needs_confirmation') {
-        // 订单曾发过货（可能来自改挂前的账号），用户二次确认后才带确认标记重新提交，否则不执行任何动作。
-        if (!window.confirm(`${result.message}\n\n确定仍要完整发货吗？`)) {
-          setShipResult({ success: false, message: '已取消：订单曾发过货，未重复发货' });
-          return;
-        }
-        response = await manualShipOrder([shipOrderId], mode, true);
-        result = response.results?.[0];
-        if (generation !== shipGeneration.current) {
-          reportClosedDialogResult(result?.success === true, `订单 ${shipOrderId}：${result?.message || '发货失败'}`);
-          return;
-        }
-      }
-      if (result?.success) {
-        setShipResult({ success: true, message: result.message });
-        void reloadOrders();
-      } else {
-        setShipResult({ success: false, message: result?.message || '发货失败' });
-      }
-    } catch (/* error 表示订单发货请求异常。 */ error: unknown) {
-      // message 是发货请求失败的用户可见原因。
-      const message = orderErrorMessage(error, '请求失败');
-      if (generation !== shipGeneration.current) {
-        reportClosedDialogResult(false, `订单 ${shipOrderId} 发货失败：${message}`);
-        return;
-      }
-      setShipResult({ success: false, message });
-    } finally {
-      shipBusy.current = false;
-      if (mounted.current) setShipLoading(false);
-    }
-  }, [reloadOrders, reportClosedDialogResult, shipOrderId]);
-
   // handleAdjustPrice 打开指定订单的改价弹窗，草稿预填当前金额；换单会使上一弹窗的迟到结果失效。
   const handleAdjustPrice = useCallback(/* adjustPriceOpenAction 打开订单改价弹窗并预填当前金额。 */ (order: Order) => {
     priceGeneration.current += 1;
@@ -339,7 +246,7 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
       priceBusy.current = false;
       if (mounted.current) setPriceLoading(false);
     }
-  }, [priceDraft, priceOrder, reloadOrders, reportClosedDialogResult]);
+  }, [mounted, priceDraft, priceOrder, reloadOrders, reportClosedDialogResult]);
 
   // closePriceModal 关闭订单改价弹窗；使旧结果失效，不假装撤销已提交的改价。
   const closePriceModal = useCallback(/* closePriceAction 关闭订单改价弹窗。 */ () => {
@@ -443,12 +350,6 @@ export const useOrderActions = ({ orders, page, accountFilter, filter, searchTex
   const closeDetailModal = useCallback(/* closeDetailAction 关闭订单详情弹窗。 */ () => setShowDetailModal(false), []);
   // closeEditModal 关闭订单编辑弹窗。
   const closeEditModal = useCallback(/* closeEditAction 关闭订单编辑弹窗。 */ () => setShowEditModal(false), []);
-  // closeShipModal 关闭订单发货弹窗并清理结果。
-  const closeShipModal = useCallback(/* closeShipAction 关闭订单发货弹窗。 */ () => {
-    shipGeneration.current += 1;
-    setShowShipModal(false);
-    setShipResult(null);
-  }, []);
 
   return {
     showDetailModal,

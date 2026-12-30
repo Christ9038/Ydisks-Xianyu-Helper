@@ -97,3 +97,18 @@ test('我方是买家时不读取订单，切回卖家会话后正常读取', /*
   expect(hook.result.current.data).toBeNull();
   expect(getConversationOrders).toHaveBeenCalledTimes(1);
 });
+
+test('reload 重新读取当前会话，切换会话后旧的重读结果不生效', /* 验证发货后的主动刷新与取消边界。 */ async () => {
+  // resolvers 按请求顺序保存完成函数。
+  const resolvers: Array<(value: ConversationOrders) => void> = [];
+  vi.mocked(getConversationOrders).mockImplementation(/* 每次请求都由测试控制完成时机。 */ () => new Promise(/* resolve 是本次请求的完成函数。 */ resolve => { resolvers.push(resolve); }));
+  // hook 是带可变会话的被测实例。
+  const hook = renderHook(/* props 是当前会话。 */ ({ session }) => useConversationOrders(session, 0), { initialProps: { session: makeSession('acc', 'old') } });
+  await act(/* 首次读取完成。 */ async () => { resolvers[0]({ orders: [makeOrder('a')] }); });
+  act(/* 发货后主动重读。 */ () => hook.result.current.reload());
+  expect(getConversationOrders).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.data?.orders[0].order_id).toBe('a');
+  hook.rerender({ session: makeSession('acc', 'new') });
+  await act(/* 新会话先返回，旧重读迟到。 */ async () => { resolvers[2]({ orders: [makeOrder('b')] }); resolvers[1]({ orders: [makeOrder('stale')] }); });
+  expect(hook.result.current.data?.orders[0].order_id).toBe('b');
+});

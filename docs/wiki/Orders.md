@@ -31,7 +31,7 @@ Use Sync Order on one order to fetch it again through the order-detail interface
 
 ## Manual delivery
 
-Only orders in Pending Shipment status can be shipped manually (Deliver Now is on the list row and in the order details). Click it and choose one method:
+Only orders in Pending Shipment status can be shipped manually (Deliver Now is on the list row, in the order details, and on the order card at the top of a chat). Click it and choose one method:
 
 - **Change Xianyu shipping status only:** sends no card and deducts no inventory; it only marks the Xianyu order as shipped. Use this when delivery happened elsewhere and the platform status was forgotten.
 - **Full delivery (match and send cards):** matches automation, obtains cards, sends them to the buyer, and changes the shipping status; this confirm-shipment is not limited by the account’s auto-confirm-shipment switch. The order’s account must be running online, not paused, and enabled, and the order needs a product ID, chat_id, and buyer ID. Use it only when no content has been sent and the status has not been changed.

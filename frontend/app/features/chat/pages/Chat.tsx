@@ -22,6 +22,7 @@ import type { ChatProps } from '../types';
 import { unreadBadgeClassName,unreadBadgeLabel } from '../state';
 import { isRefundRequestMessage,peerRoleLabel,refundNoticeOrders } from '../orderSummary';
 import { useConversationOrders } from '../useConversationOrders';
+import { useOrderShipTarget } from '../useOrderShipTarget';
 
 // composerIconButtonClass 统一输入栏图标按钮的移动端紧凑尺寸；桌面端仍保持 44px 可点区域。
 const composerIconButtonClass = 'flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-sky-50 hover:text-sky-600 disabled:opacity-40 sm:h-11 sm:w-11';
@@ -29,7 +30,7 @@ const composerIconButtonClass = 'flex h-9 w-9 items-center justify-center rounde
 const composerIconClass = 'h-4 w-4 sm:h-5 sm:w-5';
 
 // Chat 展示实时会话、消息分页和消息发送界面。
-const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initialChatLink }) => {
+const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, orderShipHost: OrderShipHost, initialChatLink }) => {
   // chatState 是 Chat feature Hook 提供的状态、引用和交互动作。
   const {
     accounts, allAccounts, setAllAccounts, selectSession, activeAccountID, activeChatID, activeAccount, selectedSession, filteredSessions, handoffCommands,
@@ -58,6 +59,8 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
   const systemMessageCount = messages.filter(/* message 是当前判断类型的消息。 */ message => message.message_type === 'system').length;
   // conversationOrders 是当前会话关联的本地订单、退款 API 结论及订单切换状态。
   const conversationOrders = useConversationOrders(selectedSession, systemMessageCount);
+  // shipTarget 是最近一次发货弹窗请求；openShip 由会话头部的发货按钮触发。
+  const { shipTarget, openShip } = useOrderShipTarget();
   // latestRefundMessageKey 是当前会话最新一条退款申请系统消息；只有它会回退展示没有时间关联的回调结论。
   const latestRefundMessageKey = [...messages].reverse().find(/* message 是当前判断的消息。 */ message => message.message_type === 'system' && isRefundRequestMessage(message.content))?.message_key || '';
 
@@ -189,7 +192,7 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
           <main className={`relative ${mobilePane === 'list' ? 'hidden lg:flex' : 'flex'} min-h-0 min-w-0 flex-col overflow-hidden bg-surface-subtle`}>
             {selectedSession ? (
               <>
-                <ConversationHeader session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder}
+                <ConversationHeader session={selectedSession} data={conversationOrders.data} loading={conversationOrders.loading} error={conversationOrders.error} selectedOrderID={conversationOrders.selectedOrderID} onSelectOrder={conversationOrders.selectOrder} onShipOrder={OrderShipHost ? openShip : undefined}
                   peer={<div className="flex min-w-0 items-center gap-1.5">
                   <button type="button" aria-label="返回会话列表" onClick={/* 当前回调在移动端从消息详情返回会话列表。 */ showList} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 sm:h-11 sm:w-11 lg:hidden">
                     <ChevronLeft className="h-5 w-5" />
@@ -341,6 +344,9 @@ const Chat: React.FC<ChatProps> = ({ libraryImageChooser: LibraryChooser, initia
       </div>}
 
       {LibraryChooser && <LibraryChooser open={libraryPickerOpen} onClose={/* 当前回调关闭图片库选择器。 */ () => setLibraryPickerOpen(false)} onSelect={/* image 是用户选中的图片库图片，进入发送预览后关闭选择器。 */ image => { handleLibraryImage(image); setLibraryPickerOpen(false); }} />}
+
+      {/* 发货宿主首次使用后一直挂在页面层级：切换会话或关闭弹窗都不能卸载，否则在途发货会失去重复提交保护和失败提示。 */}
+      {OrderShipHost && shipTarget && <React.Suspense fallback={null}><OrderShipHost target={shipTarget} onChanged={conversationOrders.reload} onClosed={conversationOrders.reload} /></React.Suspense>}
 
       {itemPickerOpen && <ChatItemPickerDialog open accountID={activeAccountID} chatID={activeChatID} onSent={acceptOutgoingMessage} onClose={/* 当前回调关闭当前会话的商品选择弹窗。 */ () => setItemPickerOpen(false)} />}
 

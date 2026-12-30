@@ -82,6 +82,8 @@ const ItemStockModal = lazy(/* 商品库存弹窗随商品页面路由加载。 
 // LibraryImagePicker 供商品页单品发布按需使用，图片库代码仅在打开选择器时加载。
 const LibraryImagePicker = lazy(/* 图片库选择器随商品页面路由按需加载。 */ () => import('../features/library/components/LibraryImagePicker'));
 // ResourceLibrary 是按需加载的本地资源库页面（商品模板与图片库）。
+// OrderShipHost 供聊天页对待发货订单直接发货，仅在首次点击发货时加载。
+const OrderShipHost = lazy(/* 发货弹窗随首次发货操作按需加载。 */ () => import('../features/orders/components/OrderShipHost'));
 // LibraryImageChooser 供规则、卡密、发货模板和聊天页单选图片库图片，仅在打开选择器时加载。
 const LibraryImageChooser = lazy(/* 图片库单选器随使用它的页面按需加载。 */ () => import('../features/library/components/LibraryImageChooser'));
 
@@ -173,7 +175,7 @@ export const AppContent: React.FC<AppContentProps> = ({
     switch (activeTab) {
       case 'dashboard': return <Dashboard />;
       case 'accounts': return <AccountList accountEditModal={AccountEditModal} accountAutomationModal={AccountAutomationModal} onOpenChat={onOpenChat} />;
-      case 'chat': return <Chat libraryImageChooser={LibraryImageChooser} initialChatLink={chatDeepLink} />;
+      case 'chat': return <Chat libraryImageChooser={LibraryImageChooser} orderShipHost={OrderShipHost} initialChatLink={chatDeepLink} />;
       case 'orders': return <OrderList ownershipReviewSection={OwnershipReviewSection} reviewGiftSection={ReviewGiftSection} />;
       case 'sales': return <SalesStats />;
       case 'cards': return <CardList libraryImageChooser={LibraryImageChooser} />;
