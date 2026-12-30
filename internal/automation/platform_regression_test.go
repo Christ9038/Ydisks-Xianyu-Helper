@@ -181,12 +181,11 @@ func TestPlatformRegressionPolishRetriesImmediatelyAfterRiskControl(t *testing.T
 	if settingsErr := flow.store.AccountTasks.Upsert(flow.ctx, db.AccountTaskSettings{CookieID: platformAccountID, AutoPolishEnabled: true, PolishTime: "00:00"}); settingsErr != nil {
 		t.Fatal(settingsErr)
 	}
-	// 第一轮扫描：首件商品主、备接口都失败，换第 2 件商品时遇风控，批次终止。
-	flow.gateway.InjectFault(mtopsim.APIPolish, mtopsim.Fault{Ret: []string{mtopsim.RetBadRequest}}, mtopsim.Fault{Ret: []string{mtopsim.RetRiskControl}})
-	flow.gateway.InjectFault(mtopsim.APIPolishBackup, mtopsim.Fault{Ret: []string{mtopsim.RetBadRequest}})
+	// 第一轮扫描：擦亮请求遇风控，任务终止。
+	flow.gateway.InjectFault(mtopsim.APIPolish, mtopsim.Fault{Ret: []string{mtopsim.RetRiskControl}})
 	flow.center.scanAccountTasks(flow.ctx)
-	if polish := flow.gateway.CallCount(mtopsim.APIPolish); polish != 2 { // polish 是第一轮发出的擦亮请求数。
-		t.Fatalf("第一轮应在第 2 次擦亮遇风控后终止，实际请求 %d 次", polish)
+	if polish := flow.gateway.CallCount(mtopsim.APIPolish); polish != 1 { // polish 是第一轮发出的擦亮请求数。
+		t.Fatalf("第一轮应在擦亮遇风控后终止，实际请求 %d 次", polish)
 	}
 	flow.gateway.SetRiskControl(platformSellerID, true)
 	flow.gateway.ResetCalls()

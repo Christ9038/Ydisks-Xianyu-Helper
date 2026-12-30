@@ -50,8 +50,6 @@ const (
 	RetGrouponSyncLag = "GROUPON_INSTANCE_QUERY_ERROR::团购查询失败"
 	// RetCannotModifyFee 是订单暂时无法改价的标记。
 	RetCannotModifyFee = "FAIL_BIZ_CANNOT_MODIFY_FEE::暂无法修改价格，请稍后重试"
-	// RetPolishAgain 是同一商品当天重复擦亮的标记。
-	RetPolishAgain = "FAIL_BIZ_IDLEITEM_POLISH_AGAIN::宝贝已经擦亮过了"
 	// RetAlreadyRated 是重复评价买家的标记。
 	RetAlreadyRated = "FAIL_BIZ_BAD_REQUEST::您已经评价过了"
 	// RetRateNotAllowed 是订单尚未完成、不能评价的标记。
@@ -102,12 +100,14 @@ const (
 	APIRateCreate = "mtop.taobao.idle.rate.create"
 	// APIRequireFlower 向买家索要小红花（求花）。
 	APIRequireFlower = "mtop.taobao.idlemessage.red.flower"
-	// APIPolish 擦亮商品（主接口）。
+	// APISuperExposure 读取账号类型与普通账号擦亮状态。
+	APISuperExposure = "mtop.taobao.idle.super.exposure"
+	// APIShopExposure 读取鱼小铺擦亮状态。
+	APIShopExposure = "mtop.taobao.idle.shop.exposure"
+	// APIPolish 账号级一键擦亮。
 	APIPolish = "mtop.taobao.idle.item.polish"
 	// APIDownShelf 下架在售商品；只改变在售状态，不删除商品。
 	APIDownShelf = "mtop.taobao.idle.item.downshelf"
-	// APIPolishBackup 擦亮商品（备用接口）。
-	APIPolishBackup = "mtop.idle.item.polish"
 	// APIChatUser 读取会话对方资料。
 	APIChatUser = "mtop.taobao.idlemessage.pc.user.query"
 	// APIChatItemSearch 在会话中查询商品。

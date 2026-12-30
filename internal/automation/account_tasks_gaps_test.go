@@ -103,16 +103,16 @@ func TestScanAccountTasksGapBranches(t *testing.T) {
 		}
 	})
 	t.Run("擦亮遇Session失效并续期", func(t *testing.T) {
-		// client 的商品列表返回 Session 失效。
-		client := &accountTaskFlowClient{itemErr: sessionExpiredErr()}
+		// client 的状态查询返回 Session 失效。
+		client := &accountTaskFlowClient{stateErrs: []error{sessionExpiredErr()}}
 		// onlyPolish 只开启擦亮。
 		onlyPolish := due
 		onlyPolish.AutoRateEnabled = false
 		newRunner(scanGapRepo{accountTaskFlowRepository: base(), settings: []db.AccountTaskSettings{onlyPolish}}, client, accountTaskRecovererBoundary{success: true}).scanAccountTasks(ctx)
 	})
 	t.Run("擦亮普通失败记录告警", func(t *testing.T) {
-		// client 的商品列表返回普通错误。
-		client := &accountTaskFlowClient{itemErr: errors.New("平台繁忙")}
+		// client 的状态查询返回普通错误。
+		client := &accountTaskFlowClient{stateErrs: []error{errors.New("平台繁忙")}}
 		// onlyPolish 只开启擦亮。
 		onlyPolish := due
 		onlyPolish.AutoRateEnabled = false
@@ -201,8 +201,8 @@ func TestAccountTaskRunGapBranches(t *testing.T) {
 		// flow 的运行终态写入失败。
 		flow := good()
 		flow.finishErrors = []error{errors.New("终态写入失败")}
-		// client 返回一件在售商品。
-		client := &accountTaskFlowClient{itemResult: &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "i1"}}}}
+		// client 的擦亮与核实都成功。
+		client := &accountTaskFlowClient{}
 		// polish 是擦亮配置。
 		polish := db.AccountTaskSettings{CookieID: "acct", AutoPolishEnabled: true, PolishTime: "00:00"}
 		// polishErr 是每日擦亮流程在本场景下返回的错误，用于断言失败批次的收口方式。
@@ -211,8 +211,8 @@ func TestAccountTaskRunGapBranches(t *testing.T) {
 		}
 	})
 	t.Run("擦亮遇Session失效停止批次", func(t *testing.T) {
-		// client 返回一件商品，擦亮调用返回 Session 失效。
-		client := &accountTaskFlowClient{itemResult: &mtop.ItemListResult{Items: []mtop.ItemListItem{{ID: "i1"}, {ID: "i2"}}}, polishErr: sessionExpiredErr()}
+		// client 的擦亮调用返回 Session 失效。
+		client := &accountTaskFlowClient{polishErr: sessionExpiredErr()}
 		// polish 是擦亮配置。
 		polish := db.AccountTaskSettings{CookieID: "acct", AutoPolishEnabled: true, PolishTime: "00:00"}
 		// polishErr 是每日擦亮流程在本场景下返回的错误，用于断言失败批次的收口方式；summary 是账号任务流程返回的统计摘要（发现、成功、失败数量）。

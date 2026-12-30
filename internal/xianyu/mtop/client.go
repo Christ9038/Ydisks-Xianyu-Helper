@@ -106,6 +106,8 @@ type ClientImpl struct {
 	RateCreateURL                        string
 	RateListURL                          string
 	PolishItemURL                        string
+	// SuperExposureURL 与 ShopExposureURL 覆盖两个擦亮状态端点，仅供测试注入本地 HTTP 服务。
+	SuperExposureURL, ShopExposureURL string
 	// RequireFlowerURL 允许测试将求小红花请求指向本地 HTTP 服务；生产空值使用闲鱼官方端点。
 	RequireFlowerURL string
 	// DownShelfItemURL 允许测试将商品下架请求指向本地 HTTP 服务；生产空值使用闲鱼 PC 下架端点。
@@ -113,9 +115,8 @@ type ClientImpl struct {
 	// ItemEditDetailURL 允许测试将商品编辑详情读取指向本地 HTTP 服务；生产空值使用闲鱼 PC editDetail 端点。
 	ItemEditDetailURL string
 	// ItemEditURL 允许测试将商品编辑提交指向本地 HTTP 服务；生产空值使用闲鱼 PC edit 端点。
-	ItemEditURL         string
-	PolishItemBackupURL string
-	ChatUserQueryURL    string
+	ItemEditURL      string
+	ChatUserQueryURL string
 	// ChatItemSearchURL 允许测试将聊天商品查询指向本地 HTTP 服务；生产空值使用官方端点。
 	ChatItemSearchURL string
 	// Pacer 是账号级请求节拍器；为空时使用进程共享的默认节拍器，测试可注入确定性实现。
