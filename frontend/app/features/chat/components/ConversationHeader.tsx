@@ -11,6 +11,7 @@ export interface ConversationHeaderProps {
   /** 读取失败提示。 */ error: string;
   /** 当前选中的订单号。 */ selectedOrderID: string;
   /** 切换订单。 */ onSelectOrder: (orderID: string) => void;
+  /** 打开指定待发货订单的发货弹窗；缺省时不显示发货入口。 */ onShipOrder?: (order: ConversationOrder) => void;
   /** 头部最左侧的对方昵称、身份与账号状态。 */ peer: React.ReactNode;
   /** 与商品订单卡片各占一半的用户备注；没有备注入口时卡片占满整个区域。 */ note?: React.ReactNode;
 }
@@ -54,7 +55,7 @@ const OrderDetails: React.FC<{ /** 当前订单。 */ order: ConversationOrder }
 /** 会话头部：昵称、商品与订单卡片、用户备注同处一行，只有展开订单详情时才占用下方整行。
  *  换行由聊天区实际宽度决定：放不下时卡片与备注整体换到第二行，手机宽度下两者再各占一行。
  *  我方是买家时只显示商品；身份未知且没有订单时不提示订单状态。 */
-const ConversationHeader: React.FC<ConversationHeaderProps> = ({ session, data, loading, error, selectedOrderID, onSelectOrder, peer, note }) => {
+const ConversationHeader: React.FC<ConversationHeaderProps> = ({ session, data, loading, error, selectedOrderID, onSelectOrder, onShipOrder, peer, note }) => {
   // sessionKey 是当前会话的复合身份。
   const sessionKey = JSON.stringify([session.account_id, session.chat_id]);
   // expandedKey/setExpandedKey 保存展开了订单详情的会话；切换会话后键不再匹配，详情自动收起。
@@ -65,6 +66,8 @@ const ConversationHeader: React.FC<ConversationHeaderProps> = ({ session, data, 
   const orders = role === 'buyer' ? [] : data?.orders || [];
   // order 是当前选中的订单。
   const order = orders.find(/* candidate 是当前比较的订单。 */ candidate => candidate.order_id === selectedOrderID);
+  // otherPending 是选中订单无需发货时，同一买家其余的待发货订单；默认选中的可能是更早关联到本会话的已发货订单。
+  const otherPending = onShipOrder && order && order.order_status !== 'pending_ship' ? orders.filter(/* candidate 是当前判断发货状态的订单。 */ candidate => candidate.order_status === 'pending_ship') : [];
   // detailsOpen 表示当前会话的订单详情是否展开。
   const detailsOpen = Boolean(order) && expandedKey === sessionKey;
   // itemID 是会话关联商品。
@@ -105,6 +108,8 @@ const ConversationHeader: React.FC<ConversationHeaderProps> = ({ session, data, 
               <span>实付 <b className="text-slate-900">{formatYuan(order.amount)}</b></span>
               <span>{quantityLabel(order.quantity)}</span>
               {orders.length > 1 && <span title={`共 ${orders.length} 笔订单`}>{orders.length} 笔</span>}
+              {onShipOrder && order.order_status === 'pending_ship' && <button type="button" onClick={/* 对当前选中的待发货订单打开发货弹窗。 */ () => onShipOrder(order)} className="ml-auto shrink-0 rounded-md bg-sky-500 px-2.5 py-0.5 font-bold text-white transition hover:bg-sky-600">立即发货</button>}
+              {otherPending.length > 0 && <button type="button" title="切换到待发货订单" onClick={/* 切换到第一笔待发货订单，由用户核对后再发货。 */ () => onSelectOrder(otherPending[0].order_id)} className="ml-auto shrink-0 font-bold text-amber-700 hover:text-amber-800">另有 {otherPending.length} 笔待发货</button>}
             </div>}
           </div>
         </section>}

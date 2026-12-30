@@ -88,6 +88,12 @@ type Handler interface {
 	OnAccountAlert(ctx context.Context, cookieID, level, title, body string)
 }
 
+// SystemNoticeHandler 是可选的平台通知展示端口：接收不触发自动化的官方卡片和通知，只写入聊天记录供页面实时显示，绝不进入回复链。
+type SystemNoticeHandler interface {
+	// HandleSystemNotice 保存一条平台通知；会话对端须由 SystemMessagePeer 从 Raw 读取，不得使用 SenderUserID。
+	HandleSystemNotice(context.Context, ChatMessage) error
+}
+
 // MessageReadHandler 是可选的聊天已读回执端口，旧 Handler 实现不必承担该能力。
 type MessageReadHandler interface {
 	// HandleMessageRead 接收已解析且不包含凭证的平台已读事件。

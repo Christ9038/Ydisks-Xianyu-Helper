@@ -229,6 +229,7 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 	}
 	// 系统卡片和平台通知优先进入自动化中心，永远不进入 AI 回复范围。
 	if task := automation.ExtractTaskFromWS(d.cookieID, d.currentCookie(), decrypted); task != nil {
+		task.ObservedAt = observedAt
 		ctx = logging.With(ctx, slog.String("order_id", task.OrderID), slog.String("trigger", task.TriggerType))
 		if // handler 用于本次流程后续判断的handler
 		handler := d.currentHandler(); handler != nil {
@@ -251,7 +252,7 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 		// observeOutgoing 先于业务旁路执行，确保等待中的自动化发送不受数据库写入延迟影响。
 		d.observeOutgoing(*ownEcho)
 		// 未被本系统出站登记消费的新鲜自身回显来自官方客户端的人工发送，会话进入人工介入暂停窗口；判定只读写内存。
-		if d.manualTakeover.observeOwnEcho(*ownEcho, echoCreatedAt(decrypted)) {
+		if d.manualTakeover.observeOwnEcho(*ownEcho, MessageCreatedAt(decrypted)) {
 			d.logger.InfoContext(ctx, "检测到人工回复，会话进入人工介入暂停窗口", "chat_id", ownEcho.ChatID)
 			// 人工已经回答：取消尚未开始的合并等待，并顶替正在生成但未提交的 AI/Agent 回复。
 			d.cancelPendingReply(ownEcho.ChatID)
@@ -280,6 +281,18 @@ func (d *messageDispatcher) handleArrivedMessage(ctx context.Context, decrypted 
 		if !d.receiveChat(ctx, *chat) {
 			// 消息没有落库成功：撤销去重标记，平台重推同一消息时仍能补录，而不是被静默跳过。
 			d.forgetDedup(dedupMessageID(decrypted, chat))
+		}
+		return
+	}
+	// notice 是只需要在聊天页显示的平台通知；不登记去重和回复批次，落库按平台消息 ID 幂等。
+	if notice := extractSystemNotice(decrypted, d.cookieID, d.currentCookie()); notice != nil {
+		notice.ObservedAt = observedAt
+		// recorder、supported 是可选展示端口及当前处理器是否实现。
+		if recorder, supported := d.currentHandler().(SystemNoticeHandler); supported {
+			// err 是写入失败原因；失败后仍可由历史同步补齐，不影响消息循环。
+			if err := recorder.HandleSystemNotice(ctx, *notice); err != nil {
+				d.logger.WarnContext(ctx, "保存平台通知失败", "err", err, "chat_id", notice.ChatID)
+			}
 		}
 	}
 }
