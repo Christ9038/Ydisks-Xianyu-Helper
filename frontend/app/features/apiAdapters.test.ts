@@ -1363,6 +1363,30 @@ test('updateShippingRule posts every matching card action before confirm shipmen
   expect(body.actions[1].delay_seconds).toBe(0);
 } /* 测试回调验证：updateShippingRule posts every matching card action before confirm shipment。 */);
 
+test('updateShippingRule keeps confirm-after-delivery choice when editing or toggling', /* 测试回调验证停用的确认发货动作不会被编辑或启停重置。 */ async () => {
+  // variants 是会触发动作重建的发货规格；confirm 是用户停用的确认动作。
+  const variants = [{ spec_name: '', spec_value: '', card_id: 8, delivery_count: 1, enabled: true }];
+  // confirm 是保存过的停用确认动作。
+  const confirm = { action_type: 'confirm_shipment' as const, enabled: false, sort_order: 2 };
+  // cases 依次为带规格编辑、仅动作启停、没有确认动作和已启用确认动作。
+  const cases = [
+    { rule: { variants, actions: [confirm] }, want: false },
+    { rule: { actions: [{ action_type: 'send_card' as const, card_id: 8, delivery_count: 1, enabled: true }, confirm] }, want: false },
+    { rule: { variants, actions: [] }, want: true },
+    { rule: { variants, actions: [{ ...confirm, enabled: true }] }, want: true },
+  ];
+  for (const item /* item 是当前保存场景。 */ of cases) {
+    // fetchMock 捕获保存请求。
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true, id: 3 }));
+    stubContractFetch(fetchMock);
+    await updateShippingRule({ cookie_id: 'cookie-1', item_id: 'item-1', trigger_type: 'order_paid', enabled: false, ...item.rule });
+    // actions 是请求体中的动作列表，确认动作始终只有一个且排在最后。
+    const actions = JSON.parse(fetchMock.mock.calls[0][1].body).actions;
+    expect(actions.map(/* action 是请求中的动作。 */ (action: { /** action_type 是动作类型。 */ action_type: string }) => action.action_type)).toEqual(['send_card', 'confirm_shipment']);
+    expect(actions[1].enabled).toBe(item.want);
+  }
+});
+
 test('updateShippingRule serializes template custom variables as key-value strings', /* 测试回调验证自定义变量按键值表序列化。 */ async () => {
   // fetchMock 是自动化规则保存接口的网络替身。
   const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ success: true, id: 5 }));

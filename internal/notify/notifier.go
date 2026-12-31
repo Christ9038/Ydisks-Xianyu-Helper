@@ -352,7 +352,7 @@ func automationEventType(triggerType string) string {
 	switch strings.TrimSpace(triggerType) {
 	case "order_created":
 		return EventAutomationOrderCreated
-	case "order_paid", "bargain_pending":
+	case "order_paid", "bargain_pending", "agent_delivered":
 		return EventAutomationOrderPaid
 	case "buyer_reviewed":
 		return EventAutomationBuyerReviewed

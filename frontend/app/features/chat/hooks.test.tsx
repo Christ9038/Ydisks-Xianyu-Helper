@@ -5,7 +5,7 @@ import type { AccountDetail,ChatMessage,ChatSession } from './api';
 import { confirmedOutgoingMessageFromError,deleteChatSession,getAccountDetails,getAccountRuntimeStatuses,getChatMessagePage,getChatSessionPage,markChatRead,sendChatImage,sendChatLibraryImage,sendChatMessage,uncertainOutgoingMessageFromError } from './api';
 import { useChat } from './hooks';
 import { transferChatConversation } from './api';
-import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity } from './liveEvents';
+import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity,publishChatSessionOrders } from './liveEvents';
 import { requestChatAccount } from '../../../shared/browser/chatAccountTarget';
 import type { ChatDeepLink } from '../../router/routes';
 
@@ -750,6 +750,56 @@ describe('useChat', /* 当前回调处理聊天加载、分页、发送和实时
       // offlineAction 触发全局连接断开状态并保持消息列表稳定。
       () => publishChatConnectionState('offline'),
     );
+    hook.unmount();
+  });
+
+  test('评价卡片实时出现在已打开的会话，未加载会话的卡片只读本地列表', /* 当前回调验证系统卡片无需刷新页面、不计未读且不触发平台联系人刷新。 */ async () => {
+    // hook 是已打开默认会话的聊天 Hook。
+    const hook = renderHook(/* 创建被测 Hook。 */ () => useChat());
+    await waitFor(/* 等待默认会话消息加载完成。 */ () => { expect(hook.result.current.activeChatID).toBe('chat-1'); expect(hook.result.current.messagesLoading).toBe(false); });
+    // card 是买家完成评价后推送的平台卡片。
+    const card = { ...messageFixture, id: 9, message_key: 'review-card', message_type: 'system' as const, content: '[我完成了评价]', sent_at: 9 };
+    await act(/* 推送当前会话的评价卡片与订单变化。 */ async () => { publishChatLiveMessage(card); publishChatSessionOrders({ account_id: 'account-1', chat_id: 'chat-1' }); });
+    expect(hook.result.current.messages.at(-1)).toEqual(card);
+    expect(hook.result.current.activeSessions.find(/* row 是当前比较的会话。 */ row => row.chat_id === 'chat-1')?.unread_count).toBe(0);
+    getSessionPageMock.mockClear();
+    await act(/* 推送尚未加载会话的卡片。 */ async () => publishChatLiveMessage({ ...card, chat_id: 'chat-new', message_key: 'review-card-2' }));
+    await waitFor(/* 等待本地会话列表读取。 */ () => expect(getSessionPageMock).toHaveBeenCalled());
+    expect(getSessionPageMock.mock.calls.some(/* call 的第四个参数为 true 表示平台刷新。 */ call => call[3] === true)).toBe(false);
+    hook.unmount();
+  });
+
+  test('迟到的旧卡片按平台时间插入，未加载会话的卡片不会打断进行中的联系人同步', /* 当前回调验证补推卡片的位置、会话摘要与同步隔离。 */ async () => {
+    // hook 是已打开默认会话的聊天 Hook。
+    const hook = renderHook(/* 创建被测 Hook。 */ () => useChat());
+    await waitFor(/* 等待默认会话消息加载完成。 */ () => { expect(hook.result.current.activeChatID).toBe('chat-1'); expect(hook.result.current.messagesLoading).toBe(false); });
+    // reply 是较新的买家消息；card 是断线后才补推的旧付款卡片。
+    const reply = { ...messageFixture, id: 20, message_key: 'reply', sent_at: 20, content: '较新消息' };
+    // card 的平台时间早于 reply。
+    const card = { ...messageFixture, id: 21, message_key: 'late-card', message_type: 'system' as const, sent_at: 10, content: '[我已付款]' };
+    await act(/* 依次推送新消息与迟到卡片。 */ async () => { publishChatLiveMessage(reply); publishChatLiveMessage(card); });
+    expect(hook.result.current.messages.slice(-2)).toEqual([card, reply]);
+    expect(hook.result.current.activeSessions.find(/* row 是当前比较的会话。 */ row => row.chat_id === 'chat-1')?.last_message).toBe('较新消息');
+    // syncSignal 是普通新会话触发的平台同步请求信号；finish 完成该请求。
+    let syncSignal: AbortSignal | undefined;
+    // finish 返回平台同步结果。
+    let finish: ((page: Awaited<ReturnType<typeof getSessionPageMock>>) => void) | undefined;
+    getSessionPageMock.mockImplementation(/* 平台同步由测试控制完成，本地读取立即返回卡片会话。 */ (_account, _cursor, options, refresh) => {
+      if (!refresh) return Promise.resolve({ sessions: [{ ...sessionFixture, chat_id: 'chat-card', last_message_at: 30 }], has_more: false, next_cursor: undefined });
+      syncSignal = options?.signal;
+      return new Promise(/* resolve 完成平台同步。 */ resolve => { finish = resolve; });
+    });
+    await act(/* 先触发平台同步，再推送另一会话的卡片。 */ async () => {
+      publishChatLiveMessage({ ...messageFixture, chat_id: 'chat-sync', message_key: 'sync' });
+      publishChatLiveMessage({ ...card, chat_id: 'chat-card', message_key: 'card-2' });
+    });
+    await waitFor(/* 卡片会话已从本地补入。 */ () => expect(hook.result.current.activeSessions.some(/* row 是当前比较的会话。 */ row => row.chat_id === 'chat-card')).toBe(true));
+    expect(syncSignal?.aborted).toBe(false);
+    await act(/* 平台同步正常完成。 */ async () => finish?.({ sessions: [{ ...sessionFixture, chat_id: 'chat-sync', last_message_at: 40 }], has_more: false, next_cursor: undefined }));
+    expect(hook.result.current.activeSessions.some(/* row 是当前比较的会话。 */ row => row.chat_id === 'chat-sync')).toBe(true);
+    getSessionPageMock.mockRejectedValue(new Error('本地读取失败'));
+    await act(/* 本地读取失败时提示错误。 */ async () => publishChatLiveMessage({ ...card, chat_id: 'chat-fail', message_key: 'card-3' }));
+    await waitFor(/* 等待错误提示。 */ () => expect(hook.result.current.error).toBe('本地读取失败'));
     hook.unmount();
   });
 

@@ -36,6 +36,8 @@ type orderAdapterPortFake struct {
 	revokeFn func(context.Context, int64, string) error
 	// reviewGiftFn 保存补发评价赠品测试行为。
 	reviewGiftFn func(context.Context, int64, string) (orderapp.ReviewGiftOutcome, error)
+	// confirmShipmentFn 保存交付后确认发货登记测试行为。
+	confirmShipmentFn func(context.Context, int64, string) error
 	// conversationFn 保存会话订单查询测试行为。
 	conversationFn func(context.Context, orderapp.ConversationQuery) (orderapp.ConversationResult, error)
 }
@@ -43,6 +45,11 @@ type orderAdapterPortFake struct {
 // ConversationOrders 返回测试配置的会话订单结果。
 func (f orderAdapterPortFake) ConversationOrders(ctx context.Context, query orderapp.ConversationQuery) (orderapp.ConversationResult, error) {
 	return f.conversationFn(ctx, query)
+}
+
+// ConfirmShipment 返回测试配置的确认发货登记结果。
+func (f orderAdapterPortFake) ConfirmShipment(ctx context.Context, userID int64, orderID string) error {
+	return f.confirmShipmentFn(ctx, userID, orderID)
 }
 
 // SendReviewGift 返回测试配置的补发评价赠品结果。

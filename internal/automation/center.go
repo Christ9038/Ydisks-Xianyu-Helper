@@ -279,6 +279,10 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 	if task.TriggerType == "" || task.AccountID == "" {
 		return false, nil
 	}
+	if task.TriggerType == TriggerAgentDelivered {
+		// 交付后确认发货只携带订单身份，不匹配规则；必须在事实回写之前分流，避免暂停期间的旧快照覆盖订单状态。
+		return c.handleAgentDelivered(ctx, task)
+	}
 	// reviewErr 在事实回写和暂停入队前核对求评价订单，防止旧快照覆盖收件身份或已退款任务再次排队。
 	if reviewErr := c.runs.validateReviewRequestOrder(ctx, task); reviewErr != nil {
 		if settled, settleErr := c.runs.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价或订单有退款时的收口结果。

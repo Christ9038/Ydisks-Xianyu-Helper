@@ -38,6 +38,8 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
       订单分页列表 [orders:read]
   orders get <order_id>
       订单详情 [orders:read]
+* orders confirm-shipment <order_id>
+      内容已交付买家后登记闲鱼确认发货（不核实送达，由调用方保证；只排队，稍后用 orders get 查结果） [orders:ship]
   chat sessions [--account_id] [--cursor] [--stored_cursor] [--limit]
       会话列表（需要 --account_id） [chat:read]
   chat messages [--account_id] [--chat_id] [--cursor] [--before_id] [--limit]

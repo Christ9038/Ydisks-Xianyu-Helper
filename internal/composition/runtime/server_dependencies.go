@@ -244,6 +244,11 @@ func (transport ordersTransport) RevokeOwnership(ctx context.Context, userID int
 	return transport.services.OwnershipApproval.Revoke(ctx, userID, orderID)
 }
 
+// ConfirmShipment 转发交付后确认发货登记用例。
+func (transport ordersTransport) ConfirmShipment(ctx context.Context, userID int64, orderID string) error {
+	return transport.services.ConfirmShipment.ConfirmShipment(ctx, userID, orderID)
+}
+
 // SendReviewGift 转发人工补发评价赠品用例。
 func (transport ordersTransport) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
 	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)

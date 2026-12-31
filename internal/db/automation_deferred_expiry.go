@@ -53,10 +53,11 @@ func (a *AutomationRules) ExpireExhaustedDeferredTasks(ctx context.Context, limi
 	expired := make([]DeferredAutomationTask, 0, len(candidates))
 	// task 是当前待转换的任务。
 	for _, task := range candidates {
-		// res、updateErr 保存带原状态守卫的转换结果。
+		// res、updateErr 保存带原状态守卫的转换结果；确认发货结果待核对的标记必须保留，防止之后被当作普通死信重新登记。
 		res, updateErr := a.DB.ExecContext(ctx, `UPDATE automation_pending_tasks
-			SET status='dead_letter',lease_expires_at=0,error_message=?,updated_at=CURRENT_TIMESTAMP
-			WHERE id=? AND status='running' AND attempt_count=? AND lease_expires_at<?`, DeferredTaskExhaustedReason, task.ID, task.ClaimVersion, now)
+			SET status='dead_letter',lease_expires_at=0,
+			    error_message=CASE WHEN error_message LIKE ? THEN error_message ELSE ? END,updated_at=CURRENT_TIMESTAMP
+			WHERE id=? AND status='running' AND attempt_count=? AND lease_expires_at<?`, ShipmentUnverifiedMarker+"%", DeferredTaskExhaustedReason, task.ID, task.ClaimVersion, now)
 		if updateErr != nil {
 			return expired, updateErr
 		}

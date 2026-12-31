@@ -264,14 +264,14 @@ func TestManualTakeoverConcurrentAccess(t *testing.T) {
 // TestEchoCreatedAt 覆盖毫秒、秒、字符串和缺失四种创建时间格式。
 func TestEchoCreatedAt(t *testing.T) {
 	// got 是从回显帧解析出的创建时间。
-	if got := echoCreatedAt(map[string]any{"1": map[string]any{"5": float64(1786945729928)}}); !got.Equal(time.UnixMilli(1786945729928)) {
+	if got := MessageCreatedAt(map[string]any{"1": map[string]any{"5": float64(1786945729928)}}); !got.Equal(time.UnixMilli(1786945729928)) {
 		t.Fatalf("毫秒时间解析错误: %v", got)
 	}
 	// got 是从回显帧解析出的创建时间。
-	if got := echoCreatedAt(map[string]any{"1": map[string]any{"5": "1786945729"}}); !got.Equal(time.Unix(1786945729, 0)) {
+	if got := MessageCreatedAt(map[string]any{"1": map[string]any{"5": "1786945729"}}); !got.Equal(time.Unix(1786945729, 0)) {
 		t.Fatalf("秒级字符串时间解析错误: %v", got)
 	}
-	if !echoCreatedAt(map[string]any{"1": map[string]any{}}).IsZero() || !echoCreatedAt(map[string]any{"1": "x"}).IsZero() || !echoCreatedAt(map[string]any{"1": map[string]any{"5": "abc"}}).IsZero() {
+	if !MessageCreatedAt(map[string]any{"1": map[string]any{}}).IsZero() || !MessageCreatedAt(map[string]any{"1": "x"}).IsZero() || !MessageCreatedAt(map[string]any{"1": map[string]any{"5": "abc"}}).IsZero() {
 		t.Fatal("缺失或非法时间应返回零值")
 	}
 }

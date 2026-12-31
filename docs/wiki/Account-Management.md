@@ -51,7 +51,7 @@ In Edit Account, Processing Pause Duration (minutes, 0–1440; 0 means no pause)
 The three switches are independent and follow the fixed bargain-order sequence (see [Bargain Orders and Delivery Flow](Bargain-Orders-and-Delivery-Flow)):
 
 - **Auto delivery (自动发货):** master automation switch. After payment it sends the card or template messages; it never changes the Xianyu order status.
-- **Auto confirm shipping (自动确认发货):** after the card is sent, calls Xianyu's "shipped" API so the order becomes shipped. Requires Auto delivery. Turn it off for slow-fulfilment goods to avoid starting the buyer's auto-receive countdown.
+- **Auto confirm shipping (自动确认发货):** after the card is sent, calls Xianyu's "shipped" API so the order becomes shipped. Requires Auto delivery. Turn it off for slow-fulfilment goods to avoid starting the buyer's auto-receive countdown. It also decides whether shipment is confirmed when an external agent or the API delivers the content; see “Confirm shipment after an agent or the API has delivered” in [Automated Delivery and Replies](Automated-Delivery-and-Replies). That flow does not require Auto delivery.
 - **Shipping confirmation proof (确认发货凭证)** (below Auto confirm shipping): what is attached when the "shipped" API is called. Pick one:
   - **Card/template full text (卡密/模板全文)** (default): the card or delivery-template text and images the buyer actually received.
   - **Fixed text (固定文字)**: only the fixed text you enter (at most 200 characters, must not be empty); no card, template text, or images.

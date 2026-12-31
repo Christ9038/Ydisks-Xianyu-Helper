@@ -188,3 +188,42 @@ func TestRequestItemJSONShape(t *testing.T) {
 		t.Fatalf("只有标识: %s %v", withItem, err)
 	}
 }
+
+// TestDecodeResponseConfirmShipment 验证确认发货字段缺省为 false，出现时解析并清理订单号空白。
+func TestDecodeResponseConfirmShipment(t *testing.T) {
+	// plain、plainErr 是旧 Agent 不携带新字段的响应。
+	plain, plainErr := decodeResponse(strings.NewReader(`{"replies":[{"text":"好"}]}`))
+	if plainErr != nil || plain.ConfirmShipment || plain.OrderID != "" {
+		t.Fatalf("缺省字段: %+v %v", plain, plainErr)
+	}
+	// confirmed、confirmedErr 是携带确认标记的响应。
+	confirmed, confirmedErr := decodeResponse(strings.NewReader(`{"confirm_shipment":true,"order_id":" 42 "}`))
+	if confirmedErr != nil || !confirmed.ConfirmShipment || confirmed.OrderID != "42" || !confirmed.Handled {
+		t.Fatalf("确认字段: %+v %v", confirmed, confirmedErr)
+	}
+	// cases 是确认字段的各种写法；任何写法都不得使回复作废。
+	cases := []struct {
+		// fields 是响应中的确认字段；orderID 是期望的订单号。
+		fields, orderID string
+		// confirm、invalid 是期望的确认标记与格式无效标记。
+		confirm, invalid bool
+	}{
+		{`"confirm_shipment":true,"order_id":4012345678901234567`, "4012345678901234567", true, false},
+		{`"confirm_shipment":true,"order_id":null`, "", true, false},
+		{`"confirm_shipment":null,"order_id":"1"`, "", false, false},
+		{`"confirm_shipment":false,"order_id":{}`, "", false, false},
+		{`"order_id":42`, "", false, false},
+		{`"confirm_shipment":"true"`, "", false, true},
+		{`"confirm_shipment":true,"order_id":1.5`, "", false, true},
+		{`"confirm_shipment":true,"order_id":-1`, "", false, true},
+		{`"confirm_shipment":true,"order_id":["1"]`, "", false, true},
+	}
+	// tc 是当前写法。
+	for _, tc := range cases {
+		// got、err 是解析结果。
+		got, err := decodeResponse(strings.NewReader(`{"replies":[{"text":"内容"}],` + tc.fields + `}`))
+		if err != nil || len(got.Replies) != 1 || got.ConfirmShipment != tc.confirm || got.OrderID != tc.orderID || got.ConfirmShipmentInvalid != tc.invalid {
+			t.Fatalf("%s: %+v %v", tc.fields, got, err)
+		}
+	}
+}

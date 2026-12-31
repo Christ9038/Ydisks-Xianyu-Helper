@@ -426,6 +426,11 @@ func (r *ReplyService) handleItemGreeting(ctx context.Context, m ChatMessage) bo
 	if res.Text == "" && res.ImageURL == "" && res.LibraryImageID == 0 {
 		return false
 	}
+	if r.buyerHasPaidOrder(ctx, m) {
+		// 不领取一次性记录：订单发货后买家再来咨询，仍按原规则判断。
+		r.logger.InfoContext(ctx, "买家在该商品下有已付款待发货订单，跳过商品首次回复")
+		return false
+	}
 	// deliverErr 保存首次回复投递错误，仅记录日志不阻断后续回复。
 	if deliverErr := r.deliver(ctx, m, res); errors.Is(deliverErr, errOnceReplyNotClaimed) {
 		return false
@@ -434,6 +439,26 @@ func (r *ReplyService) handleItemGreeting(ctx context.Context, m ChatMessage) bo
 		return false
 	}
 	return r.delivery != nil
+}
+
+// buyerHasPaidOrder 只读本地订单，判断买家在当前商品下是否有已付款待发货的订单；
+// 查询失败、超时或无法安全匹配时返回 false，商品首次回复照常发送。
+func (r *ReplyService) buyerHasPaidOrder(ctx context.Context, m ChatMessage) bool {
+	// stages、available、err 是订单阶段摘要、事实是否可用及查询错误。
+	stages, available, err := loadOrderContext(ctx, orderFactsFinderFromStore(r.store), r.cookieID, m)
+	if err != nil {
+		r.logger.WarnContext(ctx, "读取买家订单阶段失败，商品首次回复照常发送", "err", err)
+	}
+	if !available {
+		return false
+	}
+	// stage 是当前核对的订单阶段。
+	for _, stage := range stages {
+		if stage.Stage == orderStagePaid {
+			return true
+		}
+	}
+	return false
 }
 
 // deliver 发送一条已解析的回复：图片优先，文本随后。ReplyOnce 回复使用持久化分段状态，

@@ -46,6 +46,8 @@ const (
 	ScopeItemsUnpublish = "items:unpublish"
 	// ScopeOrdersRead 允许读取当前用户的订单信息。
 	ScopeOrdersRead = "orders:read"
+	// ScopeOrdersShip 允许在外部系统交付内容后登记订单确认发货，不含手动完整发货、改价和删除。
+	ScopeOrdersShip = "orders:ship"
 	// ScopeChatRead 允许读取聊天会话、消息和买家备注。
 	ScopeChatRead = "chat:read"
 	// ScopeChatSend 允许向买家发送普通文本消息。
@@ -96,6 +98,7 @@ var supportedScopes = []string{
 	ScopeItemsPublish,
 	ScopeItemsUnpublish,
 	ScopeOrdersRead,
+	ScopeOrdersShip,
 	ScopeChatRead,
 	ScopeChatSend,
 	ScopeChatTakeover,

@@ -67,6 +67,10 @@ func TestEventAllowedWithFallbacksPreservesAutomationSubscriptions(t *testing.T)
 	if /* got 保存免拼阶段映射到的兼容自动化通知类别。 */ got := automationEventType("bargain_pending"); got != EventAutomationOrderPaid {
 		t.Fatalf("免拼阶段人工处理来源类别=%q want %q", got, EventAutomationOrderPaid)
 	}
+	// got 是交付后确认发货映射到的自动化通知类别，必须与付款发货一致。
+	if got := automationEventType("agent_delivered"); got != EventAutomationOrderPaid {
+		t.Fatalf("交付后确认发货通知类别=%q want %q", got, EventAutomationOrderPaid)
+	}
 	// cases 保存订阅配置、兼容来源和预期放行结果。
 	cases := []struct {
 		// name 是当前兼容订阅场景名称。

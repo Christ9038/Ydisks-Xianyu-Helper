@@ -319,8 +319,8 @@ export const getShippingRulesPage = async ({
   };
 }
 
-// orderAutomationActions 构建订单自动化动作。
-const orderAutomationActions = (triggerType: string, actions: AutomationAction[]) => {
+// orderAutomationActions 构建订单自动化动作；confirmEnabled 是付款规则确认发货动作的启用状态，停用表示由 Agent 或 API 交付后再确认。
+const orderAutomationActions = (triggerType: string, actions: AutomationAction[], confirmEnabled: boolean) => {
     if (triggerType !== 'order_paid') {
       return actions.map(/* 当前回调用于处理集合元素或接口响应。 */ (action, index) => ({ ...action, sort_order: action.sort_order || index + 1 }));
     }
@@ -333,7 +333,7 @@ const orderAutomationActions = (triggerType: string, actions: AutomationAction[]
     return [
       ...deliveryActions,
       ...others.map(/* 当前回调用于处理集合元素或接口响应。 */ (action, index) => ({ ...action, sort_order: deliveryActions.length + index + 1 })),
-      { action_type: 'confirm_shipment' as const, enabled: true, sort_order: deliveryActions.length + others.length + 1 },
+      { action_type: 'confirm_shipment' as const, enabled: confirmEnabled, sort_order: deliveryActions.length + others.length + 1 },
     ];
 };
 
@@ -383,7 +383,9 @@ export const updateShippingRule = async (rule: Partial<ShippingRule>): Promise<O
           sort_order: 1,
         }]);
     // actions 动作列表，用于当前 API 处理流程。
-    const actions = orderAutomationActions(triggerType, baseActions);
+    // confirmEnabled 沿用规则原有选择：多规格保存会重建动作，必须从 rule.actions 读取；没有确认动作时默认启用。
+    const confirmEnabled = !(rule.actions || []).some(/* action 是规则原有动作。 */ action => action.action_type === 'confirm_shipment' && action.enabled === false);
+    const actions = orderAutomationActions(triggerType, baseActions, confirmEnabled);
     // payload 请求载荷，用于当前 API 处理流程。
     const payload: AutomationRuleRequestPayload = {
         cookie_id: rule.cookie_id || '',

@@ -26,6 +26,8 @@ const (
 	TriggerOrderCompleted = "order_completed"
 	// TriggerBargainPending 表示砍价“我已小刀，待刀成”系统阶段；它不是用户可配置规则触发器。
 	TriggerBargainPending = "bargain_pending"
+	// TriggerAgentDelivered 表示外部 Agent 或 API 已向买家交付内容并请求确认发货；它不是用户可配置规则触发器。
+	TriggerAgentDelivered = "agent_delivered"
 	TriggerBuyerReviewed  = "buyer_reviewed"
 	// TriggerRefundRequested 表示买家在聊天中发起退款申请的系统卡片；它不进入规则匹配，只触发 API 卡退款回调。
 	TriggerRefundRequested      = "refund_requested"
@@ -85,6 +87,8 @@ type Task struct {
 	// 不能把数字游标应用到管理员后来修改过的规则上。
 	ActionPlan []db.AutomationAction
 	Raw        map[string]any
+	// ObservedAt 是引擎接收该帧的 Unix 毫秒时间，只用于判断卡片与用户删除会话的先后，不随延期任务持久化。
+	ObservedAt int64 `json:"-"`
 }
 
 // OrderDetail 是自动化中心执行交易类任务前需要补齐的订单事实。
@@ -345,6 +349,20 @@ func hasSystemBizTag(raw string) bool {
 // isSystemEvent 判断当前交易事件是否具备系统消息语义；未知方向的旧报文保留兼容，不在此处拒绝。
 func isSystemEvent(fields rawFields) bool {
 	return fields.simplified || fields.messageDirection == "1" || fields.contentType == "6" || fields.systemBiz
+}
+
+// HasPlatformCardEvidence 判断 raw 是否带有平台卡片的协议证据；仅凭文案命中的旧格式帧可能是买家手写消息，不能当作系统卡片展示。
+func HasPlatformCardEvidence(raw map[string]any) bool {
+	// f 是已解析的交易字段；updateKey 是只有平台交易卡片携带的业务键。
+	f := fieldsFromRaw(raw)
+	if isSystemEvent(f) || strings.TrimSpace(f.updateKey) != "" {
+		return true
+	}
+	switch strings.TrimSpace(f.contentType) {
+	case "14", "25", "26":
+		return true
+	}
+	return false
 }
 
 // extractCardSignals 从交易卡片 JSON 中提取内层标题和按钮文案；返回值仅用于系统事件识别，不读取普通聊天正文。

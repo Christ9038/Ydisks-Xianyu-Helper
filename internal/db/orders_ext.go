@@ -291,37 +291,19 @@ type OrderStageFacts struct {
 // itemID 为空，或 buyerID 与 chatID 同时为空时返回空结果，避免跨商品或跨买家串单；
 // 买家标识同时匹配裸值与 @goofish 后缀，订单缺少买家标识时才退回按会话匹配。limit 非正或超过上限时取上限。
 func (o *Orders) RecentStageFactsForBuyer(ctx context.Context, cookieID, chatID, buyerID, itemID string, limit int) ([]OrderStageFacts, error) {
-	// accountID 是经过空白清理的账号标识，限制订单归属范围。
-	accountID := strings.TrimSpace(cookieID)
-	// productID 是必需的商品约束，防止把买家其他商品的订单当成当前咨询商品的订单。
-	productID := strings.TrimSpace(itemID)
-	// sessionID 是去除协议后缀的会话标识，兼容订单表历史存储格式。
-	sessionID := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(chatID), "@goofish"))
-	// normalizedBuyerID 是去除协议后缀的买家标识，用于兼容裸值和带后缀值。
-	normalizedBuyerID := strings.TrimSuffix(strings.TrimSpace(buyerID), "@goofish")
-	if accountID == "" || productID == "" || (normalizedBuyerID == "" && sessionID == "") {
+	// where、args、ok 是账号、商品与买家身份条件、绑定参数以及是否足以安全匹配。
+	where, args, ok := buyerItemOrderFilter(cookieID, chatID, buyerID, itemID)
+	if !ok {
 		return nil, nil
 	}
 	if limit <= 0 || limit > maxOrderStageFacts {
 		limit = maxOrderStageFacts
 	}
-	// identity 保存买家身份条件的各个分支，分支之间为“或”关系。
-	var identity []string
-	// args 保存 where 条件对应的绑定参数。
-	args := []any{accountID, productID}
-	if normalizedBuyerID != "" {
-		identity = append(identity, "buyer_id IN (?,?)")
-		args = append(args, normalizedBuyerID, normalizedBuyerID+"@goofish")
-	}
-	if sessionID != "" {
-		identity = append(identity, "(COALESCE(buyer_id,'')='' AND chat_id IN (?,?))")
-		args = append(args, sessionID, sessionID+"@goofish")
-	}
 	// query 保存按创建时间和订单号倒序读取非敏感阶段列的 SQL；limit 已被钳制为小整数常量范围。
 	query := fmt.Sprintf(`SELECT COALESCE(order_status,''), COALESCE(paid_at,''), COALESCE(shipped_at,''), COALESCE(completed_at,''),
 		COALESCE(system_shipped,0), COALESCE(quantity,''), COALESCE(spec_name,''), COALESCE(spec_value,''), created_at
-		FROM orders WHERE cookie_id=? AND item_id=? AND deleted_at IS NULL AND (%s)
-		ORDER BY created_at DESC, order_id DESC LIMIT %d`, strings.Join(identity, " OR "), limit)
+		FROM orders WHERE %s
+		ORDER BY created_at DESC, order_id DESC LIMIT %d`, where, limit)
 	// rows、err 保存候选订单游标及查询错误。
 	rows, err := o.DB.QueryContext(ctx, query, args...)
 	if err != nil {
