@@ -645,3 +645,65 @@ func TestAverageCentsRoundsHalfUpAndGuardsZero(t *testing.T) {
 		t.Fatal("平均分值计算异常")
 	}
 }
+
+// TestSalesStatsSplitsRefundedCompletedOrders 验证已完成订单按已退金额拆分：部分退款扣减销售额，全额退款不再计入销售单数与成本，金额未知时不扣减。
+func TestSalesStatsSplitsRefundedCompletedOrders(t *testing.T) {
+	// cases 逐一覆盖单笔订单的退款情形，金额单位为元，退款入参单位为分。
+	cases := []struct {
+		// name 是场景名，amount、status 是订单实付金额与状态。
+		name, amount, status string
+		// refunded 是已退金额（分）。
+		refunded int64
+		// sales、received、refund、cost 是期望的销售额、已收货款、退货货款与成本。
+		sales, received, refund, cost float64
+		// salesOrders、refundOrders 是期望的销售单数与退款单数。
+		salesOrders, refundOrders int
+	}{
+		{name: "部分退款", amount: "100", status: "completed", refunded: 3550, sales: 64.5, received: 64.5, refund: 35.5, cost: 3, salesOrders: 1, refundOrders: 1},
+		{name: "全额退款", amount: "100", status: "4", refunded: 10000, refund: 100, refundOrders: 1},
+		{name: "退款超过实付", amount: "100", status: "completed", refunded: 20000, refund: 100, refundOrders: 1},
+		{name: "金额未知", amount: "100", status: "completed", sales: 100, received: 100, cost: 3, salesOrders: 1},
+		{name: "手动取消", amount: "100", status: "cancelled", refunded: 3550, refund: 100, refundOrders: 1},
+	}
+	// testCase 是当前验证的退款情形。
+	for _, testCase := range cases {
+		// repository 只含当前订单及其 3 元卡密成本。
+		repository := &analyticsRepositoryFake{
+			salesDaily: []SalesDailyRecord{{OrderID: "o", Amount: testCase.amount, Status: testCase.status, CreatedAt: "2026-06-28 01:00:00", AccountID: "a", RefundedCents: testCase.refunded}},
+			saleCosts:  map[string]int64{"o": 300},
+		}
+		// result、err 是销售统计结果和错误。
+		result, err := NewService(repository).SalesStats(context.Background(), Query{UserID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.SalesAmount != testCase.sales || result.ReceivedAmount != testCase.received || result.RefundedAmount != testCase.refund || result.CostAmount != testCase.cost {
+			t.Errorf("%s 金额异常: %+v", testCase.name, result)
+		}
+		if result.SalesOrders != testCase.salesOrders || result.ReceivedOrders != testCase.salesOrders || result.RefundedOrders != testCase.refundOrders {
+			t.Errorf("%s 单数异常: %+v", testCase.name, result)
+		}
+		// day、accountDay 是按日与按账号明细，必须与总计使用同一口径，且订单只计一次。
+		day, accountDay := result.Daily[0], result.Accounts[0].Daily[0]
+		if day.OrderCount != 1 || day.SalesAmount != testCase.sales || day.RefundedAmount != testCase.refund || accountDay.Amount != testCase.sales || accountDay.RefundedAmount != testCase.refund {
+			t.Errorf("%s 明细与总计不一致: day=%+v account=%+v", testCase.name, day, accountDay)
+		}
+	}
+}
+
+// TestOrderAnalyticsDailyDeductsRefund 验证仪表盘按日营收扣除已退金额，订单数不变。
+func TestOrderAnalyticsDailyDeductsRefund(t *testing.T) {
+	// repository 含一笔部分退款与一笔全额退款的订单。
+	repository := &analyticsRepositoryFake{daily: []DailyRecord{
+		{OrderID: "part", Amount: "100", CreatedAt: "2026-06-28 01:00:00", RefundedCents: 3550},
+		{OrderID: "full", Amount: "20", CreatedAt: "2026-06-28 02:00:00", RefundedCents: 9999},
+	}}
+	// result、err 是订单分析结果和错误。
+	result, err := NewService(repository).OrderAnalytics(context.Background(), Query{UserID: 1, Location: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.DailyStats) != 1 || result.DailyStats[0].Amount != 64.5 || result.DailyStats[0].OrderCount != 2 {
+		t.Fatalf("按日营收异常: %+v", result.DailyStats)
+	}
+}

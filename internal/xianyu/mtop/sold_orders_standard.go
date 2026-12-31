@@ -302,8 +302,10 @@ func parseStandardSoldOrder(raw json.RawMessage) (SoldOrder, bool) {
 	rawStatus := strings.TrimSpace(mtopString(item["orderStatus"]))
 	// statusMsg 是平台状态文案，用于兜底状态与退款识别。
 	statusMsg := strings.TrimSpace(mtopString(item["orderStatusMsg"]))
-	// inRefund 表示订单处于退款中；交易已关闭或文案为“退款成功”说明退款已经结束，即使标记未清除也不能再当成退款中。
-	inRefund := rawStatus != "6" && !strings.Contains(statusMsg, "退款成功") &&
+	// hasRefund 表示交易成功后退款已经完成，订单仍按交易成功处理。
+	hasRefund := rawStatus == "4" && isCompletedWithRefundTitle(statusMsg)
+	// inRefund 表示订单处于退款中；交易已关闭、文案为“退款成功”或“交易成功，有退款”说明退款已经结束，即使标记未清除也不能再当成退款中。
+	inRefund := rawStatus != "6" && !hasRefund && !strings.Contains(statusMsg, "退款成功") &&
 		(mtopBool(item["fastRefund"]) || strings.Contains(statusMsg, "退款"))
 	// status 是归一化到本地订单状态机的状态。
 	status := normalizeStandardSoldOrderStatus(rawStatus, statusMsg, inRefund)
@@ -346,6 +348,7 @@ func parseStandardSoldOrder(raw json.RawMessage) (SoldOrder, bool) {
 		ReceiverCity:   receiverCity,
 		IsBargain:      isBargain,
 		PlatformStatus: rawStatus,
+		HasRefund:      hasRefund,
 	}, true
 }
 

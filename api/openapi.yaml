@@ -12933,6 +12933,8 @@ components:
         receiver_city: {type: string}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        has_refund: {type: boolean, description: 平台标注交易成功后有退款；订单状态仍为已完成}
+        refunded_amount: {type: string, description: 已退金额（元）；没有退款或平台未给出金额时省略}
         ownership_approval: {$ref: '#/components/schemas/OrderOwnershipApproval'}
     OrderOwnershipApproval:
       type: object

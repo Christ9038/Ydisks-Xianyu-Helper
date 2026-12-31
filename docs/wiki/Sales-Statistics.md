@@ -10,15 +10,17 @@ Today, Yesterday, Last 3 days, Last 7 days, Last 30 days, All, or a custom date 
 
 ## Metrics
 
-Three figures are shown side by side and are **not netted against each other**:
+Three figures are shown side by side:
 
 | Metric | Definition |
 | --- | --- |
-| Sales amount (CNY) | Orders with status shipped + completed |
-| Received payment (CNY) | Orders with status completed |
-| Refunded payment (CNY) | Orders with status cancelled (a cancelled order is treated as refunded) |
+| Sales amount (CNY) | Orders with status shipped + completed, less any amount refunded on them |
+| Received payment (CNY) | Orders with status completed, less any amount refunded on them |
+| Refunded payment (CNY) | Orders with status cancelled (a cancelled order is treated as refunded), plus the amount refunded on other orders |
 
-A second row shows **Total cost (CNY)** and **Gross profit (CNY)**. Total cost adds up the cost of the cards sent for orders counted in sales, using each card group's **unit cost at the time the card was sent** (see [Card Inventory](Card-Inventory#unit-cost)); refunded orders are not included. Only batch-data and API cards record a cost; text and image cards and orders without a cost count as zero cost. Missing or wrong costs can be added or corrected in the inventory records of [Card Inventory](Card-Inventory), and the statistics follow. Gross profit = sales amount − total cost. The hint under Total cost shows how many orders carried a cost.
+An order refunded after completion is split by the refunded amount. For example, with ¥100 paid and ¥35.50 refunded, sales and received payment each count ¥64.50 and refunded payment counts ¥35.50. A fully refunded order counts only as refunded payment and is not counted as a sale. When the refunded amount is unknown nothing is deducted; click Sync Order on that order in [Orders](Orders) to get it.
+
+A second row shows **Total cost (CNY)** and **Gross profit (CNY)**. Total cost adds up the cost of the cards sent for orders counted in sales, using each card group's **unit cost at the time the card was sent** (see [Card Inventory](Card-Inventory#unit-cost)); cancelled and fully refunded orders are not included. Only batch-data and API cards record a cost; text and image cards and orders without a cost count as zero cost. Missing or wrong costs can be added or corrected in the inventory records of [Card Inventory](Card-Inventory), and the statistics follow. Gross profit = sales amount − total cost. The hint under Total cost shows how many orders carried a cost.
 
 Below the cards you get a **daily trend chart** and a **daily detail table** (order count, sales, received, refunded). The empty state means no shipped, completed or cancelled orders exist in the range.
 

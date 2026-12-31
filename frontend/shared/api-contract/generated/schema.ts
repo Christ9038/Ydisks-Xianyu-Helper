@@ -4815,6 +4815,10 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at?: string;
+            /** @description 平台标注交易成功后有退款；订单状态仍为已完成 */
+            has_refund?: boolean;
+            /** @description 已退金额（元）；没有退款或平台未给出金额时省略 */
+            refunded_amount?: string;
             ownership_approval?: components["schemas"]["OrderOwnershipApproval"];
         };
         /** @description 待执行的错绑订单改挂确认；只在订单详情中返回。 */

@@ -82,7 +82,7 @@ func (r *OrderRefundNotices) Save(ctx context.Context, notice OrderRefundNotice)
 	return err
 }
 
-// ListPendingConfirmed 返回待补发、且订单已同步到同一账号并处于退款中或已取消的登记键，最早的在前，最多 limit 条；
+// ListPendingConfirmed 返回待补发、且订单已同步到同一账号并处于退款中、已取消或已标注退款的登记键，最早的在前，最多 limit 条；
 // 只填充 CookieID 与 OrderID。
 func (r *OrderRefundNotices) ListPendingConfirmed(ctx context.Context, limit int) ([]OrderRefundNotice, error) {
 	// args 是订单状态取值与条数上限。
@@ -96,7 +96,7 @@ func (r *OrderRefundNotices) ListPendingConfirmed(ctx context.Context, limit int
 	// rows、err 是查询结果与错误。
 	rows, err := r.DB.QueryContext(ctx, `SELECT n.cookie_id,n.order_id FROM order_refund_notices n
 		JOIN orders o ON o.order_id=n.order_id AND o.cookie_id=n.cookie_id
-		WHERE n.pending_at>0 AND o.order_status IN (`+placeholders+`) ORDER BY n.pending_at,n.order_id LIMIT ?`, append(args, limit)...)
+		WHERE n.pending_at>0 AND (o.order_status IN (`+placeholders+`) OR o.has_refund=1) ORDER BY n.pending_at,n.order_id LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

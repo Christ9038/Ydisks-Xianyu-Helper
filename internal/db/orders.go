@@ -56,6 +56,11 @@ type Order struct {
 	ReviewRequestCount  int
 	CreatedAt           string
 	UpdatedAt           string
+	// HasRefund 表示平台标注交易成功后有退款；RefundedCents 是已退金额（分），HasRefund 为真而金额为 0 表示平台未给出金额。
+	HasRefund     bool
+	RefundedCents int64
+	// CancelledByUser 表示当前“已取消”由用户手动修改，而不是订单同步写入。
+	CancelledByUser bool
 }
 
 // Orders 订单操作。
@@ -117,6 +122,11 @@ func patchOrder(ctx context.Context, execer sqlExecer, orderID string, patch Ord
 			set = append(set, column+"=?")
 			args = append(args, *value)
 		}
+	}
+	if patch.OrderStatus != nil {
+		// assignment、statusArgs 维护手动取消标记，必须先于 order_status 赋值。
+		assignment, statusArgs := cancelledByUserPatch(*patch.OrderStatus)
+		set, args = append(set, assignment), append(args, statusArgs...)
 	}
 	addString("order_status", patch.OrderStatus)
 	addString("item_id", patch.ItemID)
@@ -305,19 +315,21 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 	_, inTx := execer.(*sql.Tx)
 	for // attempt 是本次有界 CAS 尝试序号，最后一次失败不再退避。
 	attempt := 0; attempt < maxOrderUpsertRetries; attempt++ {
+		// refundFacts 是本地已保存的退款相关事实。
+		var refundFacts storedRefundFacts
 		// existingCookie、existingStatus、deletedAt、existingCompletedAt 保存当前归属、阶段、软删除标记与已有确认收货时间。
 		var existingCookie, existingStatus, deletedAt, existingCompletedAt sql.NullString
 		// version 是读取快照的版本，必须与实际 UPDATE 时的版本匹配。
 		var version int
 		// snapshotQuery 读取当前归属与版本；MySQL 可重复读事务的普通读取始终返回旧快照，
 		// 冲突重试必须改用加锁读取才能看到并发提交后的最新版本。
-		snapshotQuery := `SELECT cookie_id,order_status,version,deleted_at,COALESCE(completed_at,'') FROM orders WHERE order_id=?`
+		snapshotQuery := `SELECT cookie_id,order_status,version,deleted_at,COALESCE(completed_at,''),COALESCE(amount,''),has_refund,cancelled_by_user FROM orders WHERE order_id=?`
 		if attempt > 0 && inTx && dialect == DialectMySQL {
 			snapshotQuery += ` FOR UPDATE`
 		}
 		if // err 保存占位插入后的快照读取失败，失败时不执行猜测性更新。
 		err := execer.QueryRowContext(ctx, snapshotQuery, orderID).
-			Scan(&existingCookie, &existingStatus, &version, &deletedAt, &existingCompletedAt); err != nil {
+			Scan(&existingCookie, &existingStatus, &version, &deletedAt, &existingCompletedAt, &refundFacts.amount, &refundFacts.hasRefund, &refundFacts.cancelledByUser); err != nil {
 			return nil, err
 		}
 		if opts.CookieID != "" && existingCookie.Valid && existingCookie.String != "" && existingCookie.String != opts.CookieID {
@@ -329,6 +341,8 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 		if current.OrderStatus != "" && !shouldUpdateOrderStatus(existingStatus.String, current.OrderStatus, current.PlatformSnapshot) {
 			current.OrderStatus = ""
 		}
+		refundFacts.status = existingStatus.String
+		current = protectRefundFacts(refundFacts, current)
 		// 列表同步带来的确认收货时间只用于补记刚漏掉的确认收货事件，其余一律丢弃，避免历史订单进入自动化。
 		if current.CompletedAt != "" && !shouldBackfillCompletedAt(existingStatus.String, existingCompletedAt.String, current, time.Now()) {
 			current.CompletedAt = ""
@@ -368,6 +382,8 @@ func upsertOrder(ctx context.Context, execer sqlQueryExecer, dialect Dialect, or
 				Amount:    current.Amount,
 				Quantity:  current.Quantity,
 				Version:   version + 1,
+				// 只有本次写入首次带来退款标记才算新的退款事实。
+				RefundRecorded: current.HasRefund && refundFacts.hasRefund == 0,
 			}, nil
 		}
 		if attempt+1 < maxOrderUpsertRetries {
@@ -449,6 +465,11 @@ func orderUpsertAssignments(opts OrderUpsertOpts) ([]string, []any) {
 	if opts.IsBargain != nil {
 		add("is_bargain", boolToInt(*opts.IsBargain), true)
 	}
+	// 退款标记只增不减；列表同步不带金额时保留已保存的金额，详情读不出唯一金额时改为未知。
+	add("has_refund", 1, opts.HasRefund)
+	add("refunded_cents", opts.RefundedCents, opts.HasRefund && (opts.RefundedCents > 0 || opts.RefundAmountRead))
+	// 订单离开“已取消”后手动取消标记失效，之后由同步写入的取消不得沿用。
+	add("cancelled_by_user", 0, opts.OrderStatus != "" && NormalizeOrderStatus(opts.OrderStatus) != "cancelled")
 	add("chat_id", opts.ChatID, opts.ChatID != "")
 	add("item_id", opts.ItemID, opts.ItemID != "")
 	add("buyer_id", opts.BuyerID, opts.BuyerID != "")
@@ -548,6 +569,11 @@ type OrderUpsertOpts struct {
 	// PlatformSnapshot 表示 OrderStatus 是刚从闲鱼订单列表或详情读取的平台当前状态，而非可能迟到的事件推断；
 	// 只有平台快照能把“退款中”恢复为“待发货”或改写已取消订单，规则见 shouldUpdateOrderStatus。
 	PlatformSnapshot bool
+	// HasRefund 表示平台标注交易成功后有退款；RefundedCents 是已退金额（分），0 表示平台未给出金额。
+	HasRefund     bool
+	RefundedCents int64
+	// RefundAmountRead 表示退款信息来自订单详情，此时金额 0 是“平台未给出唯一金额”，应清除旧金额；列表同步不提供金额，必须为 false。
+	RefundAmountRead bool
 }
 
 // maxOrderBatchLookupSize 限制批量订单查询的 IN 参数数量，兼容 SQLite 参数上限。
@@ -606,7 +632,7 @@ func (o *Orders) findByIDs(ctx context.Context, accountFilter *string, orderIDs 
 		}
 		// query 保存当前批量订单查询 SQL。
 		query := `SELECT order_id,item_id,buyer_id,quantity,amount,order_status,cookie_id,is_bargain,
-		        receiver_name,receiver_phone,receiver_address,receiver_city,created_at
+		        receiver_name,receiver_phone,receiver_address,receiver_city,created_at,has_refund,refunded_cents,cancelled_by_user
 		 FROM orders WHERE order_id IN (` + strings.Join(placeholders, ",") + `) AND deleted_at IS NULL`
 		if accountFilter != nil {
 			query += ` AND cookie_id=?`
@@ -621,15 +647,19 @@ func (o *Orders) findByIDs(ctx context.Context, accountFilter *string, orderIDs 
 		for rows.Next() {
 			// orderIDValue、itemID、buyerID、quantity、amount、status、cookieID、receiverName、receiverPhone、receiverAddr、receiverCity、createdAt 保存可空订单文本字段。
 			var orderIDValue, itemID, buyerID, quantity, amount, status, cookieID, receiverName, receiverPhone, receiverAddr, receiverCity, createdAt sql.NullString
+			// refundedCents 是已退金额（分）。
+			var refundedCents int64
+			// hasRefund、cancelledByUser 是退款标记与手动取消标记的数据库整数值，非零为真。
+			var hasRefund, cancelledByUser int
 			// isBargain 保存当前订单砍价标记。
 			var isBargain sql.NullInt64
 			// scanErr 保存当前订单行扫描错误。
-			if scanErr := rows.Scan(&orderIDValue, &itemID, &buyerID, &quantity, &amount, &status, &cookieID, &isBargain, &receiverName, &receiverPhone, &receiverAddr, &receiverCity, &createdAt); scanErr != nil {
+			if scanErr := rows.Scan(&orderIDValue, &itemID, &buyerID, &quantity, &amount, &status, &cookieID, &isBargain, &receiverName, &receiverPhone, &receiverAddr, &receiverCity, &createdAt, &hasRefund, &refundedCents, &cancelledByUser); scanErr != nil {
 				_ = rows.Close()
 				return nil, scanErr
 			}
 			// rowOrder 保存当前结果集扫描出的订单。
-			rowOrder := &Order{OrderID: orderIDValue.String, ItemID: itemID.String, BuyerID: buyerID.String, Quantity: quantity.String, Amount: amount.String, OrderStatus: status.String, CookieID: cookieID.String, IsBargain: int(isBargain.Int64), ReceiverName: receiverName.String, ReceiverPhone: receiverPhone.String, ReceiverAddr: receiverAddr.String, ReceiverCity: receiverCity.String, CreatedAt: createdAt.String}
+			rowOrder := &Order{OrderID: orderIDValue.String, ItemID: itemID.String, BuyerID: buyerID.String, Quantity: quantity.String, Amount: amount.String, OrderStatus: status.String, CookieID: cookieID.String, IsBargain: int(isBargain.Int64), ReceiverName: receiverName.String, ReceiverPhone: receiverPhone.String, ReceiverAddr: receiverAddr.String, ReceiverCity: receiverCity.String, CreatedAt: createdAt.String, HasRefund: hasRefund != 0, RefundedCents: refundedCents, CancelledByUser: cancelledByUser != 0}
 			result[rowOrder.OrderID] = rowOrder
 		}
 		// rowsErr 保存当前批量订单结果集遍历错误。
@@ -646,8 +676,8 @@ func (o *Orders) findByIDs(ctx context.Context, accountFilter *string, orderIDs 
 func (o *Orders) Get(ctx context.Context, orderID string) (*Order, error) {
 	// ord 用于本次流程后续判断的ord
 	var ord Order
-	// isBargain、version、sysShipped 用于本次流程后续判断的isBargain、version、sysShipped
-	var isBargain, version, sysShipped int
+	// isBargain、version、sysShipped、hasRefund、cancelledByUser 是砍价标记、乐观锁版本、系统发货标记、退款标记与手动取消标记的数据库整数值。
+	var isBargain, version, sysShipped, hasRefund, cancelledByUser int
 	// itemID、buyerID、specName、specValue、qty、amount、status、cookieID、receiverName、receiverPhone、receiverAddr、receiverCity、chatID、paidAt、shippedAt、completedAt、buyerReviewedAt、lastReviewRequestAt、createdAt、updatedAt 保存商品ID、buyerID、specName、specValue、qty、amount、status、cookieID、receiverName、receiverPhone、receiverAddr、receiverCity、chatID、paidAt、shippedAt、completedAt、buyerReviewedAt、lastReview请求At、createdAt、updatedAt，供当前处理流程使用
 	var itemID, buyerID, specName, specValue, qty, amount, status, cookieID, receiverName, receiverPhone, receiverAddr, receiverCity, chatID, paidAt, shippedAt, completedAt, buyerReviewedAt, lastReviewRequestAt, createdAt, updatedAt sql.NullString
 	// err 用于本次流程后续判断的err
@@ -657,12 +687,13 @@ func (o *Orders) Get(ctx context.Context, orderID string) (*Order, error) {
 		        receiver_city, version, chat_id, system_shipped,
 		        COALESCE(paid_at,''),COALESCE(shipped_at,''),COALESCE(completed_at,''),
 		        COALESCE(buyer_reviewed_at,''),COALESCE(last_review_request_at,''),review_request_count,
-		        created_at, updated_at
+		        created_at, updated_at, has_refund, refunded_cents, cancelled_by_user
 		 FROM orders WHERE order_id=? AND deleted_at IS NULL`, orderID).Scan(
 		&ord.OrderID, &itemID, &buyerID, &specName, &specValue, &qty, &amount,
 		&status, &cookieID, &isBargain, &receiverName, &receiverPhone, &receiverAddr,
 		&receiverCity, &version, &chatID, &sysShipped, &paidAt, &shippedAt, &completedAt,
-		&buyerReviewedAt, &lastReviewRequestAt, &ord.ReviewRequestCount, &createdAt, &updatedAt)
+		&buyerReviewedAt, &lastReviewRequestAt, &ord.ReviewRequestCount, &createdAt, &updatedAt,
+		&hasRefund, &ord.RefundedCents, &cancelledByUser)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -692,6 +723,8 @@ func (o *Orders) Get(ctx context.Context, orderID string) (*Order, error) {
 	ord.LastReviewRequestAt = lastReviewRequestAt.String
 	ord.CreatedAt = createdAt.String
 	ord.UpdatedAt = updatedAt.String
+	ord.HasRefund = hasRefund != 0
+	ord.CancelledByUser = cancelledByUser != 0
 	return &ord, nil
 }
 

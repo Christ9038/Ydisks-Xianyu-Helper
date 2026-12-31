@@ -794,3 +794,26 @@ func TestSecurityUnparsableBlockIsRecognized(t *testing.T) {
 		}
 	}
 }
+
+// TestOrderDetailReportsRefundAfterCompletion 验证交易成功后退款的订单经真实客户端读出退款标记和金额，状态码仍为交易成功。
+func TestOrderDetailReportsRefundAfterCompletion(t *testing.T) {
+	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+	gateway, client, cookie := newSellerGateway(t)
+	// orderID 是买家已确认收货的订单。
+	orderID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: gateway.AddItem(sellerID, "视频会员月卡", "100.00", false), BuyerID: buyerID, Amount: "100.00"})
+	gateway.PayOrder(orderID)
+	// ok、consignErr 是确认发货结果与错误，买家收货前必须先发货。
+	if ok, _, _, consignErr := client.ConsignContext(context.Background(), cookie, orderID); consignErr != nil || !ok {
+		t.Fatalf("确认发货失败: ok=%v err=%v", ok, consignErr)
+	}
+	gateway.ConfirmReceipt(orderID)
+	// refunded 依次为没有退款与部分退款的金额。
+	for _, refunded := range []string{"", "35.50"} {
+		gateway.SetOrderRefunded(orderID, refunded)
+		// detail、err 是真实客户端解析出的订单详情与错误。
+		detail, err := client.FetchOrderDetail(context.Background(), cookie, orderID)
+		if err != nil || detail.OrderStatus != "4" || detail.HasRefund != (refunded != "") || detail.RefundAmount != refunded || detail.Amount != "100.00" {
+			t.Fatalf("refunded=%q detail=%+v err=%v", refunded, detail, err)
+		}
+	}
+}

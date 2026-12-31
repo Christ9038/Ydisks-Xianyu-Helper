@@ -228,12 +228,21 @@ func (g *Gateway) handleOrderDetail(acct *account, data map[string]any) ([]strin
 		}
 		itemInfo["skuProperties"] = properties
 	}
+	// components 是详情页组件，已退款订单另带状态说明组件。
+	components := []any{map[string]any{"render": "orderInfoVO", "data": map[string]any{
+		"itemInfo":  itemInfo,
+		"priceInfo": map[string]any{"amount": map[string]any{"value": order.Amount}},
+	}}}
+	if order.RefundedAmount != "" {
+		components = append(components, map[string]any{"render": "orderStatusVO", "data": map[string]any{
+			"orderStatusInfo": map[string]any{"title": order.statusTitle(), "descRichText": []any{
+				map[string]any{"text": "￥" + order.RefundedAmount}, map[string]any{"text": "退款已退回买家"},
+			}},
+		}})
+	}
 	return success(map[string]any{
-		"utArgs": map[string]any{"orderStatus": order.Status.detailCode(), "orderId": order.ID},
-		"components": []any{map[string]any{"render": "orderInfoVO", "data": map[string]any{
-			"itemInfo":  itemInfo,
-			"priceInfo": map[string]any{"amount": map[string]any{"value": order.Amount}},
-		}}},
+		"utArgs":     map[string]any{"orderStatus": order.Status.detailCode(), "orderId": order.ID, "orderMainTitle": order.statusTitle()},
+		"components": components,
 	})
 }
 

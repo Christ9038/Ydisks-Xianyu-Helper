@@ -5,6 +5,7 @@ import { formatLocalDateTime } from '../../../../dateTime';
 import type { OrderStatus } from '../api';
 import { DeliveredCardsSection } from '../components/DeliveredCardsSection';
 import { OrderFilterBar } from '../components/OrderFilterBar';
+import { RefundTag } from '../components/RefundTag';
 import { OrderShipDialog } from '../components/OrderShipDialog';
 import { useOrderQuery } from '../hooks';
 import { useOrderActions } from '../orderActions';
@@ -194,6 +195,7 @@ const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: Ownership
                   </td>
                   <td className="px-3 text-right lg:table-cell lg:px-6 lg:py-5 lg:text-left">
                     <StatusBadge status={order.status} />
+                    <RefundTag hasRefund={order.has_refund} amount={order.refunded_amount} />
                   </td>
                   <td className="col-span-2 flex flex-wrap items-center justify-end gap-y-2 border-t border-gray-50 px-3 pt-3 lg:table-cell lg:border-0 lg:px-6 lg:py-5 lg:text-right">
                     {order.status === 'pending_ship' && (
@@ -318,6 +320,7 @@ const OrderList: React.FC<OrderListProps> = ({ ownershipReviewSection: Ownership
                   <div>
                     <div className="text-xs text-gray-500 mb-1">状态</div>
                     <StatusBadge status={selectedOrder.status} />
+                    <RefundTag hasRefund={selectedOrder.has_refund} amount={selectedOrder.refunded_amount} />
                   </div>
                   <div>
                     <div className="text-xs text-gray-500 mb-1">实付金额</div>

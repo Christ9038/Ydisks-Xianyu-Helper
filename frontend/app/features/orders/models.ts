@@ -131,6 +131,10 @@ export interface Order {
   created_at?: string;
   /** 订单更新时间。 */
   updated_at?: string;
+  /** 平台标注交易成功后有退款，状态仍为已完成。 */
+  has_refund?: boolean;
+  /** 已退金额（元）；没有退款或平台未给出金额时缺省。 */
+  refunded_amount?: string;
 }
 
 /** 由当前 feature adapter 归一后的 Item UI 模型；不直接暴露 HTTP DTO。 */

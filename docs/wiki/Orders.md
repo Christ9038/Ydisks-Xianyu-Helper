@@ -29,6 +29,16 @@ The reassignment is still refused while the order has an unresolved reconciliati
 
 Use Sync Order on one order to fetch it again through the order-detail interface (quantity, specification, amount, status, and so on). Sync does not replace paid-delivery rules; rules still match by account, product, and specification.
 
+## Completed orders with a refund
+
+When a buyer is refunded after confirming receipt, Xianyu keeps the order as completed and only labels it “交易成功，有退款” (completed, with a refund) in the order details. This system also keeps it Completed and shows “已退款 ¥amount” (refunded) below the status, or “有退款” (has a refund) when Xianyu gives no clear amount.
+
+- The label and amount come from the order details, so click Sync Order on that order to get them. Sync All Orders does not read each order's details: it neither fills in the amount nor clears an existing label.
+- Once an order has the label, syncs keep the paid amount already recorded so the refund is not deducted twice; you can still change it in Edit Order. If a later sync cannot find one clear refunded amount, the label changes to “有退款”.
+- [Sales Statistics](Sales-Statistics) and the [Dashboard](Dashboard) deduct the refunded amount; an unknown amount is not deducted.
+- If you change an order that has the refund label to Cancelled, later syncs keep Cancelled, even if Xianyu reports it as Refunding. A Cancelled status written by a sync, and orders without the label, still follow Xianyu and change back to Completed.
+- The first time the label is found, a [Refund notification](Notification-Events) is sent. Labelled orders, including partial refunds, no longer get automatic red-flower or review requests.
+
 ## Manual delivery
 
 Only orders in Pending Shipment status can be shipped manually (Deliver Now is on the list row, in the order details, and on the order card at the top of a chat). Click it and choose one method:

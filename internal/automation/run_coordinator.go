@@ -235,7 +235,7 @@ func (r automationRunCoordinator) executeRuleReporting(ctx context.Context, task
 func (r automationRunCoordinator) prepareRuleRun(ctx context.Context, task Task, rule db.AutomationRule) (preparedTask Task, run *db.AutomationRun, skipped bool, err error) {
 	// reviewErr 阻止已退款或身份变化的旧任务创建、恢复求评价运行。
 	if reviewErr := r.validateReviewRequestOrder(ctx, task); reviewErr != nil {
-		if settled, settleErr := r.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价时的收口结果。
+		if settled, settleErr := r.settleReviewedRequest(ctx, task, reviewErr); settled { // settled、settleErr 是买家已评价或订单有退款时的收口结果。
 			return task, nil, settleErr == nil, settleErr
 		}
 		return Task{}, nil, false, reviewErr
