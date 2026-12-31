@@ -44,6 +44,8 @@ const (
 	WSRecordFlushInterval       = 250 * time.Millisecond
 	WSRecordWriteTimeout        = 5 * time.Second
 	WSRecordRetention           = 7 * 24 * time.Hour
+	WSRecordMaxRawText          = 64 << 10
+	WSRecordMaxParsedJSON       = 256 << 10
 
 	// ShortConnectionThreshold 仅用于统计频繁短连接；已经建立后的网络断线
 	// 不会清 Token 缓存。
