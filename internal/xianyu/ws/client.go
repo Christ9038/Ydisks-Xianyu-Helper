@@ -757,7 +757,7 @@ func (c *Conn) ReceiveLoop(ctx context.Context, onMessage func(decrypted map[str
 			continue
 		}
 		// decodedMessages 保存当前帧中成功解码的全部业务消息，保持平台条目的原始分发顺序。
-		decodedMessages, _ := c.decodeSyncPayloads(syncPayloads, rawText)
+		decodedMessages := c.decodeSyncPayloads(syncPayloads, rawText)
 		c.sendACK(ctx, raw)
 		if onMessage == nil {
 			continue

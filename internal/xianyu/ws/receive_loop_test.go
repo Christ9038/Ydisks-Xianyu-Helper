@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -322,8 +323,8 @@ func TestHeartbeatLoop_ContextCancel(t *testing.T) {
 	}
 }
 
-// TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads 验证同帧多条同步数据只记录一次整帧原文，
-// 避免诊断表按 payload 数重复写入大帧；单条解密失败原因也只汇总一次。
+// TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads 验证同帧多条同步数据只写一次整帧原文，
+// 每条解码结果仍单独成行，解密失败原因按帧汇总。
 func TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads(t *testing.T) {
 	// first 是第一条有效同步数据的 base64 密文。
 	first := base64.StdEncoding.EncodeToString([]byte(`{"event":"state_changed","order_id":"o1"}`))
@@ -410,36 +411,43 @@ func TestReceiveLoop_RecordsFrameOnceForMultipleSyncPayloads(t *testing.T) {
 	if eventCount != 3 {
 		t.Fatalf("分发消息数 = %d, 期望 3", eventCount)
 	}
-	// decrypted 统计成功解码诊断记录的数量。
-	decrypted := 0
+	// events 按记录顺序保存每条解码诊断中的事件名。
+	var events []string
 	// failed 统计解密失败诊断记录的数量。
 	failed := 0
+	// frameCopies 统计解码阶段写入整帧原文的次数。
+	frameCopies := 0
 	// rec 遍历全部诊断记录验证整帧原文与解析内容。
 	for _, rec := range records {
-		switch rec.status {
-		case "decrypted":
-			decrypted++
-			if rec.rawText != string(raw) {
-				t.Fatal("decrypted 诊断帧原文与整帧不一致")
-			}
-			// decoded 保存当前诊断帧解出的全部业务消息。
-			var decoded []map[string]any
-			// unmarshalErr 保存诊断 JSON 反序列化错误。
-			if unmarshalErr := json.Unmarshal([]byte(rec.parsedJSON), &decoded); unmarshalErr != nil {
-				t.Fatalf("decrypted parsed_json 不是有效数组: %v", unmarshalErr)
-			}
-			if len(decoded) != 3 || decoded[0]["event"] != "state_changed" || decoded[1]["event"] != "paid" || decoded[2]["event"] != "paid" {
-				t.Fatalf("decrypted parsed_json 内容不完整: %#v", decoded)
-			}
-		case "decrypt_failed":
-			failed++
+		if rec.status != "decrypted" && rec.status != "decrypt_failed" {
+			continue
 		}
+		if rec.rawText != "" {
+			if rec.rawText != string(raw) {
+				t.Fatal("诊断帧原文与整帧不一致")
+			}
+			frameCopies++
+		}
+		if rec.status == "decrypt_failed" {
+			failed++
+			continue
+		}
+		// decoded 保存当前诊断行解出的单条业务消息。
+		var decoded map[string]any
+		// unmarshalErr 保存诊断 JSON 反序列化错误。
+		if unmarshalErr := json.Unmarshal([]byte(rec.parsedJSON), &decoded); unmarshalErr != nil {
+			t.Fatalf("decrypted parsed_json 不是单个对象: %v", unmarshalErr)
+		}
+		events = append(events, fmt.Sprint(decoded["event"]))
 	}
-	if decrypted != 1 {
-		t.Fatalf("decrypted 诊断记录数 = %d, 期望 1", decrypted)
+	if strings.Join(events, ",") != "state_changed,paid,paid" {
+		t.Fatalf("decrypted 诊断记录内容 = %v", events)
 	}
 	if failed != 1 {
 		t.Fatalf("decrypt_failed 诊断记录数 = %d, 期望 1", failed)
+	}
+	if frameCopies != 1 {
+		t.Fatalf("整帧原文写入次数 = %d, 期望 1", frameCopies)
 	}
 }
 
