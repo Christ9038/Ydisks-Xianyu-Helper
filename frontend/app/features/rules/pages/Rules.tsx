@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 import Toast from '../components/Toast';
 import AllItemsConfirmation from '../components/AllItemsConfirmation';
 import BuyerDailyOnceToggle from '../components/BuyerDailyOnceToggle';
+import ConfirmAfterDeliveryToggle from '../components/ConfirmAfterDeliveryToggle';
 import { AutomationIssuePanel } from '../components/AutomationIssuePanel';
 import { SkuPrefillBar,VariantSpecFields } from '../components/SkuSpecFields';
 import TemplateVariantEditor from '../components/TemplateVariantEditor';
@@ -41,7 +42,7 @@ import { filterAutomationIssues } from '../issueState';
 import { useRuleActions } from '../ruleActions';
 import type { AutomationTriggerType,ReplyRule,RulesProps,RulesTab } from '../types';
 import type { CreatedCard } from '../../../../shared/ui/cardCreate';
-import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,isDeliveryCardReady,needsAllItemsConfirmation,parseJSONObject,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation,withBuyerDailyOnce } from '../utils';
+import { accentClasses,accountLabel,actionSummary,adjustPriceTarget,buildReviewConfig,canUseCreatedCard,reviewLookbackHours,reviewWaitHours,cardActionsForTrigger,confirmsAfterDelivery,isDeliveryCardReady,needsAllItemsConfirmation,parseJSONObject,statusPill,triggerMeta,triggerOrder,withAllItemsConfirmation,withBuyerDailyOnce,withConfirmAfterDelivery } from '../utils';
 import { ImageSourceField } from '../../../../shared/ui/ImageSourceField';
 import { PageHeader } from '../../../../shared/ui/PageHeader';
 
@@ -895,6 +896,17 @@ const Rules: React.FC<RulesProps> = ({ initialDeliveryTarget, onDeliveryTargetHa
                       onChange={
                         // confirmed 是用户对账号下全部商品适用范围的明确选择；更新时保留其他规则配置。
                         confirmed => setEditingAutomationRule({ ...editingAutomationRule, config_json: withAllItemsConfirmation(editingAutomationRule.config_json, confirmed) })
+                      }
+                    />
+                  ) : null}
+
+                  {currentTrigger === 'order_paid' ? (
+                    <ConfirmAfterDeliveryToggle
+                      enabled={confirmsAfterDelivery(editingAutomationRule.actions)}
+                      accountConsignOff={accounts.some(/* account 是待匹配的账号摘要。 */ account => account.id === editingAutomationRule.cookie_id && account.auto_consign === false)}
+                      onChange={
+                        // deferred 是用户是否选择交付后再确认；只改写确认发货动作，保留其他动作。
+                        deferred => setEditingAutomationRule({ ...editingAutomationRule, actions: withConfirmAfterDelivery(editingAutomationRule.actions, deferred) })
                       }
                     />
                   ) : null}

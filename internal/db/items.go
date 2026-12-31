@@ -64,19 +64,6 @@ func (i *Items) ExistsByCookieItem(ctx context.Context, cookieID, itemID string)
 	return marker != 0, nil
 }
 
-// LatestActiveItemID 返回账号 cookieID 最近新增且未删除的本地商品标识，没有时返回空文本；
-// 本地记录可能落后于平台，调用方不得据此认定商品仍在售。
-func (i *Items) LatestActiveItemID(ctx context.Context, cookieID string) (string, error) {
-	// itemID 保存查询到的商品标识。
-	var itemID string
-	// err 是查询错误；没有商品不算错误。
-	err := i.DB.QueryRowContext(ctx, `SELECT item_id FROM item_info WHERE cookie_id=? AND item_id<>'' AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`, cookieID).Scan(&itemID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return itemID, err
-}
-
 // ListForUser 一次查询用户范围内的全部商品，可选按账号 ID 过滤。
 func (i *Items) ListForUser(ctx context.Context, userID int64, cookieID string) ([]ItemInfoRow, error) {
 	// rows、err 保存用户范围商品查询结果及错误。

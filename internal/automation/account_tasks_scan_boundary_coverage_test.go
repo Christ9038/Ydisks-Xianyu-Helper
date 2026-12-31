@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"xianyu-go/internal/db"
-	"xianyu-go/internal/xianyu/mtop"
 )
 
 // TestScanAccountTasksCoversStatusPauseSessionAndPolishBranches 验证账号任务扫描器的状态、暂停、会话阻断和擦亮分支。
@@ -16,7 +15,7 @@ func TestScanAccountTasksCoversStatusPauseSessionAndPolishBranches(t *testing.T)
 	// ctx 是所有本地扫描和任务仓储调用共用的上下文。
 	ctx := context.Background()
 	// client 记录扫描器是否触发平台任务。
-	client := &fakeAccountTaskClient{items: []mtop.ItemListItem{{ID: "scan-polish-item"}}}
+	client := &fakeAccountTaskClient{}
 	// center 是注入本地平台替身后的自动化中心。
 	center := NewWithDependencies(store, testSenderProvider{sender: &testSender{}}, nil, CenterDependencies{AccountTaskClient: client})
 	// settings 保存同时启用评价和擦亮的任务设置。

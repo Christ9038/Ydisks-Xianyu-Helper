@@ -50,6 +50,10 @@ test('Chat 实时消息替换同键记录并拒绝过期请求',
     // controller 请求取消控制器。
     const controller = new AbortController();
     expect(mergeLiveMessage([messageFixture], { ...messageFixture, content: '新消息' })[0].content).toBe('新消息');
+    // lateCard 是早于首条已加载消息的补推卡片。
+    const lateCard: ChatMessage = { ...messageFixture, message_key: 'late-card', message_type: 'system', sent_at: messageFixture.sent_at - 1 };
+    expect(mergeLiveMessage([messageFixture], lateCard, true)).toEqual([messageFixture]);
+    expect(mergeLiveMessage([messageFixture], lateCard)).toEqual([lateCard, messageFixture]);
     expect(isCurrentChatRequest(3, 3, controller.signal)).toBe(true);
     expect(isCurrentChatRequest(2, 3, controller.signal)).toBe(false);
     controller.abort();

@@ -180,9 +180,8 @@ func allOperations() []operation {
 			}
 		}},
 		{name: "擦亮商品", api: mtopsim.APIPolish, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
-			// itemID 是夹具里该操作使用的商品标识。
-			itemID := gateway.AddItem(sellerID, "视频会员月卡", "9.90", false)
-			return func(ctx context.Context) error { _, err := client.PolishItem(ctx, cookie, itemID); return err } // err 是调用错误。
+			gateway.AddItem(sellerID, "视频会员月卡", "9.90", false)
+			return func(ctx context.Context) error { _, err := client.PolishAccount(ctx, cookie, true); return err } // err 是调用错误。
 		}, noSideEffect: func(t *testing.T, gateway *mtopsim.Gateway) {
 			t.Helper()
 			for _, item := range gateway.Items(sellerID) { // item 是平台上的商品。
@@ -190,6 +189,13 @@ func allOperations() []operation {
 					t.Fatalf("不得产生擦亮副作用: %+v", item)
 				}
 			}
+		}},
+		{name: "普通账号擦亮状态", api: mtopsim.APISuperExposure, setup: func(_ *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			return func(ctx context.Context) error { _, err := client.FetchPolishState(ctx, cookie); return err } // err 是调用错误。
+		}},
+		{name: "鱼小铺擦亮状态", api: mtopsim.APIShopExposure, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
+			gateway.SetShopAccount(sellerID)
+			return func(ctx context.Context) error { _, err := client.FetchPolishState(ctx, cookie); return err } // err 是调用错误。
 		}},
 		{name: "下架商品", api: mtopsim.APIDownShelf, setup: func(gateway *mtopsim.Gateway, client *mtop.ClientImpl, cookie string) func(context.Context) error {
 			// itemID 是夹具里该操作使用的商品标识。
@@ -444,7 +450,7 @@ func TestEveryProductionMTOPAPIIsRegisteredInSimulator(t *testing.T) {
 		t.Fatalf("生产代码引用但模拟器未登记: %v；模拟器登记但生产代码未引用: %v", missing, stale)
 	}
 	// covered 是全矩阵里出现过的接口名；每个登记接口至少要被一个矩阵操作作为首个请求接口或后续接口触达。
-	covered := map[string]bool{mtopsim.APIToken: true, mtopsim.APIPolishBackup: true, mtopsim.APILoginUser: true}
+	covered := map[string]bool{mtopsim.APIToken: true, mtopsim.APILoginUser: true}
 	for _, op := range allOperations() { // op 是矩阵里的一个操作。
 		covered[op.api] = true
 	}

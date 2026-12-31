@@ -29,14 +29,26 @@ The reassignment is still refused while the order has an unresolved reconciliati
 
 Use Sync Order on one order to fetch it again through the order-detail interface (quantity, specification, amount, status, and so on). Sync does not replace paid-delivery rules; rules still match by account, product, and specification.
 
+## Completed orders with a refund
+
+When a buyer is refunded after confirming receipt, Xianyu keeps the order as completed and only labels it “交易成功，有退款” (completed, with a refund) in the order details. This system also keeps it Completed and shows “已退款 ¥amount” (refunded) below the status, or “有退款” (has a refund) when Xianyu gives no clear amount.
+
+- The label and amount come from the order details, so click Sync Order on that order to get them. Sync All Orders does not read each order's details: it neither fills in the amount nor clears an existing label.
+- Once an order has the label, syncs keep the paid amount already recorded so the refund is not deducted twice; you can still change it in Edit Order. If a later sync cannot find one clear refunded amount, the label changes to “有退款”.
+- [Sales Statistics](Sales-Statistics) and the [Dashboard](Dashboard) deduct the refunded amount; an unknown amount is not deducted.
+- If you change an order that has the refund label to Cancelled, later syncs keep Cancelled, even if Xianyu reports it as Refunding. A Cancelled status written by a sync, and orders without the label, still follow Xianyu and change back to Completed.
+- The first time the label is found, a [Refund notification](Notification-Events) is sent. Labelled orders, including partial refunds, no longer get automatic red-flower or review requests.
+
 ## Manual delivery
 
-Only orders in Pending Shipment status can be shipped manually (Deliver Now is on the list row and in the order details). Click it and choose one method:
+Only orders in Pending Shipment status can be shipped manually (Deliver Now is on the list row, in the order details, and on the order card at the top of a chat). Click it and choose one method:
 
 - **Change Xianyu shipping status only:** sends no card and deducts no inventory; it only marks the Xianyu order as shipped. Use this when delivery happened elsewhere and the platform status was forgotten.
-- **Full delivery (match and send cards):** matches automation, obtains cards, sends them to the buyer, and changes the shipping status; this confirm-shipment is not limited by the account’s auto-confirm-shipment switch. The order’s account must be running online, not paused, and enabled, and the order needs a product ID, chat_id, and buyer ID. Use it only when no content has been sent and the status has not been changed.
+- **Full delivery (match and send cards):** matches automation, obtains cards, sends them to the buyer, and changes the shipping status; this confirm-shipment is not limited by the account’s auto-confirm-shipment switch or by the rule option that confirms shipment after delivery by an agent or the API. The order’s account must be running online, not paused, and enabled, and the order needs a product ID, chat_id, and buyer ID. Use it only when no content has been sent and the status has not been changed.
 
 If you are unsure whether a card was already sent, inspect chat history, inventory changes, and automation exceptions before choosing full delivery. When the order is already marked as shipped by the system or has delivered-card records (including cards sent by another account before a reassignment), full delivery first asks you to confirm again and does nothing if you cancel. Manual shipping through the API accepts at most 20 orders per request; once an account hits platform verification or its login expires, its remaining orders are skipped, so fix the account and submit them again. If the order already has a successful delivery-content snapshot but the Xianyu status was not synced, the system tells you to choose “change Xianyu shipping status only”.
+
+When an external system has already delivered the content, it can call `POST /api/v1/orders/{order_id}/confirm-shipment` to queue the confirmation instead of using the page. It respects the account's Automatic Shipping Confirmation switch and never sends cards. See [Admin API](Admin-API).
 
 ## Resending a missed review gift
 

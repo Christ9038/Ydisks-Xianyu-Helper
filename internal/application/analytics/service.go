@@ -153,7 +153,7 @@ func (svc *Service) OrderAnalytics(ctx context.Context, query Query) (OrderAnaly
 		// value 是当前日期的累计统计值。
 		value := dailyMap[date]
 		value.count++
-		value.cents += cents
+		value.cents += cents - clampRefund(record.RefundedCents, cents)
 		dailyMap[date] = value
 	}
 	// daily 是排序后的按日统计结果。
@@ -265,8 +265,9 @@ func (svc *Service) ValidOrders(ctx context.Context, query Query, page, pageSize
 	return ValidOrders{Orders: orders, Total: total, Page: page, PageSize: pageSize, Truncated: offset+len(orders) < total}, nil
 }
 
-// SalesStats 查询指定时间范围内的销售额、已收货款与退货货款，三项分列展示、互不抵扣，订单按创建时间归属。
+// SalesStats 查询指定时间范围内的销售额、已收货款与退货货款，三项分列展示，订单按创建时间归属。
 // 口径：销售额=已发货+已完成；已收货款=已完成；退货货款=已取消（用户确认已取消即已退款）。
+// 已发货、已完成订单的已退金额从销售额和已收货款中扣除并计入退货货款；全额退款的订单不再计入销售与已收单数，金额未知的退款不扣减。
 // 金额全程以整数分累加（money.ParseOrderAmountCents），仅在输出时换算为元；总计与按日明细来自同一批逐单记录，二者必然一致。
 // 金额非法或超过 money.MaxOrderAmountCents 的历史异常订单整单排除，不参与任何合计与订单数，避免脏数据污染统计。
 func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, error) {
@@ -306,9 +307,11 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 		seen[record.OrderID] = struct{}{}
 		// status 是兼容数字码转换后的归一化状态名称。
 		status := normalizeStatus(record.Status)
-		total.add(status, cents)
-		// cost 是该订单已发卡密的成本；只有计入销售额（已发货、已完成）的订单计入成本，退款订单不计。
-		if cost := costs[record.OrderID]; cost > 0 && (status == "shipped" || status == "completed") {
+		// refunded 是不超过实付金额的已退金额（分）。
+		refunded := clampRefund(record.RefundedCents, cents)
+		total.add(status, cents, refunded)
+		// cost 是该订单已发卡密的成本；只有计入销售额（已发货、已完成）的订单计入成本，已取消和全额退款的订单不计。
+		if cost := costs[record.OrderID]; cost > 0 && (status == "shipped" || status == "completed") && !fullyRefunded(cents, refunded) {
 			costTotal += cost
 			costedOrders++
 		}
@@ -328,7 +331,7 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 			day = &salesCents{}
 			dailyMap[date] = day
 		}
-		day.add(status, cents)
+		day.add(status, cents, refunded)
 		if record.AccountID != "" {
 			// account 是当前订单所属账号的日累计金额。
 			account := accounts[record.AccountID]
@@ -342,7 +345,7 @@ func (svc *Service) SalesStats(ctx context.Context, query Query) (SalesStats, er
 				accountDay = &salesCents{}
 				account.daily[date] = accountDay
 			}
-			accountDay.add(status, cents)
+			accountDay.add(status, cents, refunded)
 		}
 	}
 	// dates 是待输出的日期列表。
@@ -409,28 +412,46 @@ func buildAccountSales(accounts map[string]*accountSalesCents) []AccountSales {
 
 // salesCents 是销售统计的整数分累加器，金额单位均为分。
 type salesCents struct {
-	// sales 是已发货与已完成订单的金额合计，salesOrders 是对应订单数。
+	// sales 是已发货与已完成订单扣除已退金额后的合计，salesOrders 是对应订单数。
 	sales       int64
 	salesOrders int
-	// received 是已完成订单的金额合计，receivedOrders 是对应订单数。
+	// received 是已完成订单扣除已退金额后的合计，receivedOrders 是对应订单数。
 	received       int64
 	receivedOrders int
-	// refunded 是已取消订单的金额合计，refundedOrders 是对应订单数。
+	// refunded 是已取消订单金额与其他订单已退金额的合计，refundedOrders 是对应订单数。
 	refunded       int64
 	refundedOrders int
 	// orders 是参与统计的订单总数（含三类状态）。
 	orders int
 }
 
-// add 把一笔金额为 cents 分、归一化状态为 status 的订单累加进对应指标。
-func (acc *salesCents) add(status string, cents int64) {
+// clampRefund 把已退金额 refunded 限制在 0 到实付金额 cents 之间（单位：分），防止金额被修改后出现负销售额。
+func clampRefund(refunded, cents int64) int64 {
+	return max(0, min(refunded, cents))
+}
+
+// fullyRefunded 判断实付 cents 分的订单是否已全额退款；零元订单没有退款可言，返回 false。
+func fullyRefunded(cents, refunded int64) bool {
+	return cents > 0 && refunded >= cents
+}
+
+// add 把一笔实付 cents 分、归一化状态为 status 的订单累加进对应指标。
+// refunded 是已限制在实付金额内的已退金额（分），只对已发货和已完成订单生效；已取消订单始终按全额计入退货货款。
+func (acc *salesCents) add(status string, cents, refunded int64) {
 	acc.orders++
 	switch status {
 	case "shipped", "completed":
-		acc.sales += cents
+		if refunded > 0 {
+			acc.refunded += refunded
+			acc.refundedOrders++
+		}
+		if fullyRefunded(cents, refunded) {
+			return
+		}
+		acc.sales += cents - refunded
 		acc.salesOrders++
 		if status == "completed" {
-			acc.received += cents
+			acc.received += cents - refunded
 			acc.receivedOrders++
 		}
 	case "cancelled":

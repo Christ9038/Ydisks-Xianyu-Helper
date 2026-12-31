@@ -210,6 +210,8 @@ func (s *AccountTaskStore) DueAutoFlowerOrderIDs(ctx context.Context, cookieID s
 		// 日期下限比窗口再早一天，覆盖历史带时区文本与 UTC 的日期偏差；精确窗口仍在下方按解析后的时间判断。
 		completedOnOrAfter: cutoff.AddDate(0, 0, -1).Format("2006-01-02"),
 		rejectedPrefix:     FlowerRejectedPrefix, rejectedMaxAttempts: flowerRejectedMaxAttempts,
+		// 退过款的买家不再打扰。
+		excludeRefunded: true,
 	})
 	if err != nil {
 		return nil, err
@@ -277,6 +279,8 @@ type completedOrderTaskQuery struct {
 	rejectedPrefix string
 	// rejectedMaxAttempts 是带 rejectedPrefix 原因的失败运行允许的最大执行次数。
 	rejectedMaxAttempts int
+	// excludeRefunded 为 true 时排除平台标注有退款的订单，部分退款同样排除。
+	excludeRefunded bool
 }
 
 // queryCompletedOrderTaskCandidates 按 query 查询账号 cookieID 下买家已确认收货、且该类账号任务仍可领取的订单号与确认收货时间；
@@ -298,6 +302,11 @@ func (s *AccountTaskStore) queryCompletedOrderTaskCandidates(ctx context.Context
 		dateFilter = " AND o.completed_at>=?"
 		args = append(args, query.completedOnOrAfter)
 	}
+	// refundFilter 是可选的退款订单排除条件，不含参数。
+	refundFilter := ""
+	if query.excludeRefunded {
+		refundFilter = " AND o.has_refund=0"
+	}
 	args = append(args, query.taskType, query.now.UTC().Unix()-accountTaskStaleRunningSeconds, accountTaskMaxAttempts, NoRetryErrorPrefix+"%", query.now.UTC().Unix())
 	// rejectedFilter 是可选的“业务拒绝已达次数上限”排除条件。
 	rejectedFilter := ""
@@ -307,7 +316,7 @@ func (s *AccountTaskStore) queryCompletedOrderTaskCandidates(ctx context.Context
 	}
 	args = append(args, query.limit)
 	return s.DB.QueryContext(ctx, `SELECT o.order_id,o.completed_at FROM orders o
-		WHERE o.cookie_id=? AND o.deleted_at IS NULL AND o.order_status IN `+completedStatusSQLList()+` AND o.completed_at<>''`+dateFilter+`
+		WHERE o.cookie_id=? AND o.deleted_at IS NULL AND o.order_status IN `+completedStatusSQLList()+` AND o.completed_at<>''`+dateFilter+refundFilter+`
 		AND NOT EXISTS (SELECT 1 FROM account_task_runs r
 			WHERE r.cookie_id=o.cookie_id AND r.task_type=? AND r.target_id=o.order_id
 			AND (r.status NOT IN ('failed','running') OR (r.status='running' AND r.started_at>=?) OR r.attempt_count>=? OR r.error_message LIKE ? OR r.next_retry_at>?`+rejectedFilter+`))

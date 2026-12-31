@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -371,6 +372,15 @@ func TestDueAutoFlowerOrderIDsOnlyReturnsRecentClaimableOrders(t *testing.T) {
 	finish("auto_flower", "rejected", "failed", NoRetryErrorPrefix+": 平台拒绝")
 	seed("rated", now.Add(-50*time.Minute).Format(time.RFC3339Nano))
 	finish("auto_rate", "rated", "success", "")
+	seed("refunded", now.Add(-10*time.Minute).Format(time.RFC3339Nano))
+	if refundErr := store.Orders.Upsert(ctx, "refunded", OrderUpsertOpts{CookieID: "flower-account", HasRefund: true}); refundErr != nil { // refundErr 是写入退款标记的错误。
+		t.Fatal(refundErr)
+	}
+	// rateIDs、rateErr 验证退款订单只从求花候选中排除，卖家评价不受影响。
+	rateIDs, rateErr := store.AccountTasks.DueAutoRateOrderIDs(ctx, "flower-account", 200)
+	if rateErr != nil || !slices.Contains(rateIDs, "refunded") {
+		t.Fatalf("自动评价候选不应排除退款订单: got=%v err=%v", rateIDs, rateErr)
+	}
 
 	// candidates、candidatesErr 保存求花候选及查询错误。
 	candidates, candidatesErr := store.AccountTasks.DueAutoFlowerOrderIDs(ctx, "flower-account", 200, now)

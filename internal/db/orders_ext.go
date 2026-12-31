@@ -31,6 +31,9 @@ type OrderRow struct {
 	ReceiverCity  string
 	CreatedAt     string
 	UpdatedAt     string
+	// HasRefund 表示平台标注交易成功后有退款；RefundedCents 是已退金额（分），HasRefund 为真而金额为 0 表示平台未给出金额。
+	HasRefund     bool
+	RefundedCents int64
 }
 
 // OrderListFilter 是订单列表分页查询条件。
@@ -103,7 +106,7 @@ func (o *Orders) ListForUser(ctx context.Context, f OrderListFilter) ([]OrderRow
 		        o.buyer_id, o.spec_name, o.spec_value, o.quantity, o.amount,
 		        o.order_status, o.cookie_id, o.is_bargain, o.system_shipped,
 		        o.receiver_name, o.receiver_phone, o.receiver_address, o.receiver_city,
-		        o.created_at, o.updated_at
+		        o.created_at, o.updated_at, o.has_refund, o.refunded_cents
 		   FROM orders o
 		   JOIN cookies c ON c.id=o.cookie_id
 		   LEFT JOIN item_info i ON i.cookie_id=o.cookie_id AND i.item_id=o.item_id
@@ -121,12 +124,12 @@ func (o *Orders) ListForUser(ctx context.Context, f OrderListFilter) ([]OrderRow
 		var r OrderRow
 		// itemID、itemTitle、itemDetail、buyerID、specName、specValue、qty、amount、receiverName、receiverPhone、receiverAddr、receiverCity 保存商品ID、itemTitle、itemDetail、buyerID、specName、specValue、qty、amount、receiverName、receiverPhone、receiverAddr、receiverCity，供当前处理流程使用
 		var itemID, itemTitle, itemDetail, buyerID, specName, specValue, qty, amount, receiverName, receiverPhone, receiverAddr, receiverCity sql.NullString
-		// isBargain、sysShipped 用于本次流程后续判断的isBargain、sysShipped
-		var isBargain, sysShipped int
+		// isBargain、sysShipped、hasRefund 是砍价、系统发货与已退款标记的数据库整数值，非零为真。
+		var isBargain, sysShipped, hasRefund int
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&r.OrderID, &itemID, &itemTitle, &itemDetail, &buyerID, &specName, &specValue, &qty, &amount,
 			&r.OrderStatus, &r.CookieID, &isBargain, &sysShipped, &receiverName, &receiverPhone, &receiverAddr,
-			&receiverCity, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&receiverCity, &r.CreatedAt, &r.UpdatedAt, &hasRefund, &r.RefundedCents); err != nil {
 			return nil, 0, err
 		}
 		r.ItemID = itemID.String
@@ -139,6 +142,7 @@ func (o *Orders) ListForUser(ctx context.Context, f OrderListFilter) ([]OrderRow
 		r.Amount = amount.String
 		r.IsBargain = isBargain
 		r.SystemShipped = sysShipped != 0
+		r.HasRefund = hasRefund != 0
 		r.ReceiverName = receiverName.String
 		r.ReceiverPhone = receiverPhone.String
 		r.ReceiverAddr = receiverAddr.String
@@ -287,37 +291,19 @@ type OrderStageFacts struct {
 // itemID 为空，或 buyerID 与 chatID 同时为空时返回空结果，避免跨商品或跨买家串单；
 // 买家标识同时匹配裸值与 @goofish 后缀，订单缺少买家标识时才退回按会话匹配。limit 非正或超过上限时取上限。
 func (o *Orders) RecentStageFactsForBuyer(ctx context.Context, cookieID, chatID, buyerID, itemID string, limit int) ([]OrderStageFacts, error) {
-	// accountID 是经过空白清理的账号标识，限制订单归属范围。
-	accountID := strings.TrimSpace(cookieID)
-	// productID 是必需的商品约束，防止把买家其他商品的订单当成当前咨询商品的订单。
-	productID := strings.TrimSpace(itemID)
-	// sessionID 是去除协议后缀的会话标识，兼容订单表历史存储格式。
-	sessionID := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(chatID), "@goofish"))
-	// normalizedBuyerID 是去除协议后缀的买家标识，用于兼容裸值和带后缀值。
-	normalizedBuyerID := strings.TrimSuffix(strings.TrimSpace(buyerID), "@goofish")
-	if accountID == "" || productID == "" || (normalizedBuyerID == "" && sessionID == "") {
+	// where、args、ok 是账号、商品与买家身份条件、绑定参数以及是否足以安全匹配。
+	where, args, ok := buyerItemOrderFilter(cookieID, chatID, buyerID, itemID)
+	if !ok {
 		return nil, nil
 	}
 	if limit <= 0 || limit > maxOrderStageFacts {
 		limit = maxOrderStageFacts
 	}
-	// identity 保存买家身份条件的各个分支，分支之间为“或”关系。
-	var identity []string
-	// args 保存 where 条件对应的绑定参数。
-	args := []any{accountID, productID}
-	if normalizedBuyerID != "" {
-		identity = append(identity, "buyer_id IN (?,?)")
-		args = append(args, normalizedBuyerID, normalizedBuyerID+"@goofish")
-	}
-	if sessionID != "" {
-		identity = append(identity, "(COALESCE(buyer_id,'')='' AND chat_id IN (?,?))")
-		args = append(args, sessionID, sessionID+"@goofish")
-	}
 	// query 保存按创建时间和订单号倒序读取非敏感阶段列的 SQL；limit 已被钳制为小整数常量范围。
 	query := fmt.Sprintf(`SELECT COALESCE(order_status,''), COALESCE(paid_at,''), COALESCE(shipped_at,''), COALESCE(completed_at,''),
 		COALESCE(system_shipped,0), COALESCE(quantity,''), COALESCE(spec_name,''), COALESCE(spec_value,''), created_at
-		FROM orders WHERE cookie_id=? AND item_id=? AND deleted_at IS NULL AND (%s)
-		ORDER BY created_at DESC, order_id DESC LIMIT %d`, strings.Join(identity, " OR "), limit)
+		FROM orders WHERE %s
+		ORDER BY created_at DESC, order_id DESC LIMIT %d`, where, limit)
 	// rows、err 保存候选订单游标及查询错误。
 	rows, err := o.DB.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -356,7 +342,7 @@ func (o *Orders) ByCookiePage(ctx context.Context, cookieID string, limit, offse
 	rows, err := o.DB.QueryContext(ctx,
 		`SELECT order_id, item_id, buyer_id, spec_name, spec_value, quantity, amount,
 		        order_status, is_bargain, system_shipped, receiver_name, receiver_phone,
-		        receiver_address, receiver_city, created_at, updated_at
+		        receiver_address, receiver_city, created_at, updated_at, has_refund, refunded_cents
 		 FROM orders WHERE cookie_id=? AND deleted_at IS NULL ORDER BY created_at DESC,order_id DESC LIMIT ? OFFSET ?`, cookieID, limit, offset)
 	if err != nil {
 		return nil, err
@@ -373,7 +359,7 @@ func (o *Orders) ByCookieCursor(ctx context.Context, cookieID string, limit int,
 	// query 保存按复合游标扫描订单的 SQL。
 	query := `SELECT order_id, item_id, buyer_id, spec_name, spec_value, quantity, amount,
 		        order_status, is_bargain, system_shipped, receiver_name, receiver_phone,
-		        receiver_address, receiver_city, created_at, updated_at
+		        receiver_address, receiver_city, created_at, updated_at, has_refund, refunded_cents
 		 FROM orders WHERE cookie_id=? AND deleted_at IS NULL`
 	// args 保存游标查询参数。
 	args := []any{cookieID}
@@ -413,12 +399,12 @@ func scanOrderRows(rows *sql.Rows, cookieID string) ([]OrderRow, error) {
 		var r OrderRow
 		// itemID、buyerID、specName、specValue、qty、amount、receiverName、receiverPhone、receiverAddr、receiverCity 保存商品ID、buyerID、specName、specValue、qty、amount、receiverName、receiverPhone、receiverAddr、receiverCity，供当前处理流程使用
 		var itemID, buyerID, specName, specValue, qty, amount, receiverName, receiverPhone, receiverAddr, receiverCity sql.NullString
-		// isBargain、sysShipped 用于本次流程后续判断的isBargain、sysShipped
-		var isBargain, sysShipped int
+		// isBargain、sysShipped、hasRefund 是砍价、系统发货与已退款标记的数据库整数值，非零为真。
+		var isBargain, sysShipped, hasRefund int
 		if // err 用于本次流程后续判断的err
 		err := rows.Scan(&r.OrderID, &itemID, &buyerID, &specName, &specValue, &qty, &amount,
 			&r.OrderStatus, &isBargain, &sysShipped, &receiverName, &receiverPhone, &receiverAddr,
-			&receiverCity, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&receiverCity, &r.CreatedAt, &r.UpdatedAt, &hasRefund, &r.RefundedCents); err != nil {
 			return nil, err
 		}
 		r.ItemID = itemID.String
@@ -429,6 +415,7 @@ func scanOrderRows(rows *sql.Rows, cookieID string) ([]OrderRow, error) {
 		r.Amount = amount.String
 		r.IsBargain = isBargain
 		r.SystemShipped = sysShipped != 0
+		r.HasRefund = hasRefund != 0
 		r.ReceiverName = receiverName.String
 		r.ReceiverPhone = receiverPhone.String
 		r.ReceiverAddr = receiverAddr.String
@@ -480,60 +467,6 @@ func (o *Orders) SoftDeleteMissingForCookie(ctx context.Context, cookieID string
 		return 0, err
 	}
 	return int(deleted), nil
-}
-
-// OrderStatusMap 将数字状态码转换为文本状态。
-var OrderStatusMap = map[string]string{
-	"paid": "pending_ship", "pending_delivery": "pending_ship",
-	"1": "processing", "2": "pending_ship", "3": "shipped", "4": "completed",
-	"5": "refunding", "6": "cancelled", "7": "refunding", "8": "cancelled",
-	"9": "refunding", "10": "cancelled", "11": "completed", "12": "cancelled",
-}
-
-// pendingShipStatuses 是库内可能出现的全部“待发货”存量取值：规范文本、历史 paid、平台数字码 2 与 pending_delivery 别名。
-// partial_success、partial_pending_finalize 表示部分发货，没有写入方且不得触发自动发货，故刻意不在此列。
-var pendingShipStatuses = []string{"pending_ship", "paid", "2", "pending_delivery"}
-
-// pendingShipStatusSQLList 返回待发货取值的 SQL 字面量列表（含括号），内容全部来自 pendingShipStatuses 常量，不含用户输入。
-func pendingShipStatusSQLList() string {
-	// quoted 保存逐项加单引号后的取值。
-	quoted := make([]string, 0, len(pendingShipStatuses))
-	// status 是待发货存量取值之一。
-	for _, status := range pendingShipStatuses {
-		quoted = append(quoted, "'"+status+"'")
-	}
-	return "(" + strings.Join(quoted, ",") + ")"
-}
-
-// completedStatuses 是库内可能出现的全部“交易成功”存量取值：规范文本，以及历史上由订单详情原样写入的平台数字码 4、11。
-var completedStatuses = []string{"completed", "4", "11"}
-
-// completedStatusSQLList 返回交易成功取值的 SQL 字面量列表（含括号），内容全部来自 completedStatuses 常量，不含用户输入。
-func completedStatusSQLList() string {
-	// quoted 保存逐项加单引号后的取值。
-	quoted := make([]string, 0, len(completedStatuses))
-	// status 是交易成功存量取值之一。
-	for _, status := range completedStatuses {
-		quoted = append(quoted, "'"+status+"'")
-	}
-	return "(" + strings.Join(quoted, ",") + ")"
-}
-
-// IsPendingShipStatus 判断订单状态（含历史别名与数字码）是否表示付款后待发货。
-func IsPendingShipStatus(status string) bool {
-	return NormalizeOrderStatus(strings.TrimSpace(status)) == "pending_ship"
-}
-
-// NormalizeOrderStatus 数字码归一为文本。
-func NormalizeOrderStatus(s string) string {
-	if // t、ok 用于本次流程后续判断的t、ok
-	t, ok := OrderStatusMap[s]; ok {
-		return t
-	}
-	if s == "" {
-		return "unknown"
-	}
-	return s
 }
 
 // AllTitles 取全部 item_id → item_title 映射（订单列表用）。

@@ -81,6 +81,7 @@ var commands = []command{
 
 	{name: "orders list", method: http.MethodGet, path: "/api/v1/orders", query: []string{"cookie_id", "status", "search", "page", "page_size"}, scope: "orders:read", help: "订单分页列表"},
 	{name: "orders get", method: http.MethodGet, path: "/api/v1/orders/{order_id}", scope: "orders:read", help: "订单详情"},
+	{name: "orders confirm-shipment", method: http.MethodPost, path: "/api/v1/orders/{order_id}/confirm-shipment", dangerous: true, scope: "orders:ship", help: "内容已交付买家后登记闲鱼确认发货（不核实送达，由调用方保证；只排队，稍后用 orders get 查结果）"},
 
 	{name: "chat sessions", method: http.MethodGet, path: "/api/v1/chat/sessions", query: []string{"account_id", "cursor", "stored_cursor", "limit"}, scope: "chat:read", help: "会话列表（需要 --account_id）"},
 	{name: "chat messages", method: http.MethodGet, path: "/api/v1/chat/messages", query: []string{"account_id", "chat_id", "cursor", "before_id", "limit"}, scope: "chat:read", help: "会话消息（需要 --account_id --chat_id）"},

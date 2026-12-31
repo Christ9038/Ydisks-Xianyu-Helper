@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,10 +166,10 @@ func TestReviewRequestStoredStateBoundary(t *testing.T) {
 	}
 }
 
-// TestReviewedOrderCancelsReviewRequestRun 验证买家已评价后，等待中的求评价运行被取消收口，任务按跳过返回且不再发送。
+// TestReviewedOrderCancelsReviewRequestRun 验证买家已评价或订单有退款后，等待中的求评价运行被取消收口，任务按跳过返回且不再发送。
 func TestReviewedOrderCancelsReviewRequestRun(t *testing.T) {
 	// entry 是携带运行主键的任务进入系统的两条路径：延期重放与恢复扫描。
-	for _, entry := range []string{"deferred", "recovery"} {
+	for _, entry := range []string{"deferred", "recovery", "refunded_deferred", "refunded_recovery"} {
 		t.Run(entry, func(t *testing.T) {
 			// fixture、cleanup 提供真实协调器与本地假发送器。
 			fixture, cleanup := newPaidGateFixture(t)
@@ -196,8 +197,13 @@ func TestReviewedOrderCancelsReviewRequestRun(t *testing.T) {
 			if delayErr := fixture.center.executeRule(ctx, task, *rule); !errors.Is(delayErr, errAutomationDeferred) { // delayErr 应表明运行已进入延迟队列。
 				t.Fatalf("expected delayed run: %v", delayErr)
 			}
-			// reviewErr 是写入买家评价事实的错误。
-			if _, reviewErr := fixture.store.DB.ExecContext(ctx, `UPDATE orders SET buyer_reviewed_at='2026-12-23 00:00:00' WHERE order_id=?`, task.OrderID); reviewErr != nil {
+			// fact 是使求评价不再需要的订单事实：买家已评价，或订单标注有退款。
+			fact := `buyer_reviewed_at='2026-12-23 00:00:00'`
+			if strings.HasPrefix(entry, "refunded") {
+				fact = `has_refund=1`
+			}
+			// reviewErr 是写入该事实的错误。
+			if _, reviewErr := fixture.store.DB.ExecContext(ctx, `UPDATE orders SET `+fact+` WHERE order_id=?`, task.OrderID); reviewErr != nil {
 				t.Fatal(reviewErr)
 			}
 			// runID 是等待中的运行主键。
@@ -208,7 +214,7 @@ func TestReviewedOrderCancelsReviewRequestRun(t *testing.T) {
 			task.Raw["automation_run_id"] = runID
 			// resultErr 是重放结果，已评价必须视为正常跳过。
 			var resultErr error
-			if entry == "deferred" {
+			if strings.HasSuffix(entry, "deferred") {
 				resultErr = fixture.center.HandleTask(ctx, task)
 			} else {
 				resultErr = fixture.center.executeRule(ctx, task, *rule)

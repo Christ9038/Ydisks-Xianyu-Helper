@@ -90,6 +90,14 @@ func (adapter OrderRuntimeAdapter) ManualReviewGift(ctx context.Context, order *
 	return adapter.runtime.ManualReviewGift(ctx, order)
 }
 
+// RequestShipmentConfirm 登记交付后的确认发货。
+func (adapter OrderRuntimeAdapter) RequestShipmentConfirm(ctx context.Context, cookieID, orderID string) error {
+	if adapter.runtime == nil {
+		return errors.New("订单运行时未初始化")
+	}
+	return adapter.runtime.RequestShipmentConfirm(ctx, cookieID, orderID)
+}
+
 // MTopAvailable 判断平台客户端是否已注入。
 func (adapter OrderRuntimeAdapter) MTopAvailable() bool {
 	return adapter.runtime != nil && adapter.runtime.MTopAvailable()

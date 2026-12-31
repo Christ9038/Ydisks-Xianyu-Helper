@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -154,7 +155,7 @@ func TestAccountTasksAreSerializedPerAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	// client 不阻塞，用于统计请求。
-	client := newScriptedPolishClient("")
+	client := newScriptedPolishClient(false)
 	// center 是被测自动化中心。
 	center := newPolishCenter(store, client)
 	center.taskRunner.manualRuns.open(ctx)
@@ -176,7 +177,7 @@ func TestAccountTasksAreSerializedPerAccount(t *testing.T) {
 	}
 	release()
 	center.taskRunner.manualRuns.wg.Wait()
-	if len(client.calls()) != 1 {
+	if !reflect.DeepEqual(client.calls(), polishedCalls) {
 		t.Fatalf("排队任务未执行: %v", client.calls())
 	}
 
@@ -200,8 +201,8 @@ func TestManualRunKeepsHoldsRegisteredAfterRequest(t *testing.T) {
 	ctx := context.Background()
 	// repository 是可领取擦亮的仓储。
 	repository := &accountTaskFlowRepository{value: "cookie", runtimeData: db.CookieRuntimeData{Value: "sid=1"}, immediateClaimed: true}
-	// client 在擦亮第一个商品时阻塞。
-	client := newScriptedPolishClient("")
+	// client 记录平台请求。
+	client := newScriptedPolishClient(false)
 	// coordinator 是被测协调器。
 	coordinator := newAccountTaskFlowCoordinator(repository, client)
 	// startedAt 是手动任务的开始时间。
@@ -228,8 +229,8 @@ func TestManualRunKeepsHoldsRegisteredAfterRequest(t *testing.T) {
 	coordinator.riskBlocked.Store("account", accountTaskRiskBlock{blockedAt: time.Now().Add(time.Second), minHold: accountTaskRiskMinHold})
 	release()
 	// err 是排队任务的返回错误。
-	if err := <-result; err == nil || client.fetchItemsCalls != 0 {
-		t.Fatalf("err=%v calls=%d", err, client.fetchItemsCalls)
+	if err := <-result; err == nil || client.stateCalls != 0 {
+		t.Fatalf("err=%v calls=%d", err, client.stateCalls)
 	}
 	if _, held := coordinator.riskBlocked.Load("account"); !held { // held 表示阻断仍在。
 		t.Fatal("排队期间触发的风控不应解除")

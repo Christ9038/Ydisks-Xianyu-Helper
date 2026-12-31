@@ -27,6 +27,8 @@ export interface AccountDetail {
   enabled: boolean;
   /** 是否自动确认订单。 */
   auto_confirm: boolean;
+  /** 发货或内容交付后是否自动向闲鱼确认发货。 */
+  auto_consign?: boolean;
   /** 用户为账号设置的备注。 */
   remark?: string;
   /** 自动回复暂停时长，单位为分钟。 */

@@ -144,6 +144,11 @@ func (transport testOrdersTransport) ConversationOrders(ctx context.Context, que
 	return transport.services.Conversation.List(ctx, query)
 }
 
+// ConfirmShipment 转发交付后确认发货登记用例。
+func (transport testOrdersTransport) ConfirmShipment(ctx context.Context, userID int64, orderID string) error {
+	return transport.services.ConfirmShipment.ConfirmShipment(ctx, userID, orderID)
+}
+
 // SendReviewGift 转发测试组合根的补发评价赠品用例。
 func (transport testOrdersTransport) SendReviewGift(ctx context.Context, userID int64, orderID string) (orderapp.ReviewGiftOutcome, error) {
 	return transport.services.ReviewGift.SendReviewGift(ctx, userID, orderID)

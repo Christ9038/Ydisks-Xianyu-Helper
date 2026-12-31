@@ -29,6 +29,10 @@ type RefreshDetail struct {
 	Amount string
 	// UpdatedCookies 是非完整 Cookie Jar 流程返回的更新 Cookie。
 	UpdatedCookies string
+	// HasRefund 表示平台标注交易成功后有退款。
+	HasRefund bool
+	// RefundAmount 是平台给出的已退金额文本（元），空串表示金额未知。
+	RefundAmount string
 }
 
 // RefreshSoldOrder 是平台订单列表可直接落库的字段。
@@ -59,6 +63,8 @@ type RefreshSoldOrder struct {
 	ReceiverCity string
 	// IsBargain 表示是否为砍价订单。
 	IsBargain bool
+	// HasRefund 表示列表文案标注交易成功后有退款；列表不提供已退金额。
+	HasRefund bool
 }
 
 // RefreshDetailFetchResult 是一次订单详情请求及其 Cookie 会话结果。
@@ -375,7 +381,7 @@ func (s *RefreshService) RefreshSingle(ctx context.Context, userID int64, orderI
 		status = NormalizeOrderStatus(order.OrderStatus)
 	}
 	// err 保存订单详情写入错误。
-	if err := s.repository.UpsertOrder(ctx, orderID, UpsertOptions{CookieID: cookieID, OrderStatus: status, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, Quantity: fetchResult.Detail.Quantity, Amount: fetchResult.Detail.Amount, PlatformSnapshot: true}); err != nil {
+	if err := s.repository.UpsertOrder(ctx, orderID, UpsertOptions{CookieID: cookieID, OrderStatus: status, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, Quantity: fetchResult.Detail.Quantity, Amount: fetchResult.Detail.Amount, PlatformSnapshot: true, HasRefund: fetchResult.Detail.HasRefund, RefundedCents: refundedCents(fetchResult.Detail), RefundAmountRead: true}); err != nil {
 		return SingleRefreshResult{}, err
 	}
 	return SingleRefreshResult{Success: true, Message: "订单刷新完成", Detail: RefreshDetail{Quantity: fetchResult.Detail.Quantity, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, OrderStatus: NormalizeOrderStatus(fetchResult.Detail.OrderStatus), Amount: fetchResult.Detail.Amount}}, nil
@@ -637,7 +643,7 @@ func (s *RefreshService) refreshDetailChunk(ctx context.Context, userID int64, c
 		if !ValidEditableOrderStatus(newStatus) {
 			newStatus = target.CurrentStatus
 		}
-		pendingWrites = append(pendingWrites, refreshWrite{OrderID: target.OrderID, CurrentStatus: target.CurrentStatus, NewStatus: newStatus, Options: UpsertOptions{CookieID: cookieID, OrderStatus: newStatus, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, Quantity: fetchResult.Detail.Quantity, Amount: fetchResult.Detail.Amount, PlatformSnapshot: true}, CookieUpdate: fetchResult.CookieUpdate})
+		pendingWrites = append(pendingWrites, refreshWrite{OrderID: target.OrderID, CurrentStatus: target.CurrentStatus, NewStatus: newStatus, Options: UpsertOptions{CookieID: cookieID, OrderStatus: newStatus, SpecName: fetchResult.Detail.SpecName, SpecValue: fetchResult.Detail.SpecValue, Quantity: fetchResult.Detail.Quantity, Amount: fetchResult.Detail.Amount, PlatformSnapshot: true, HasRefund: fetchResult.Detail.HasRefund, RefundedCents: refundedCents(fetchResult.Detail), RefundAmountRead: true}, CookieUpdate: fetchResult.CookieUpdate})
 	}
 	cancel()
 	unlock = s.repository.LockCredentials(cookieID)

@@ -294,6 +294,10 @@ type orderDTO struct {
 	CreatedAt string `json:"created_at"`
 	// UpdatedAt 是订单更新时间。
 	UpdatedAt string `json:"updated_at"`
+	// HasRefund 表示平台标注交易成功后有退款。
+	HasRefund bool `json:"has_refund,omitempty"`
+	// RefundedAmount 是已退金额（元，两位小数）；金额未知或没有退款时省略。
+	RefundedAmount string `json:"refunded_amount,omitempty"`
 	// OwnershipApproval 是仅详情接口返回的待执行改挂确认；列表与无确认时省略。
 	OwnershipApproval *orderOwnershipApprovalDTO `json:"ownership_approval,omitempty"`
 }

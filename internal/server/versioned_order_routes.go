@@ -23,6 +23,7 @@ func (s *Server) mountVersionedOrders(r chi.Router) {
 		r.Post("/api/v1/orders/{order_id}/adjust-price", s.adjustOrderPrice)
 		r.Post("/api/v1/orders/{order_id}/ownership-approval", s.approveOrderOwnership)
 		r.Delete("/api/v1/orders/{order_id}/ownership-approval", s.revokeOrderOwnership)
+		r.Post("/api/v1/orders/{order_id}/confirm-shipment", s.confirmOrderShipment)
 		r.Post("/api/v1/orders/{order_id}/review-gift", s.sendOrderReviewGift)
 	})
 }

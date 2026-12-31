@@ -202,6 +202,10 @@ describe('chat title notification', /* 当前测试组验证后台实时消息�
     const identity = { account_id: 'account-1', chat_id: 'chat-1', peer_name: '新昵称', peer_avatar_url: 'a.png' };
     act(/* 模拟服务端推送资料更新。 */ () => latestSocket?.onmessage?.({ data: JSON.stringify({ type: 'session.identity', session: identity }) }));
     expect(listener).toHaveBeenLastCalledWith({ type: 'identity', session: identity });
+    // changed 是订单可能已变化的会话标识。
+    const changed = { account_id: 'account-1', chat_id: 'chat-1' };
+    act(/* 模拟服务端推送订单变化。 */ () => latestSocket?.onmessage?.({ data: JSON.stringify({ type: 'session.orders', session: changed }) }));
+    expect(listener).toHaveBeenLastCalledWith({ type: 'orders', session: changed });
     unsubscribe();
     hook.unmount();
     expect(latestSocket?.close).toHaveBeenCalledTimes(1);

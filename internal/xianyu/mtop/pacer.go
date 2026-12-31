@@ -42,6 +42,13 @@ func WithBackgroundPacing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pacingContextKey{}, true)
 }
 
+// IsBackgroundPacing 判断 ctx 是否带有后台批量任务的节流标记，供调用方验证请求走了哪一档间隔。
+func IsBackgroundPacing(ctx context.Context) bool {
+	// background 是标记值；未标记时为零值 false。
+	background, _ := ctx.Value(pacingContextKey{}).(bool)
+	return background
+}
+
 // Pacer 为每个账号维护 MTOP 请求的最小间隔，是进程内所有 MTOP 访问的唯一频率闸门。
 //
 // 并发契约：mu 保护 next 与 lastSweep；Wait 只在持锁时预约时隙，睡眠发生在锁外。

@@ -75,7 +75,7 @@ type Item struct {
 	MultiSpec bool
 	// OnSale 表示商品是否在售；下架商品不出现在商品列表中。
 	OnSale bool
-	// PolishedOn 是最近一次擦亮的日期（YYYY-MM-DD），用于“一天只能擦亮一次”；擦亮任一商品会同时更新账号的全部在售商品。
+	// PolishedOn 是最近一次被账号级擦亮覆盖的日期（YYYY-MM-DD）。
 	PolishedOn string
 	// PublishData 是通过发布接口创建商品时的请求数据副本，手工添加的商品为空。
 	PublishData map[string]any
@@ -103,8 +103,18 @@ type ItemSKU struct {
 	Quantity int
 }
 
+// statusTitle 返回订单详情的主标题；交易成功后退过款的订单与平台一致地标注“有退款”。
+func (o *Order) statusTitle() string {
+	if o.Status == OrderCompleted && o.RefundedAmount != "" {
+		return "交易成功，有退款"
+	}
+	return o.Status.soldLabel()
+}
+
 // Order 是平台上的一笔交易订单。测试通过 Gateway 的订单方法推进阶段，通过 Gateway.Order 读取副本。
 type Order struct {
+	// RefundedAmount 是交易成功后已退给买家的金额（元）；空串表示没有退款。只影响详情接口，列表接口是否标注退款尚无真实样例。
+	RefundedAmount string
 	// ID 是平台订单号，19 位纯数字字符串。
 	ID string
 	// SellerID 是卖家账号标识。
@@ -171,6 +181,10 @@ type account struct {
 	tokenExpireAt time.Time
 	// riskLocked 表示账号处于风控状态，全部接口都返回风控标记。
 	riskLocked bool
+	// shop 表示账号是鱼小铺账号，影响擦亮状态接口和 doTask 取值。
+	shop bool
+	// polishedOn 是账号最近一次生效擦亮的日期（YYYY-MM-DD）。
+	polishedOn string
 	// merchantSoldDenied 表示该账号未开通卖家工作台权限，merchant 已售订单接口返回无权限错误。
 	merchantSoldDenied bool
 	// accessTokens 是 Token 接口已签发的 accessToken 数量。
@@ -207,6 +221,16 @@ func (g *Gateway) AddAccount(userID, nickname string) string {
 	g.rotateToken(acct)
 	g.accounts[userID] = acct
 	return acct.cookieString()
+}
+
+// SetShopAccount 把已注册账号设为鱼小铺账号。
+func (g *Gateway) SetShopAccount(userID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// acct、exists 是账号及其是否已注册。
+	if acct, exists := g.accounts[userID]; exists {
+		acct.shop = true
+	}
 }
 
 // Cookie 返回账号当前有效的完整 Cookie；账号不存在时返回空字符串。
@@ -292,6 +316,16 @@ func (g *Gateway) SetOrderInRefund(orderID string, inRefund bool) {
 	// order、exists 是目标订单及其是否存在。
 	if order, exists := g.orders[orderID]; exists {
 		order.InRefund = inRefund
+	}
+}
+
+// SetOrderRefunded 记录订单交易成功后退给买家的金额 amount（元），交易状态保持不变。
+func (g *Gateway) SetOrderRefunded(orderID, amount string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// order、exists 是目标订单及其是否存在。
+	if order, exists := g.orders[orderID]; exists {
+		order.RefundedAmount = amount
 	}
 }
 

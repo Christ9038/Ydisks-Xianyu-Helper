@@ -112,6 +112,7 @@ export type APIAccessScope =
   | 'items:publish'
   | 'items:unpublish'
   | 'orders:read'
+  | 'orders:ship'
   | 'chat:read'
   | 'chat:send'
   | 'chat:takeover'

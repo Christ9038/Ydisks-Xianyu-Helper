@@ -422,8 +422,8 @@ func isAutomaticSend(ctx context.Context) bool {
 	return IsAutomaticReply(ctx) || wantsOutgoingEchoConfirmation(ctx)
 }
 
-// echoCreatedAt 从已解密平台帧读取消息创建时间；平台使用 Unix 毫秒，小于 1e12 的值按秒兼容，缺失返回零值。
-func echoCreatedAt(decrypted map[string]any) time.Time {
+// MessageCreatedAt 从已解密平台帧读取消息创建时间；平台使用 Unix 毫秒，小于 1e12 的值按秒兼容，缺失返回零值。
+func MessageCreatedAt(decrypted map[string]any) time.Time {
 	// m1 是平台聊天信封主体。
 	m1, ok := decrypted["1"].(map[string]any)
 	if !ok {

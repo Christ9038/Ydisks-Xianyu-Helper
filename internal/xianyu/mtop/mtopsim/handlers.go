@@ -31,7 +31,8 @@ func (g *Gateway) handlers() map[string]handlerFunc {
 		APIRateCreate:         g.handleRateCreate,
 		APIRequireFlower:      g.handleRequireFlower,
 		APIPolish:             g.handlePolish,
-		APIPolishBackup:       g.handlePolish,
+		APISuperExposure:      g.handleSuperExposure,
+		APIShopExposure:       g.handleShopExposure,
 		APIDownShelf:          g.handleDownShelf,
 		APIChatUser:           g.handleChatUser,
 		APIChatItemSearch:     g.handleChatItemSearch,
@@ -227,12 +228,21 @@ func (g *Gateway) handleOrderDetail(acct *account, data map[string]any) ([]strin
 		}
 		itemInfo["skuProperties"] = properties
 	}
+	// components 是详情页组件，已退款订单另带状态说明组件。
+	components := []any{map[string]any{"render": "orderInfoVO", "data": map[string]any{
+		"itemInfo":  itemInfo,
+		"priceInfo": map[string]any{"amount": map[string]any{"value": order.Amount}},
+	}}}
+	if order.RefundedAmount != "" {
+		components = append(components, map[string]any{"render": "orderStatusVO", "data": map[string]any{
+			"orderStatusInfo": map[string]any{"title": order.statusTitle(), "descRichText": []any{
+				map[string]any{"text": "￥" + order.RefundedAmount}, map[string]any{"text": "退款已退回买家"},
+			}},
+		}})
+	}
 	return success(map[string]any{
-		"utArgs": map[string]any{"orderStatus": order.Status.detailCode(), "orderId": order.ID},
-		"components": []any{map[string]any{"render": "orderInfoVO", "data": map[string]any{
-			"itemInfo":  itemInfo,
-			"priceInfo": map[string]any{"amount": map[string]any{"value": order.Amount}},
-		}}},
+		"utArgs":     map[string]any{"orderStatus": order.Status.detailCode(), "orderId": order.ID, "orderMainTitle": order.statusTitle()},
+		"components": components,
 	})
 }
 
@@ -419,29 +429,47 @@ func (g *Gateway) handleRequireFlower(acct *account, data map[string]any) ([]str
 	return success(map[string]any{})
 }
 
-// handlePolish 擦亮商品：2026-12-28 真机核实，请求任一在售商品都会擦亮该账号的全部在售商品，exposureItems 列出这些商品。
-// 同一商品在模拟器时钟的同一天内只能擦亮一次。主接口与备用接口共用该状态。
+// handlePolish 处理账号级擦亮。按 2026-12-30 真机实测：普通账号只有带 doTask=true 才改变状态，
+// 否则同样返回成功但什么也不做；鱼小铺账号带 doTask=false（依据客户端分析，未经真实账号核实）。
 func (g *Gateway) handlePolish(acct *account, data map[string]any) ([]string, any) {
-	// item、exists 是请求擦亮的商品及其是否存在。
-	item, exists := g.items[dataString(data, "itemId")]
-	if !exists || item.SellerID != acct.UserID || !item.OnSale {
-		return failure(RetBadRequest)
-	}
-	// today 是模拟器时钟下的当天日期。
-	today := g.now().Format("2006-01-02")
-	if item.PolishedOn == today {
-		return failure(RetPolishAgain)
-	}
-	// polished 是本次随账号一起擦亮的全部在售商品标识。
-	polished := []string{}
-	// owned 是平台上的一个商品，仅处理当前卖家的在售商品。
+	// doTask、present 是请求的任务开关及其是否为布尔值。
+	doTask, present := data["doTask"].(bool)
+	// onSale 表示账号是否有在售商品；没有时状态不变。
+	onSale := false
+	// owned 是平台上的一个商品。
 	for _, owned := range g.items {
-		if owned.SellerID == acct.UserID && owned.OnSale {
-			owned.PolishedOn = today
-			polished = append(polished, owned.ID)
+		onSale = onSale || owned.SellerID == acct.UserID && owned.OnSale
+	}
+	if present && doTask != acct.shop && onSale {
+		// today 是模拟器时钟下的当天日期。
+		today := g.now().Format("2006-01-02")
+		acct.polishedOn = today
+		// owned 是平台上的一个商品，仅处理当前卖家的在售商品。
+		for _, owned := range g.items {
+			if owned.SellerID == acct.UserID && owned.OnSale {
+				owned.PolishedOn = today
+			}
 		}
 	}
-	return success(map[string]any{"exposureItems": polished})
+	return success(map[string]any{"exposureItems": []string{}})
+}
+
+// handleSuperExposure 返回账号类型；普通账号同时返回当日擦亮状态。
+func (g *Gateway) handleSuperExposure(acct *account, _ map[string]any) ([]string, any) {
+	if acct.shop {
+		return success(map[string]any{"headerType": mtop.PolishAccountShop})
+	}
+	return success(map[string]any{"headerType": mtop.PolishAccountNormal,
+		"exposureCoin": map[string]any{"hasPolish": acct.polishedOn == g.now().Format("2006-01-02")}})
+}
+
+// handleShopExposure 返回账号类型；鱼小铺账号同时返回当日擦亮状态。
+func (g *Gateway) handleShopExposure(acct *account, _ map[string]any) ([]string, any) {
+	if !acct.shop {
+		return success(map[string]any{"headerType": mtop.PolishAccountNormal})
+	}
+	return success(map[string]any{"headerType": mtop.PolishAccountShop,
+		"exposureShop": map[string]any{"hasPolish": acct.polishedOn == g.now().Format("2006-01-02")}})
 }
 
 // handleDownShelf 下架卖家名下的在售商品并返回 data.success=true。

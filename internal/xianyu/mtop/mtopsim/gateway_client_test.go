@@ -250,13 +250,13 @@ func TestSessionExpiryAndRiskControlStopImmediately(t *testing.T) {
 		gateway.SetRiskControl(sellerID, true)
 		// calls 是风控期间依次尝试的各类接口，每个都必须只请求一次并返回风控错误。
 		calls := map[string]func() error{
-			"确认发货": func() error { _, _, _, err := client.ConsignContext(ctx, cookie, orderID); return err },             // err 是风控期间该接口返回的错误。
-			"订单详情": func() error { _, err := client.FetchOrderDetail(ctx, cookie, orderID); return err },                 // err 是风控期间该接口返回的错误。
-			"商品列表": func() error { _, err := client.FetchAllItems(ctx, cookie, 20, 5); return err },                      // err 是风控期间该接口返回的错误。
-			"已售订单": func() error { _, err := client.FetchSoldOrdersPage(ctx, cookie, 1, 30); return err },                // err 是风控期间该接口返回的错误。
-			"评价买家": func() error { _, err := client.RateBuyer(ctx, cookie, orderID, "好评"); return err },                  // err 是风控期间该接口返回的错误。
-			"擦亮商品": func() error { _, err := client.PolishItem(ctx, cookie, gateway.Order(orderID).ItemID); return err }, // err 是风控期间该接口返回的错误。
-			"换取令牌": func() error { _, err := client.RefreshTokenContext(ctx, cookie); return err },                       // err 是风控期间该接口返回的错误。
+			"确认发货": func() error { _, _, _, err := client.ConsignContext(ctx, cookie, orderID); return err }, // err 是风控期间该接口返回的错误。
+			"订单详情": func() error { _, err := client.FetchOrderDetail(ctx, cookie, orderID); return err },     // err 是风控期间该接口返回的错误。
+			"商品列表": func() error { _, err := client.FetchAllItems(ctx, cookie, 20, 5); return err },          // err 是风控期间该接口返回的错误。
+			"已售订单": func() error { _, err := client.FetchSoldOrdersPage(ctx, cookie, 1, 30); return err },    // err 是风控期间该接口返回的错误。
+			"评价买家": func() error { _, err := client.RateBuyer(ctx, cookie, orderID, "好评"); return err },      // err 是风控期间该接口返回的错误。
+			"擦亮商品": func() error { _, err := client.PolishAccount(ctx, cookie, true); return err },           // err 是风控期间该接口返回的错误。
+			"换取令牌": func() error { _, err := client.RefreshTokenContext(ctx, cookie); return err },           // err 是风控期间该接口返回的错误。
 		}
 		// name、call 是接口名称和对应调用。
 		for name, call := range calls {
@@ -419,20 +419,31 @@ func TestRateAndPolishAccountTasks(t *testing.T) {
 	// cookie 在更换时钟后重新读取，避免旧 Token 的过期时间早于模拟时钟。
 	cookie = gateway.Relogin(sellerID)
 	gateway.ResetCalls()
-	// polished、polishErr 是当天第一次擦亮的结果。
-	polished, polishErr := client.PolishItem(ctx, cookie, itemID)
-	if polishErr != nil || !polished.Success {
-		t.Fatalf("第一次擦亮应成功: %+v err=%v", polished, polishErr)
+	// state、stateErr 是擦亮状态查询结果。
+	state, stateErr := client.FetchPolishState(ctx, cookie)
+	if stateErr != nil || state.AccountType != mtop.PolishAccountNormal || state.Polished {
+		t.Fatalf("擦亮前状态: %+v err=%v", state, stateErr)
 	}
-	if polished, polishErr = client.PolishItem(ctx, cookie, itemID); polishErr != nil || !polished.Success || polished.Message != "商品今天已经擦亮" {
-		t.Fatalf("当天重复擦亮应按已擦亮处理: %+v err=%v", polished, polishErr)
+	// ineffective、polishErr 是不带任务开关的请求：返回成功但状态不变。
+	ineffective, polishErr := client.PolishAccount(ctx, cookie, false)
+	if polishErr != nil || !ineffective.Success {
+		t.Fatalf("result=%+v err=%v", ineffective, polishErr)
 	}
-	if gateway.CallCount(mtopsim.APIPolishBackup) != 0 {
-		t.Fatalf("已擦亮不应再请求备用接口: %v", gateway.CallSequence())
+	if state, stateErr = client.FetchPolishState(ctx, cookie); stateErr != nil || state.Polished {
+		t.Fatalf("不带 doTask 不应生效: %+v err=%v", state, stateErr)
+	}
+	if _, polishErr = client.PolishAccount(ctx, cookie, true); polishErr != nil {
+		t.Fatal(polishErr)
+	}
+	if state, stateErr = client.FetchPolishState(ctx, cookie); stateErr != nil || !state.Polished {
+		t.Fatalf("带 doTask 应生效: %+v err=%v", state, stateErr)
+	}
+	if item, _ := gateway.Item(itemID); item.PolishedOn == "" { // item 是平台侧商品事实。
+		t.Fatal("在售商品应记录擦亮日期")
 	}
 	now = now.Add(24 * time.Hour)
-	if polished, polishErr = client.PolishItem(ctx, cookie, itemID); polishErr != nil || polished.Message == "商品今天已经擦亮" {
-		t.Fatalf("次日应可再次擦亮: %+v err=%v", polished, polishErr)
+	if state, stateErr = client.FetchPolishState(ctx, gateway.Relogin(sellerID)); stateErr != nil || state.Polished {
+		t.Fatalf("次日应恢复为未擦亮: %+v err=%v", state, stateErr)
 	}
 }
 
@@ -695,24 +706,18 @@ func TestTokenRetryExhaustionSendsNoTrailingRefresh(t *testing.T) {
 	}
 }
 
-// TestPolishSkipsBackupWhenTokenRetryExhausted 验证擦亮主接口因签名 Token 重试耗尽失败时不再请求备用接口：
-// Token 问题与具体接口无关，备用接口必然同样失败。
-func TestPolishSkipsBackupWhenTokenRetryExhausted(t *testing.T) {
+// TestPolishTokenRetryExhausted 验证签名 Token 持续过期时擦亮以 Token 错误结束。
+func TestPolishTokenRetryExhausted(t *testing.T) {
 	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
 	gateway, client, cookie := newSellerGateway(t)
-	// itemID 是待擦亮的在售商品。
-	itemID := gateway.AddItem(sellerID, "视频会员月卡", "9.90", false)
 	// index 是注入的第几次 Token 过期响应；注入数量多于客户端的最大尝试次数。
 	for index := 0; index < 8; index++ {
 		gateway.InjectFault(mtopsim.APIPolish, mtopsim.Fault{Ret: []string{mtopsim.RetTokenExpired}})
 	}
 	// polishErr 是擦亮结果，必须是 Token 过期错误。
-	_, polishErr := client.PolishItem(context.Background(), cookie, itemID)
+	_, polishErr := client.PolishAccount(context.Background(), cookie, true)
 	if !mtop.IsMTopTokenExpiredErr(polishErr) {
 		t.Fatalf("应返回 Token 过期错误，实际 %v", polishErr)
-	}
-	if backup := gateway.CallCount(mtopsim.APIPolishBackup); backup != 0 { // backup 是备用擦亮接口的请求数。
-		t.Fatalf("Token 重试耗尽后不得请求备用接口，实际 %d 次：%v", backup, gateway.CallSequence())
 	}
 }
 
@@ -786,6 +791,29 @@ func TestSecurityUnparsableBlockIsRecognized(t *testing.T) {
 			if kind, _ := mtop.MTopErrorKindOf(err); kind != want {
 				t.Errorf("%s 返回 %s：分类=%v，应为 %v，err=%v", api, body, kind, want, err)
 			}
+		}
+	}
+}
+
+// TestOrderDetailReportsRefundAfterCompletion 验证交易成功后退款的订单经真实客户端读出退款标记和金额，状态码仍为交易成功。
+func TestOrderDetailReportsRefundAfterCompletion(t *testing.T) {
+	// gateway、client、cookie 是独立的平台状态、真实客户端和卖家 Cookie。
+	gateway, client, cookie := newSellerGateway(t)
+	// orderID 是买家已确认收货的订单。
+	orderID := gateway.PlaceOrder(mtopsim.OrderInput{ItemID: gateway.AddItem(sellerID, "视频会员月卡", "100.00", false), BuyerID: buyerID, Amount: "100.00"})
+	gateway.PayOrder(orderID)
+	// ok、consignErr 是确认发货结果与错误，买家收货前必须先发货。
+	if ok, _, _, consignErr := client.ConsignContext(context.Background(), cookie, orderID); consignErr != nil || !ok {
+		t.Fatalf("确认发货失败: ok=%v err=%v", ok, consignErr)
+	}
+	gateway.ConfirmReceipt(orderID)
+	// refunded 依次为没有退款与部分退款的金额。
+	for _, refunded := range []string{"", "35.50"} {
+		gateway.SetOrderRefunded(orderID, refunded)
+		// detail、err 是真实客户端解析出的订单详情与错误。
+		detail, err := client.FetchOrderDetail(context.Background(), cookie, orderID)
+		if err != nil || detail.OrderStatus != "4" || detail.HasRefund != (refunded != "") || detail.RefundAmount != refunded || detail.Amount != "100.00" {
+			t.Fatalf("refunded=%q detail=%+v err=%v", refunded, detail, err)
 		}
 	}
 }

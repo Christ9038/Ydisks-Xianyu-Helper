@@ -3,7 +3,23 @@ package orders
 import (
 	"strings"
 	"time"
+
+	"xianyu-go/internal/money"
 )
+
+// refundedCents 把详情 detail 的已退金额换算为整数分；没有退款、金额缺失或格式异常时返回 0，
+// 表示金额未知：退款标记仍会保存，不因展示文案变化使整次同步失败。
+func refundedCents(detail *RefreshDetail) int64 {
+	if detail == nil || !detail.HasRefund || detail.RefundAmount == "" {
+		return 0
+	}
+	// cents、err 是按订单金额规则解析的已退金额及格式或范围错误。
+	cents, err := money.ParseOrderAmountCents(detail.RefundAmount)
+	if err != nil {
+		return 0
+	}
+	return cents
+}
 
 // refreshWrite 保存详情分片中等待事务写入的单条订单。
 type refreshWrite struct {
@@ -32,17 +48,22 @@ func refreshSoldOrderChanged(existing *Order, remote RefreshSoldOrder) bool {
 	if existing == nil {
 		return true
 	}
-	return (remote.OrderStatus != "" && remote.OrderStatus != "unknown" && NormalizeOrderStatus(existing.OrderStatus) != remote.OrderStatus) ||
+	// refunded 表示订单有退款；写入层会保留人工取消和已有实付金额，两者都不算作变化。
+	refunded := existing.HasRefund || remote.HasRefund
+	// keptCancelled 表示用户把已退款订单手动改成了已取消，平台的已完成或退款中都不会覆盖它。
+	keptCancelled := refunded && existing.CancelledByUser && NormalizeOrderStatus(existing.OrderStatus) == "cancelled" && (remote.OrderStatus == "completed" || remote.OrderStatus == "refunding")
+	return (!keptCancelled && remote.OrderStatus != "" && remote.OrderStatus != "unknown" && NormalizeOrderStatus(existing.OrderStatus) != remote.OrderStatus) ||
 		(remote.CreatedAt != "" && !sameRefreshOrderTime(existing.CreatedAt, remote.CreatedAt)) ||
 		(remote.ItemID != "" && existing.ItemID != remote.ItemID) ||
 		(remote.BuyerID != "" && existing.BuyerID != remote.BuyerID) ||
 		(remote.Quantity != "" && existing.Quantity != remote.Quantity) ||
-		(remote.Amount != "" && existing.Amount != remote.Amount) ||
+		(remote.Amount != "" && existing.Amount != remote.Amount && (!refunded || existing.Amount == "")) ||
 		(remote.ReceiverName != "" && existing.ReceiverName != remote.ReceiverName) ||
 		(remote.ReceiverPhone != "" && existing.ReceiverPhone != remote.ReceiverPhone) ||
 		(remote.ReceiverAddr != "" && existing.ReceiverAddress != remote.ReceiverAddr) ||
 		(remote.ReceiverCity != "" && existing.ReceiverCity != remote.ReceiverCity) ||
-		(remote.IsBargain && existing.IsBargain == 0)
+		(remote.IsBargain && existing.IsBargain == 0) ||
+		(remote.HasRefund && !existing.HasRefund)
 }
 
 // sameRefreshOrderTime 比较数据库和平台可能使用的 UTC 文本、RFC3339 文本及带偏移时间。

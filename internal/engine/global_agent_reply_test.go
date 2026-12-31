@@ -21,7 +21,7 @@ func TestGlobalAgentDefaultRoutingAndPriority(t *testing.T) {
 	// delivery 记录实际账号和会话，不替换 Agent 协议客户端。
 	delivery := &recordingDelivery{}
 	// replier、service 分别是真实 Agent 和完整优先级回复服务。
-	replier := NewAgentReplier("cid", store, delivery, nil)
+	replier := NewAgentReplier("cid", store, delivery, nil, nil)
 	// service 保留关键词优先级与默认回复路径。
 	service := NewReplyService("cid", store, delivery, replier, nil, nil)
 	// err 是默认关闭状态下的真实回复服务调用结果。
@@ -125,7 +125,7 @@ func TestGlobalAgentDefaultRoutingAndPriority(t *testing.T) {
 		t.Fatal(err)
 	}
 	// other 使用另一个实际账号，即使聊天标识相同也不能拿到用户一的配置。
-	other := NewAgentReplier("other-account", store, delivery, nil)
+	other := NewAgentReplier("other-account", store, delivery, nil, nil)
 	// result、err 验证其他用户没有本人的全局配置，不能错误接手。
 	if result, err := other.Reply(t.Context(), chatMsg("跨用户", "item", "real-chat")); err != nil || result != nil {
 		t.Fatal("其他用户错误继承全局配置")
@@ -156,7 +156,7 @@ func TestGlobalAgentFailureAndSessionIsolation(t *testing.T) {
 	store, cleanup := newReplyStore(t)
 	defer cleanup()
 	// replier 使用实际仓储，关闭数据库后应该显式失败，不能默认为其他用户配置。
-	replier := NewAgentReplier("cid", store, &recordingDelivery{}, nil)
+	replier := NewAgentReplier("cid", store, &recordingDelivery{}, nil, nil)
 	_ = store.DB.Close()
 	// err 应保留真实数据库故障，不能伪装为未配置继续降级。
 	if _, err := replier.Reply(context.Background(), chatMsg("失败", "item", "chat")); err == nil || errors.Is(err, db.ErrNotFound) {

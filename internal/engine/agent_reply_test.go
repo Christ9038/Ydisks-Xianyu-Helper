@@ -146,7 +146,7 @@ func newAgentFixture(t *testing.T, responses ...scriptedResponse) *agentFixture 
 	}
 	// fixture 汇总数据库、投递记录和脚本 Agent，供各用例共用。
 	fixture := &agentFixture{store: store, delivery: &recordingDelivery{}, agent: agent}
-	fixture.replier = NewAgentReplier("cid", store, fixture.delivery, nil)
+	fixture.replier = NewAgentReplier("cid", store, fixture.delivery, nil, nil)
 	fixture.replier.pollSleep = func(ctx context.Context, d time.Duration) error {
 		fixture.sleeps = append(fixture.sleeps, d)
 		return ctx.Err()
@@ -164,7 +164,7 @@ func TestAgentReplyNotEngaged(t *testing.T) {
 	// delivery 是记录所有发送内容的投递替身。
 	delivery := &recordingDelivery{}
 	// replier 是被测的 Agent 回复器。
-	replier := NewAgentReplier("cid", store, delivery, nil)
+	replier := NewAgentReplier("cid", store, delivery, nil, nil)
 	// res、err 保存未配置账号的回复结果及错误，期望不接手。
 	if res, err := replier.Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
 		t.Fatalf("未配置不应接手: %+v %v", res, err)
@@ -182,7 +182,7 @@ func TestAgentReplyNotEngaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// res、err 保存缺少投递端口时的回复结果及错误，期望不接手。
-	if res, err := NewAgentReplier("cid", store, nil, nil).Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
+	if res, err := NewAgentReplier("cid", store, nil, nil, nil).Reply(ctx, chatMsg("你好", "item", "chat")); res != nil || err != nil {
 		t.Fatalf("缺少投递端口不应接手: %+v %v", res, err)
 	}
 	// res、err 保存缺少会话标识时的回复结果及错误，期望不接手。
@@ -533,7 +533,7 @@ func TestAgentReplyConfigReadError(t *testing.T) {
 	// wrong 是未配置数据密钥的新仓储，无法解密已有令牌。
 	wrong := db.NewStore(store.DB, db.DialectSQLite)
 	// res、err 保存配置读取失败时的结果，期望返回错误且不泄漏令牌。
-	res, err := NewAgentReplier("cid", wrong, &recordingDelivery{}, nil).Reply(ctx, chatMsg("x", "", "chat"))
+	res, err := NewAgentReplier("cid", wrong, &recordingDelivery{}, nil, nil).Reply(ctx, chatMsg("x", "", "chat"))
 	if res != nil || err == nil || strings.Contains(err.Error(), "engine-secret") {
 		t.Fatalf("读取失败应返回不含令牌的错误: %+v %v", res, err)
 	}
@@ -647,7 +647,7 @@ func TestAgentReplyTurnDeadlineBeforeEngagedFallsBack(t *testing.T) {
 	}
 }
 
-// TestAgentReplyStopsPollingAfterReplyCap 验证回复条数达到单轮上限后立即结束本轮，不再继续轮询外部 Agent。
+// TestAgentReplyStopsPollingAfterReplyCap 验证回复条数达到单轮上限后只为等待确认发货继续轮询；Agent 再返回回复时丢弃并立即结束本轮。
 func TestAgentReplyStopsPollingAfterReplyCap(t *testing.T) {
 	// replies 是一次响应携带的恰好达到上限的文字回复。
 	replies := make([]string, 0, agentMaxRepliesPerTurn)
@@ -655,15 +655,15 @@ func TestAgentReplyStopsPollingAfterReplyCap(t *testing.T) {
 	for i := 0; i < agentMaxRepliesPerTurn; i++ {
 		replies = append(replies, fmt.Sprintf(`{"text":"t%d"}`, i))
 	}
-	// f 是每次都返回满额回复且仍在处理的 Agent 夹具；修复前会一直轮询到 60 次请求上限。
+	// f 是每次都返回满额回复且仍在处理的 Agent 夹具；第二次响应的回复被丢弃，轮次随即结束。
 	f := newAgentFixture(t, scriptedResponse{body: `{"working":true,"replies":[` + strings.Join(replies, ",") + `]}`})
 	// res、err 保存达到回复上限的对话结果。
 	res, err := f.replier.Reply(context.Background(), chatMsg("x", "", "chat"))
 	if err != nil || res == nil || !res.Skip {
 		t.Fatalf("应已接手并结束: %+v %v", res, err)
 	}
-	if f.delivery.count() != agentMaxRepliesPerTurn || len(f.agent.seen()) != 1 || len(f.sleeps) != 0 {
-		t.Fatalf("达到回复上限后不应继续轮询: sent=%d requests=%d sleeps=%d", f.delivery.count(), len(f.agent.seen()), len(f.sleeps))
+	if f.delivery.count() != agentMaxRepliesPerTurn || len(f.agent.seen()) != 2 || len(f.sleeps) != 1 {
+		t.Fatalf("达到回复上限后只应再轮询一次: sent=%d requests=%d sleeps=%d", f.delivery.count(), len(f.agent.seen()), len(f.sleeps))
 	}
 	// partial 是只返回 3 条回复且仍在处理的 Agent 夹具，未达上限时必须继续轮询。
 	partial := newAgentFixture(t, scriptedResponse{body: `{"working":true,"replies":[{"text":"a"},{"text":"b"},{"text":"c"}]}`})

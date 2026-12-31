@@ -1,7 +1,7 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
 import type { ChatMessage } from './api';
 import { getAccountDetails,getChatSessionPage } from './api';
-import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity,subscribeToChatUnreadStatus,type ChatSessionIdentity } from './liveEvents';
+import { publishChatConnectionState,publishChatLiveMessage,publishChatSessionIdentity,publishChatSessionOrders,subscribeToChatUnreadStatus,type ChatSessionIdentity } from './liveEvents';
 import { showBrowserNotification } from '../../../shared/browser/browserNotifications';
 import type { BrowserNotificationPayload } from '../../../shared/browser/browserNotifications';
 
@@ -203,6 +203,7 @@ export const useChatTitleNotification = (): ChatTitleNotificationResult => {
             session?: ChatSessionIdentity;
           };
           if (payload.type === 'session.identity' && payload.session) publishChatSessionIdentity(payload.session);
+          if (payload.type === 'session.orders' && payload.session) publishChatSessionOrders(payload.session);
           // message 保存可能存在的实时聊天消息；其他 WebSocket 帧无需产生标题提醒。
           const message = payload.message;
           if (message) {

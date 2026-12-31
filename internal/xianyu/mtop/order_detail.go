@@ -23,6 +23,10 @@ type OrderDetailResult struct {
 	OrderStatus    string
 	Amount         string
 	UpdatedCookies string
+	// HasRefund 表示平台把已完成的订单标注为“交易成功，有退款”，不改变 OrderStatus。
+	HasRefund bool
+	// RefundAmount 是平台给出的已退金额（元，不含货币符号）；HasRefund 为真而本字段为空表示金额未知。
+	RefundAmount string
 }
 
 // FetchOrderDetail 用 ctx 和 cookiesStr 获取 orderID 的成交详情；c 仅在 Token 过期时刷新并重试一次。
@@ -128,6 +132,7 @@ func parseOrderDetailData(data map[string]any) *OrderDetailResult {
 	// result 保存递归扫描得到的订单详情字段；平台未返回 buyAmount 时数量保持为空，由调用方决定是否可靠，绝不默认成 1。
 	result := &OrderDetailResult{}
 	collectOrderDetailData(data, result, 0)
+	result.HasRefund, result.RefundAmount = parseOrderDetailRefund(data)
 	return result
 }
 

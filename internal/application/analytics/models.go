@@ -69,6 +69,8 @@ type DailyRecord struct {
 	Amount string
 	// CreatedAt 是数据库中的订单创建时间文本。
 	CreatedAt string
+	// RefundedCents 是交易成功后已退金额（分），0 表示没有退款或金额未知。
+	RefundedCents int64
 }
 
 // RevenueRecord 是数据库返回的收益汇总原始记录，金额以整数分表示。
@@ -337,4 +339,6 @@ type SalesDailyRecord struct {
 	AccountID string
 	// AccountName 是从该账号的备注或昵称得到的非敏感名称。
 	AccountName string
+	// RefundedCents 是交易成功后已退金额（分），0 表示没有退款或金额未知。
+	RefundedCents int64
 }
