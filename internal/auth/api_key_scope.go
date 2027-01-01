@@ -55,7 +55,7 @@ func itemScope(method, path string) (string, bool) {
 		return apikey.ScopeRepliesManage, true
 	case method == http.MethodGet && exactSegments("/api/v1/items/", 3) && strings.HasSuffix(path, "/stock"):
 		return apikey.ScopeItemsRead, true
-	case method == http.MethodPut && exactSegments("/api/v1/items/", 3) && (strings.HasSuffix(path, "/stock") || strings.HasSuffix(path, "/multi-spec") || strings.HasSuffix(path, "/multi-quantity-delivery")):
+	case method == http.MethodPut && exactSegments("/api/v1/items/", 3) && (strings.HasSuffix(path, "/stock") || strings.HasSuffix(path, "/images") || strings.HasSuffix(path, "/multi-spec") || strings.HasSuffix(path, "/multi-quantity-delivery")):
 		return apikey.ScopeItemsManage, true
 	case method == http.MethodGet && (path == "/api/v1/items" || path == "/api/v1/items/publish-batches" || exactSegments("/api/v1/items/publish-batches/", 1) || (exactSegments("/api/v1/items/publish-batches/", 2) && strings.HasSuffix(path, "/result.csv")) || exactSegments("/api/v1/items/", 2)):
 		return apikey.ScopeItemsRead, true

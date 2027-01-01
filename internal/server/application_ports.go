@@ -451,6 +451,8 @@ type ApplicationPorts struct {
 	itemPlatformLifecycle ItemPlatformLifecyclePort
 	// itemStock 是商品库存读取与修改用例。
 	itemStock ItemStockPort
+	// itemImages 是商品换图用例。
+	itemImages ItemImagesPort
 	// itemAISettings 是商品级 AI 配置用例。
 	itemAISettings ItemAISettingsPort
 	// accountLogin 是 Cookie 与二维码登录用例 Port。
@@ -594,6 +596,8 @@ type ApplicationPortsInput struct {
 	// NetworkAccess 是局域网访问开关用例。
 	NetworkAccess NetworkAccessPort
 	Admin         AdminPort
+	// ItemImages 是由组合根注入的平台商品换图用例。
+	ItemImages ItemImagesPort
 }
 
 // NewApplicationPorts 将组合根已经验证的用例依赖冻结为 Server 私有快照。
@@ -603,7 +607,7 @@ func NewApplicationPorts(input ApplicationPortsInput) *ApplicationPorts {
 		itemSinglePublish: input.ItemSinglePublish, itemBatchPreview: input.ItemBatchPreview,
 		itemBatchManagement: input.ItemBatchManagement, itemCategoryRecommendation: input.ItemCategoryRecommendation,
 		itemBatchPreviewPersistence: input.ItemBatchPreviewPersistence, itemBatchLocalPublish: input.ItemBatchLocalPublish,
-		itemSync: input.ItemSync, itemCatalog: input.ItemCatalog, itemCatalogMutation: input.ItemCatalogMutation, itemPlatformLifecycle: input.ItemPlatformLifecycle, itemStock: input.ItemStock, itemAISettings: input.ItemAISettings,
+		itemSync: input.ItemSync, itemCatalog: input.ItemCatalog, itemCatalogMutation: input.ItemCatalogMutation, itemPlatformLifecycle: input.ItemPlatformLifecycle, itemStock: input.ItemStock, itemImages: input.ItemImages, itemAISettings: input.ItemAISettings,
 		accountLogin: input.AccountLogin, qrLogin: input.QRLogin, sessionRecovery: input.SessionRecovery,
 		platformCredentials: input.PlatformCredentials, authentication: input.Authentication, loginAudit: input.LoginAudit,
 		passwordLogin: input.PasswordLogin, accountDelete: input.AccountDelete, accountProfile: input.AccountProfile,
@@ -631,7 +635,7 @@ func (ports *ApplicationPorts) validate() error {
 		{"orders", ports.orders}, {"order_refresh_jobs", ports.orderRefreshJobs}, {"item_single_publish", ports.itemSinglePublish},
 		{"item_batch_preview", ports.itemBatchPreview}, {"item_batch_management", ports.itemBatchManagement}, {"item_category_recommendation", ports.itemCategoryRecommendation},
 		{"item_batch_preview_persistence", ports.itemBatchPreviewPersistence}, {"item_batch_local_publish", ports.itemBatchLocalPublish}, {"item_sync", ports.itemSync},
-		{"item_catalog", ports.itemCatalog}, {"item_catalog_mutation", ports.itemCatalogMutation}, {"item_platform_lifecycle", ports.itemPlatformLifecycle}, {"item_stock", ports.itemStock}, {"item_ai_settings", ports.itemAISettings}, {"account_login", ports.accountLogin},
+		{"item_catalog", ports.itemCatalog}, {"item_catalog_mutation", ports.itemCatalogMutation}, {"item_platform_lifecycle", ports.itemPlatformLifecycle}, {"item_stock", ports.itemStock}, {"item_images", ports.itemImages}, {"item_ai_settings", ports.itemAISettings}, {"account_login", ports.accountLogin},
 		{"qr_login", ports.qrLogin}, {"session_recovery", ports.sessionRecovery}, {"platform_credentials", ports.platformCredentials},
 		{"authentication", ports.authentication}, {"login_audit", ports.loginAudit}, {"password_login", ports.passwordLogin},
 		{"account_delete", ports.accountDelete}, {"account_profile", ports.accountProfile}, {"account_long_login", ports.accountLongLogin}, {"credential_verification", ports.credentialVerification},
@@ -674,19 +678,9 @@ func (server *Server) orderRefreshJobsApplication() OrderRefreshJobsPort {
 	return server.applicationServiceSet().orderRefreshJobs
 }
 
-// itemCatalogApplication 返回商品目录读取用例。
-func (server *Server) itemCatalogApplication() ItemCatalogPort {
-	return server.applicationServiceSet().itemCatalog
-}
-
 // itemSinglePublishApplication 返回单商品发布用例。
 func (server *Server) itemSinglePublishApplication() ItemSinglePublishPort {
 	return server.applicationServiceSet().itemSinglePublish
-}
-
-// itemCatalogMutationApplication 返回商品目录写入用例。
-func (server *Server) itemCatalogMutationApplication() ItemCatalogMutationPort {
-	return server.applicationServiceSet().itemCatalogMutation
 }
 
 // itemAISettingsApplication 返回商品级 AI 配置用例。

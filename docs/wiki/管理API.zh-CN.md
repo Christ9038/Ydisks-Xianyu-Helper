@@ -101,7 +101,7 @@ curl -fsS -X PUT "$YDISKS_BASE_URL/api/v1/agent-replies/$COOKIE_ID" -H "Authoriz
 | `library:read` | 读取资源库图片列表和商品模板。 |
 | `library:manage` | 上传资源库图片，创建、修改和删除商品模板（写入须带完整的 `automation`），按模板生成发布预检。模板中的自动发货（含确认发货）、赠品和求评价消息会在发布后生效。 |
 | `accounts:manage` | 读取和修改账号的 `auto_confirm`（自动发货总开关）、`auto_consign`（自动确认发货）、自动化处理暂停时长、备注和启停状态。不能读写 Cookie、登录密码或其他账号设置。 |
-| `items:manage` | 修改闲鱼商品库存（两次平台请求），以及本地多规格开关。多数量发货标记接口已弃用：发货始终按购买数量执行，不读取该标记。 |
+| `items:manage` | 修改闲鱼商品库存、替换商品图片、管理本地多规格开关。多数量发货标记接口已弃用：发货始终按购买数量执行，不读取该标记。 |
 | `chat:manage` | 保存买家备注，新增和删除快捷回复；不能向买家发消息。 |
 | `analytics:read` | 读取仪表盘、销售与订单统计、有效订单明细。 |
 | `notifications:read` | 读取账号与通知渠道的绑定摘要，不含渠道地址和密钥。 |
@@ -164,3 +164,8 @@ curl -fsS -X POST "$YDISKS_BASE_URL/api/v1/orders/your-order-id/confirm-shipment
 - 所有资源操作仍按当前令牌所属用户进行账号归属校验；未授权的路径/方法默认拒绝。
 - `orders:read` 会返回订单 DTO 中已有的收件人姓名、电话和地址，签发该权限前应确认外部系统确有读取这些个人信息的必要。
 - 下架真实平台结果仍待真实账号验收；不得以本地 Mock PASS 代替平台验收。
+### 替换商品图片
+
+`PUT /api/v1/items/{cookie_id}/{item_id}/images` 接收 1–9 个 multipart `images` 文件，每张最多 10 MiB。按上传顺序替换原商品的整组图片，首张设为封面。账号必须属于当前用户，访问令牌需要 `items:manage`。
+
+助手顺序上传图片，读取最新可编辑快照，再提交一次编辑。需要在闲鱼 App 编辑的商品类目返回 422。编辑结果待确认时，先在闲鱼查看原商品，再决定是否重新提交。

@@ -18,6 +18,7 @@ func (s *Server) mountVersionedItems(r chi.Router) {
 		r.Post("/api/v1/items/{cookie_id}/{item_id}/unpublish", s.unpublishItem)
 		r.Get("/api/v1/items/{cookie_id}/{item_id}/stock", s.getItemStock)
 		r.Put("/api/v1/items/{cookie_id}/{item_id}/stock", s.updateItemStock)
+		r.Put("/api/v1/items/{cookie_id}/{item_id}/images", s.replaceItemImages)
 		r.Get("/api/v1/items/{cookie_id}/{item_id}/ai-settings", s.getItemAISettings)
 		r.Post("/api/v1/items/{cookie_id}", s.createItem)
 		r.Post("/api/v1/items/publish", s.publishItem)

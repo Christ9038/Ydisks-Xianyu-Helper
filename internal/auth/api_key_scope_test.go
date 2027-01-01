@@ -53,6 +53,7 @@ func TestRequiredAPIKeyScopeUsesExactMethodAndPathAllowlist(t *testing.T) {
 		{name: "account-login-info-denied", method: http.MethodPut, path: "/api/v1/accounts/acc-1/login-info", wantAllow: false},
 		{name: "item-stock-read", method: http.MethodGet, path: "/api/v1/items/acc-1/item-1/stock", wantScope: apikey.ScopeItemsRead, wantAllow: true},
 		{name: "item-stock-write", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/stock", wantScope: apikey.ScopeItemsManage, wantAllow: true},
+		{name: "item-images-replace", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/images", wantScope: apikey.ScopeItemsManage, wantAllow: true},
 		{name: "item-multi-spec-write", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/multi-spec", wantScope: apikey.ScopeItemsManage, wantAllow: true},
 		{name: "item-multi-quantity-write", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1/multi-quantity-delivery", wantScope: apikey.ScopeItemsManage, wantAllow: true},
 		{name: "item-local-update-denied", method: http.MethodPut, path: "/api/v1/items/acc-1/item-1", wantAllow: false},
