@@ -108,6 +108,8 @@ type itemCatalogServices struct {
 	platformLifecycle *itemapp.PlatformLifecycleService
 	// stock 提供商品库存读取与修改用例。
 	stock *itemapp.ItemStockService
+	// images 编辑指定商品的图片。
+	images *itemapp.ItemImagesService
 	// autoRelist 提供售出后自动上架用例，由运行时付款事件回调使用，不暴露给 HTTP。
 	autoRelist *itemapp.AutoRelistService
 }
@@ -145,6 +147,11 @@ func buildItemCatalogServices(dependencies Dependencies, sessionRecovery adapter
 	if itemStockErr != nil {
 		return itemCatalogServices{}, fmt.Errorf("构造商品库存服务失败: %w", itemStockErr)
 	}
+	// itemImages 使用同一个发布端口进行平台图片上传和商品编辑，itemImagesErr 表示端口缺失。
+	itemImages, itemImagesErr := itemapp.NewItemImagesService(itemPublishPort)
+	if itemImagesErr != nil {
+		return itemCatalogServices{}, fmt.Errorf("构造商品图片服务失败: %w", itemImagesErr)
+	}
 	// autoRelistRepository、autoRelistRepositoryErr 是自动上架的本地事实仓储及其构造错误。
 	autoRelistRepository, autoRelistRepositoryErr := dependencies.ItemDependencies.NewAutoRelistRepository()
 	if autoRelistRepositoryErr != nil {
@@ -173,5 +180,5 @@ func buildItemCatalogServices(dependencies Dependencies, sessionRecovery adapter
 	if itemSinglePublishErr != nil {
 		return itemCatalogServices{}, fmt.Errorf("构造单商品发布服务失败: %w", itemSinglePublishErr)
 	}
-	return itemCatalogServices{cloneSource: itemPublishPort, catalog: itemCatalog, mutation: itemCatalogMutation, aiSettings: itemAISettings, categoryRecommendation: itemCategoryRecommendation, previewPersistence: itemBatchPreviewPersistence, singlePublish: itemSinglePublish, platformLifecycle: itemPlatformLifecycle, stock: itemStock, autoRelist: autoRelist}, nil
+	return itemCatalogServices{cloneSource: itemPublishPort, catalog: itemCatalog, mutation: itemCatalogMutation, aiSettings: itemAISettings, categoryRecommendation: itemCategoryRecommendation, previewPersistence: itemBatchPreviewPersistence, singlePublish: itemSinglePublish, platformLifecycle: itemPlatformLifecycle, stock: itemStock, images: itemImages, autoRelist: autoRelist}, nil
 }

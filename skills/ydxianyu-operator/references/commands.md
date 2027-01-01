@@ -74,6 +74,8 @@ ydxianyu-cli：Ydisks 闲鱼助手管理命令行
       读取平台库存（会请求闲鱼） [items:read]
 * items stock set <cookie_id> <item_id> --file F
       修改平台库存（会请求闲鱼） [items:manage]
+* items images replace <cookie_id> <item_id>
+      替换原商品的全部图片（--attach images=文件，可重复） [items:manage]
 * items multi-spec set <cookie_id> <item_id> --enabled
       设置本地多规格开关 [items:manage]
 * items multi-quantity set <cookie_id> <item_id> --enabled

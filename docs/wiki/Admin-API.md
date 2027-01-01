@@ -70,7 +70,7 @@ Authorization: Bearer ydk_live_…
 | `library:read` | Read library images list and product templates. |
 | `library:manage` | Upload library images; create, update and delete product templates (writes must include the complete `automation`); build a publish preview from templates. A template's auto-delivery (including confirm-shipment), gift and review-request messages take effect once published. |
 | `accounts:manage` | Read and change an account's `auto_confirm` (the auto-delivery master switch), `auto_consign` (automatic confirm-shipment), automation pause duration, remark and enabled state. Cookie, login password and other account settings cannot be read or written. |
-| `items:manage` | Change Xianyu item stock (two platform requests) and the local multi-spec switch. The multi-quantity delivery flag endpoint is deprecated: delivery always follows the purchased quantity and never reads the flag. |
+| `items:manage` | Change Xianyu item stock, replace listing images, and manage the local multi-spec switch. The multi-quantity delivery flag endpoint is deprecated: delivery always follows the purchased quantity and never reads the flag. |
 | `chat:manage` | Save buyer notes and add or delete quick replies; it cannot send messages to buyers. |
 | `analytics:read` | Read the dashboard, sales and order statistics, and valid-order details. |
 | `notifications:read` | Read which notification channels each account is bound to; channel addresses and secrets are excluded. |
@@ -128,3 +128,8 @@ The existing outbound Agent HTTP protocol (v1), request/response fields, `workin
 **Request rate.** Each unlist call sends one platform request for one item; there is no batch form and no fallback request. Requests go through the same per-account pacer as every other platform call (at least 2 seconds between requests to the same account, plus jitter), so looping over many items is slowed down but not prevented. Do not loop: stop sending further requests when you receive a `502` or the platform asks for security verification, refresh the item status first, and do not retry automatically.
 
 Related: [Configuration Reference](Configuration-Reference), [System and AI](System-and-AI).
+### Replace listing images
+
+`PUT /api/v1/items/{cookie_id}/{item_id}/images` accepts 1–9 multipart `images` files, each up to 10 MiB. The files replace the entire image list in order. The first becomes the cover. The account must belong to the caller. API tokens require `items:manage`.
+
+The helper uploads the files in order, reads the latest editable listing and submits one edit. A category that requires the Xianyu app returns 422. For an unconfirmed result, verify the listing before sending another edit.

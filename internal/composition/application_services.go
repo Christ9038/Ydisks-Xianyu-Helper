@@ -70,6 +70,8 @@ type Services struct {
 	itemPlatformLifecycle *itemapp.PlatformLifecycleService
 	// itemStock 是商品库存读取与修改应用服务。
 	itemStock *itemapp.ItemStockService
+	// itemImages 替换当前账号的平台商品图片。
+	itemImages *itemapp.ItemImagesService
 	// itemAutoRelist 是售出后自动上架应用服务，仅供运行时付款事件回调使用。
 	itemAutoRelist *itemapp.AutoRelistService
 	// itemBatchCoordinator 是商品批量发布 worker、恢复扫描和关闭等待的生命周期拥有者。
@@ -422,6 +424,8 @@ type TransportPorts struct {
 	RuntimeLogs *logsapp.Service
 	// Security 是安全中心只读查询用例。
 	Security *securityapp.Service
+	// ItemImages 是商品换图的应用服务。
+	ItemImages *itemapp.ItemImagesService
 }
 
 // TransportPorts 返回已完成构造的只读服务引用；调用方不得在运行期替换任何字段。
@@ -430,7 +434,7 @@ func (services *Services) TransportPorts() TransportPorts {
 		return TransportPorts{}
 	}
 	return TransportPorts{
-		Orders: services.orders, OrderRefreshJobs: services.orderRefreshJobs, ItemSinglePublish: services.itemSinglePublish, ItemPlatformLifecycle: services.itemPlatformLifecycle, ItemStock: services.itemStock,
+		Orders: services.orders, OrderRefreshJobs: services.orderRefreshJobs, ItemSinglePublish: services.itemSinglePublish, ItemPlatformLifecycle: services.itemPlatformLifecycle, ItemStock: services.itemStock, ItemImages: services.itemImages,
 		ItemBatchPreview: services.itemBatchPreview, ItemBatchManagement: services.itemBatchManagement,
 		ItemCategoryRecommendation: services.itemCategoryRecommendation, ItemBatchPreviewPersistence: services.itemBatchPreviewPersistence,
 		ItemBatchLocalPublish: services.itemBatchLocalPublish, ItemSync: services.itemSync, ItemCatalog: services.itemCatalog,
@@ -583,7 +587,7 @@ func New(dependencies Dependencies) (*Services, error) {
 		orderReconciliationRecovery: dependencies.OrderReconciliationRecovery,
 		itemSinglePublish:           catalogServices.singlePublish,
 		itemPlatformLifecycle:       catalogServices.platformLifecycle,
-		itemStock:                   catalogServices.stock,
+		itemStock:                   catalogServices.stock, itemImages: catalogServices.images,
 		itemAutoRelist:              catalogServices.autoRelist,
 		itemBatchCoordinator:        batchServices.coordinator,
 		itemBatchPreview:            batchServices.preview,

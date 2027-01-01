@@ -98,8 +98,8 @@ type itemStockUpdateResponse struct {
 	Data itemStockUpdateData `json:"data"`
 }
 
-// itemStockIdentity 解析并校验库存接口的路径参数、账号归属和登录身份；失败时已写入错误响应。
-func (s *Server) itemStockIdentity(w http.ResponseWriter, r *http.Request) (cookieID, itemID string, userID int64, ok bool) {
+// itemEditIdentity 解析并校验平台商品编辑的路径参数、账号归属和登录身份；失败时已写入错误响应。
+func (s *Server) itemEditIdentity(w http.ResponseWriter, r *http.Request) (cookieID, itemID string, userID int64, ok bool) {
 	// cookieID、itemID 是路由中指定的账号和商品标识。
 	cookieID = strings.TrimSpace(chi.URLParam(r, "cookie_id"))
 	itemID = strings.TrimSpace(chi.URLParam(r, "item_id"))
@@ -123,7 +123,7 @@ func (s *Server) itemStockIdentity(w http.ResponseWriter, r *http.Request) (cook
 // getItemStock 读取当前用户拥有的商品库存（编辑详情，一次平台请求）。
 func (s *Server) getItemStock(w http.ResponseWriter, r *http.Request) {
 	// cookieID、itemID、userID 是通过校验的账号、商品和用户标识。
-	cookieID, itemID, userID, ok := s.itemStockIdentity(w, r)
+	cookieID, itemID, userID, ok := s.itemEditIdentity(w, r)
 	if !ok {
 		return
 	}
@@ -146,7 +146,7 @@ func (s *Server) getItemStock(w http.ResponseWriter, r *http.Request) {
 // updateItemStock 修改当前用户拥有的商品库存（先读后写，两次平台请求）。
 func (s *Server) updateItemStock(w http.ResponseWriter, r *http.Request) {
 	// cookieID、itemID、userID 是通过校验的账号、商品和用户标识。
-	cookieID, itemID, userID, ok := s.itemStockIdentity(w, r)
+	cookieID, itemID, userID, ok := s.itemEditIdentity(w, r)
 	if !ok {
 		return
 	}
@@ -185,14 +185,22 @@ func writeItemStockError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, itemapp.ErrStockInvalidInput):
 		writeErr(w, http.StatusBadRequest, "库存参数无效：单规格库存需在 1 到 999999 之间，多规格需提交全部规格且至少一个库存大于 0")
-	case errors.Is(err, itemapp.ErrStockCredentialChanged):
-		writeErrCode(w, http.StatusConflict, "account_credential_changed", "账号凭证已变化，请刷新账号后重试", "")
 	case errors.Is(err, itemapp.ErrStockChanged):
 		writeErrCode(w, http.StatusConflict, "item_stock_changed", "商品库存已在闲鱼侧变化，请刷新后重新修改", "")
 	case errors.Is(err, itemapp.ErrStockEditUnsupported):
 		writeErrCode(w, http.StatusUnprocessableEntity, "item_edit_unsupported", "该商品类目暂不支持网页端编辑，请在闲鱼 App 中修改库存", "")
+	default:
+		writeItemEditError(w, r, err, "当前平台客户端不支持商品库存修改", "闲鱼平台请求失败，请稍后重试；如刚提交过修改，请先刷新确认库存")
+	}
+}
+
+// writeItemEditError 映射平台编辑共用的凭证、能力和风控错误，文案由具体用例提供。
+func writeItemEditError(w http.ResponseWriter, r *http.Request, err error, unsupportedMessage, failureMessage string) {
+	switch {
+	case errors.Is(err, itemapp.ErrStockCredentialChanged):
+		writeErrCode(w, http.StatusConflict, "account_credential_changed", "账号凭证已变化，请刷新账号后重试", "")
 	case errors.Is(err, itemapp.ErrStockUnsupported):
-		writeErr(w, http.StatusNotImplemented, "当前平台客户端不支持商品库存修改")
+		writeErr(w, http.StatusNotImplemented, unsupportedMessage)
 	case errors.Is(err, itemapp.ErrStockRiskVerification):
 		logInternalFailure(r.Context(), http.StatusBadGateway, err)
 		writeErrCode(w, http.StatusBadGateway, "platform_risk_verification", "闲鱼要求安全验证，请先在闲鱼 App 完成验证后再重试", "")
@@ -200,6 +208,6 @@ func writeItemStockError(w http.ResponseWriter, r *http.Request, err error) {
 		logInternalFailure(r.Context(), http.StatusBadGateway, err)
 		writeErrCode(w, http.StatusBadGateway, "platform_session_expired", "账号登录已失效，请重新登录该账号后再试", "")
 	default:
-		writeInternalErr(w, r, http.StatusBadGateway, "闲鱼平台请求失败，请稍后重试；如刚提交过修改，请先刷新确认库存", err)
+		writeInternalErr(w, r, http.StatusBadGateway, failureMessage, err)
 	}
 }

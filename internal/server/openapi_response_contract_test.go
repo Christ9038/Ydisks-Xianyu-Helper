@@ -40,6 +40,7 @@ func TestOpenAPISuccessContractCoverage(t *testing.T) {
 		{name: "conversation-handoff", run: TestConversationHandoffHandlerContract},
 		{name: "item-platform-unpublish", run: TestItemPlatformUnpublishHandlerContract},
 		{name: "item-stock", run: TestItemStockHandlerContract},
+		{name: "item-images", run: TestItemImagesHandlerContract},
 		{name: "versioned-account", run: TestVersionedAccountRoutesPreserveLegacyContracts},
 		{name: "versioned-account-credentials", run: TestVersionedAccountCredentialRoutesPreserveLegacyContracts},
 		{name: "versioned-account-settings", run: TestVersionedAccountSettingsRoutesPreserveLegacyContracts},

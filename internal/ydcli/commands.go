@@ -127,6 +127,7 @@ var commands = []command{
 	}},
 	{name: "items stock get", method: http.MethodGet, path: "/api/v1/items/{cookie_id}/{item_id}/stock", scope: "items:read", help: "读取平台库存（会请求闲鱼）"},
 	{name: "items stock set", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/stock", body: bodyFile, dangerous: true, scope: "items:manage", help: "修改平台库存（会请求闲鱼）"},
+	{name: "items images replace", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/images", body: bodyMultipart, dangerous: true, scope: "items:manage", help: "替换原商品的全部图片（--attach images=文件，可重复）"},
 	{name: "items multi-spec set", method: http.MethodPut, path: "/api/v1/items/{cookie_id}/{item_id}/multi-spec", body: bodyFields, dangerous: true, scope: "items:manage", help: "设置本地多规格开关", fields: []bodyField{
 		{flag: "enabled", name: "is_multi_spec", required: true, boolean: true},
 	}},

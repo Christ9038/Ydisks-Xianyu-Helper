@@ -7,6 +7,16 @@ import (
 	itemapp "xianyu-go/internal/application/items"
 )
 
+// itemCatalogApplication 返回商品目录读取用例。
+func (server *Server) itemCatalogApplication() ItemCatalogPort {
+	return server.applicationServiceSet().itemCatalog
+}
+
+// itemCatalogMutationApplication 返回商品目录写入用例。
+func (server *Server) itemCatalogMutationApplication() ItemCatalogMutationPort {
+	return server.applicationServiceSet().itemCatalogMutation
+}
+
 // ItemCatalogPort 定义商品目录读取能力。
 type ItemCatalogPort interface {
 	ListForUser(context.Context, int64, string) ([]itemapp.CatalogItem, error)
