@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -206,7 +207,7 @@ func TestOpenServerInfrastructureRejectsBadDatabase(t *testing.T) {
 	}
 }
 
-// TestRunServerFullLifecycleStartsAndStopsOnCancel 以真实 SQLite 和随机端口启动整套服务，取消 Context 后应干净退出，并覆盖 ensure-admin 路径。
+// TestRunServerFullLifecycleStartsAndStopsOnCancel 以真实 SQLite 和随机端口启动整套服务，健康检查通过后取消并等待服务退出。
 func TestRunServerFullLifecycleStartsAndStopsOnCancel(t *testing.T) {
 	isolateServerEnv(t)
 	// dir 是隔离的数据目录。
@@ -221,26 +222,45 @@ func TestRunServerFullLifecycleStartsAndStopsOnCancel(t *testing.T) {
 	_ = listener.Close()
 	// ctx、cancel 控制服务运行时长。
 	ctx, cancel := context.WithCancel(context.Background())
-	// done 接收 runServer 的返回值。
+	defer cancel()
+	// done 由服务协程发送唯一的退出结果，由测试接收。
 	done := make(chan error, 1)
+	// 测试启动服务协程，收到健康响应后取消并等待其退出。
 	go func() {
 		done <- runServer(ctx, serverOptions{workDir: dir, dbPath: defaultDBPath, addr: addr, noBrowser: true, ensureAdmin: true, adminEmail: "a@example.com", adminPassword: "pw-123456", logLevel: "error"})
 	}()
-	// deadline 是等待端口可连接的截止时间。
+	// client 限制单次探测耗时，端口可能已绑定但尚未开始处理请求。
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	defer client.CloseIdleConnections()
+	// deadline 限制等待健康响应的总时间。
 	deadline := time.Now().Add(20 * time.Second)
+	// ready 仅在 HTTP 已处理健康请求且数据库可用时成立。
+	ready := false
 	for time.Now().Before(deadline) {
-		// conn、dialErr 是探测服务是否已监听的结果。
-		conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			break
+		select {
+		// runErr 保存服务在就绪前退出的原因。
+		case runErr := <-done:
+			t.Fatalf("runServer exited before becoming healthy: %v", runErr)
+		default:
+		}
+		// response、probeErr 分别记录健康检查结果和本次 HTTP 请求错误。
+		response, probeErr := client.Get("http://" + addr + "/health")
+		if probeErr == nil {
+			_ = response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				ready = true
+				break
+			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	cancel()
 	select {
-	// runErr 保存该步骤返回的错误，用于断言预期的成功或失败路径。
+	// runErr 保存服务收到取消信号后返回的关闭结果。
 	case runErr := <-done:
+		if !ready {
+			t.Fatalf("runServer did not become healthy before startup deadline: %v", runErr)
+		}
 		if runErr != nil {
 			t.Fatalf("runServer: %v", runErr)
 		}
