@@ -323,7 +323,7 @@ func (c *Center) handleTask(ctx context.Context, task Task) (bool, error) {
 			return true, nil
 		}
 		if c.logger != nil {
-			c.logger.Info("未知角色发货事件未通过本地卖家核验，未执行外部动作", "account", task.AccountID, "order_id", task.OrderID, "trigger", task.TriggerType, "reason", rejectReason)
+			c.logger.Info("交易事件未通过卖家身份核验，未执行外部动作", "account", task.AccountID, "order_id", task.OrderID, "trigger", task.TriggerType, "reason", rejectReason)
 		}
 		c.audit.skipped(ctx, task, "未通过本地卖家核验："+rejectReason)
 		return false, nil
