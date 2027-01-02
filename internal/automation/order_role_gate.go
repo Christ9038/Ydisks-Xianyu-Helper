@@ -51,10 +51,21 @@ func isWebSocketSellerOrderTask(task Task) bool {
 	return strings.TrimSpace(task.Source) == "ws" && strings.TrimSpace(task.TriggerType) == TriggerOrderCreated
 }
 
-// authorizeWebSocketSellerTask 校验缺少 role 的 WebSocket 发货事件是否能由本地卖家事实证明；
+// authorizeWebSocketSellerTask 拒绝已确认是买家的付款事件，并用本地卖家事实核验角色未知的交易事件；
 // 任何来源、任何角色的付款事件缺订单号时一律拒绝（missing_order_id，可重试）。
 // 未通过校验时返回 false 且不写订单事实；数据库读取失败返回错误，调用方必须停止外部动作并保留后续扫描机会。
 func (c *Center) authorizeWebSocketSellerTask(ctx context.Context, task Task) (Task, bool, string, error) {
+	if task.TriggerType == TriggerOrderPaid && isWebSocketShippingTask(task) && task.OrderRole != OrderRoleBuyer &&
+		c != nil && c.store != nil && c.store.Chats != nil && task.ChatID != "" && task.ItemID != "" {
+		// session、err 保存同账号、会话和商品的本地角色结论。明确的买家证据优先于交易卡片标注。
+		session, err := c.store.Chats.SessionRole(ctx, task.AccountID, task.ChatID, task.ItemID)
+		if err != nil {
+			return task, false, "", fmt.Errorf("核对付款事件会话角色: %w", err)
+		}
+		if session.AccountRole == string(OrderRoleBuyer) {
+			return task, false, "buyer_session_role", nil
+		}
+	}
 	if task.TriggerType == TriggerOrderPaid && strings.TrimSpace(task.OrderID) == "" {
 		// 付款发货必须由订单号证明交易身份：无论事件来源，即使明确标为卖家，缺订单号也不得放行，
 		// 否则准备阶段会因订单号为空而跳过订单事实与数量核验。该原因不可重试，事件被丢弃，订单同步后的兜底由待发货扫描负责。
