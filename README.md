@@ -9,7 +9,7 @@ An Xianyu multi-account management, messaging, and automated-delivery system bui
 
 <a href="https://trendshift.io/repositories/124130?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-124130" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/124130" alt="Christ9038%2FYdisks-Xianyu-Helper | Trendshift" width="250" height="55"/></a>
 
-English documentation · [中文 README](README.zh-CN.md) · [English Wiki](docs/wiki/Home.md) ·
+English documentation · [中文 README](README.zh-CN.md) · [日本語 README](README.ja.md) · [English Wiki](docs/wiki/Home.md) ·
 [中文 Wiki](docs/wiki/Home.zh-CN.md) · [Contributing](CONTRIBUTING.md) ·
 [Security policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License](#license)
 
