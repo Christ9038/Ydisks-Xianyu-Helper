@@ -9,7 +9,7 @@
 
 <a href="https://trendshift.io/repositories/124130?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-124130" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/124130" alt="Christ9038%2FYdisks-Xianyu-Helper | Trendshift" width="250" height="55"/></a>
 
-[English README](README.md) · 中文文档 · [中文 Wiki](docs/wiki/Home.zh-CN.md) · [English Wiki](docs/wiki/Home.md)
+[English README](README.md) · 中文文档 · [日本語 README](README.ja.md) · [中文 Wiki](docs/wiki/Home.zh-CN.md) · [English Wiki](docs/wiki/Home.md)
 
 [功能特性](#功能特性) · [快速开始](#快速开始) · [配置说明](#配置说明) ·
 [Docker 部署](#docker-部署) · [开发指南](#开发指南) · [贡献指南](CONTRIBUTING.md) ·
